@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 
 import config
@@ -1101,3 +1102,340 @@ COMPLIANCE_HTML = (
     f"{config.DISCLAIMER} 본 콘텐츠의 수치와 인용은 아래 원문 출처에서 확인한 내용만 사용했습니다."
     "</p>"
 )
+
+
+# ---------------------------------------------------------------- 인사이트 순서도 (상세 모달)
+# 상세 모달의 네온 '아하!' 순서도는 저장된 글에서 그대로 계산한다.
+# DB 스키마를 바꾸지 않으므로 이미 수집된 글과 새로 수집되는 글 모두에 같은 규칙이 적용된다.
+# 4단계는 항상 같은 질문에 답한다: 무엇이 발생했나 → 핵심은 무엇인가 → 시장에 어떻게 닿나 → 지금 무엇을 보나
+
+FLOW_LABELS = ("공시·발표 발생", "핵심 포인트", "시장·수급 파급", "지금 확인할 지표")
+
+# 공시 항목별로 '원문에서 지금 확인할 지표'를 구체적으로 적는다.
+SEC_FLOW_CHECK = {
+    "2.02": "첨부 실적 자료의 매출·EPS, 직전 분기 대비 변화, 시간외 주가 반응",
+    "1.01": "계약 상대·기간·금액, 매출 인식 시점, 수주 잔고 변화",
+    "2.01": "거래 금액과 손익 반영 시점, 인수 대상의 매출 기여도",
+    "2.03": "조달 금액·금리·만기, 이자비용과 부채비율 변화",
+    "2.05": "구조조정 비용 규모, 현금 유출 시점, 가이던스 수정 여부",
+    "3.01": "통지 사유와 시정 기간, 거래 정지·상장폐지 가능성",
+    "4.02": "재작성 대상 기간과 사유, 감사 의견 변화",
+    "5.01": "새 최대주주와 지분율, 경영진 교체 여부",
+    "5.02": "후임 인사와 권한 변화, 전략 연속성 문구",
+    "5.07": "안건별 찬반 비율, 이사 선임 결과",
+    "7.01": "공개 경로와 내용, 회사가 밝힌 사업 영향 범위",
+    "8.01": "사건의 성격과 규모, 회사가 밝힌 영향 범위",
+    "10-Q": "매출·영업이익·현금흐름의 직전 분기 대비 변화, 가이던스 유지 여부",
+    "10-K": "부문별 매출과 위험 요인 문구의 전년 대비 변화, 자사주·배당 정책",
+    "13F": "신규 편입·축소 종목과 총 운용자산 변화",
+}
+
+FED_FLOW_CHECK = {
+    "fomc-minutes": "미 10년물 금리 · 달러인덱스 · 나스닥 선물 · BTC 24시간 변동",
+    "fomc-statement": "정책금리 결정, 성명 문구 변화, 미 10년물·나스닥 선물 반응",
+    "enforcement": "제재 대상 기관 주가, 같은 업권 규제 비용 인식",
+    "survey": "SOFR·단기 국채 금리, 은행 조달 비용",
+    "payments": "적용 시점과 대상 기관, 결제 업권 수수료 구조",
+    "regulation": "최종규칙인지 제안 단계인지, 시행 시점과 은행주 반응",
+    "general-macro": "원문 주소의 발표 유형, 달러·금리 반응",
+    "discount-rate-minutes": "지역별 권고 할인율, 단기 자금시장 금리",
+    "loan-thresholds": "기준 금액, 시행일, 소비자금융 업권 반영 시점",
+    "appraisal-exemption": "기준 금액, 적용 시점, 모기지 업권 실무 변화",
+}
+
+
+def _flow_family(post: dict) -> str:
+    topic = str(post.get("topic") or "").strip()
+    category = str(post.get("category") or "").strip()
+    title = str(post.get("title") or "")
+    upper = title.upper()
+    if topic == "market-shock":
+        return "market-shock"
+    if "13F" in upper:
+        return "sec"
+    if topic in ("earnings", "filing"):
+        return "dart" if category == "kr-stock" else "sec"
+    if topic.startswith("fomc") or "FOMC" in upper or "연방준비제도" in title or "연준" in title:
+        return "fed"
+    if topic == "kr-macro" or "한국은행" in title:
+        return "bok"
+    if topic == "us-macro":
+        return "us-macro"
+    if topic in FED_IMPACT:
+        return "fed"
+    if category == "coin":
+        return "coin"
+    if category == "kr-stock":
+        return "kr-stock"
+    if category == "macro":
+        return "macro"
+    return "generic"
+
+
+def _flow_cut(text: str, limit: int = 120) -> str:
+    text = _clean(text)
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rstrip()
+    for sep in (". ", "다. ", "·", ",", " "):
+        idx = cut.rfind(sep)
+        if idx >= limit * 0.55:
+            return cut[: idx + len(sep)].rstrip(" ·,") + ("…" if not cut[: idx + len(sep)].endswith(".") else "")
+    return cut + "…"
+
+
+def _flow_items(post: dict) -> list[str]:
+    """요약 줄에서 8-K 신고 항목 코드를 뽑는다.
+
+    수집기가 적는 '신고 항목: 실적 및 재무 상태, 재무제표 및 첨부서류' 같은 한글 라벨과
+    '2.02(실적 및 재무 상태) 항목은 …' 같은 상세 줄을 모두 읽어 항목 코드로 되돌린다.
+    """
+    label_to_code = {label: code for code, label in FORM8K_ITEMS.items()}
+    lines = _as_lines(post.get("summary_lines"))
+    codes: list[str] = []
+    for line in lines:
+        if "신고 항목:" not in line:
+            continue
+        raw = line.split("신고 항목:", 1)[1]
+        for chunk in re.split(r",", raw):
+            chunk = _clean(chunk)
+            if not chunk:
+                continue
+            if re.match(r"^\d{2}\.\d{2}$", chunk):
+                codes.append(chunk)
+                continue
+            if chunk in label_to_code:
+                codes.append(label_to_code[chunk])
+                continue
+            # 라벨 안에 '·'가 들어가는 경우('임원·이사 선임 또는 사임')가 있어, 통째로 매칭되지 않을 때만 나눈다.
+            for part in re.split(r"·", chunk):
+                part = _clean(part)
+                if part and part in label_to_code:
+                    codes.append(label_to_code[part])
+    for line in lines:
+        match = re.match(r"^(\d{2}\.\d{2})\(", line)
+        if match:
+            codes.append(match.group(1))
+    seen: list[str] = []
+    for code in codes:
+        if code not in seen:
+            seen.append(code)
+    return seen
+
+
+def _as_lines(value) -> list[str]:
+    if isinstance(value, list):
+        return [_clean(str(v)) for v in value if str(v or "").strip()]
+    if isinstance(value, str) and value.strip():
+        text = value.strip()
+        if text.startswith("["):
+            try:
+                loaded = json.loads(text)
+            except Exception:  # noqa: BLE001 — 깨진 JSON 은 한 줄로 취급
+                return [_clean(text)]
+            if isinstance(loaded, list):
+                return [_clean(str(v)) for v in loaded if str(v or "").strip()]
+        return [_clean(text)]
+    return []
+
+
+def _flow_steps(family: str, post: dict) -> tuple[str, str, list[str]]:
+    """family → (배지 문구, 한 줄 '아하' 문장, 4단계 본문)."""
+    title = _clean(post.get("title"))
+    summary = _as_lines(post.get("summary_lines"))
+    impact = _clean(post.get("market_impact"))
+    source = _clean(post.get("source_name")) or "공식 원문"
+    marquee = next((line for line in summary if line and not line.startswith("원문 제목:")), title)
+    topic = str(post.get("topic") or "")
+
+    if family == "sec":
+        form_match = re.search(r"\b(8-K|10-K|10-Q|13F(?:-HR)?|S-1|DEF 14A)\b", title.upper())
+        form = form_match.group(1) if form_match else "공시"
+        form_ko = {"8-K": "수시공시", "10-Q": "분기 보고서", "10-K": "연간 보고서",
+                   "13F": "기관 보유내역", "13F-HR": "기관 보유내역", "S-1": "증권신고서",
+                   "DEF 14A": "주주총회 위임장"}.get(form, "공시")
+        codes = _flow_items(post)
+        deduped = [code for code in codes if code != "9.01"] or codes
+        check_key = deduped[0] if deduped else form
+        filed = ""
+        date_match = re.search(r"\((\d{4}-\d{2}-\d{2})\)", title)
+        if date_match:
+            filed = f" · 접수일 {date_match.group(1)}"
+        item_labels = []
+        if deduped:
+            for code in deduped[:2]:
+                item_labels.append(f"{code} {FORM8K_ITEMS.get(code, '기타 사항')}")
+        step2 = (
+            f"신고 항목 {' · '.join(item_labels)} — 숫자와 조건이 그대로 담기는 지점"
+            if item_labels else
+            f"{form}({form_ko})가 담은 핵심 항목과 첨부 서류가 판단의 출발점"
+        )
+        return (
+            f"SEC {form} · {form_ko}",
+            "공시 원문의 숫자 하나가 시간외 주가와 같은 업종 수급을 먼저 움직입니다.",
+            [
+                f"{_flow_cut(title.split(',')[0], 40)} · {form}({form_ko}) 미 SEC EDGAR 제출{filed}",
+                step2,
+                _flow_cut(impact or SEC_IMPACT.get(check_key, SEC_IMPACT.get(form, "")), 130),
+                SEC_FLOW_CHECK.get(check_key) or SEC_FLOW_CHECK.get(form)
+                or "신고 항목과 첨부 서류, 직전 보고서 대비 변화",
+            ],
+        )
+
+    if family == "fed":
+        kind = topic if topic in FED_IMPACT else "general-macro"
+        kind_label = {"fomc-minutes": "FOMC 의사록", "fomc-statement": "FOMC 성명",
+                      "enforcement": "제재·시정조치", "survey": "은행 조사",
+                      "payments": "지급결제", "regulation": "금융규제",
+                      "discount-rate-minutes": "할인율 의사록",
+                      "loan-thresholds": "소액 대출 기준",
+                      "appraisal-exemption": "감정평가 면제"}.get(kind, "연준 보도자료")
+        step2 = {
+            "fomc-minutes": "위원별 금리 전망과 '인하·동결·인상' 논의 강도가 다음 회의 기대를 바꿉니다",
+            "fomc-statement": "정책금리 결정과 성명 문구 변화 — 직전 회의와 달라진 문장이 핵심",
+            "enforcement": "제재 대상 기관과 사유, 부과된 조치의 범위",
+            "survey": "은행의 유동성·자금 관리 응답에서 읽히는 단기 자금시장 수요",
+            "payments": "수수료·서비스 제도와 적용 시점",
+            "regulation": "규제 내용과 적용 범위, 최종규칙·제안 단계 여부",
+            "discount-rate-minutes": "지역연준이 권고한 할인율과 반대 의견 여부",
+            "loan-thresholds": "규제가 적용되는 기준 금액과 시행일",
+            "appraisal-exemption": "감정평가를 면제하는 소액 대출 기준 금액",
+            "general-macro": "발표 유형(규제·조사·지급결제·행사)에 따라 파급력이 달라집니다",
+        }.get(kind, "발표문의 핵심 문장과 수치, 적용 시점")
+        return (
+            f"연준 · {kind_label}",
+            "연준 문장 하나가 달러·금리·위험자산의 할인율 가정을 한 번에 바꿉니다.",
+            [
+                f"미 연준의 {kind_label} 발표가 공개 — 발표 시각과 원문 유형 확인",
+                step2,
+                _flow_cut(impact or FED_IMPACT.get(kind, ""), 130),
+                FED_FLOW_CHECK.get(kind, "미 10년물 금리 · 달러인덱스 · 나스닥 · BTC 반응"),
+            ],
+        )
+
+    if family == "bok":
+        return (
+            "한국은행 · 국내 금리",
+            "기준금리와 물가 판단 문구가 원화·국고채·코스피를 같은 방향으로 밀어냅니다.",
+            [
+                f"한국은행이 공식 보도자료를 공개 — {_flow_cut(marquee, 90)}",
+                "기준금리 결정과 물가·금융안정 판단 문구에서 직전 발표와 달라진 문장",
+                _flow_cut(impact, 130),
+                "국고채 3년·10년 금리, 원/달러 환율, 코스피 외국인 수급",
+            ],
+        )
+
+    if family == "us-macro":
+        return (
+            "미 지표 · 매크로",
+            "예상치와의 차이가 방향보다 먼저 — 발표 숫자와 컨센서스의 간격이 관건입니다.",
+            [
+                f"미 공식 기관이 지표를 발표 — {_flow_cut(marquee, 90)}",
+                "발표치가 시장 예상치와 얼마나 벌어졌는지, 직전 발표 대비 방향",
+                _flow_cut(impact, 130),
+                "발표치 vs 예상, 달러인덱스, 미 10년물 금리, 나스닥 선물",
+            ],
+        )
+
+    if family == "market-shock":
+        pct = re.search(r"([+-]\d+(?:\.\d+)?)%", title)
+        pct_text = f"{pct.group(1)}%" if pct else "기준선 돌파"
+        if "김치프리미엄" in title:
+            badge = "김프 · 관측"
+            step1 = f"김치프리미엄 {pct_text} 관측 — 국내가와 해외가의 가격 차이"
+            step2 = "속보 기준선(+3.0% / -0.5%) 대비 어디에 있는지, 프리미엄이 벌어지는 속도"
+            check = "업비트 BTC 가격 · BTC/USD · USD/KRW, 역프리미엄 지속 여부"
+            aha = "김프는 국내 수급과 환율이 동시에 만들 — 환율만 움직여도 숫자가 바뀝니다."
+        elif "공포탐욕" in title:
+            badge = "공포탐욕 · 심리"
+            step1 = f"공포탐욕지수 {pct_text} 관측 — 투자 심리 구간"
+            step2 = "극단 구간(공포 15 이하·탐욕 75 이상)에 들어섰는지, 지수가 꺾이는지"
+            check = "지수 추이, BTC 24시간 거래량, 김프 동반 움직임"
+            aha = "심리 지수는 바닥과 꼭대기에서만 의미가 커집니다 — 극단 구간의 지속 시간을 봅니다."
+        else:
+            badge = "시세 급변 · 관측"
+            symbol = "BTC" if "BTC" in title.upper() else ("ETH" if "ETH" in title.upper() else "코인")
+            move = "급락" if "급락" in title or pct_text.startswith("-") else "급등"
+            step1 = f"{symbol} 전일 종가 대비 {pct_text} {move} 관측 — 업비트 원화 시세"
+            step2 = f"속보 기준선 ±3.0%를 넘었는지, {move} 폭이 확대되는지"
+            check = "김치프리미엄, 24시간 거래대금, 미결제약정·청산 규모"
+            aha = "급등락은 몇 분 안에 끝납니다 — 가격보다 청산과 거래량이 먼저 움직입니다."
+        return (
+            badge,
+            aha,
+            [step1, step2, _flow_cut(impact, 130), check],
+        )
+
+    if family == "dart":
+        return (
+            "DART · 국내 공시",
+            "국내 공시는 장 마감 후에도 다음 거래일 수급을 먼저 정해 둡니다.",
+            [
+                f"금융감독원 DART 공시 접수 — {_flow_cut(marquee, 90)}",
+                "보고서 유형(정기·주요사항)에 따라 확인할 항목이 달라집니다 — 금액·일정·사유",
+                _flow_cut(impact, 130),
+                "매출·영업이익·부채비율, 공시 후 거래량과 외국인 수급",
+            ],
+        )
+
+    if family == "coin":
+        return (
+            "코인 · 시세",
+            "코인은 같은 뉴스에도 환율과 국내 수급이 겹쳐 가격이 두 번 움직입니다.",
+            [
+                f"{_flow_cut(marquee, 90)}",
+                "공식 발표·시세 중 무엇이 원인인지, 숫자가 관측값인지 발표값인지",
+                _flow_cut(impact, 130) or "국내 크립토 시장과 나스닥 성장주 심리에 함께 닿을 수 있습니다.",
+                "BTC 도미넌스, 김치프리미엄, 24시간 거래대금",
+            ],
+        )
+
+    if family == "kr-stock":
+        return (
+            "국내주식 · 공시",
+            "국내 종목은 공시 하나로 다음 거래일 수급이 다시 정해집니다.",
+            [
+                f"{_flow_cut(marquee, 90)}",
+                "공시 사유와 금액·일정 — 원문에 적힌 그대로인지",
+                _flow_cut(impact, 130),
+                "거래량·외국인 수급, 동종 업종 주가 반응",
+            ],
+        )
+
+    if family == "macro":
+        return (
+            "경제 · 공식 발표",
+            "지표 하나보다 '예상과의 차이'가 금리와 달러를 움직입니다.",
+            [
+                f"{source} 공식 발표 — {_flow_cut(marquee, 90)}",
+                "발표치와 예상치의 간격, 직전 발표 대비 방향",
+                _flow_cut(impact, 130),
+                "발표치 vs 예상, 금리·달러 반응, 관련 자산 수급",
+            ],
+        )
+
+    return (
+        f"{_clean(post.get('category_label')) or '속보'}",
+        "공식 원문에서 확인된 사실만으로 인과를 따라가면 판단이 빨라집니다.",
+        [
+            f"{source} 공식 발표 확인 — {_flow_cut(marquee, 90)}",
+            "원문에 적힌 수치와 조건, 직전 발표와 달라진 부분",
+            _flow_cut(impact, 130) or "관련 자산 심리와 수급에 닿을 수 있습니다.",
+            "발표치, 직전 대비 변화, 시장 가격 반응",
+        ],
+    )
+
+
+def build_flowchart(post: dict) -> dict:
+    """글 1건 → 상세 모달용 4단계 순서도.
+
+    반환: {"kind": family, "badge": "SEC 8-K · 수시공시", "aha": "한 줄 통찰",
+           "steps": [{"n":1,"label":"공시·발표 발생","text":"..."} × 4]}
+    """
+    family = _flow_family(post)
+    badge, aha, texts = _flow_steps(family, post)
+    steps = []
+    for idx, label in enumerate(FLOW_LABELS):
+        text = _clean(texts[idx]) if idx < len(texts) else ""
+        steps.append({"n": idx + 1, "label": label, "text": text or "원문에서 확인한 내용을 정리 중입니다."})
+    return {"kind": family, "badge": _clean(badge), "aha": _clean(aha), "steps": steps}

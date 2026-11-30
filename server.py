@@ -57,6 +57,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -68,6 +70,7 @@ config.load_env()
 
 import authflow  # noqa: E402
 import collector  # noqa: E402
+import content  # noqa: E402
 import db  # noqa: E402
 import sns_studio  # noqa: E402
 
@@ -571,6 +574,184 @@ def _alert_rule_json(rule: dict | None) -> dict | None:
     return out
 
 
+# ---------------------------------------------------------------- 운영자 텔레그램 알림
+# 가입 즉시 운영자 개인 봇(@kylesungplan_bot)으로 한 통을 보낸다.
+# · ADMIN_TELEGRAM_BOT_TOKEN 과 ADMIN_TELEGRAM_CHAT_ID 가 둘 다 있을 때만 보낸다.
+#   (공개 채널용 TELEGRAM_CHANNEL_ID 와 섞이지 않도록 chat id 는 전용 값만 본다)
+# · 발송은 데몬 스레드에서 하고 응답을 기다리지 않는다 — 가입 응답 속도·성공률에 영향을 주지 않는다.
+ADMIN_TELEGRAM_API = "https://api.telegram.org"
+ADMIN_TELEGRAM_TIMEOUT = 5.0
+
+
+def admin_telegram_target() -> tuple[str, str] | None:
+    """운영자 알림용 (봇 토큰, chat id). 설정이 하나라도 비면 None — 발송하지 않는다."""
+    token = (os.environ.get("ADMIN_TELEGRAM_BOT_TOKEN")
+             or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    chat_id = (os.environ.get("ADMIN_TELEGRAM_CHAT_ID") or "").strip()
+    if not token or not chat_id:
+        return None
+    return token, chat_id
+
+
+def admin_signup_text(*, name: str | None = None, phone: str | None = None,
+                      email: str | None = None, assets: list | None = None,
+                      alert_summary: str | None = None, at: str | None = None) -> str:
+    """신규 가입 알림 본문 — 값이 없으면 '-' 로 둔다."""
+    asset_text = ", ".join(str(a) for a in (assets or []) if str(a or "").strip()) or "-"
+    return "\n".join([
+        "🎉 [클레어덱스 신규 가입]",
+        f"· 성함/닉네임: {name or '-'}",
+        f"· 휴대폰: {phone or '-'}",
+        f"· 이메일: {email or '-'}",
+        f"· 관심자산: {asset_text}",
+        f"· 비상벨: {alert_summary or '-'}",
+        f"· 시각: {at or config.iso_kst()}",
+    ])
+
+
+def _send_admin_telegram(text: str) -> dict:
+    """Telegram sendMessage 한 번. 실패해도 예외를 밖으로 던지지 않는다."""
+    target = admin_telegram_target()
+    if not target:
+        return {"ok": False, "skipped": True, "reason": "not_configured"}
+    token, chat_id = target
+    body = json.dumps({"chat_id": chat_id, "text": text,
+                       "disable_web_page_preview": True}, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        f"{ADMIN_TELEGRAM_API}/bot{token}/sendMessage", data=body,
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=ADMIN_TELEGRAM_TIMEOUT) as resp:
+            payload = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception as exc:  # noqa: BLE001 — 알림 실패는 가입 흐름을 막지 않는다
+        return {"ok": False, "error": str(exc)[:200]}
+    return {"ok": bool(payload.get("ok")),
+            "message_id": (payload.get("result") or {}).get("message_id")}
+
+
+def notify_admin_signup(**fields) -> threading.Thread | None:
+    """가입 알림을 백그라운드로 보낸다. 설정이 없으면 스레드도 만들지 않는다."""
+    if admin_telegram_target() is None:
+        return None
+    text = admin_signup_text(**fields)
+
+    def _worker() -> None:
+        try:
+            _send_admin_telegram(text)
+        except Exception:  # noqa: BLE001 — 스레드 안에서도 조용히 끝낸다
+            pass
+
+    thread = threading.Thread(target=_worker, name="admin-signup-telegram", daemon=True)
+    thread.start()
+    return thread
+
+
+def _alert_summary_text(rule: dict | None) -> str | None:
+    """가입 알림에 적을 비상벨 조건 한 줌 — 없으면 None."""
+    if not rule:
+        return None
+    label = (rule.get("label") or "").strip()
+    if label:
+        return label
+    metric = config.alert_metric_label(rule.get("metric", "")) or rule.get("metric", "")
+    threshold = config.fmt_alert_value(rule.get("metric", ""), rule.get("threshold"))
+    return f"{metric} {rule.get('operator', '')} {threshold}".strip()
+
+
+# ---------------------------------------------------------------- 회원 세션 (30일 유지)
+# 번호 + 비밀번호 로그인은 문자를 보내지 않는다. 로그인 후에는 서명된 쿠키로 30일 동안 유지된다.
+MEMBER_COOKIE = "claredex_member_session"
+MEMBER_SESSION_DAYS = 30
+MEMBER_SESSION_TTL = MEMBER_SESSION_DAYS * 24 * 3600
+MEMBER_LOGIN_MAX_FAILS = 10
+MEMBER_LOGIN_WINDOW = 300
+_member_login_fails: dict[str, list[float]] = {}
+_member_login_lock = threading.Lock()
+
+
+def session_secret() -> bytes:
+    """서명 키: data/session_secret 파일(볼륨에 보존) — 없으면 만들어서 재사용한다."""
+    override = (os.environ.get("CLAREDEX_SESSION_SECRET") or "").strip()
+    if override:
+        return override.encode("utf-8")
+    path = config.DATA_DIR / "session_secret"
+    try:
+        if path.exists():
+            saved = path.read_text(encoding="utf-8").strip()
+            if saved:
+                return saved.encode("utf-8")
+    except OSError:
+        pass
+    secret = secrets.token_hex(32)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(secret + "\n", encoding="utf-8")
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return secret.encode("utf-8")
+
+
+def make_member_token(user_id: int, ttl: int = MEMBER_SESSION_TTL) -> str:
+    expires = int(time.time()) + int(ttl)
+    payload = f"{int(user_id)}.{expires}"
+    signature = hmac.new(session_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:40]
+    return f"v1.{payload}.{signature}"
+
+
+def read_member_token(token: str | None) -> int | None:
+    """쿠키 값 → 회원 id. 서명·만료가 맞아야만 통과한다."""
+    raw = (token or "").strip()
+    parts = raw.split(".")
+    if len(parts) != 4 or parts[0] != "v1":
+        return None
+    payload = f"{parts[1]}.{parts[2]}"
+    expected = hmac.new(session_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:40]
+    if not hmac.compare_digest(expected, parts[3]):
+        return None
+    try:
+        user_id = int(parts[1])
+        expires = int(parts[2])
+    except ValueError:
+        return None
+    if expires < int(time.time()):
+        return None
+    return user_id
+
+
+def _post_id_from_route(route: str, suffix: str) -> int | None:
+    """'/api/posts/12/comments' → 12"""
+    match = re.fullmatch(rf"/api/posts/(\d+){re.escape(suffix)}", route)
+    return int(match.group(1)) if match else None
+
+
+def _engagement_json(conn, post_id: int) -> dict:
+    payload = db.engagement_payload(conn, post_id)
+    return {"ok": True, **payload}
+
+
+def _member_json(user: dict, rule: dict | None) -> dict:
+    """로그인한 회원의 화면용 정보(비밀번호 없음 · 헤더 표시와 잠금 해제에 필요한 만큼만)."""
+    assets = user.get("watchlist") or []
+    if isinstance(assets, str):
+        try:
+            assets = json.loads(assets)
+        except Exception:  # noqa: BLE001
+            assets = []
+    phone = str(user.get("phone") or "")
+    masked = f"{phone[:3]}-****-{phone[-4:]}" if len(phone) >= 8 else phone
+    return {
+        "id": user.get("id"),
+        "name": user.get("name"),
+        "phone": phone,
+        "phone_masked": masked,
+        "email": user.get("email"),
+        "assets": list(assets),
+        "alert_rule": _alert_rule_json(rule),
+    }
+
+
 def _post_json(post: dict) -> dict:
     out = dict(post)
     out["category_label"] = config.CATEGORIES.get(post["category"], {}).get("label", post["category"])
@@ -580,6 +761,8 @@ def _post_json(post: dict) -> dict:
         level = config.IMPORTANCE_DEFAULT
     out["importance"] = level
     out["importance_label"] = config.IMPORTANCE_LEVELS[level]["label"]
+    # 상세 모달의 네온 순서도 — 저장된 글에서 그때그때 계산하므로 DB 변경이 필요 없다.
+    out["flow"] = content.build_flowchart(out)
     return out
 
 
@@ -798,6 +981,49 @@ class Handler(BaseHTTPRequestHandler):
         forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
         return forwarded or self.client_address[0]
 
+    def _member_cookie(self, token: str | None) -> str:
+        """30일 유지되는 회원 세션 쿠키(HttpOnly · SameSite=Lax)."""
+        parts = [f"{MEMBER_COOKIE}={token}" if token else f"{MEMBER_COOKIE}=",
+                 "Path=/", "HttpOnly", "SameSite=Lax"]
+        parts.append(f"Max-Age={MEMBER_SESSION_TTL}" if token else "Max-Age=0")
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        if proto == "https":
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _cookie_value(self, name: str) -> str | None:
+        raw = self.headers.get("Cookie") or ""
+        for chunk in raw.split(";"):
+            key, _, value = chunk.strip().partition("=")
+            if key == name:
+                return value
+        return None
+
+    def _member_user(self, conn):
+        """쿠키(서명·30일)로 로그인한 회원을 찾는다. 없으면 None."""
+        token = self._cookie_value(MEMBER_COOKIE)
+        user_id = read_member_token(token)
+        if not user_id:
+            return None
+        return db.get_user_by_id(conn, user_id)
+
+    def _member_blocked(self) -> bool:
+        """비밀번호 시도 횟수 제한(IP 기준) — 문자 비용은 없지만 무작위 대입은 막는다."""
+        ip = self._client_ip()
+        now = time.time()
+        with _member_login_lock:
+            hits = [t for t in _member_login_fails.get(ip, []) if now - t < MEMBER_LOGIN_WINDOW]
+            _member_login_fails[ip] = hits
+            return len(hits) >= MEMBER_LOGIN_MAX_FAILS
+    
+    def _record_member_fail(self) -> None:
+        with _member_login_lock:
+            _member_login_fails.setdefault(self._client_ip(), []).append(time.time())
+    
+    def _clear_member_fails(self) -> None:
+        with _member_login_lock:
+            _member_login_fails.pop(self._client_ip(), None)
+
     def _login_blocked(self) -> bool:
         ip = self._client_ip()
         now = time.time()
@@ -920,7 +1146,45 @@ class Handler(BaseHTTPRequestHandler):
             with db.session() as conn:
                 posts = db.list_posts(conn, category=category, tag=tag, q=q, limit=limit,
                                       importance=importance)
-            self._send_json({"ok": True, "count": len(posts), "posts": [_post_json(p) for p in posts]})
+                counts = db.engagement_counts(conn, [int(p["id"]) for p in posts])
+            items = []
+            for post in posts:
+                item = _post_json(post)
+                item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
+                items.append(item)
+            self._send_json({"ok": True, "count": len(items), "posts": items})
+            return
+        engagement_post_id = _post_id_from_route(route, "/engagement")
+        if engagement_post_id is not None:
+            # 상세 모달: 반응 집계 + 댓글·대댓글 한 번에
+            with db.session() as conn:
+                if not db.post_exists(conn, engagement_post_id):
+                    self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
+                    return
+                payload = _engagement_json(conn, engagement_post_id)
+            self._send_json(payload, 200)
+            return
+        if route == "/api/me":
+            # 헤더·잠금 상태 확인용.
+            # · 서명된 30일 쿠키가 있으면 그 회원의 정보를 돌려준다(다른 기기에서도 그대로).
+            # · 쿠키가 없고 번호만 주어지면 가입 여부만 알린다(이름·관심자산은 내려주지 않는다).
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if user:
+                    rule = db.get_active_alert_rule(conn, user.get("phone"))
+                    self._send_json({"ok": True, "member": True, "signed_in": True,
+                                     "session_days": MEMBER_SESSION_DAYS,
+                                     "member_info": _member_json(user, rule)}, 200)
+                    return
+            phone = authflow.normalize_phone((qs.get("phone") or [""])[0])
+            if not phone:
+                self._send_json({"ok": True, "member": False, "signed_in": False,
+                                 "member_info": None}, 200)
+                return
+            with db.session() as conn:
+                exists = bool(db.get_user_by_phone(conn, phone))
+            self._send_json({"ok": True, "member": exists, "signed_in": False,
+                             "member_info": None}, 200)
             return
         if route == "/api/stats":
             with db.session() as conn:
@@ -1145,6 +1409,50 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": "JSON 본문이 필요합니다."}, 400)
             return
 
+        # ---------------------------------------------------- 반응(좋아요·별표·호재·주의)
+        reaction_post_id = _post_id_from_route(route, "/reactions")
+        if reaction_post_id is not None:
+            kind = str(body.get("kind") or "").strip()
+            if kind not in db.REACTION_KINDS:
+                self._send_json({"ok": False, "code": "invalid_kind",
+                                 "error": f"반응 종류는 {', '.join(db.REACTION_KINDS)} 중 하나입니다."}, 400)
+                return
+            try:
+                delta = int(body.get("delta", 1))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "delta 는 정수여야 합니다."}, 400)
+                return
+            if delta == 0 or abs(delta) > db.REACTION_MAX_DELTA:
+                self._send_json({"ok": False, "error": f"delta 는 ±1~{db.REACTION_MAX_DELTA} 사이여야 합니다."}, 400)
+                return
+            with db.session() as conn:
+                if not db.post_exists(conn, reaction_post_id):
+                    self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
+                    return
+                counts = db.bump_reaction(conn, reaction_post_id, kind, delta)
+            self._send_json({"ok": True, "post_id": reaction_post_id, "kind": kind,
+                             "reactions": counts}, 200)
+            return
+
+        # ---------------------------------------------------- 댓글·대댓글
+        comment_post_id = _post_id_from_route(route, "/comments")
+        if comment_post_id is not None:
+            author = body.get("author_name")
+            text = body.get("body")
+            parent_id = body.get("parent_id")
+            with db.session() as conn:
+                if not db.post_exists(conn, comment_post_id):
+                    self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
+                    return
+                try:
+                    db.add_comment(conn, comment_post_id, author, text, parent_id)
+                except ValueError as exc:
+                    self._send_json({"ok": False, "code": "invalid_comment", "error": str(exc)}, 400)
+                    return
+                payload = _engagement_json(conn, comment_post_id)
+            self._send_json(payload, 201)
+            return
+
         if route == "/api/admin/login":
             if self._login_blocked():
                 self._send_json({"ok": False,
@@ -1259,6 +1567,99 @@ class Handler(BaseHTTPRequestHandler):
                              "started_at": config.iso_kst()}, 202)
             return
 
+        if route in ("/api/login", "/api/auth/login"):
+            # 재방문 로그인: 번호 + 비밀번호 (문자 발송 없이 · 0원)
+            phone = authflow.normalize_phone(body.get("phone"))
+            password = str(body.get("password") or "")
+            keep = body.get("keep_signed_in", True) is not False
+            if not phone:
+                self._send_json({"ok": False, "code": "phone_required",
+                                 "error": "휴대폰 번호를 정확히 입력해 주세요. 예) 010-1234-5678"}, 400)
+                return
+            if not password or not password.strip():
+                self._send_json({"ok": False, "code": "password_required",
+                                 "error": "비밀번호를 입력해 주세요."}, 400)
+                return
+            if self._member_blocked():
+                self._send_json({"ok": False, "code": "too_many",
+                                 "error": "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."}, 429)
+                return
+            with db.session() as conn:
+                user = db.get_user_by_phone(conn, phone)
+                rule = db.get_active_alert_rule(conn, phone) if user else None
+            if not user:
+                self._record_member_fail()
+                self._send_json({"ok": False, "code": "not_member",
+                                 "error": "가입된 번호가 없습니다. 무료 가입을 먼저 진행해 주세요."}, 404)
+                return
+            if not db.user_has_password(user):
+                # 비밀번호 없이 만들어진 기존 계정 — 문자 1회로 비밀번호를 새로 설정하게 안내한다.
+                self._send_json({"ok": False, "code": "password_not_set",
+                                 "error": "비밀번호가 아직 설정되지 않은 기존 계정입니다. 비밀번호 설정(문자 1회)을 진행해 주세요.",
+                                 "reset_url": "/signup.html?mode=reset",
+                                 "member": {"name": user.get("name"), "phone": phone}}, 409)
+                return
+            if not db.verify_password(password, user.get("password_hash")):
+                self._record_member_fail()
+                self._send_json({"ok": False, "code": "bad_password",
+                                 "error": "비밀번호가 일치하지 않습니다."}, 401)
+                return
+            self._clear_member_fails()
+            token = make_member_token(int(user["id"]))
+            member = _member_json(user, rule)
+            self._send_json({"ok": True, "member": member,
+                             "session": {"days": MEMBER_SESSION_DAYS, "keep_signed_in": keep},
+                             "next": "/?welcome=1"}, 200,
+                            cookies=[self._member_cookie(token)])
+            return
+
+        if route == "/api/logout":
+            self._send_json({"ok": True, "member": None}, 200, cookies=[self._member_cookie(None)])
+            return
+
+        if route == "/api/password-reset":
+            # 비밀번호 재설정: 문자 인증번호 1회 확인 후 새 비밀번호 저장 → 그대로 로그인 상태로.
+            phone = authflow.normalize_phone(body.get("phone"))
+            code = str(body.get("code") or "").strip()
+            new_password = str(body.get("new_password") or body.get("password") or "")
+            if not phone:
+                self._send_json({"ok": False, "code": "phone_required",
+                                 "error": "휴대폰 번호를 정확히 입력해 주세요."}, 400)
+                return
+            if not code:
+                self._send_json({"ok": False, "code": "code_required",
+                                 "error": "문자로 받은 인증번호 6자리를 입력해 주세요."}, 400)
+                return
+            if len(new_password) < db.PASSWORD_MIN:
+                self._send_json({"ok": False, "code": "password_too_short",
+                                 "error": f"새 비밀번호는 {db.PASSWORD_MIN}자 이상으로 정해 주세요."}, 400)
+                return
+            verified = authflow.verify(authflow.CHANNEL_SMS, phone, code)
+            if not verified.get("ok"):
+                name = verified.get("code")
+                status = 429 if name in ("cooldown", "rate_limited", "too_many") else 400
+                self._send_json(verified, status)
+                return
+            with db.session() as conn:
+                user = db.get_user_by_phone(conn, phone)
+                if not user:
+                    self._send_json({"ok": False, "code": "not_member",
+                                     "error": "가입된 번호가 없습니다. 무료 가입을 먼저 진행해 주세요."}, 404)
+                    return
+                try:
+                    db.set_user_password(conn, phone, new_password)
+                except ValueError as exc:
+                    self._send_json({"ok": False, "code": "invalid_password", "error": str(exc)}, 400)
+                    return
+                user = db.get_user_by_phone(conn, phone)
+                rule = db.get_active_alert_rule(conn, phone)
+            token = make_member_token(int(user["id"]))
+            self._send_json({"ok": True, "member": _member_json(user, rule),
+                             "session": {"days": MEMBER_SESSION_DAYS, "keep_signed_in": True},
+                             "message": "비밀번호를 새로 설정했습니다. 바로 로그인되었습니다."}, 200,
+                            cookies=[self._member_cookie(token)])
+            return
+
         if route in ("/api/auth/send-email-otp", "/api/auth/verify-email-otp",
                      "/api/auth/send-sms-otp", "/api/auth/verify-sms-otp"):
             self._handle_auth_otp(route, body)
@@ -1287,6 +1688,13 @@ class Handler(BaseHTTPRequestHandler):
             # 동의 여부를 보내지 않은 요청(관심자산만 수정 등)은 기존 동의 이력을 지우지 않는다.
             raw_marketing = body.get("marketing_agreed")
             marketing_agreed = None if raw_marketing is None else bool(raw_marketing)
+            # 재방문 로그인용 비밀번호(선택이지만, 보내면 4자 이상 · 해시로만 저장)
+            raw_password = body.get("password")
+            password = str(raw_password).strip() if raw_password is not None else ""
+            if password and not (db.PASSWORD_MIN <= len(password) <= db.PASSWORD_MAX):
+                self._send_json({"ok": False, "code": "invalid_password",
+                                 "error": f"비밀번호는 {db.PASSWORD_MIN}자 이상 {db.PASSWORD_MAX}자 이하로 정해 주세요."}, 400)
+                return
             if email and not EMAIL_RE.match(email):
                 self._send_json({"ok": False, "error": "이메일 형식을 확인해 주세요."}, 400)
                 return
@@ -1381,8 +1789,24 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 else:
                     saved_alert = db.get_active_alert_rule(conn, phone)
-            self._send_json({"ok": True, "user": user, "alert_rule": _alert_rule_json(saved_alert),
-                             "next": "/?reserved=1"}, 201)
+                if password:
+                    db.set_user_password(conn, phone, password)
+                    user = db.get_user_by_phone(conn, phone) or user
+            # 신규 가입 알림 — 운영자 텔레그램(설정된 경우에만, 응답을 기다리지 않음)
+            notify_admin_signup(
+                name=(user.get("name") if user else None) or name,
+                phone=phone,
+                email=(user.get("email") if user else None) or email,
+                assets=(user.get("watchlist") if user else None) or (watchlist or []),
+                alert_summary=_alert_summary_text(saved_alert),
+            )
+            # 이 기기에서는 30일 동안 로그인 상태 유지 (쿠키 + 화면용 회원 정보)
+            token = make_member_token(int(user["id"]))
+            self._send_json({"ok": True, "user": user, "member": _member_json(user, saved_alert),
+                             "session": {"days": MEMBER_SESSION_DAYS},
+                             "alert_rule": _alert_rule_json(saved_alert),
+                             "next": "/?reserved=1"}, 201,
+                            cookies=[self._member_cookie(token)])
             return
 
         if route == "/api/watchlist":

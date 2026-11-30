@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261126d">
+<link rel="stylesheet" href="assets/style.css?v=20261201modal">
 </head>
 <body>
 
@@ -27,8 +27,10 @@
       <a href="#plans">Pro 안내</a>
     </nav>
     <div class="header-actions">
-      <a class="link-quiet" href="signup.html">휴대폰 인증</a>
-      <a class="btn btn-gold btn-sm" href="signup.html">무료 가입</a>
+      <button class="link-quiet link-button" id="loginBtn" type="button">로그인</button>
+      <span class="member-chip" id="memberChip" hidden></span>
+      <button class="link-quiet link-button" id="logoutBtn" type="button" hidden>로그아웃</button>
+      <a class="btn btn-gold btn-sm" href="signup.html" id="headerSignup">무료 가입</a>
     </div>
   </div>
 </header>
@@ -197,6 +199,116 @@
   </div>
 </footer>
 
+<!-- 상세 모달: 3초 핵심 요약 · 네온 '아하!' 순서도 · 반응/댓글 -->
+<div class="detail-scrim" id="detailScrim" hidden>
+  <div class="detail-modal" id="detailModal" role="dialog" aria-modal="true" aria-labelledby="detailTitle" tabindex="-1">
+    <button class="detail-close" id="detailClose" type="button" aria-label="상세 닫기">×</button>
+    <div class="detail-scroll" id="detailScroll">
+      <p class="detail-meta" id="detailMeta"></p>
+      <h2 class="detail-title" id="detailTitle"></h2>
+      <div class="detail-summary" id="detailSummary"></div>
+      <p class="detail-impact" id="detailImpact" hidden><b>시장 영향</b><span id="detailImpactText"></span></p>
+      <figure class="detail-image" id="detailImage" hidden><img id="detailImageEl" alt=""></figure>
+
+      <section class="flow-card" id="flowCard" aria-label="아하 알고리즘 순서도">
+        <div class="flow-head">
+          <span class="flow-badge" id="flowBadge">FLOW</span>
+          <span class="flow-title"><em>Aha!</em> 알고리즘 순서도</span>
+        </div>
+        <p class="flow-aha" id="flowAha"></p>
+        <div class="flow-body" id="flowBody">
+          <ol class="flow-steps" id="flowSteps"></ol>
+        </div>
+        <div class="flow-lock" id="flowLock" hidden>
+          <p class="flow-lock-text"><b>S등급 긴급 속보</b>의 전체 순서도와 결론은<br>무료 회원에게 열립니다.</p>
+          <a class="flow-cta" id="flowCta" href="signup.html?from=detail-s">무료 가입하고 전체 보기 →</a>
+          <p class="flow-lock-login">이미 가입하셨나요? <button type="button" id="flowLogin" class="link-button">로그인</button></p>
+          <p class="flow-lock-sub">휴대폰 인증 한 단계 · 30초</p>
+        </div>
+      </section>
+
+      <section class="eng" id="engSection" aria-label="이 속보에 대한 반응과 댓글">
+        <div class="reactions" id="reactions" role="group" aria-label="반응 남기기">
+          <button class="react-btn" type="button" data-kind="like" aria-pressed="false"><span aria-hidden="true">👍</span><span class="react-label">좋아요</span><span class="react-count" data-count="like">0</span></button>
+          <button class="react-btn" type="button" data-kind="star" aria-pressed="false"><span aria-hidden="true">⭐</span><span class="react-label">별표</span><span class="react-count" data-count="star">0</span></button>
+          <button class="react-btn" type="button" data-kind="bull" aria-pressed="false"><span aria-hidden="true">🔥</span><span class="react-label">호재</span><span class="react-count" data-count="bull">0</span></button>
+          <button class="react-btn" type="button" data-kind="caution" aria-pressed="false"><span aria-hidden="true">⚠️</span><span class="react-label">주의</span><span class="react-count" data-count="caution">0</span></button>
+        </div>
+        <div class="eng-comments">
+          <div class="eng-head">
+            <p class="eng-title">댓글 <span id="commentCount">0</span></p>
+            <p class="eng-note" id="engNote"></p>
+          </div>
+          <ul class="comment-list" id="commentList"></ul>
+          <p class="comment-empty" id="commentEmpty">첫 의견을 남겨보세요. 이 속보를 어떻게 읽었는지가 다음 사람에게 도움이 됩니다.</p>
+          <form class="comment-form" id="commentForm" autocomplete="off">
+            <div class="comment-form-row">
+              <input class="comment-name" id="commentName" type="text" maxlength="40" placeholder="닉네임 (선택)" aria-label="닉네임 (선택)">
+              <textarea class="comment-body" id="commentBody" maxlength="500" rows="2" placeholder="의견을 남겨보세요" aria-label="댓글 내용" required></textarea>
+              <button class="btn btn-gold btn-sm comment-submit" id="commentSubmit" type="submit">등록</button>
+            </div>
+            <p class="comment-msg" id="commentMsg" role="status"></p>
+          </form>
+        </div>
+      </section>
+
+      <p class="detail-source" id="detailSource"></p>
+    </div>
+  </div>
+</div>
+
+<!-- 재방문 회원 로그인: 휴대폰 인증번호만으로 바로 들어오기 -->
+<div class="login-scrim" id="loginScrim" hidden>
+  <div class="login-modal" id="loginModal" role="dialog" aria-modal="true" aria-labelledby="loginTitle" tabindex="-1">
+    <button class="detail-close login-close" id="loginClose" type="button" aria-label="로그인 창 닫기">×</button>
+
+    <!-- 로그인: 번호 + 비밀번호 (문자 발송 없음 · 0원) -->
+    <div id="loginPane">
+      <p class="login-eyebrow">MEMBER LOGIN</p>
+      <h2 class="login-title" id="loginTitle">휴대폰 번호로 로그인</h2>
+      <p class="login-sub">가입할 때 정한 번호와 비밀번호만 입력하면 됩니다. 문자 인증 없이 바로 들어오고, 이 기기에서는 30일 동안 유지됩니다.</p>
+      <form class="login-form" id="loginForm" autocomplete="on">
+        <label class="login-label" for="loginPhone">휴대폰 번호</label>
+        <input class="login-input" id="loginPhone" type="tel" inputmode="numeric" placeholder="010-1234-5678" autocomplete="tel" aria-label="휴대폰 번호">
+        <label class="login-label" for="loginPassword">비밀번호</label>
+        <div class="login-row">
+          <input class="login-input" id="loginPassword" type="password" placeholder="비밀번호" autocomplete="current-password" aria-label="비밀번호" maxlength="72">
+          <button class="btn-pw-toggle" id="loginPwToggle" type="button" aria-label="비밀번호 보기" aria-pressed="false">보기</button>
+        </div>
+        <p class="login-help"><button class="link-button" id="loginForgot" type="button">비밀번호를 잊으셨나요?</button></p>
+        <button class="btn btn-gold btn-block login-submit" id="loginSubmit" type="submit">로그인</button>
+        <p class="login-msg" id="loginMsg" role="status"></p>
+        <p class="login-note" id="loginNote" hidden></p>
+      </form>
+      <p class="login-foot">아직 회원이 아니신가요? <a href="signup.html">30초 무료 가입 →</a></p>
+    </div>
+
+    <!-- 비밀번호 재설정: 문자 인증 1회 -->
+    <div id="resetPane" hidden>
+      <p class="login-eyebrow">PASSWORD RESET</p>
+      <h2 class="login-title">비밀번호 재설정</h2>
+      <p class="login-sub">가입한 번호로 인증번호를 한 번 받아 새 비밀번호를 정합니다. 설정이 끝나면 바로 로그인됩니다.</p>
+      <form class="login-form" id="resetForm" autocomplete="off">
+        <label class="login-label" for="resetPhone">휴대폰 번호</label>
+        <div class="login-row">
+          <input class="login-input" id="resetPhone" type="tel" inputmode="numeric" placeholder="010-1234-5678" autocomplete="tel" aria-label="휴대폰 번호">
+          <button class="btn btn-ghost btn-sm login-send" id="resetSend" type="button">인증번호 받기</button>
+        </div>
+        <div class="login-reset-steps" id="resetCodeRow" hidden>
+          <input class="login-input" id="resetCode" inputmode="numeric" maxlength="6" placeholder="6자리 인증번호" autocomplete="one-time-code" aria-label="인증번호 6자리">
+          <input class="login-input" id="resetPassword" type="password" maxlength="72" placeholder="새 비밀번호 (4자 이상)" autocomplete="new-password" aria-label="새 비밀번호">
+        </div>
+        <button class="btn btn-gold btn-block login-submit" id="resetSubmit" type="submit" hidden>새 비밀번호로 로그인</button>
+        <p class="login-msg" id="resetMsg" role="status"></p>
+        <p class="login-note" id="resetNote" hidden></p>
+      </form>
+      <p class="login-foot"><button class="link-button" id="resetBack" type="button">← 로그인으로 돌아가기</button></p>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+
 <script>
 (function () {
   "use strict";
@@ -267,14 +379,17 @@
     return `${m}.${d}`;
   }
 
-  /* 요약 문단: 반복되는 안내문과 메타 줄은 덜어내고 2~3문장으로 */
   function bodyText(p, maxLines) {
+    return cleanLines(p).slice(0, maxLines || 3).join(" ");
+  }
+
+  /* 요약 줄 정리: 반복 안내문·메타 줄은 덜어낸다 (카드·모달이 같은 규칙을 쓴다) */
+  function cleanLines(p) {
     const lines = (p.summary_lines || []).filter(Boolean);
     const clean = lines.filter((l) => !/공식 보도자료를 공개했습니다|공식 발표를 확인했습니다/.test(l)
       && !/^원문 제목:/.test(l) && !/^접수번호/.test(l)
       && !/세부 내용과 수치는 원문에서 확인하세요|세부 내용은 원문에서 확인하세요|내용의 성격은 원문에서 확인이 필요합니다/.test(l));
-    const pick = (clean.length ? clean : lines).slice(0, maxLines || 3);
-    return pick.join(" ");
+    return clean.length ? clean : lines;
   }
 
   /* 등급 라벨: S만 은은한 레드 포인트 */
@@ -337,6 +452,10 @@
     state.featured = p;
     $("#featuredMeta").innerHTML = `오늘의 한 장 <span class="dot" aria-hidden="true">·</span> ${gradeTag(p)} <span class="dot" aria-hidden="true">·</span> 출처 ${esc(p.source_name || "공식 원문")} <span class="dot" aria-hidden="true">·</span> ${esc(mdhm(p.verified_at))} KST`;
     $("#featuredTitle").textContent = p.title;
+    $("#featuredTitle").dataset.openPost = String(p.id);
+    $("#featuredTitle").setAttribute("role", "button");
+    $("#featuredTitle").setAttribute("tabindex", "0");
+    $("#featuredTitle").title = "3초 요약 · 순서도 · 시장 영향 보기";
     $("#featuredBody").textContent = bodyText(p, 3);
     const cta = $("#featuredCta");
     const watchKey = watchKeyForPost(p);
@@ -369,11 +488,15 @@
     if (!slides.length) return;
     slideIndex = Math.min(slideIndex, slides.length - 1);
     track.innerHTML = slides.map((p, i) => `
-      <article class="story-card${i === slideIndex ? " is-active" : ""}" ${i === slideIndex ? "" : "hidden"} data-importance="${esc(imp(p))}">
+      <article class="story-card${i === slideIndex ? " is-active" : ""}" ${i === slideIndex ? "" : "hidden"} data-importance="${esc(imp(p))}" data-post-id="${esc(p.id)}">
         <p class="story-label">${labelLine(p)}</p>
-        <h3><a href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.title)}</a></h3>
+        <h3><button class="post-title-btn" type="button" data-open-post="${esc(p.id)}">${esc(p.title)}</button></h3>
         <p class="story-excerpt">${esc(bodyText(p, 2))}</p>
         <p class="story-time">출처 ${esc(p.source_name || "공식 원문")} <span class="dot" aria-hidden="true">·</span> <time datetime="${esc(p.verified_at)}" title="${esc(absTime(p.verified_at))} KST 확인">${esc(mdhm(p.verified_at))} KST</time></p>
+        <div class="card-veil">
+          <span class="card-veil-hint">${esc(p.source_name || "공식 원문")} · ${esc(mdhm(p.verified_at))} KST 확인</span>
+          <button class="card-more" type="button" data-open-post="${esc(p.id)}">더 보기</button>
+        </div>
       </article>`).join("");
     dots.innerHTML = slides.map((_, i) => `<button type="button" class="dot-btn${i === slideIndex ? " is-active" : ""}" role="tab" aria-selected="${i === slideIndex}" aria-label="${i + 1}번째 주요 속보" data-index="${i}"></button>`).join("");
     $$(".dot-btn", dots).forEach((b) => b.addEventListener("click", () => showSlide(Number(b.dataset.index))));
@@ -487,14 +610,18 @@
       return;
     }
     feed.innerHTML = list.map((p) => `
-      <article class="feed-item${imp(p) === "S" ? " is-s" : ""}" data-importance="${esc(imp(p))}">
+      <article class="feed-item${imp(p) === "S" ? " is-s" : ""}" data-importance="${esc(imp(p))}" data-post-id="${esc(p.id)}">
         <p class="feed-label">${labelLine(p)}</p>
-        <h3><a href="${esc(p.source_url)}" target="_blank" rel="noopener">${esc(p.title)}</a></h3>
+        <h3><button class="post-title-btn" type="button" data-open-post="${esc(p.id)}">${esc(p.title)}</button></h3>
         <p class="feed-body">${esc(bodyText(p, 3))}</p>
         ${p.market_impact ? `<p class="impact-line"><span>시장 영향</span> ${esc(p.market_impact)}</p>` : ""}
         <div class="feed-foot">
           <span class="src-meta">출처 <b>${esc(p.source_name || "공식 원문")}</b> <span class="dot" aria-hidden="true">·</span> <time datetime="${esc(p.verified_at)}" title="${esc(absTime(p.verified_at))} KST 확인">${esc(mdhm(p.verified_at))} KST</time></span>
-          <a class="source-link" href="${esc(p.source_url)}" target="_blank" rel="noopener">공식 원문 ↗</a>
+          <span class="eng-badge" aria-hidden="true">${esc(engagementBadge(p))}</span>
+        </div>
+        <div class="card-veil">
+          <span class="card-veil-hint">${esc(p.source_name || "공식 원문")} · ${esc(mdhm(p.verified_at))} KST 확인</span>
+          <button class="card-more" type="button" data-open-post="${esc(p.id)}">더 보기</button>
         </div>
       </article>`).join("");
   }
@@ -645,6 +772,742 @@
     const s = diff % 60;
     clock.textContent = `D-${pad(d)} ${pad(h)}:${pad(m)}:${pad(s)}`;
   }
+
+  /* ------------------------------------------------ 상세 모달 · 반응 · 댓글 */
+  const DETAIL = { post: null, trigger: null, online: false, locked: false, counts: {}, reacted: new Set(), loading: false };
+  const MEMBER_KEY = "claredex_member";
+  const COMMENT_NAME_KEY = "claredex_comment_name";
+  const REACTION_KINDS = ["like", "star", "bull", "caution"];
+
+  function isMember() {
+    try { return localStorage.getItem(MEMBER_KEY) === "1"; } catch (e) { return false; }
+  }
+  function readLocal(key, fallback) {
+    try { const raw = localStorage.getItem(key); return raw == null ? fallback : JSON.parse(raw); } catch (e) { return fallback; }
+  }
+  function writeLocal(key, value) {
+    try { localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value)); } catch (e) { /* 저장 실패는 무시 */ }
+  }
+  const reactedKey = (id) => `claredex_reactions_${id}`;
+
+  /* 모달용 요약: 카드보다 한 줄 더 보여 준다(발표 시각·확인 항목). 메타 줄만 덜어낸다 */
+  function modalLines(p) {
+    const lines = (p.summary_lines || []).filter(Boolean)
+      .filter((l) => !/^원문 제목:/.test(l) && !/^접수번호/.test(l));
+    return lines.length ? lines : cleanLines(p);
+  }
+
+  function engagementBadge(p) {
+    const parts = [];
+    if (Number(p.comment_count) > 0) parts.push(`💬 ${Number(p.comment_count)}`);
+    if (Number(p.reaction_count) > 0) parts.push(`👍 ${Number(p.reaction_count)}`);
+    return parts.join(" · ");
+  }
+
+  /* 서버가 flow 를 보내지 않는 예전 스냅샷을 위한 최소 대체 순서도 (지금은 API·스냅샷 모두 flow 포함) */
+  function fallbackFlow(p) {
+    const lines = cleanLines(p);
+    const summary = lines.length ? lines[0] : p.title;
+    const impact = p.market_impact || "관련 자산 심리와 수급에 닿을 수 있습니다.";
+    return {
+      badge: (p.category_label || p.category || "속보"),
+      aha: "공식 원문에서 확인된 사실만으로 인과를 따라가면 판단이 빨라집니다.",
+      steps: [
+        { label: "공시·발표 발생", text: `${p.source_name || "공식 원문"} 발표 — ${summary}` },
+        { label: "핵심 포인트", text: summary },
+        { label: "시장·수급 파급", text: impact },
+        { label: "지금 확인할 지표", text: "발표치, 직전 대비 변화, 시장 가격 반응" }
+      ]
+    };
+  }
+
+  function flowOf(p) {
+    const flow = p && p.flow;
+    if (flow && Array.isArray(flow.steps) && flow.steps.length === 4) return flow;
+    return fallbackFlow(p);
+  }
+
+  /* 모달에 보여 줄 이미지.
+     클레어덱스가 글마다 만드는 OG 카드(/images/posts/*.png)는 제목을 그대로 다시 그린
+     홍보용 이미지라 모달에서는 뺀다(제목이 중복되고 오래된 카드가 섞일 수 있음).
+     원문이 제공한 실제 이미지(og_image·외부 image_url)가 있을 때만 보여 준다. */
+  function usableImage(post) {
+    const url = String((post && (post.og_image || post.image_url)) || "").trim();
+    if (!url) return "";
+    if (/\/images\/posts\/[^/?#]+\.(png|jpe?g|webp)(\?|#|$)/i.test(url)) return "";
+    return url;
+  }
+
+  function postById(id) {
+    return state.posts.find((x) => String(x.id) === String(id)) || null;
+  }
+
+  function openDetailById(id, trigger) {
+    const post = postById(id);
+    if (post) openDetail(post, trigger);
+  }
+
+  function openDetail(post, trigger) {
+    if (!post) return;
+    DETAIL.post = post;
+    DETAIL.trigger = trigger || null;
+    DETAIL.locked = imp(post) === "S" && !isMember();
+    DETAIL.counts = { like: 0, star: 0, bull: 0, caution: 0 };
+    DETAIL.reacted = new Set(readLocal(reactedKey(post.id), []) || []);
+
+    const meta = $("#detailMeta");
+    meta.innerHTML = [
+      esc(catLabel(post)),
+      gradeTag(post),
+      `<time datetime="${esc(post.verified_at)}">${esc(mdhm(post.verified_at))} KST</time>`,
+      `출처 ${esc(post.source_name || "공식 원문")}`
+    ].join('<span class="dot" aria-hidden="true">·</span>');
+
+    $("#detailTitle").textContent = post.title;
+
+    const summaryBox = $("#detailSummary");
+    summaryBox.textContent = "";
+    const allLines = modalLines(post);
+    /* S등급 잠금: 제목과 한 줄 티저만 보여 주고, 순서도·결론은 흐리게 둔다 */
+    const shown = DETAIL.locked
+      ? [allLines[allLines.length - 1] || allLines[0] || post.title]
+      : allLines.slice(0, 3);
+    shown.filter(Boolean).forEach((line) => {
+      const span = document.createElement("span");
+      span.className = "sum-line";
+      span.textContent = line;
+      summaryBox.appendChild(span);
+    });
+
+    const impactBox = $("#detailImpact");
+    impactBox.hidden = !post.market_impact;
+    impactBox.classList.toggle("is-blurred", DETAIL.locked);
+    $("#detailImpactText").textContent = post.market_impact || "";
+
+    const figure = $("#detailImage");
+    const img = $("#detailImageEl");
+    figure.hidden = true;
+    img.onload = null; img.onerror = null;
+    img.removeAttribute("src");
+    const imageUrl = usableImage(post);
+    if (imageUrl) {
+      img.alt = `${post.title} 관련 이미지`;
+      img.onload = () => { figure.hidden = false; };
+      img.onerror = () => { figure.hidden = true; img.removeAttribute("src"); };  // 깨진 이미지는 감춘다
+      img.src = imageUrl;
+    }
+
+    const flow = flowOf(post);
+    $("#flowBadge").textContent = flow.badge || "FLOW";
+    $("#flowAha").textContent = flow.aha || "";
+    const steps = $("#flowSteps");
+    steps.textContent = "";
+    flow.steps.forEach((step, idx) => {
+      const li = document.createElement("li");
+      li.className = "flow-step";
+      const num = document.createElement("span");
+      num.className = "flow-num";
+      num.textContent = String(idx + 1);
+      const box = document.createElement("div");
+      const label = document.createElement("p");
+      label.className = "flow-step-label";
+      label.textContent = step.label || `${idx + 1}단계`;
+      const text = document.createElement("p");
+      text.className = "flow-step-text";
+      text.textContent = step.text || "";
+      box.appendChild(label);
+      box.appendChild(text);
+      li.appendChild(num);
+      li.appendChild(box);
+      steps.appendChild(li);
+    });
+    $("#flowCard").classList.toggle("is-locked", DETAIL.locked);
+    $("#flowLock").hidden = !DETAIL.locked;
+    const watch = watchKeyForPost(post);
+    $("#flowCta").href = "signup.html?from=detail-s" + (watch ? `&watch=${encodeURIComponent(watch)}` : "");
+
+    $("#detailSource").textContent = `${post.source_grade || "공식 원문"} · 확인 시각 ${absTime(post.verified_at)} KST — 클레어덱스는 공식 원문에서 확인한 사실만 3초 요약으로 정리합니다.`;
+
+    $("#commentList").textContent = "";
+    $("#commentEmpty").hidden = false;
+    $("#commentCount").textContent = "0";
+    $("#engNote").textContent = "";
+    $("#commentMsg").textContent = "";
+    $("#commentMsg").classList.remove("is-ok");
+    $("#commentBody").value = "";
+    $("#commentName").value = readLocal(COMMENT_NAME_KEY, "") || "";
+    renderReactions(DETAIL.counts);
+
+    const scrim = $("#detailScrim");
+    scrim.hidden = false;
+    document.body.classList.add("modal-open");
+    $("#detailScroll").scrollTop = 0;
+    $("#detailModal").focus({ preventScroll: true });
+    loadEngagement(post);
+  }
+
+  function closeDetail() {
+    if ($("#detailScrim").hidden) return;
+    $("#detailScrim").hidden = true;
+    document.body.classList.remove("modal-open");
+    const trigger = DETAIL.trigger;
+    DETAIL.post = null;
+    DETAIL.trigger = null;
+    if (trigger && document.contains(trigger)) trigger.focus({ preventScroll: true });
+  }
+
+  /* 바깥 클릭·ESC 로 닫기, 모달 안에서 포커스가 도는지 확인 */
+  $("#detailClose").addEventListener("click", closeDetail);
+  $("#detailScrim").addEventListener("click", (e) => { if (e.target === $("#detailScrim")) closeDetail(); });
+  document.addEventListener("keydown", (e) => {
+    if ($("#detailScrim").hidden) return;
+    if (e.key === "Escape") { e.preventDefault(); closeDetail(); return; }
+    if (e.key !== "Tab") return;
+    const focusable = $$('#detailModal button, #detailModal a[href], #detailModal input, #detailModal textarea, #detailModal [tabindex]:not([tabindex="-1"])')
+      .filter((el) => !el.disabled && el.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+
+  /* 카드 제목·'더 보기'·'오늘의 한 장' 제목 → 모두 같은 모달 */
+  document.addEventListener("click", (e) => {
+    const opener = e.target.closest("[data-open-post]");
+    if (!opener) return;
+    e.preventDefault();
+    openDetailById(opener.dataset.openPost, opener);
+  });
+  document.addEventListener("keydown", (e) => {
+    const target = e.target;
+    if (!(target instanceof HTMLElement) || !target.dataset.openPost) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    openDetailById(target.dataset.openPost, target);
+  });
+
+  /* ------------------------------------- 반응(좋아요·별표·호재·주의) */
+  function renderReactions(counts) {
+    $$("#reactions .react-btn").forEach((btn) => {
+      const kind = btn.dataset.kind;
+      btn.setAttribute("aria-pressed", String(DETAIL.reacted.has(kind)));
+      const box = btn.querySelector(".react-count");
+      if (box) box.textContent = String(Number((counts || {})[kind]) || 0);
+    });
+  }
+
+  async function postJSON(url, body) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok || !data || data.ok === false) {
+      const err = new Error((data && data.error) || `요청을 처리하지 못었습니다 (HTTP ${res.status})`);
+      err.payload = data;
+      throw err;
+    }
+    return data;
+  }
+
+  $("#reactions").addEventListener("click", async (e) => {
+    const btn = e.target.closest(".react-btn");
+    if (!btn || btn.getAttribute("aria-disabled") === "true" || !DETAIL.post) return;
+    const kind = btn.dataset.kind;
+    if (!REACTION_KINDS.includes(kind)) return;
+    const wasOn = DETAIL.reacted.has(kind);
+    const delta = wasOn ? -1 : 1;
+    const post = DETAIL.post;
+    const snapshot = { ...DETAIL.counts };
+
+    if (wasOn) DETAIL.reacted.delete(kind); else DETAIL.reacted.add(kind);
+    DETAIL.counts[kind] = Math.max(0, (Number(DETAIL.counts[kind]) || 0) + delta);
+    renderReactions(DETAIL.counts);
+    writeLocal(reactedKey(post.id), Array.from(DETAIL.reacted));
+
+    try {
+      const data = await postJSON(`/api/posts/${encodeURIComponent(post.id)}/reactions`, { kind, delta });
+      if (DETAIL.post !== post) return;
+      DETAIL.counts = data.reactions || DETAIL.counts;
+      renderReactions(DETAIL.counts);
+    } catch (err) {
+      // 실패하면 내 화면을 되돌린다(서버에 반영되지 않은 상태를 남기지 않는다)
+      if (wasOn) DETAIL.reacted.add(kind); else DETAIL.reacted.delete(kind);
+      DETAIL.counts = snapshot;
+      renderReactions(DETAIL.counts);
+      writeLocal(reactedKey(post.id), Array.from(DETAIL.reacted));
+      const note = $("#engNote");
+      if (note) note.textContent = err.message;
+    }
+  });
+
+  /* ------------------------------------- 댓글·대댓글 */
+  function timeAgo(iso) {
+    const t = new Date(iso).getTime();
+    if (isNaN(t)) return "";
+    const diff = Date.now() - t;
+    if (diff < 60 * 1000) return "방금";
+    if (diff < 3600 * 1000) return `${Math.floor(diff / (60 * 1000))}분 전`;
+    if (diff < 86400 * 1000) return `${Math.floor(diff / (3600 * 1000))}시간 전`;
+    if (diff < 7 * 86400 * 1000) return `${Math.floor(diff / (86400 * 1000))}일 전`;
+    return mdhm(iso);
+  }
+
+  function renderComments(payload) {
+    const list = $("#commentList");
+    list.textContent = "";
+    const comments = (payload && payload.comments) || [];
+    comments.forEach((comment) => {
+      list.appendChild(commentNode(comment, false));
+      (comment.replies || []).forEach((reply) => list.appendChild(commentNode(reply, true)));
+    });
+    const total = Number((payload && payload.comment_count) || 0);
+    $("#commentCount").textContent = String(total);
+    $("#commentEmpty").hidden = total > 0;
+  }
+
+  function commentNode(comment, isReply) {
+    const li = document.createElement("li");
+    li.className = "comment" + (isReply ? " is-reply" : "");
+    li.dataset.commentId = String(comment.id);
+
+    const top = document.createElement("div");
+    top.className = "comment-top";
+    const author = document.createElement("span");
+    author.className = "comment-author";
+    author.textContent = comment.author_name || "익명";
+    const time = document.createElement("span");
+    time.className = "comment-time";
+    time.textContent = timeAgo(comment.created_at);
+    time.title = absTime(comment.created_at) + " KST";
+    top.appendChild(author);
+    top.appendChild(time);
+
+    const body = document.createElement("p");
+    body.className = "comment-body-text";
+    body.textContent = comment.body || "";
+
+    li.appendChild(top);
+    li.appendChild(body);
+
+    if (!isReply) {
+      const actions = document.createElement("div");
+      actions.className = "comment-actions";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "reply-toggle";
+      toggle.textContent = "답글";
+      toggle.setAttribute("aria-expanded", "false");
+      actions.appendChild(toggle);
+      li.appendChild(actions);
+
+      const holder = document.createElement("div");
+      li.appendChild(holder);
+      toggle.addEventListener("click", () => {
+        const open = !holder.hidden && holder.childElementCount > 0;
+        if (open) { holder.textContent = ""; toggle.setAttribute("aria-expanded", "false"); return; }
+        holder.textContent = "";
+        holder.appendChild(commentForm({ parentId: comment.id, placeholder: `${comment.author_name || "익명"}에게 답글`, compact: true }));
+        toggle.setAttribute("aria-expanded", "true");
+        const box = holder.querySelector("textarea");
+        if (box) box.focus();
+      });
+    }
+    return li;
+  }
+
+  function commentForm(opts) {
+    const form = document.createElement("form");
+    form.className = "comment-form is-reply-form";
+    form.autocomplete = "off";
+    const row = document.createElement("div");
+    row.className = "comment-form-row";
+    const area = document.createElement("textarea");
+    area.className = "comment-body";
+    area.rows = 2;
+    area.maxLength = 500;
+    area.placeholder = (opts && opts.placeholder) || "답글을 남겨보세요";
+    area.setAttribute("aria-label", "답글 내용");
+    area.required = true;
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.className = "btn btn-gold btn-sm comment-submit";
+    submit.textContent = "등록";
+    const msg = document.createElement("p");
+    msg.className = "comment-msg";
+    msg.setAttribute("role", "status");
+    row.appendChild(area);
+    row.appendChild(submit);
+    form.appendChild(row);
+    form.appendChild(msg);
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = area.value.trim();
+      if (!text) { area.focus(); return; }
+      const post = DETAIL.post;
+      if (!post) return;
+      submit.disabled = true;
+      submit.textContent = "등록 중…";
+      msg.textContent = "";
+      msg.classList.remove("is-ok");
+      try {
+        const data = await postJSON(`/api/posts/${encodeURIComponent(post.id)}/comments`, {
+          author_name: $("#commentName") ? $("#commentName").value.trim() : "",
+          body: text,
+          parent_id: (opts && opts.parentId) || null
+        });
+        if (DETAIL.post !== post) return;
+        renderComments(data);
+        area.value = "";
+        msg.textContent = "등록되었습니다";
+        msg.classList.add("is-ok");
+        const savedName = $("#commentName") && $("#commentName").value.trim();
+        if (savedName) writeLocal(COMMENT_NAME_KEY, savedName);
+        refreshCardCounts(post.id, data);
+      } catch (err) {
+        msg.textContent = err.message;
+      } finally {
+        submit.disabled = false;
+        submit.textContent = "등록";
+      }
+    });
+    return form;
+  }
+
+  $("#commentForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const area = $("#commentBody");
+    const text = area.value.trim();
+    if (!text || !DETAIL.post) { area.focus(); return; }
+    const submit = $("#commentSubmit");
+    const msg = $("#commentMsg");
+    submit.disabled = true;
+    submit.textContent = "등록 중…";
+    msg.textContent = "";
+    msg.classList.remove("is-ok");
+    postJSON(`/api/posts/${encodeURIComponent(DETAIL.post.id)}/comments`, {
+      author_name: $("#commentName").value.trim(),
+      body: text,
+      parent_id: null
+    }).then((data) => {
+      renderComments(data);
+      area.value = "";
+      msg.textContent = "등록되었습니다";
+      msg.classList.add("is-ok");
+      const savedName = $("#commentName").value.trim();
+      if (savedName) writeLocal(COMMENT_NAME_KEY, savedName);
+      if (DETAIL.post) refreshCardCounts(DETAIL.post.id, data);
+    }).catch((err) => {
+      msg.textContent = err.message;
+    }).finally(() => {
+      submit.disabled = false;
+      submit.textContent = "등록";
+    });
+  });
+
+  function refreshCardCounts(postId, payload) {
+    const post = postById(postId);
+    if (!post) return;
+    post.comment_count = Number(payload.comment_count) || 0;
+    const total = Object.keys(payload.reactions || {}).reduce((sum, k) => sum + Number(payload.reactions[k] || 0), 0);
+    post.reaction_count = total;
+    $$(`[data-post-id="${postId}"]`).forEach((card) => {
+      const badge = card.querySelector(".eng-badge");
+      if (badge) badge.textContent = engagementBadge(post);
+    });
+  }
+
+  function setEngagementEnabled(online) {
+    $$("#reactions .react-btn").forEach((btn) => {
+      if (online) btn.removeAttribute("aria-disabled");
+      else btn.setAttribute("aria-disabled", "true");
+    });
+    $("#commentBody").disabled = !online;
+    $("#commentName").disabled = !online;
+    $("#commentSubmit").disabled = !online;
+  }
+
+  async function loadEngagement(post) {
+    DETAIL.loading = true;
+    setEngagementEnabled(false);
+    try {
+      const res = await fetch(`/api/posts/${encodeURIComponent(post.id)}/engagement`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || data.ok === false) throw new Error("engagement 응답 오류");
+      if (DETAIL.post !== post) return;
+      DETAIL.online = true;
+      DETAIL.counts = data.reactions || {};
+      renderReactions(DETAIL.counts);
+      renderComments(data);
+      setEngagementEnabled(true);
+      $("#engNote").textContent = "";
+      $("#commentName").value = $("#commentName").value || readLocal(COMMENT_NAME_KEY, "") || "";
+    } catch (err) {
+      if (DETAIL.post !== post) return;
+      DETAIL.online = false;
+      renderComments({ comments: [], comment_count: 0 });
+      setEngagementEnabled(false);
+      $("#engNote").textContent = "댓글·반응은 클레어덱스 서버에서 열립니다.";
+    } finally {
+      DETAIL.loading = false;
+    }
+  }
+
+  /* ------------------------------------------------ 회원 로그인 (번호 + 비밀번호 · 30일 유지) */
+  const MEMBER_INFO_KEY = "claredex_member_info";
+  let loginContext = null;
+
+  function memberInfo() {
+    if (!isMember()) return null;
+    const info = readLocal(MEMBER_INFO_KEY, null);
+    return info && typeof info === "object" ? info : {};
+  }
+
+  function renderMemberHeader() {
+    const info = memberInfo();
+    const chip = $("#memberChip");
+    const loginBtn = $("#loginBtn");
+    const logoutBtn = $("#logoutBtn");
+    const signup = $("#headerSignup");
+    if (info) {
+      const name = info.name && String(info.name).trim();
+      chip.textContent = name ? `${name} 님` : "회원 인증됨";
+      chip.title = info.phone ? `${info.phone} 인증 완료` : "휴대폰 인증 회원";
+      chip.hidden = false;
+      loginBtn.hidden = true;
+      logoutBtn.hidden = false;
+      if (signup) signup.hidden = true;
+    } else {
+      chip.hidden = true;
+      loginBtn.hidden = false;
+      logoutBtn.hidden = true;
+      if (signup) signup.hidden = false;
+    }
+  }
+
+  let toastTimer = null;
+  function showToast(text) {
+    let box = $(".site-toast");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "site-toast";
+      box.setAttribute("role", "status");
+      document.body.appendChild(box);
+    }
+    box.textContent = text;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { if (box && box.parentNode) box.parentNode.removeChild(box); }, 4200);
+  }
+
+  function loginMsg(text, ok, id) {
+    const box = $(id || "#loginMsg");
+    if (!box) return;
+    box.textContent = text || "";
+    box.classList.toggle("is-ok", !!ok);
+  }
+
+  function showLoginPane(mode) {
+    const reset = mode === "reset";
+    $("#loginPane").hidden = reset;
+    $("#resetPane").hidden = !reset;
+    $("#loginMsg").textContent = "";
+    $("#resetMsg").textContent = "";
+    loginMsg("", false, "#loginMsg");
+    loginMsg("", false, "#resetMsg");
+    if (reset) {
+      const info = memberInfo();
+      if (info && info.phone && !$("#resetPhone").value) $("#resetPhone").value = info.phone;
+      setTimeout(() => { try { $("#resetPhone").focus({ preventScroll: true }); } catch (e) {} }, 30);
+    } else {
+      const sel = $("#loginPhone").value ? "#loginPassword" : "#loginPhone";
+      setTimeout(() => { try { $(sel).focus({ preventScroll: true }); } catch (e) {} }, 30);
+    }
+  }
+
+  function openLogin(mode) {
+    loginContext = DETAIL.post ? { post: DETAIL.post, trigger: DETAIL.trigger } : null;
+    $("#loginScrim").hidden = false;
+    $("#loginNote").hidden = true;
+    $("#resetNote").hidden = true;
+    $("#resetCodeRow").hidden = true;
+    $("#resetSubmit").hidden = true;
+    $("#resetCode").value = "";
+    $("#resetPassword").value = "";
+    showLoginPane(mode === "reset" ? "reset" : "login");
+  }
+
+  function closeLogin() {
+    $("#loginScrim").hidden = true;
+    loginContext = null;
+  }
+
+  $("#loginBtn").addEventListener("click", () => openLogin());
+  $("#loginClose").addEventListener("click", closeLogin);
+  $("#loginScrim").addEventListener("click", (e) => { if (e.target === $("#loginScrim")) closeLogin(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#loginScrim").hidden) { e.preventDefault(); closeLogin(); }
+  });
+  $("#loginForgot").addEventListener("click", () => showLoginPane("reset"));
+  $("#resetBack").addEventListener("click", () => showLoginPane("login"));
+  $("#flowLogin").addEventListener("click", () => openLogin());
+
+  /* 비밀번호 보기/숨기기 */
+  $("#loginPwToggle").addEventListener("click", () => {
+    const field = $("#loginPassword");
+    const showing = field.type === "text";
+    field.type = showing ? "password" : "text";
+    $("#loginPwToggle").textContent = showing ? "보기" : "숨기기";
+    $("#loginPwToggle").setAttribute("aria-pressed", String(!showing));
+    $("#loginPwToggle").setAttribute("aria-label", showing ? "비밀번호 보기" : "비밀번호 숨기기");
+  });
+
+  /* 로그인: 문자 발송 없이 번호 + 비밀번호 */
+  $("#loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const phone = $("#loginPhone").value.trim();
+    const password = $("#loginPassword").value;
+    if (!phone) { loginMsg("휴대폰 번호를 입력해 주세요."); $("#loginPhone").focus(); return; }
+    if (!password) { loginMsg("비밀번호를 입력해 주세요."); $("#loginPassword").focus(); return; }
+    const btn = $("#loginSubmit");
+    btn.disabled = true;
+    btn.textContent = "확인 중…";
+    loginMsg("");
+    try {
+      const data = await postJSON("/api/login", { phone, password });
+      finishLogin(data.member || {}, phone, data.session || {});
+    } catch (err) {
+      const code = err.payload && err.payload.code;
+      if (code === "password_not_set") {
+        loginMsg(err.message);
+        const info = err.payload && err.payload.member;
+        if (info && info.phone) $("#resetPhone").value = info.phone;
+        showLoginPane("reset");
+        loginMsg(err.message, false, "#resetMsg");
+      } else if (code === "not_member") {
+        loginMsg("가입된 번호가 없습니다. 무료 가입을 먼저 진행해 주세요.");
+      } else {
+        loginMsg(err.message);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "로그인";
+    }
+  });
+
+  /* 비밀번호 재설정: 문자 인증 1회 */
+  $("#resetSend").addEventListener("click", async () => {
+    const phone = $("#resetPhone").value.trim();
+    if (!phone) { loginMsg("휴대폰 번호를 입력해 주세요.", false, "#resetMsg"); return; }
+    const btn = $("#resetSend");
+    btn.disabled = true;
+    btn.textContent = "보내는 중…";
+    loginMsg("", false, "#resetMsg");
+    try {
+      const data = await postJSON("/api/auth/send-sms-otp", { phone });
+      $("#resetCodeRow").hidden = false;
+      $("#resetSubmit").hidden = false;
+      $("#resetCode").focus();
+      const note = $("#resetNote");
+      if (data.preview_code) {
+        note.hidden = false;
+        note.textContent = `발송 채널이 설정되지 않아 테스트 모드로 동작합니다. 인증번호 ${data.preview_code}`;
+      } else if (data.message) {
+        note.hidden = false;
+        note.textContent = data.message;
+      }
+      loginMsg("인증번호를 보냈습니다. 인증번호와 새 비밀번호를 입력해 주세요.", true, "#resetMsg");
+    } catch (err) {
+      loginMsg(err.message, false, "#resetMsg");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "인증번호 다시 받기";
+    }
+  });
+
+  $("#resetForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const phone = $("#resetPhone").value.trim();
+    const code = $("#resetCode").value.trim();
+    const password = $("#resetPassword").value;
+    if (!phone) { loginMsg("휴대폰 번호를 입력해 주세요.", false, "#resetMsg"); return; }
+    if (!code) { loginMsg("문자로 받은 인증번호 6자리를 입력해 주세요.", false, "#resetMsg"); $("#resetCode").focus(); return; }
+    if (password.length < 4) { loginMsg("새 비밀번호는 4자 이상으로 정해 주세요.", false, "#resetMsg"); $("#resetPassword").focus(); return; }
+    const btn = $("#resetSubmit");
+    btn.disabled = true;
+    btn.textContent = "설정 중…";
+    loginMsg("", false, "#resetMsg");
+    try {
+      const data = await postJSON("/api/password-reset", { phone, code, new_password: password });
+      finishLogin(data.member || {}, phone, data.session || {});
+      showToast("비밀번호를 새로 설정했습니다. 바로 로그인되었습니다.");
+    } catch (err) {
+      loginMsg(err.message, false, "#resetMsg");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "새 비밀번호로 로그인";
+    }
+  });
+
+  function finishLogin(member, phone, session) {
+    writeLocal(MEMBER_KEY, "1");
+    writeLocal(MEMBER_INFO_KEY, {
+      name: member.name || null,
+      phone: member.phone || phone || "",
+      email: member.email || null,
+      assets: member.assets || [],
+      alert_rule: member.alert_rule || null,
+      at: new Date().toISOString()
+    });
+    renderMemberHeader();
+    const context = loginContext;
+    closeLogin();
+    if (context && context.post) openDetail(context.post, context.trigger);
+    const name = member.name && String(member.name).trim();
+    const days = (session && session.days) || 30;
+    showToast(name ? `${name} 님, 다시 오신 것을 환영합니다. 이 기기에서 ${days}일 동안 로그인 상태가 유지됩니다.`
+                   : `로그인되었습니다. 이 기기에서 ${days}일 동안 유지됩니다.`);
+  }
+
+  $("#logoutBtn").addEventListener("click", async () => {
+    try { await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (e) { /* 서버가 없으면 표시만 지운다 */ }
+    try {
+      localStorage.removeItem(MEMBER_KEY);
+      localStorage.removeItem(MEMBER_INFO_KEY);
+    } catch (e) { /* 저장소를 못 쓰는 화면은 그대로 둔다 */ }
+    renderMemberHeader();
+    const post = DETAIL.post;
+    const trigger = DETAIL.trigger;
+    if (post && imp(post) === "S") openDetail(post, trigger);
+    showToast("로그아웃되었습니다.");
+  });
+
+  /* 이 기기의 30일 세션(쿠키)을 화면과 맞춘다 — 다른 기기에서 로그인해도 그대로 열린다 */
+  async function syncSession() {
+    try {
+      const res = await fetch("/api/me", { cache: "no-store" });
+      if (!res.ok) return;                       // 정적 호스팅 등 서버가 없으면 로컬 표시를 그대로 둔다
+      const data = await res.json();
+      if (!data || data.ok === false) return;
+      if (data.signed_in && data.member_info) {
+        writeLocal(MEMBER_KEY, "1");
+        writeLocal(MEMBER_INFO_KEY, Object.assign({}, data.member_info, { at: new Date().toISOString() }));
+      } else if (!data.signed_in && isMember() && !readLocal(MEMBER_INFO_KEY, null)) {
+        // 쿠키도 없고 남은 정보도 없으면 표시만 정리한다
+        try { localStorage.removeItem(MEMBER_KEY); } catch (e) {}
+      }
+      renderMemberHeader();
+    } catch (e) { /* 네트워크 없음 — 로컬 표시 유지 */ }
+  }
+
+  renderMemberHeader();
+  syncSession();
+  if (new URLSearchParams(location.search).get("reset") === "1") openLogin("reset");
+  else if (new URLSearchParams(location.search).get("login") === "1") openLogin();
 
   /* ------------------------------------------------ filters */
   $$(".chip").forEach((chip) => {
