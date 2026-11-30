@@ -18,6 +18,8 @@ public/ 정적 파일 + JSON API.
   POST /api/auth/verify-sms-otp   {phone, code, email?}  휴대폰 인증번호 확인
   POST /api/signup           {phone, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
   POST /api/watchlist        {email|phone, watchlist}
+  GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
+  PATCH /api/me/preferences  {watchlist?, sms_enabled?, alert_threshold?, nickname?}  보낸 항목만 저장 (POST 도 같은 동작)
   GET  /api/alerts           ?phone=   내 타점 비상벨 조건 조회
   POST /api/alerts           {phone, alert_rule:{metric, operator, threshold, label?}} | {phone, active:false}
 
@@ -719,6 +721,9 @@ MEMBER_SESSION_DAYS = 30
 MEMBER_SESSION_TTL = MEMBER_SESSION_DAYS * 24 * 3600
 MEMBER_LOGIN_MAX_FAILS = 10
 MEMBER_LOGIN_WINDOW = 300
+# 내 알림 설정(PR #21): 관심종목 상한·닉네임 길이
+MEMBER_WATCHLIST_MAX = 10
+MEMBER_NICKNAME_MAX = 20
 _member_login_fails: dict[str, list[float]] = {}
 _member_login_lock = threading.Lock()
 
@@ -794,14 +799,20 @@ def _member_json(user: dict, rule: dict | None) -> dict:
             assets = []
     phone = str(user.get("phone") or "")
     masked = f"{phone[:3]}-****-{phone[-4:]}" if len(phone) >= 8 else phone
+    threshold = db.normalize_alert_threshold(user.get("alert_threshold"))
     return {
         "id": user.get("id"),
         "name": user.get("name"),
+        # 내 알림 설정에서 정한 이름 — 헤더는 닉네임 → 이름 순으로 보인다.
+        "nickname": (user.get("nickname") or None),
         "phone": phone,
         "phone_masked": masked,
         "email": user.get("email"),
         "assets": list(assets),
         "alert_rule": _alert_rule_json(rule),
+        "alert_threshold": threshold,
+        "alert_threshold_label": db.ALERT_THRESHOLD_LABELS[threshold],
+        "sms_enabled": bool(int(user["sms_enabled"])) if user.get("sms_enabled") is not None else True,
     }
 
 
@@ -1255,6 +1266,122 @@ class Handler(BaseHTTPRequestHandler):
             status = 502
         self._send_json(result, status)
 
+    # ------------------------------------------------------------ 내 알림 설정 (PR #21)
+    # 로그인한 회원이 자기 알림 설정을 읽고 고친다. 쿠키가 없으면 401 (남의 설정은 건드릴 수 없다).
+    def _prefs_member(self, conn):
+        """쿠키로 로그인한 회원 — 없으면 401 응답을 보내고 None."""
+        user = self._member_user(conn)
+        if not user:
+            self._send_json(
+                {"ok": False, "code": "login_required",
+                 "error": "로그인하면 내 알림 설정을 바꿀 수 있습니다."},
+                401,
+            )
+            return None
+        if str(user.get("status") or "active") != "active":
+            self._send_json(
+                {"ok": False, "code": "inactive_member",
+                 "error": "이용이 정지된 계정입니다. 문의: AdminContact@claredex.com"},
+                403,
+            )
+            return None
+        return user
+
+    def _handle_preferences_get(self) -> None:
+        with db.session() as conn:
+            user = self._prefs_member(conn)
+            if not user:
+                return
+            prefs = db.member_preferences(user)
+        self._send_json({"ok": True, "preferences": prefs, "member": True}, 200)
+
+    def _handle_preferences_patch(self, body: dict | None = None) -> None:
+        if self._cross_origin():
+            self._send_json({"ok": False, "code": "cross_origin",
+                             "error": "cross-origin 요청은 허용하지 않습니다."}, 403)
+            return
+        if body is None:
+            # PATCH 는 본문을 여기서 읽는다. POST 는 do_POST 가 이미 읽은 본문을 넘긴다(두 번 읽으면 멈춘다).
+            body = self._read_json_body()
+        if body is None:
+            self._send_json({"ok": False, "error": "JSON 본문이 필요합니다."}, 400)
+            return
+        with db.session() as conn:
+            user = self._prefs_member(conn)
+            if not user:
+                return
+            current = db.member_preferences(user)
+            # ---- 관심종목: 가입 화면과 같은 목록만, 중복 없이, 최대 10개
+            raw_watch = body.get("watchlist")
+            watchlist = None
+            if raw_watch is not None:
+                if not isinstance(raw_watch, list):
+                    self._send_json({"ok": False, "code": "invalid_watchlist",
+                                     "error": "관심종목은 배열로 보내 주세요."}, 400)
+                    return
+                cleaned: list[str] = []
+                for item in raw_watch:
+                    key = str(item or "").strip()
+                    if key and key not in cleaned:
+                        cleaned.append(key)
+                unknown = [a for a in cleaned if a not in config.WATCHLIST_ASSETS]
+                if unknown:
+                    self._send_json({"ok": False, "code": "invalid_watchlist",
+                                     "error": "지원하지 않는 관심종목입니다.",
+                                     "unknown": unknown, "allowed": config.WATCHLIST_ASSETS},
+                                    400)
+                    return
+                if len(cleaned) > MEMBER_WATCHLIST_MAX:
+                    self._send_json({"ok": False, "code": "too_many_assets",
+                                     "error": f"관심종목은 최대 {MEMBER_WATCHLIST_MAX}개까지 고를 수 있습니다."},
+                                    400)
+                    return
+                watchlist = cleaned
+            # ---- 알림 등급: S_only / S_and_A
+            threshold = None
+            raw_threshold = body.get("alert_threshold")
+            if raw_threshold is not None:
+                candidate = str(raw_threshold or "").strip()
+                if candidate not in db.ALERT_THRESHOLDS:
+                    self._send_json({"ok": False, "code": "invalid_threshold",
+                                     "error": "알림 등급은 S만 또는 S+A 중에서 골라 주세요.",
+                                     "allowed": list(db.ALERT_THRESHOLDS)}, 400)
+                    return
+                threshold = candidate
+            # ---- 야간 문자: 켜기/끄기 (문자열 true/false 도 받아 준다)
+            sms_enabled = None
+            if body.get("sms_enabled") is not None:
+                raw_sms = body.get("sms_enabled")
+                if isinstance(raw_sms, bool):
+                    sms_enabled = raw_sms
+                elif str(raw_sms).strip().lower() in ("true", "1", "yes", "on"):
+                    sms_enabled = True
+                elif str(raw_sms).strip().lower() in ("false", "0", "no", "off"):
+                    sms_enabled = False
+                else:
+                    self._send_json({"ok": False, "code": "invalid_sms_enabled",
+                                     "error": "야간 문자 설정은 켜기 또는 끄기 중 하나입니다."}, 400)
+                    return
+            # ---- 닉네임: 헤더에 보일 이름 (선택 · 20자 이내 · 빈 값은 지우기)
+            nickname = None
+            if "nickname" in body:
+                raw_nick = body.get("nickname")
+                nickname = "" if raw_nick is None else str(raw_nick).strip()
+                if len(nickname) > MEMBER_NICKNAME_MAX:
+                    self._send_json({"ok": False, "code": "nickname_too_long",
+                                     "error": f"닉네임은 {MEMBER_NICKNAME_MAX}자 이내로 입력해 주세요."}, 400)
+                    return
+            if watchlist is None and threshold is None and sms_enabled is None and nickname is None:
+                self._send_json({"ok": True, "preferences": current, "changed": False,
+                                 "message": "바뀐 설정이 없습니다."}, 200)
+                return
+            prefs = db.update_member_preferences(
+                conn, int(user["id"]), watchlist=watchlist, sms_enabled=sms_enabled,
+                alert_threshold=threshold, nickname=nickname,
+            )
+        self._send_json({"ok": True, "preferences": prefs, "changed": True,
+                         "message": "내 알림 설정을 저장했습니다."}, 200)
+
     # ------------------------------------------------------------ GET
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
@@ -1321,6 +1448,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 payload = _engagement_json(conn, engagement_post_id)
             self._send_json(payload, 200)
+            return
+        if route == "/api/me/preferences":
+            # 내 알림 설정: 로그인한 회원만 (401 = 쿠키 없음)
+            self._handle_preferences_get()
             return
         if route == "/api/me":
             # 헤더·잠금 상태 확인용.
@@ -1805,6 +1936,11 @@ class Handler(BaseHTTPRequestHandler):
                             cookies=[self._member_cookie(token)])
             return
 
+        if route == "/api/me/preferences":
+            # PATCH 가 막힌 프록시·구형 브라우저를 위해 같은 동작을 POST 로도 받는다.
+            self._handle_preferences_patch(body)
+            return
+
         if route == "/api/logout":
             self._send_json({"ok": True, "member": None}, 200, cookies=[self._member_cookie(None)])
             return
@@ -2102,10 +2238,13 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"ok": True, "id": comment_id, "post_id": removed.get("post_id"),
                          "deleted": 1 + int(removed.get("replies") or 0), "total": total})
 
-    def do_PUT(self) -> None:  # noqa: N802
+    def do_PATCH(self) -> None:  # noqa: N802
+        """회원 알림 설정 변경 — PATCH /api/me/preferences"""
+        route = unquote(urlparse(self.path).path)
+        if route == "/api/me/preferences":
+            self._handle_preferences_patch()
+            return
         self._send_json({"ok": False, "error": "method not allowed"}, 405)
-
-    do_PATCH = do_PUT
 
 
 def serve(port: int = 8000, host: str = "0.0.0.0") -> ThreadingHTTPServer:
