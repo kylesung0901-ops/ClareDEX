@@ -424,6 +424,9 @@ def generate_reel(issue: dict | None, market: dict | None, day, *,
         "caption": script.get("caption", ""),
         "duration": info.get("duration"),
         "size_bytes": info.get("size_bytes"),
+        "image_source": info.get("image_source"),
+        "image_models": info.get("image_models") or [],
+        "image_errors": info.get("image_errors") or [],
         "hook": script.get("hook"),
         "punch_data": script.get("punch_data"),
         "punch_line": script.get("punch_line"),
@@ -711,7 +714,8 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
             video = (render_video or generate_reel)(
                 decision.get("issue"), bundle, day,
                 out_dir=video_dir or config.REELS_MEDIA_DIR, stem=reel_stem(now))
-            result["video"] = {k: video.get(k) for k in ("ok", "status", "path", "url", "error")}
+            result["video"] = {k: video.get(k) for k in ("ok", "status", "path", "url", "error",
+                                                          "image_source", "image_models")}
         return result
 
     lock = _FileLock(config.DATA_DIR / "sns_autopilot.lock") if use_lock else None
@@ -776,7 +780,10 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
             video = (render_video or generate_reel)(
                 issue, bundle, day,
                 out_dir=video_dir or config.REELS_MEDIA_DIR, stem=reel_stem(now))
-            result["video"] = {k: video.get(k) for k in ("ok", "status", "path", "url", "error", "size_bytes")}
+            result["video"] = {k: video.get(k) for k in ("ok", "status", "path", "url", "error",
+                                                          "size_bytes", "image_source", "image_models")}
+            log(f"릴스 렌더: {video.get('status')} · 이미지 {video.get('image_source') or '?'} "
+                f"{'/'.join(video.get('image_models') or []) or ''}".strip())
             if video.get("ok") and ready["instagram"]["ready"]:
                 publish_ig = publishers.get("instagram") or ig_reels_publish.publish_reels_to_instagram
                 try:
