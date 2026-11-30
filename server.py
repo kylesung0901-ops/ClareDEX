@@ -4,6 +4,8 @@ public/ 정적 파일 + JSON API.
   GET  /                     메인
   GET  /signup(.html)        10초 가입 + 관심자산 온보딩
   GET  /admin/, /admin       운영자 전용 관리자 콘솔 (로그인 게이트 · KPI · 회원 · 콘텐츠 · 수집기 · 보안)
+  GET  /sitemap.xml          메인·가입·최근 공개 글을 담은 사이트맵 (동적 생성)
+  GET  /robots.txt           크롤러 규칙 (/·허용, /admin/·/api/ 차단 + sitemap 위치)
   GET  /api/ticker           실시간 지표 (실패 시 data/market_cache.json 폴백)
   GET  /api/market           가입 화면용 현재 지표 + 타점 비상벨 지표(kimp_pct·fng·long_pct)
   GET  /api/posts            ?category= &tag= &q= &importance= &limit=   (공개 글만 · S/A/B)
@@ -69,6 +71,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
+from xml.sax.saxutils import escape as xml_escape
 
 import config
 
@@ -882,6 +885,70 @@ def build_overview() -> dict:
     }
 
 
+# ---------------------------------------------------------------- SEO (sitemap · robots)
+def _sitemap_base(base: str | None = None) -> str:
+    return (base or config.PUBLIC_BASE_URL or "").rstrip("/")
+
+
+def build_sitemap(base: str | None = None, limit: int = 200) -> str:
+    """GET /sitemap.xml — 메인·가업·최근 공개 글(#post-<id>)을 담은 XML.
+
+    공개(published) 글만 넣는다. 숨김 처리한 글은 DB 계층에서 빠진다.
+    """
+    origin = _sitemap_base(base)
+    today = config.iso_kst()[:10]
+    entries: list[tuple[str, str, str, str]] = [
+        ("/", today, "1.0", "daily"),
+        ("/signup.html", today, "0.8", "weekly"),
+    ]
+    try:
+        with db.session() as conn:
+            posts = db.list_posts(conn, limit=limit)
+    except Exception:  # noqa: BLE001 — DB 가 없어도 기본 항목은 내보낸다
+        posts = []
+    seen: set[str] = set()
+    for post in posts:
+        post_id = post.get("id")
+        loc = f"/#post-{post_id}"
+        if post_id in (None, "") or loc in seen:
+            continue
+        seen.add(loc)
+        lastmod = str(post.get("published_at") or post.get("verified_at") or today)[:10]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
+            lastmod = today
+        entries.append((loc, lastmod, "0.6", "monthly"))
+
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ]
+    for path, lastmod, priority, freq in entries:
+        lines.extend([
+            "  <url>",
+            f"    <loc>{xml_escape(origin + path)}</loc>",
+            f"    <lastmod>{lastmod}</lastmod>",
+            f"    <changefreq>{freq}</changefreq>",
+            f"    <priority>{priority}</priority>",
+            "  </url>",
+        ])
+    lines.append("</urlset>")
+    return "\n".join(lines) + "\n"
+
+
+def build_robots(base: str | None = None) -> str:
+    """GET /robots.txt — 일반 페이지는 열고, 운영자 콘솔(/admin/)·API(/api/)는 닫는다."""
+    origin = _sitemap_base(base)
+    return "\n".join([
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /admin/",
+        "Disallow: /api/",
+        "",
+        f"Sitemap: {origin}/sitemap.xml",
+        "",
+    ])
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ClareDEXv2/0.1"
     protocol_version = "HTTP/1.1"
@@ -947,6 +1014,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
+
+    def _send_text(self, text: str, content_type: str = "text/plain; charset=utf-8",
+                   cache: str = "public, max-age=600") -> None:
+        """sitemap.xml · robots.txt 같은 생성 텍스트."""
+        body = text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _send_media(self, path: Path) -> None:
         """영상 정적 파일 — Range 요청(206)까지 지원한다.
@@ -1434,6 +1514,14 @@ class Handler(BaseHTTPRequestHandler):
                                  "drafts": db.count_drafts(conn),
                                  "users": db.count_users(conn),
                                  "time": config.iso_kst()})
+            return
+
+        # ---------------------------------------------------- SEO
+        if route == "/sitemap.xml":
+            self._send_text(build_sitemap(), "application/xml; charset=utf-8")
+            return
+        if route == "/robots.txt":
+            self._send_text(build_robots(), cache="public, max-age=600")
             return
 
         # 정적 파일
