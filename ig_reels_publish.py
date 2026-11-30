@@ -1,10 +1,18 @@
 """클레어덱스 인스타그램 릴스 Graph API 업로더.
 
-흐름 (Meta Graph API v21.0, Instagram Business/Creator 계정 + 연결된 Facebook 페이지 필요)
+흐름 (Meta Graph API v21.0, Instagram Business/Creator 계정)
 
     1) POST /{IG_USER_ID}/media      media_type=REELS · video_url · caption · share_to_feed
     2) GET  /{creation_id}?fields=status_code   → FINISHED 가 될 때까지 폴링
     3) POST /{IG_USER_ID}/media_publish         creation_id → media_id
+
+Base URL 은 토큰 종류로 자동 선택한다(graph_base()):
+
+    · `IGAAO…` / `IgaA…` 처럼 IG 로 시작하는 토큰(Instagram 로그인이 포함된 API 설정)
+      → https://graph.instagram.com/v21.0
+      graph.facebook.com 은 이 토큰을 code 190 `Cannot parse access token` 으로 거부한다.
+    · `EAA…` Facebook 로그인 방식 토큰 → https://graph.facebook.com/v21.0
+    · IG_GRAPH_BASE 를 넣으면 둘 다 무시하고 그 주소(끝 `/` 제거)를 쓴다.
 
 video_url 은 Meta 서버가 인터넷에서 직접 내려받는 주소라서, MP4 는 반드시
 `public/media/reels/` 아래에 두고 `https://www.claredex.com/media/reels/{파일}` 로 열려야 한다.
@@ -31,7 +39,10 @@ from typing import Any, Callable
 import config
 
 GRAPH_VERSION = "v21.0"
-GRAPH_BASE = f"https://graph.facebook.com/{GRAPH_VERSION}"
+FACEBOOK_GRAPH_HOST = "https://graph.facebook.com"
+INSTAGRAM_GRAPH_HOST = "https://graph.instagram.com"
+# 하위 호환: 예전 코드·테스트가 GRAPH_BASE 를 직접 import 한다. 실제 호출은 graph_base() 를 쓴다.
+GRAPH_BASE = f"{FACEBOOK_GRAPH_HOST}/{GRAPH_VERSION}"
 
 CAPTION_MAX = 2200          # 인스타 캡션 상한
 HASHTAG_MAX = 30            # 캡션 해시태그 상한
@@ -40,6 +51,7 @@ POLL_MAX_WAIT = 600.0       # 컨테이너 인코딩 최대 대기(초)
 
 TOKEN_ENV = "INSTAGRAM_ACCESS_TOKEN"
 USER_ENV = "IG_USER_ID"
+BASE_ENV = "IG_GRAPH_BASE"    # 설정하면 토큰 종류와 무관하게 이 base 를 쓴다(끝 / 제거)
 
 Opener = Callable[[str, str, dict], dict]
 
@@ -97,8 +109,31 @@ def default_opener(method: str, url: str, params: dict | None = None,
 
 
 # --------------------------------------------------------------------- 자격증명
+def _access_token(token: str | None = None) -> str:
+    """넘긴 토큰이 있으면 그것, 없으면 환경변수(INSTAGRAM_ACCESS_TOKEN)를 공백 제거해 돌려준다."""
+    return (token if token is not None else os.environ.get(TOKEN_ENV, "")).strip()
+
+
+def graph_base(token: str | None = None) -> str:
+    """토큰 종류에 맞는 Graph API base URL 을 고른다.
+
+    · IG_GRAPH_BASE 가 있으면 그대로(끝 `/` 제거) — 버전까지 포함해 지정한다.
+      예) IG_GRAPH_BASE=https://graph.instagram.com/v21.0
+    · `IG...` 토큰(Instagram 로그인이 포함된 API 에서 발급한 IGAAO… / IGAAB…)은
+      graph.instagram.com 만 받는다. graph.facebook.com 은 code 190(Cannot parse access token).
+    · 그 밖의 토큰(EAA… Facebook 로그인 방식)은 graph.facebook.com.
+
+    버전은 IG_GRAPH_BASE 로 덮어쓰지 않는 한 GRAPH_VERSION 을 쓴다.
+    """
+    override = (os.environ.get(BASE_ENV) or "").strip()
+    if override:
+        return override.rstrip("/")
+    host = INSTAGRAM_GRAPH_HOST if _access_token(token).startswith("IG") else FACEBOOK_GRAPH_HOST
+    return f"{host}/{GRAPH_VERSION}"
+
+
 def credentials(token: str | None = None, ig_user_id: str | None = None) -> tuple[str, str]:
-    token = (token if token is not None else os.environ.get(TOKEN_ENV, "")).strip()
+    token = _access_token(token)
     ig_user_id = (ig_user_id if ig_user_id is not None else os.environ.get(USER_ENV, "")).strip()
     return token, ig_user_id
 
@@ -130,11 +165,26 @@ def is_public_base_url(base_url: str | None = None) -> bool:
         and not host.endswith(".local")
 
 
+def media_dir(dest_dir: str | Path | None = None) -> Path:
+    """공개 릴스 디렉터리 경로. 인자는 테스트·CLI 용 임시 경로 대체."""
+    return Path(dest_dir) if dest_dir else config.REELS_MEDIA_DIR
+
+
+def ensure_media_dir(dest_dir: str | Path | None = None) -> Path:
+    """public/media/reels 를 만든다(이미 있으면 그대로).
+
+    VPS 처럼 /app/public 을 volume/bind mount 해서 첫 배포 때 디렉터리가 비어 있는
+    경우에도 업로드·검사 전에 한 번 만들어 둔다. 쓰기 권한이 없으면 OSError 가 올라간다.
+    """
+    path = media_dir(dest_dir)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def stage_video(video: str | Path, dest_dir: str | Path | None = None) -> Path:
     """MP4 를 공개 정적 디렉터리(public/media/reels)로 옮긴다. 이미 있으면 그대로."""
     src = Path(video)
-    dest_dir = Path(dest_dir) if dest_dir else config.REELS_MEDIA_DIR
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_dir = ensure_media_dir(dest_dir)
     if src.parent.resolve() == dest_dir.resolve():
         return src
     dest = dest_dir / src.name
@@ -149,20 +199,36 @@ def check_setup() -> dict:
     token, ig_user_id = credentials()
     missing = missing_credentials()
     url = public_video_url("sample.mp4")
-    return {
+    media_error = ""
+    try:  # bind mount 직후처럼 디렉터리가 비어 있어도 여기서 만든다.
+        ensure_media_dir()
+    except OSError as exc:
+        media_error = str(exc)
+    info = {
         "ok": not missing,
         "missing": missing,
-        "graph_base": GRAPH_BASE,
+        "graph_base": graph_base(),
+        "graph_version": GRAPH_VERSION,
         "public_base_url": public_base_url(),
         "media_dir": str(config.REELS_MEDIA_DIR),
         "media_dir_exists": config.REELS_MEDIA_DIR.is_dir(),
+        "media_dir_writable": os.access(config.REELS_MEDIA_DIR, os.W_OK),
+        "media_dir_error": media_error,
         "public_base_url_is_public": is_public_base_url(),
         "example_video_url": url,
         "hint": ("Meta 개발자 콘솔 → 앱 → Instagram Graph API → 액세스 토큰 발급 후 "
-                 f"{TOKEN_ENV}·{USER_ENV} 를 .env 에 넣으면 자동 업로드가 켜집니다."
+                 f"{TOKEN_ENV}·{USER_ENV} 를 .env 에 넣으면 자동 업로드가 켜집니다. "
+                 "토큰이 IG… 로 시작하면 graph.instagram.com, EAA… 면 graph.facebook.com 으로 "
+                 f"자동 선택됩니다({BASE_ENV} 로 직접 지정 가능)."
                  if missing else "자격증명 설정됨 — 업로드 가능"),
         "token_prefix": (token[:6] + "…") if token else "",
     }
+    return info
+
+
+def check_config() -> dict:
+    """이전 이름 호환 — 설정 상태 요약(check_setup 과 동일)."""
+    return check_setup()
 
 
 def check_public_url(url: str, timeout: int = 8) -> dict:
@@ -278,11 +344,13 @@ def publish_reels_to_instagram(mp4_path: str | Path, caption: str,
         return result
 
     opener = opener or default_opener
+    base = graph_base(token)
+    result["graph_base"] = base
     started = clock()
 
     # 1) 미디어 컨테이너 생성
     try:
-        container = opener("POST", f"{GRAPH_BASE}/{ig_user_id}/media", {
+        container = opener("POST", f"{base}/{ig_user_id}/media", {
             "media_type": "REELS",
             "video_url": url,
             "caption": caption,
@@ -310,7 +378,7 @@ def publish_reels_to_instagram(mp4_path: str | Path, caption: str,
     while True:
         attempts += 1
         try:
-            info = opener("GET", f"{GRAPH_BASE}/{creation_id}", {
+            info = opener("GET", f"{base}/{creation_id}", {
                 "fields": "status_code,status",
                 "access_token": token,
             })
@@ -339,7 +407,7 @@ def publish_reels_to_instagram(mp4_path: str | Path, caption: str,
 
     # 3) 게시
     try:
-        published = opener("POST", f"{GRAPH_BASE}/{ig_user_id}/media_publish", {
+        published = opener("POST", f"{base}/{ig_user_id}/media_publish", {
             "creation_id": creation_id,
             "access_token": token,
         })
@@ -363,7 +431,7 @@ def publish_reels_to_instagram(mp4_path: str | Path, caption: str,
     })
     if media_id:
         try:  # 게시물 링크는 부가 정보 — 실패해도 업로드 성공은 유지
-            info = opener("GET", f"{GRAPH_BASE}/{media_id}",
+            info = opener("GET", f"{base}/{media_id}",
                           {"fields": "permalink", "access_token": token})
             result["permalink"] = info.get("permalink")
         except Exception:  # noqa: BLE001

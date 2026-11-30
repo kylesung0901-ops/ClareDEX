@@ -200,9 +200,13 @@ python3 sns_studio.py reels --date 2026-11-30 --market live \
 | 텔레그램 | `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHANNEL_ID` | `sendMessage` (속보 헤드라인 + 오늘 포맷 본문 + 전문 링크) |
 | 인스타 릴스 | `INSTAGRAM_ACCESS_TOKEN` + `IG_USER_ID` | `sns_studio.generate_reels_video` 로 MP4 생성 → Graph API 컨테이너 → 상태 폴링 → `media_publish` |
 
-- 인스타 릴스 MP4 는 `public/media/reels/reels_{YYYYMMDD}_{HHMM}.mp4` 로 저장되고 `https://www.claredex.com/media/reels/{파일}.mp4` 로 공개된다 (Meta 가 `video_url` 로 직접 내려받는다). `server.py` 가 이 경로에 **Range(206) · `video/mp4`** 로 응답한다.
-- `CLAREDEX_PUBLIC_BASE_URL` 기본값은 `https://www.claredex.com` 이다. localhost 면 Meta 가 영상을 받을 수 없으므로 업로드하지 않고 `not_public_base_url` 로 알린다.
+- 인스타 릴스 MP4 는 `public/media/reels/reels_{YYYYMMDD}_{HHMM}.mp4` 로 저장되고 `https://www.claredex.com/media/reels/{파일}.mp4` 로 공개된다 (Meta 가 `video_url` 로 직접 내려받는다). `server.py` 가 이 경로에 **Range(206) · `video/mp4`** 로 응답한다.- `CLAREDEX_PUBLIC_BASE_URL` 기본값은 `https://www.claredex.com` 이다. localhost 면 Meta 가 영상을 받을 수 없으므로 업로드하지 않고 `not_public_base_url` 로 알린다.
 - 토큰이 없으면 크래시하지 않고 dry-run 결과(빠진 환경변수·다음에 할 일)만 돌려준다.
+- Graph API 호스트는 토큰 접두어로 자동 선택된다 (`ig_reels_publish.graph_base`).
+  - `IGAAO…` 처럼 **IG 로 시작하는 토큰**(Meta 의 `Instagram 로그인이 포함된 API 설정`에서 발급) → `https://graph.instagram.com/v21.0`
+  - `EAA…` (Facebook 로그인 방식) → `https://graph.facebook.com/v21.0`
+  - `IG_GRAPH_BASE` 를 설정하면 둘 다 무시하고 그 주소를 쓴다 (버전까지 포함, 끝 `/` 는 제거). 예) `IG_GRAPH_BASE=https://graph.instagram.com/v21.0`
+  - IG 토큰을 `graph.facebook.com` 으로 보내면 `code 190 · Invalid OAuth access token - Cannot parse access token` 이 난다.
 - MP4 생성은 인스타 자격증명이 있을 때만 한다 (`SNS_AUTOPILOT_VIDEO=always` 면 채널과 무관하게 생성).
 
 ```bash

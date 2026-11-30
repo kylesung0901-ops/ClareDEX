@@ -1278,6 +1278,30 @@ def sns_autopilot_checks() -> None:
                   and dryrun_ig["video_url"].endswith("/media/reels/clip.mp4"),
                   "인스타 업로더: 토큰 미설정 시 크래시 없이 dry-run + 안내",
                   dryrun_ig["video_url"])
+
+            # 토큰 종류에 따른 Graph API 호스트 선택 (IG… → graph.instagram.com)
+            saved_base = os.environ.pop("IG_GRAPH_BASE", None)
+            saved_token = os.environ.get("INSTAGRAM_ACCESS_TOKEN")
+            try:
+                os.environ["INSTAGRAM_ACCESS_TOKEN"] = "IGAAOZ-verify-token"
+                ig_base = ig.graph_base()
+                os.environ["INSTAGRAM_ACCESS_TOKEN"] = "EAA-verify-token"
+                fb_base = ig.graph_base()
+                os.environ["IG_GRAPH_BASE"] = "https://graph.example.com/v21.0/"
+                override_base = ig.graph_base()
+            finally:
+                os.environ.pop("IG_GRAPH_BASE", None)
+                if saved_base is not None:
+                    os.environ["IG_GRAPH_BASE"] = saved_base
+                if saved_token is None:
+                    os.environ.pop("INSTAGRAM_ACCESS_TOKEN", None)
+                else:
+                    os.environ["INSTAGRAM_ACCESS_TOKEN"] = saved_token
+            check(ig_base == f"https://graph.instagram.com/{ig.GRAPH_VERSION}"
+                  and fb_base == f"https://graph.facebook.com/{ig.GRAPH_VERSION}"
+                  and override_base == "https://graph.example.com/v21.0",
+                  "Graph base 자동 선택: IG… 토큰 → graph.instagram.com · EAA… → graph.facebook.com · IG_GRAPH_BASE 우선",
+                  f"{ig_base} · {fb_base} · {override_base}")
         finally:
             for name, value in saved.items():
                 if value:

@@ -48,7 +48,7 @@ ENV_KEYS = ("THREADS_ACCESS_TOKEN", "THREADS_USER_ID", "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_CHANNEL_ID", "INSTAGRAM_ACCESS_TOKEN", "IG_USER_ID",
             "SNS_AUTOPILOT_STATE_FILE", "SNS_AUTOPILOT_DAILY_LIMIT",
             "SNS_AUTOPILOT_COOLDOWN_HOURS", "SNS_AUTOPILOT_VIDEO",
-            "CLAREDEX_PUBLIC_BASE_URL")
+            "IG_GRAPH_BASE", "CLAREDEX_PUBLIC_BASE_URL")
 
 
 @contextlib.contextmanager
@@ -349,6 +349,84 @@ class RunWithFakePublishersTest(unittest.TestCase):
             self.assertEqual(result["channels"]["threads"]["error"], "boom")
 
 
+class GraphBaseTest(unittest.TestCase):
+    """Graph API base URL 자동 선택 — IG 로 시작하는 토큰은 graph.instagram.com."""
+
+    IG_TOKEN = "IGAAOZexample-token-1234"
+    FB_TOKEN = "EAAexample-token-5678"
+
+    def test_instagram_login_token_uses_graph_instagram(self):
+        with env(INSTAGRAM_ACCESS_TOKEN=self.IG_TOKEN):
+            self.assertEqual(ig.graph_base(), "https://graph.instagram.com/v21.0")
+            self.assertEqual(ig.graph_base(self.IG_TOKEN), "https://graph.instagram.com/v21.0")
+        self.assertEqual(ig.graph_base(self.IG_TOKEN), "https://graph.instagram.com/v21.0")
+
+    def test_facebook_login_token_uses_graph_facebook(self):
+        with env(INSTAGRAM_ACCESS_TOKEN=self.FB_TOKEN):
+            self.assertEqual(ig.graph_base(), "https://graph.facebook.com/v21.0")
+        self.assertEqual(ig.graph_base(self.FB_TOKEN), "https://graph.facebook.com/v21.0")
+
+    def test_missing_token_falls_back_to_graph_facebook(self):
+        with env():
+            self.assertEqual(ig.graph_base(), "https://graph.facebook.com/v21.0")
+
+    def test_env_override_wins_and_strips_trailing_slash(self):
+        with env(INSTAGRAM_ACCESS_TOKEN=self.IG_TOKEN,
+                 IG_GRAPH_BASE="https://graph.example.com/v20.0/"):
+            self.assertEqual(ig.graph_base(), "https://graph.example.com/v20.0")
+            self.assertEqual(ig.graph_base(self.FB_TOKEN), "https://graph.example.com/v20.0")
+
+    def test_blank_env_override_is_ignored(self):
+        with env(INSTAGRAM_ACCESS_TOKEN=self.IG_TOKEN, IG_GRAPH_BASE="   "):
+            self.assertEqual(ig.graph_base(), "https://graph.instagram.com/v21.0")
+
+    def test_check_setup_reports_selected_base(self):
+        with env(INSTAGRAM_ACCESS_TOKEN=self.IG_TOKEN, IG_USER_ID="178"):
+            info = ig.check_setup()
+            alias = ig.check_config()
+        self.assertEqual(info["graph_base"], "https://graph.instagram.com/v21.0")
+        self.assertEqual(info["graph_base"], alias["graph_base"])
+        self.assertEqual(info["token_prefix"], "IGAAOZ…")
+
+    def test_check_setup_creates_missing_media_dir(self):
+        with env(), tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "public" / "media" / "reels"
+            self.assertFalse(missing.exists())
+            saved, config.REELS_MEDIA_DIR = config.REELS_MEDIA_DIR, missing
+            try:
+                info = ig.check_setup()
+            finally:
+                config.REELS_MEDIA_DIR = saved
+        self.assertTrue(info["media_dir_exists"], info)
+        self.assertEqual(info["media_dir_error"], "")
+
+    def test_publish_uses_instagram_host_for_ig_token(self):
+        calls = []
+
+        def opener(method, url, params):
+            calls.append(url)
+            if url.endswith("/media"):
+                return {"id": "c1"}
+            if "/c1" in url:
+                return {"status_code": "FINISHED"}
+            if url.endswith("/media_publish"):
+                return {"id": "m1"}
+            return {"permalink": "https://www.instagram.com/reel/x/"}
+
+        with env(INSTAGRAM_ACCESS_TOKEN=self.IG_TOKEN, IG_USER_ID="178"), \
+                tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "clip.mp4"
+            video.write_bytes(b"0" * 5000)
+            result = ig.publish_reels_to_instagram(video, "캡션", opener=opener,
+                                                   sleep=lambda _: None, clock=lambda: 0.0)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["graph_base"], "https://graph.instagram.com/v21.0")
+        self.assertTrue(calls)
+        for url in calls:
+            self.assertTrue(url.startswith("https://graph.instagram.com/v21.0/"), url)
+        self.assertEqual(calls[0], "https://graph.instagram.com/v21.0/178/media")
+
+
 class InstagramUploadTest(unittest.TestCase):
     def _video(self, tmp):
         path = Path(tmp) / "clip.mp4"
@@ -398,6 +476,8 @@ class InstagramUploadTest(unittest.TestCase):
         self.assertEqual(container_params["access_token"], "tok")
         self.assertEqual(len([c for c in calls if "/creation-1" in c[1]]), 2)
         self.assertEqual(result["permalink"], "https://www.instagram.com/reel/abc/")
+        self.assertEqual(result["graph_base"], ig.GRAPH_BASE, "EAA 토큰은 기존 facebook base 유지")
+        self.assertEqual(ig.GRAPH_BASE, "https://graph.facebook.com/v21.0")
 
     def test_container_error_status_stops(self):
         def opener(method, url, params):

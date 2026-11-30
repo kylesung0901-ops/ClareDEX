@@ -769,6 +769,10 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
             ready["instagram"]["ready"] or
             str(os.environ.get("SNS_AUTOPILOT_VIDEO", "")).lower() in ("1", "true", "always", "yes"))
         if want_video:
+            try:  # bind mount 로 빈 public/media/reels 여도 렌더·업로드 전에 만든다
+                ig_reels_publish.ensure_media_dir(video_dir or config.REELS_MEDIA_DIR)
+            except OSError as exc:  # noqa: BLE001 — 렌더러가 직접 처리하게 남기고 기록만
+                log(f"릴스 디렉터리 생성 실패: {exc}")
             video = (render_video or generate_reel)(
                 issue, bundle, day,
                 out_dir=video_dir or config.REELS_MEDIA_DIR, stem=reel_stem(now))
