@@ -17,6 +17,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -269,7 +270,20 @@ def server_checks(port: int) -> None:
         check(status == 200 and "text/html" in headers.get("Content-Type", ""), "GET / → 200 text/html", f"HTTP {status}")
         check("공식 원문으로 읽는 오늘의 시장" in html and "무료 가입" in html,
               "메인 히어로·가입 CTA 문구 포함")
-        check("최신 속보" in html and "공식 원문 ↗" in html, "타임라인(최신 속보) 섹션 마크업 포함")
+        check("최신 속보" in html and "data-open-post" in html and "공식 원문 ↗" not in html,
+              "타임라인(최신 속보) 섹션 · 카드에서 외부 원문 링크 제거 · 제목이 상세 모달을 연다")
+        check('id="detailScrim"' in html and 'class="flow-card"' in html and "flow-step" in html
+              and "flow-lock" in html,
+              "상세 모달·네온 순서도 마크업")
+        check("무료 가입하고 전체 보기" in html and "claredex_member" in html
+              and 'id="flowLogin"' in html,
+              "S등급 가입 게이트 + 잠금 안 로그인 링크")
+        check('id="reactions"' in html and 'id="commentForm"' in html and "답글" in html,
+              "상세 모달 반응 버튼·댓글/대댓글 폼")
+        check('id="loginBtn"' in html and 'id="loginPassword"' in html
+              and 'id="loginForgot"' in html and "login-scrim" in html,
+              "헤더 로그인 · 번호+비밀번호 모달 · 비밀번호 찾기")
+        check("password" in html and "30일" in html, "로그인 모달: 30일 유지 안내")
         check('class="featured"' in html and 'id="featured"' in html and "오늘의 한 장" in html,
               "메인 '오늘의 한 장' 카드")
         check('id="featuredCta"' in html and "function watchKeyForPost" in html
@@ -286,6 +300,12 @@ def server_checks(port: int) -> None:
               "가입 화면 540px 단일 컬럼 카드")
         check(".feed-item.is-s" in css and ".badge-s" in css,
               "S등급 강조 스타일 (is-s · badge-s)")
+        check(all(token in css for token in (".card-veil", ".detail-modal", ".flow-card",
+                                             ".flow-step", ".react-btn", ".comment.is-reply",
+                                             ".login-modal", ".btn-pw-toggle")),
+              "카드 호버 글래스 바 · 다크 모달 · 네온 순서도 · 반응/대댓글 · 로그인 스타일")
+        check("backdrop-filter" in css and "linear-gradient" in css and "box-shadow" in css,
+              "글래스모픽·네온 글로우(box-shadow + gradient border) 적용")
         ticker_pos = html.find('class="ticker"')
         hero_pos = html.find('class="hero"')
         featured_pos = html.find('id="featured"')
@@ -1064,6 +1084,9 @@ def server_checks(port: int) -> None:
               and set(autopilot_info.get("channels") or {}) == {"threads", "telegram", "instagram"},
               "GET /api/admin/sns-autopilot → 오늘 횟수·쿨다운·채널 준비 상태",
               f"HTTP {status} · {autopilot_info.get('count')}/{autopilot_info.get('limit')}")
+
+        # 상세 모달 반응·댓글 · 번호+비밀번호 로그인 (같은 테스트 서버에서)
+        engagement_checks(base)
     finally:
         proc.terminate()
         try:
@@ -1072,6 +1095,189 @@ def server_checks(port: int) -> None:
             proc.kill()
             proc.wait(timeout=5)
         check(proc.poll() is not None, "테스트 서버 정상 종료", f"exit={proc.returncode}")
+
+
+def engagement_checks(base: str) -> None:
+    """상세 모달의 반응·댓글(대댓글)과 번호+비밀번호 로그인 · 운영자 텔레그램 알림."""
+    print("\n── 2-2. 반응·댓글 · 번호+비밀번호 로그인 · 운영자 알림 ──────")
+    from unittest import mock
+
+    status, _, raw = http(base + "/api/posts?limit=5")
+    posts = json.loads(raw).get("posts") or []
+    if not check(status == 200 and bool(posts), "반응·댓글 확인용 글 목록", f"{len(posts)}건"):
+        return
+    post = posts[0]
+    pid = int(post["id"])
+    flow = post.get("flow") or {}
+    check(isinstance(flow.get("steps"), list) and len(flow["steps"]) == 4
+          and all(step.get("label") and step.get("text") for step in flow["steps"]),
+          "글마다 4단계 네온 순서도(flow) 포함", f"{flow.get('badge')}")
+    check(flow.get("aha") and flow.get("kind"), "순서도: 한 줄 '아하' + 유형 배지", flow.get("kind"))
+
+    # ---------- 반응
+    status, _, raw = http(f"{base}/api/posts/{pid}/engagement")
+    eng = json.loads(raw)
+    check(status == 200 and set(eng.get("reactions") or {}) == set(db.REACTION_KINDS)
+          and isinstance(eng.get("comments"), list),
+          "GET /api/posts/<id>/engagement → 반응 4종 + 댓글 트리", f"HTTP {status}")
+    like0 = int((eng.get("reactions") or {}).get("like") or 0)
+    status, _, raw = http(f"{base}/api/posts/{pid}/reactions", "POST", {"kind": "like", "delta": 1})
+    up = json.loads(raw)
+    check(status == 200 and up["reactions"]["like"] == like0 + 1, "POST reactions +1 (좋아요)", f"HTTP {status}")
+    status, _, raw = http(f"{base}/api/posts/{pid}/reactions", "POST", {"kind": "like", "delta": -1})
+    down = json.loads(raw)
+    check(status == 200 and down["reactions"]["like"] == like0, "POST reactions -1 (토글 취소)")
+    status, _, raw = http(f"{base}/api/posts/{pid}/reactions", "POST", {"kind": "clap", "delta": 1})
+    check(status == 400, "허용되지 않는 반응 종류 → 400", f"HTTP {status}")
+    status, _, raw = http(f"{base}/api/posts/99999999/engagement")
+    check(status == 404, "없는 글의 engagement → 404", f"HTTP {status}")
+
+    # ---------- 댓글 · 대댓글
+    status, _, raw = http(f"{base}/api/posts/{pid}/comments", "POST",
+                          {"author_name": "검증", "body": "댓글 검증입니다."})
+    c1 = json.loads(raw)
+    check(status == 201 and c1.get("comment_count", 0) >= 1
+          and (c1["comments"][-1].get("body") == "댓글 검증입니다."),
+          "POST comments → 201 · 댓글 저장", f"HTTP {status}")
+    top_id = c1["comments"][-1]["id"] if c1.get("comments") else None
+    status, _, raw = http(f"{base}/api/posts/{pid}/comments", "POST",
+                          {"body": "대댓글 검증입니다.", "parent_id": top_id})
+    c2 = json.loads(raw)
+    replies = (c2["comments"][-1].get("replies") if c2.get("comments") else []) or []
+    check(status == 201 and replies and replies[-1]["body"] == "대댓글 검증입니다."
+          and replies[-1]["author_name"] == "익명",
+          "POST comments parent_id → 대댓글 저장 · 닉네임 없으면 익명", f"HTTP {status}")
+    status, _, raw = http(f"{base}/api/posts/{pid}/comments", "POST", {"body": "   "})
+    check(status == 400, "빈 댓글 → 400", f"HTTP {status}")
+    status, _, raw = http(f"{base}/api/posts/{pid}/comments", "POST", {"body": "x" * 501})
+    check(status == 400, "500자 초과 댓글 → 400", f"HTTP {status}")
+    status, _, raw = http(f"{base}/api/posts/{pid}/comments", "POST", {"body": "부모 없음", "parent_id": 99999999})
+    check(status == 400, "없는 부모 댓글 → 400", f"HTTP {status}")
+    with db.session() as conn:
+        conn.execute("DELETE FROM post_comments WHERE author_name = '검증' AND post_id = ?", (pid,))
+        conn.execute("DELETE FROM post_reactions WHERE post_id = ?", (pid,))
+        conn.commit()
+
+    # ---------- 번호 + 비밀번호 로그인 (문자 0원)
+    phone = "010-9876-1234"
+    password = "verify-pass-2026"
+    status, _, raw = http(base + "/api/auth/send-sms-otp", "POST", {"phone": phone})
+    sms = json.loads(raw)
+    code = sms.get("preview_code")
+    if code:
+        http(base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
+    status, headers, raw = http(base + "/api/signup", "POST",
+                                {"phone": phone, "name": "검증회원", "password": password,
+                                 "watchlist": ["BTC", "NVDA"]})
+    signed = json.loads(raw)
+    cookie_header = headers.get("Set-Cookie") or ""
+    check(status == 201 and signed.get("ok") and "Max-Age=2592000" in cookie_header,
+          "가입(비밀번호 포함) → 201 · 30일 세션 쿠키", cookie_header[:70])
+    check(bool(signed.get("member")) and signed["member"].get("name") == "검증회원",
+          "가입 응답에 회원 정보(헤더 표시용)")
+    with db.session() as conn:
+        stored = db.get_user_by_phone(conn, phone)
+    check(bool(stored and stored.get("password_hash"))
+          and stored["password_hash"].startswith("pbkdf2_sha256$")
+          and password not in str(stored.get("password_hash")),
+          "비밀번호는 PBKDF2 해시로만 저장(평문 없음)", str(stored.get("password_hash", ""))[:28] + "…")
+
+    status, headers, raw = http(base + "/api/login", "POST", {"phone": phone, "password": password})
+    logged = json.loads(raw)
+    check(status == 200 and logged.get("ok") and logged["member"]["name"] == "검증회원"
+          and "Max-Age=2592000" in (headers.get("Set-Cookie") or ""),
+          "POST /api/login (번호+비밀번호) → 200 · 30일 쿠키", f"HTTP {status}")
+    token_cookie = ""
+    for part in (headers.get("Set-Cookie") or "").split(";"):
+        if part.strip().startswith("claredex_member_session="):
+            token_cookie = part.strip()
+    status, _, raw = http(base + "/api/me", cookie=token_cookie)
+    me = json.loads(raw)
+    check(status == 200 and me.get("signed_in") is True and (me.get("member_info") or {}).get("phone") == phone,
+          "GET /api/me (세션 쿠키) → 로그인 회원 정보", f"HTTP {status}")
+    status, _, raw = http(base + "/api/login", "POST", {"phone": phone, "password": "wrong-pass-9"})
+    check(status == 401 and json.loads(raw).get("code") == "bad_password",
+          "틀린 비밀번호 → 401 bad_password", f"HTTP {status}")
+    status, _, raw = http(base + "/api/login", "POST", {"phone": "010-0000-9999", "password": password})
+    check(status == 404 and json.loads(raw).get("code") == "not_member",
+          "가입 안 된 번호 → 404 not_member", f"HTTP {status}")
+    status, _, raw = http(base + "/api/login", "POST", {"phone": phone, "password": ""})
+    check(status == 400, "비밀번호 미입력 → 400", f"HTTP {status}")
+
+    # 비밀번호 없이 만들어진 기존 계정 → password_not_set 안내
+    legacy_phone = "010-9876-5555"
+    with db.session() as conn:
+        db.upsert_user(conn, email=None, name="기존회원", provider="phone", watchlist=["BTC"],
+                       phone=legacy_phone, phone_verified=True)
+    status, _, raw = http(base + "/api/login", "POST", {"phone": legacy_phone, "password": password})
+    legacy = json.loads(raw)
+    check(status == 409 and legacy.get("code") == "password_not_set"
+          and legacy.get("reset_url", "").startswith("/signup"),
+          "비밀번호 미설정 기존 계정 → 409 password_not_set + 재설정 안내", f"HTTP {status}")
+
+    # 비밀번호 재설정(문자 1회) → 새 비밀번호로 로그인
+    reset_phone = "010-9876-7777"
+    with db.session() as conn:
+        db.upsert_user(conn, email=None, name="재설정회원", provider="phone", watchlist=["BTC"],
+                       phone=reset_phone, phone_verified=True)
+        db.set_user_password(conn, reset_phone, "old-pass-1234")
+    status, _, raw = http(base + "/api/auth/send-sms-otp", "POST", {"phone": reset_phone})
+    reset_sms = json.loads(raw)
+    reset_code = reset_sms.get("preview_code")
+    if reset_code:
+        new_password = "reset-pass-4321"
+        status, headers, raw = http(base + "/api/password-reset", "POST",
+                                    {"phone": reset_phone, "code": reset_code, "new_password": new_password})
+        reset = json.loads(raw)
+        check(status == 200 and reset.get("ok") and "Max-Age=2592000" in (headers.get("Set-Cookie") or ""),
+              "POST /api/password-reset (문자 인증 후) → 200 · 자동 로그인", f"HTTP {status}")
+        status, _, raw = http(base + "/api/login", "POST", {"phone": reset_phone, "password": new_password})
+        check(status == 200, "재설정한 비밀번호로 로그인", f"HTTP {status}")
+        status, _, raw = http(base + "/api/login", "POST", {"phone": reset_phone, "password": "old-pass-1234"})
+        check(status == 401, "이전 비밀번호는 거부", f"HTTP {status}")
+        status, _, raw = http(base + "/api/password-reset", "POST",
+                              {"phone": reset_phone, "code": "000000", "new_password": "another-pass-1"})
+        check(status in (400, 429), "잘못된 인증번호 재설정 → 거부", f"HTTP {status}")
+    else:
+        check(True, "실제 문자 발송 모드 — 비밀번호 재설정은 코드 미노출로 건너뜀")
+
+    # ---------- 운영자 텔레그램 알림 (가입 즉시 · 설정된 경우에만)
+    env_keys = ("ADMIN_TELEGRAM_BOT_TOKEN", "ADMIN_TELEGRAM_CHAT_ID")
+    saved_env = {key: os.environ.pop(key, None) for key in env_keys}
+    try:
+        check(server.admin_telegram_target() is None
+              and server.notify_admin_signup(phone="010-1111-2222") is None,
+              "텔레그램 미설정 → 가입 알림을 보내지 않는다")
+        sent: list[str] = []
+        done = threading.Event()
+
+        def _fake_send(text: str) -> dict:
+            sent.append(text)
+            done.set()
+            return {"ok": True}
+
+        os.environ["ADMIN_TELEGRAM_BOT_TOKEN"] = "verify-token"
+        os.environ["ADMIN_TELEGRAM_CHAT_ID"] = "-1001234567890"
+        with mock.patch.object(server, "_send_admin_telegram", _fake_send):
+            thread = server.notify_admin_signup(name="검증회원", phone="010-9876-1234",
+                                                email=None, assets=["BTC"], alert_summary="김프 +3.0% 이상")
+            fired = bool(thread) and done.wait(5)
+        check(fired and len(sent) == 1 and "클레어덱스 신규 가입" in sent[0]
+              and "010-9876-1234" in sent[0] and "김프 +3.0% 이상" in sent[0],
+              "가입 알림: 데몬 스레드로 텔레그램 1통(성함·번호·관심자산·비상벨)", str(sent[:1])[:120])
+        check("notify_admin_signup(" in __import__("inspect").getsource(server)
+              and "notify_admin_signup(" in __import__("inspect").getsource(server.Handler.do_POST),
+              "/api/signup 처리에서 가입 알림을 호출")
+        os.environ.pop("ADMIN_TELEGRAM_CHAT_ID", None)
+        check(server.admin_telegram_target() is None
+              and server.notify_admin_signup(phone="010-1111-2222") is None,
+              "ADMIN_TELEGRAM_CHAT_ID 가 없으면 공개 채널로도 보내지 않는다")
+    finally:
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def collector_job_checks() -> None:

@@ -5,7 +5,10 @@ brief 의 3개 테이블(posts, users, naver_drafts)을 그대로 만들고,
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from typing import Any, Iterable
@@ -146,6 +149,30 @@ CREATE TABLE IF NOT EXISTS naver_drafts (
     image_path   TEXT,
     created_at   TEXT NOT NULL
 );
+
+-- 상세 모달 반응(좋아요·별표·호재·주의) 집계 — 글 1건 + 종류당 한 행
+CREATE TABLE IF NOT EXISTS post_reactions (
+    post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    kind    TEXT NOT NULL,
+    count   INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (post_id, kind)
+);
+
+CREATE INDEX IF NOT EXISTS idx_post_reactions_post ON post_reactions(post_id);
+
+-- 상세 모달 댓글·대댓글 — parent_id 가 NULL 이면 최상위 댓글
+CREATE TABLE IF NOT EXISTS post_comments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id     INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    parent_id   INTEGER REFERENCES post_comments(id) ON DELETE CASCADE,
+    author_name TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_post_comments_post ON post_comments(post_id, id);
+CREATE INDEX IF NOT EXISTS idx_post_comments_parent ON post_comments(parent_id);
 """
 
 
@@ -193,6 +220,9 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
             ("phone_verified", "ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0"),
             ("marketing_agreed", "ALTER TABLE users ADD COLUMN marketing_agreed INTEGER NOT NULL DEFAULT 0"),
             ("marketing_agreed_at", "ALTER TABLE users ADD COLUMN marketing_agreed_at TEXT"),
+            # 재방문 로그인(번호 + 비밀번호): 문자 발송 없이 로그인하기 위한 해시
+            ("password_hash", "ALTER TABLE users ADD COLUMN password_hash TEXT"),
+            ("password_updated_at", "ALTER TABLE users ADD COLUMN password_updated_at TEXT"),
         ):
             if column not in user_cols:
                 conn.execute(ddl)
@@ -1223,6 +1253,209 @@ def recent_alert_logs(conn: sqlite3.Connection, limit: int = 20) -> list[dict[st
         "SELECT * FROM alert_logs ORDER BY id DESC LIMIT ?", (int(limit),)
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------- 반응 · 댓글 (상세 모달)
+
+REACTION_KINDS = ("like", "star", "bull", "caution")
+REACTION_MAX_DELTA = 5          # 한 번에 움직일 수 있는 최대 증감
+COMMENT_MAX_LEN = 500           # 댓글 본문 최대 길이(자)
+COMMENT_AUTHOR_MAX = 40         # 닉네임 최대 길이
+
+
+def post_exists(conn: sqlite3.Connection, post_id: int) -> bool:
+    row = conn.execute("SELECT 1 FROM posts WHERE id = ?", (int(post_id),)).fetchone()
+    return row is not None
+
+
+def reaction_counts(conn: sqlite3.Connection, post_id: int) -> dict[str, int]:
+    """글 1건의 반응 집계 — 종류별 0으로 채운 dict."""
+    counts = {kind: 0 for kind in REACTION_KINDS}
+    rows = conn.execute(
+        "SELECT kind, count FROM post_reactions WHERE post_id = ?", (int(post_id),)
+    ).fetchall()
+    for row in rows:
+        kind = str(row["kind"])
+        if kind in counts:
+            counts[kind] = max(0, int(row["count"] or 0))
+    return counts
+
+
+def bump_reaction(conn: sqlite3.Connection, post_id: int, kind: str, delta: int) -> dict[str, int]:
+    """반응 수를 증감한다(0 미만으로는 내려가지 않는다). 갱신된 전체 집계를 돌려준다."""
+    kind = str(kind or "").strip()
+    if kind not in REACTION_KINDS:
+        raise ValueError(f"지원하지 않는 반응입니다: {kind}")
+    try:
+        delta = int(delta)
+    except (TypeError, ValueError):
+        raise ValueError("delta 는 정수여야 합니다.") from None
+    delta = max(-REACTION_MAX_DELTA, min(REACTION_MAX_DELTA, delta))
+    conn.execute(
+        """INSERT INTO post_reactions (post_id, kind, count, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(post_id, kind) DO UPDATE SET
+             count = MAX(0, post_reactions.count + excluded.count),
+             updated_at = excluded.updated_at""",
+        (int(post_id), kind, delta, config.iso_kst()),
+    )
+    conn.commit()
+    return reaction_counts(conn, post_id)
+
+
+def add_comment(conn: sqlite3.Connection, post_id: int, author_name: str | None,
+                body: str, parent_id: int | None = None) -> dict[str, Any]:
+    """댓글 저장. parent_id 가 대댓글이면 같은 글의 최상위 댓글 아래로 붙인다(2단계까지)."""
+    text = str(body or "").strip()
+    if not text:
+        raise ValueError("댓글 내용을 입력해 주세요.")
+    if len(text) > COMMENT_MAX_LEN:
+        raise ValueError(f"댓글은 {COMMENT_MAX_LEN}자 이내로 남겨 주세요.")
+    author = str(author_name or "").strip() or "익명"
+    if len(author) > COMMENT_AUTHOR_MAX:
+        author = author[:COMMENT_AUTHOR_MAX]
+    parent: int | None = None
+    if parent_id not in (None, "", 0):
+        try:
+            parent = int(parent_id)
+        except (TypeError, ValueError):
+            raise ValueError("parent_id 는 숫자여야 합니다.") from None
+        row = conn.execute(
+            "SELECT id, post_id, parent_id FROM post_comments WHERE id = ?", (parent,)
+        ).fetchone()
+        if not row or int(row["post_id"]) != int(post_id):
+            raise ValueError("답글을 달 댓글을 찾지 못했습니다.")
+        # 대댓글에 다시 답글을 달면 화면이 깊어지지 않도록 최상위 댓글 밑으로 모은다.
+        if row["parent_id"] is not None:
+            parent = int(row["parent_id"])
+    cur = conn.execute(
+        """INSERT INTO post_comments (post_id, parent_id, author_name, body, created_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        (int(post_id), parent, author, text, config.iso_kst()),
+    )
+    conn.commit()
+    saved = conn.execute("SELECT * FROM post_comments WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _comment_dict(saved)
+
+
+def _comment_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": int(row["id"]),
+        "post_id": int(row["post_id"]),
+        "parent_id": int(row["parent_id"]) if row["parent_id"] is not None else None,
+        "author_name": row["author_name"],
+        "body": row["body"],
+        "created_at": row["created_at"],
+    }
+
+
+def list_comments(conn: sqlite3.Connection, post_id: int, limit: int = 300) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM post_comments WHERE post_id = ? ORDER BY id ASC LIMIT ?",
+        (int(post_id), int(limit)),
+    ).fetchall()
+    return [_comment_dict(r) for r in rows]
+
+
+def comment_tree(conn: sqlite3.Connection, post_id: int, limit: int = 300) -> list[dict[str, Any]]:
+    """최상위 댓글 + 그 아래 대댓글(replies)로 묶어 돌려준다."""
+    flat = list_comments(conn, post_id, limit=limit)
+    by_id = {c["id"]: dict(c, replies=[]) for c in flat}
+    roots: list[dict[str, Any]] = []
+    for comment in flat:
+        node = by_id[comment["id"]]
+        parent_id = comment.get("parent_id")
+        if parent_id and parent_id in by_id:
+            by_id[parent_id]["replies"].append(node)
+        else:
+            roots.append(node)
+    return roots
+
+
+def engagement_payload(conn: sqlite3.Connection, post_id: int) -> dict[str, Any]:
+    """상세 모달 1회 호출용 — 반응 집계 + 댓글·대댓글 + 총 댓글 수."""
+    comments = comment_tree(conn, post_id)
+    total = sum(1 + len(c["replies"]) for c in comments)
+    return {
+        "post_id": int(post_id),
+        "reactions": reaction_counts(conn, post_id),
+        "comments": comments,
+        "comment_count": total,
+    }
+
+
+def engagement_counts(conn: sqlite3.Connection, post_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+    """목록 화면용: 글 id → {reactions 총합, comment_count}. 쿼리 2번으로 끝낸다."""
+    wanted = [int(i) for i in post_ids]
+    if not wanted:
+        return {}
+    marks = ",".join("?" for _ in wanted)
+    out: dict[int, dict[str, Any]] = {i: {"reaction_count": 0, "comment_count": 0} for i in wanted}
+    for row in conn.execute(
+        f"SELECT post_id, SUM(count) AS total FROM post_reactions WHERE post_id IN ({marks}) GROUP BY post_id",
+        wanted,
+    ).fetchall():
+        out[int(row["post_id"])]["reaction_count"] = int(row["total"] or 0)
+    for row in conn.execute(
+        f"SELECT post_id, COUNT(*) AS total FROM post_comments WHERE post_id IN ({marks}) GROUP BY post_id",
+        wanted,
+    ).fetchall():
+        out[int(row["post_id"])]["comment_count"] = int(row["total"] or 0)
+    return out
+
+
+# ---------------------------------------------------------------- 비밀번호 · 재방문 로그인
+# 번호 + 비밀번호 로그인: 문자 발송 비용 0원. 비밀번호는 PBKDF2-HMAC-SHA256 + salt 로만 저장한다.
+PASSWORD_ALGO = "pbkdf2_sha256"
+PASSWORD_ITERATIONS = 200_000
+PASSWORD_MIN = 4
+PASSWORD_MAX = 72
+PASSWORD_SALT_BYTES = 16
+
+
+def hash_password(password: str) -> str:
+    """비밀번호 → 'pbkdf2_sha256$<iter>$<salt_hex>$<hash_hex>' (평문은 저장하지 않는다)."""
+    text = str(password or "")
+    if len(text) < PASSWORD_MIN:
+        raise ValueError(f"비밀번호는 {PASSWORD_MIN}자 이상이어야 합니다.")
+    if len(text) > PASSWORD_MAX:
+        raise ValueError(f"비밀번호는 {PASSWORD_MAX}자 이하여야 합니다.")
+    salt = os.urandom(PASSWORD_SALT_BYTES)
+    digest = hashlib.pbkdf2_hmac("sha256", text.encode("utf-8"), salt, PASSWORD_ITERATIONS)
+    return f"{PASSWORD_ALGO}${PASSWORD_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    """저장된 해시와 비교. 형식이 낯설거나 비어 있으면 False(예외 없이)."""
+    if not stored or not str(password or ""):
+        return False
+    try:
+        algo, iterations, salt_hex, digest_hex = str(stored).split("$")
+        if algo != PASSWORD_ALGO:
+            return False
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(digest_hex)
+        actual = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt, int(iterations))
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(actual, expected)
+
+
+def set_user_password(conn: sqlite3.Connection, phone: str | None, password: str) -> bool:
+    """휴대폰 번호로 회원을 찾아 비밀번호 해시를 저장한다. 회원이 없으면 False."""
+    user = get_user_by_phone(conn, phone)
+    if not user:
+        return False
+    conn.execute(
+        "UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = ?",
+        (hash_password(password), config.iso_kst(), int(user["id"])),
+    )
+    conn.commit()
+    return True
+
+
+def user_has_password(user: dict | None) -> bool:
+    return bool(user and str(user.get("password_hash") or "").strip())
 
 
 if __name__ == "__main__":

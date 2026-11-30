@@ -26,6 +26,7 @@
     </nav>
     <div class="header-actions">
       <a class="link-quiet" href="./">속보 보러가기</a>
+      <a class="link-quiet" href="/?login=1">로그인</a>
     </div>
   </div>
 </header>
@@ -38,6 +39,7 @@
       <h1>가입 전에 먼저 보세요<br>내 종목 3초 브리핑</h1>
       <span class="hero-rule" aria-hidden="true"></span>
       <p class="lead">관심자산을 고르면 최근 공식 공시와 다가오는 S등급 일정이 바로 뜹니다. 마음에 들면 휴대폰 번호 하나로 비상벨을 켜세요. 결제 정보는 필요하지 않습니다.</p>
+      <p class="auth-login-link">이미 가입하셨나요? <a href="/?login=1">휴대폰 번호로 로그인 →</a></p>
       <p class="req-note" id="requestNote" hidden></p>
     </div>
 
@@ -126,6 +128,17 @@
               <input id="name" name="name" type="text" placeholder="홍길동 / 코인덕후" autocomplete="nickname" maxlength="40">
               <div class="err" id="nameErr"></div>
               <div class="hint-inline">알림 인사말과 회원 관리에 쓰입니다. 실명이 아니어도 됩니다.</div>
+            </div>
+
+            <!-- 재방문 로그인: 문자 인증 없이 번호 + 비밀번호로 (이 기기 30일 유지) -->
+            <div class="field">
+              <label for="password">비밀번호 <span class="opt-tag">4자 이상</span></label>
+              <div class="verify-row">
+                <input id="password" name="password" type="password" placeholder="다음 로그인에 쓸 비밀번호" autocomplete="new-password" maxlength="72">
+                <button class="btn-code" type="button" id="pwToggle" aria-pressed="false">보기</button>
+              </div>
+              <div class="err" id="passwordErr"></div>
+              <div class="hint-inline">번호와 비밀번호로 로그인합니다. 다시 들어올 때 문자 인증이 필요 없고, 이 기기에서는 30일 동안 유지됩니다.</div>
             </div>
 
             <!-- 타점 비상벨: 김프·공포탐욕·롱숏이 정한 선을 넘는 순간 1초 문자 -->
@@ -316,6 +329,7 @@
   const $ = (s) => document.querySelector(s);
   const WATCH_KEY = "claredex_watchlist";
   const MEMBER_KEY = "claredex_member";
+  const MEMBER_INFO_KEY = "claredex_member_info";
   const LOCAL_USERS = "claredex_users";
 
   /* config.WATCHLIST_ASSETS 와 같은 목록 (수정 시 두 곳을 함께 바꾼다) */
@@ -432,6 +446,7 @@
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
   const emailValue = () => ($("#email").value || "").trim().toLowerCase();
   const nameValue = () => ($("#name").value || "").trim();
+  const passwordValue = () => $("#password").value || "";
   let cooldownTimers = {};
   const digits = (v) => String(v || "").replace(/[^0-9]/g, "");
   let EVENTS = [];
@@ -928,6 +943,24 @@
     toast("마케팅 활용 동의를 선택했습니다.");
   });
 
+  /* 비밀번호 보기/숨기기 */
+  $("#pwToggle").addEventListener("click", () => {
+    const field = $("#password");
+    const showing = field.type === "text";
+    field.type = showing ? "password" : "text";
+    $("#pwToggle").textContent = showing ? "보기" : "숨기기";
+    $("#pwToggle").setAttribute("aria-pressed", String(!showing));
+  });
+
+  /* ?mode=reset — 기존 계정의 비밀번호 재설정은 메인의 로그인 창에서 문자 1회로 진행한다 */
+  if (new URLSearchParams(location.search).get("mode") === "reset") {
+    const note = $("#requestNote");
+    if (note) {
+      note.hidden = false;
+      note.innerHTML = '기존 계정의 비밀번호 재설정은 <a href="/?reset=1">로그인 창에서 문자 인증 1회</a>로 진행해 주세요.';
+    }
+  }
+
   /* ------------------------------------------------------- 가입 제출 */
   $("#bellForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -954,13 +987,19 @@
       setMsg("#nameErr", "성함 또는 닉네임은 40자 이내로 입력해 주세요.");
       $("#name").focus(); return;
     }
+    const password = passwordValue();
+    if (password.length < 4) {
+      setMsg("#passwordErr", "비밀번호는 4자 이상으로 정해 주세요. 다음 로그인에 번호와 함께 씁니다.");
+      $("#password").focus(); return;
+    }
     const payload = {
       phone: phone,
       name: name || undefined,
       email: email || undefined,
       watchlist: Array.from(selected),
       marketing_agreed: $("#marketing").checked,
-      provider: email ? "email" : "phone"
+      provider: email ? "email" : "phone",
+      password: password
     };
     if (alertRule) {
       payload.alert_rule = {
@@ -975,7 +1014,7 @@
     btn.disabled = true; btn.textContent = "비상벨 켜는 중…";
     try {
       const data = await apiCall("/api/signup", payload);
-      afterSignup(data.user || {}, payload, data.alert_rule || null);
+      afterSignup(data.user || (data.member ? { name: data.member.name, phone: data.member.phone, watchlist: data.member.assets } : {}), payload, data.alert_rule || null);
     } catch (err) {
       if (err.network) {
         flow.previewMode = true;
@@ -1008,9 +1047,11 @@
   function afterSignup(user, payload, savedAlert) {
     const list = (user && user.watchlist && user.watchlist.length ? user.watchlist : payload.watchlist) || [];
     try {
-      localStorage.setItem(MEMBER_KEY, JSON.stringify({
+      /* 가입 완료 표시: 메인 상세 모달이 이 값('1')으로 S등급 잠금을 풉니다. */
+      localStorage.setItem(MEMBER_KEY, "1");
+      localStorage.setItem(MEMBER_INFO_KEY, JSON.stringify({
         email: payload.email || null,
-        name: payload.name || null,
+        name: (user && user.name) || payload.name || null,
         phone: payload.phone,
         watchlist: list,
         alert_rule: savedAlert || null,

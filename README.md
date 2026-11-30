@@ -28,6 +28,18 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 - 한글 폰트: `/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf` 를 사용하며, 다른 환경에서는 `thumbnail.py` 의 `FONT_CANDIDATES` 에 경로를 추가하면 됩니다.
 - `.env`(선택): `.env.example` 을 복사해 `OPENDART_API_KEY`, `ECOS_API_KEY` 를 넣으면 국내 공시·한국은행 기준금리 수집이 활성화됩니다. 키가 없으면 로그만 남기고 건너뜁니다.
 
+### 회원 로그인 · 운영자 가입 알림 환경변수
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `ADMIN_TELEGRAM_BOT_TOKEN` | 없음 | 운영자 개인 알림 봇 토큰(`@kylesungplan_bot`). 없으면 `TELEGRAM_BOT_TOKEN` 을 대신 씁니다. |
+| `ADMIN_TELEGRAM_CHAT_ID` | 없음 | 운영자 개인 chat id. **이 값이 없으면 알림을 보내지 않습니다** — 공개 채널(`TELEGRAM_CHANNEL_ID`)로 잘못 나가는 일을 막습니다. |
+| `CLAREDEX_SESSION_SECRET` | 자동 생성 | 회원 세션 쿠키 서명 키. 없으면 `data/session_secret` 에 만들어 두고 재사용합니다(볼륨에 보존). |
+
+회원은 **휴대폰 번호 + 비밀번호(4자 이상)** 로 다시 로그인합니다. 로그인에는 문자를 보내지 않아 비용이 0원이고, 성공하면 서명된 `claredex_member_session` 쿠키(`HttpOnly; SameSite=Lax`)로 **30일 동안** 로그인 상태가 유지됩니다.
+비밀번호는 `users.password_hash` 에 **PBKDF2-HMAC-SHA256(200,000회) + salt** 로만 저장합니다.
+비밀번호를 잊었으면 로그인 창의 **비밀번호를 잊으셨나요?** → 문자 인증 1회로 재설정합니다(`POST /api/password-reset`).
+
 ### 운영자 화면(`/admin`) 비밀번호
 
 `/admin/` 은 **운영자 전용 관리자 콘솔**이며 로그인 게이트 뒤에 있습니다.
@@ -87,6 +99,9 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 - **signup_verification** — 이메일별 인증 통과 상태(휴대폰, 이메일 인증 시각, 휴대폰 인증 시각). 인증 후 30분 안에만 가입 가능.
 - **phone_auth_state** — 휴대폰 번호별 인증 통과 상태(인증 시각, 갱신 시각). 이메일 없이 가입하는 1단계 퍼널의 기준이며 인증 후 30분 안에만 가입 가능.
 - **naver_publish** — 네이버 발행 이력(draft_id, post_id, status, url, message, attempted_at, published_at)
+- **post_reactions** — 글별 반응 집계(post_id, kind=`like`/`star`/`bull`/`caution`, count, updated_at). `(post_id, kind)` 기본키 하나로 모읍니다.
+- **post_comments** — 댓글·대댓글(post_id, parent_id(대댓글일 때), author_name, body, created_at). 대댓글의 대댓글은 2단계를 넘지 않도록 최상위 댓글 밑으로 모읍니다.
+- **users.password_hash / password_updated_at** — 재방문 로그인용 비밀번호 해시(PBKDF2-HMAC-SHA256 + salt). 예전 DB는 기동 시 `ALTER TABLE` 로 컬럼만 추가하며 기존 회원은 `password_hash` 가 비어 있어, 로그인 시 `password_not_set` 으로 안내하고 문자 1회 재설정으로 넘깁니다.
 
 `published_at`·`topic` 은 brief 의 필수 컬럼에 더해 사실 보존과 초안 품질을 위해 추가한 컬럼입니다.
 
@@ -99,7 +114,14 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/admin`, `/admin/` | 운영자 전용 관리자 콘솔 (미로그인 시 로그인 게이트, `noindex`·`no-store`) |
 | GET | `/admin/admin.css`, `/admin/app.js` | 콘솔 전용 자산 |
 | GET | `/api/ticker` | BTC KRW/USD, 김치프리미엄, 공포탐욕, 롱숏, USD/KRW, ETH. 실패 시 `data/market_cache.json` 폴백(`stale: true`) |
-| GET | `/api/posts?category=&tag=&q=&importance=&limit=` | 속보 목록 (importance=S/A/B 필터) |
+| GET | `/api/posts?category=&tag=&q=&importance=&limit=` | 속보 목록 (importance=S/A/B 필터) + 글마다 `flow`(4단계 네온 순서도) · `reaction_count` · `comment_count` |
+| GET | `/api/posts/<id>/engagement` | 상세 모달용 반응 집계 + 댓글·대댓글 트리(`replies`) + `comment_count` |
+| POST | `/api/posts/<id>/reactions` | `{kind: like\|star\|bull\|caution, delta: ±1}` → 갱신된 반응 카운트(0 미만 불가) |
+| POST | `/api/posts/<id>/comments` | `{author_name?, body, parent_id?}` → 댓글·대댓글 저장(익명 허용 · 500자 제한) + 갱신된 engagement |
+| POST | `/api/login` | `{phone, password}` → 200 + `Set-Cookie: claredex_member_session=…`(30일). **문자 발송 없음**. 틀린 비밀번호 401 `bad_password` · 없는 번호 404 `not_member` · 비밀번호 미설정 기존 계정 409 `password_not_set` |
+| POST | `/api/logout` | 회원 세션 쿠키 만료(`Max-Age=0`) |
+| POST | `/api/password-reset` | `{phone, code, new_password}` → 문자 인증 1회 확인 후 비밀번호 재설정 + 자동 로그인 |
+| GET | `/api/me` | 세션 쿠키가 있으면 로그인 회원 정보, 없으면 `{member, signed_in:false}` |
 | GET | `/api/naver-drafts` | 초안 목록 (본문 HTML 포함) — **운영자 로그인 필요, 미로그인 401** |
 | GET | `/api/calendar` | KST 공식 일정 (중요도 S/A/B·기관·공식 원문 링크 포함) |
 | GET | `/api/stats` | 오늘(KST 자정 기준)·최근 확인 건수, 전체 글 수 |
@@ -120,7 +142,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | POST | `/api/admin/posts/delete` | `{id}` 글 삭제(연결 초안 포함) |
 | POST | `/api/admin/collect` | 수집기 + 초안 생성 백그라운드 실행 (`202`, 실행 중 `409`) |
 | POST | `/api/admin/change-password` | `{current_password, new_password, confirm_password}` → `data/admin_auth.json` 해시 갱신 |
-| POST | `/api/signup` | `{phone, watchlist, email?, name?, marketing_agreed?, provider?, alert_rule?}` → **휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 성함/닉네임 선택**. users 저장(name 포함) + 관심자산 즉시 저장 (201). `alert_rule`(`{metric, operator, threshold, label?}`)을 보내면 타점 비상벨 조건도 함께 저장. 휴대폰 미인증 403 `verification_required` · 잘못된 이메일 형식 400 · 잘못된 alert_rule 400 `invalid_alert_rule` · 이미 다른 회원이 쓰는 이메일/휴대폰 409 `email_in_use` |
+| POST | `/api/signup` | `{phone, watchlist, password?, email?, name?, marketing_agreed?, provider?, alert_rule?}` → **휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 성함/닉네임 선택**. users 저장(name·password_hash 포함) + 관심자산 즉시 저장 + **30일 세션 쿠키** (201). `alert_rule`(`{metric, operator, threshold, label?}`)을 보내면 타점 비상벨 조건도 함께 저장. 휴대폰 미인증 403 `verification_required` · 잘못된 이메일 형식 400 · 잘못된 alert_rule 400 `invalid_alert_rule` · 이미 다른 회원이 쓰는 이메일/휴대폰 409 `email_in_use` |
 | GET | `/api/alerts?phone=` | 내 타점 비상벨 조건 조회(활성 규칙 + 최근 이력). 가입되지 않은 번호 404 `not_member` |
 | POST | `/api/alerts` | `{phone, alert_rule:{metric, operator, threshold, label?}}` → 조건 저장·교체(활성 1개) · `{phone, active:false}` → 끄기 |
 | POST | `/api/watchlist` | `{email\|phone, watchlist}` → 관심자산 갱신 (이메일 없는 휴대폰 단독 회원은 `phone`) |
@@ -230,8 +252,12 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 
 ## 화면
 
-- **메인 (TUPL 톤 · 오프화이트 `#FAF8F4` · 720px 단일 컬럼)** — 시장 지표 티커(항목별 출처 표기) → 히어로 → **오늘의 한 장**(다크 카드 1장, 최근 72시간 S등급 우선 · `내 종목 야간 S등급 비상벨 켜기 →` 는 글 태그에 따라 `signup.html?watch=BTC|NVDA|AAPL|연준·금리` 로 연결) → 주요 속보 캐러셀 → 최신 속보(관심자산 1초 미리보기 BTC·NVDA·AAPL·연준·금리, S/A/B·카테고리 필터, 3줄 요약·시장 영향 한 줄·`공식 원문 ↗`) → 공식 일정(KST 카운트다운·D-day·S/A/B 배지·`이 일정 발표 알림 받기 →`) → 무료/Pro 안내 → 컴플라이언스 푸터.
+- **메인 (TUPL 톤 · 오프화이트 `#FAF8F4` · 720px 단일 컬럼)** — 시장 지표 티커(항목별 출처 표기) → 히어로 → **오늘의 한 장**(다크 카드 1장, 최근 72시간 S등급 우선 · `내 종목 야간 S등급 비상벨 켜기 →` 는 글 태그에 따라 `signup.html?watch=BTC|NVDA|AAPL|연준·금리` 로 연결) → 주요 속보 캐러셀 → 최신 속보(관심자산 1초 미리보기 BTC·NVDA·AAPL·연준·금리, S/A/B·카테고리 필터, 3줄 요약·시장 영향 한 줄) → 공식 일정(KST 카운트다운·D-day·S/A/B 배지·`이 일정 발표 알림 받기 →`) → 무료/Pro 안내 → 컴플라이언스 푸터.
 - **회원가입 (540px 단일 컬럼 카드 · 가치 먼저, 휴대폰 1개만 마지막에)** — **1단계** 관심자산 칩 10종(BTC·NVDA·AAPL·연준·금리·삼성전자·SK하이닉스·ETH·TSLA·나스닥·코스피)을 고르면 `/api/posts`·`/api/calendar` 에서 그 자산의 최근 공식 공시 1~2건과 다가오는 S등급 일정을 즉시 보여줍니다(가입 전 미리 보는 3초 브리핑). **2단계**는 「잠든 사이 내 종목 S등급 기습 공시, 3초 결론으로 깨워드립니다 · 커뮤니티·뉴스가 돌기 전, 내가 정한 기준선만 조용히 짚어드립니다」 아래 **내 폰에 도착할 비상벨 예시**(1단계 관심자산과 타점 조건에 따라 실시간으로 바뀌는 문자 말풍선) → **비상벨 받을 번호**와 「번호 확인」 버튼 + 인증번호 6자리(`/api/auth/send-sms-otp`·`verify-sms-otp`), 그리고 **이메일(선택)** 과 **성함 또는 닉네임(선택)** 입력란이 접힘 없이 바로 노출됩니다. 이메일은 **인증번호 발송·확인 없이 형식만 실시간으로 확인**해 저장하고(비워 두면 휴대폰만), 성함/닉네임은 `/api/signup` 의 `name` 으로 전달돼 `users.name` 과 `/admin` 회원 목록에 그대로 보입니다. 카카오·구글(준비 중) 버튼은 없습니다. 「마케팅 활용 동의」는 체크박스 + `[보기]` 모달(수집·이용 항목, 목적, 제3자 제공, 보유 기간, 거부 권리·불이익, 전송 방법·수신 거부)이며 선택 사항입니다. 완료 화면에는 방금 예약된 관심자산과 **12월 S등급 일정(고용보고서 12/4 · FOMC 12/10 · CPI 12/10)** 카드가 뜹니다. `?watch=FOMC` 처럼 일정에서 넘어오면 `config.EVENT_WATCH_ALIASES` 규칙으로 해당 관심자산을 자동 선택하고 화면 위에 1줄로 안내합니다. 2단계에는 **김프·공포탐욕·롱숏 타점 비상벨** 패널이 있습니다 — `/api/market` 의 현재 수치(김프·공포탐욕·롱 비율)와 5가지 원클릭 프리셋(🔥 김프 +3.0% 이상 · ❄️ 역프 -0.5% 이하 · 😱 공포탐욕 15 이하 · 🤑 공포탐욕 75 이상 · ⚖️ 롱 비율 65% 돌파), 그리고 직접 숫자 입력. `signup.html?alert=kimp_high` 처럼 들어오면 해당 프리셋이 자동 선택되고, 완료 화면에 설정된 타점 조건이 표시됩니다. 메인 상단에는 「⚡ 김프·공포탐욕·롱숏 1초 비상벨 설정 →」(→ `signup.html?alert=kimp_high`) 바가 있습니다.
+- **속보 상세 모달 (사이트 안에서 끝난다)** — 카드 제목이나 호버 시 나타나는 유리질 **`더 보기`** 바를 누르면 `claredex.com` 안의 다크 글래스 모달이 열립니다. 헤더(카테고리·등급 배지·확인 시각·출처 이름) → 제목 → **3초 핵심 요약**(최대 3줄) → **시장 영향** → **네온 'Aha!' 알고리즘 순서도**(`공시·발표 발생 → 핵심 포인트 → 시장·수급 파급 → 지금 확인할 지표` 4단계, 네온 그라데이션 테두리 + `box-shadow` 글로우) → 반응/댓글 → 원문 유형·확인 시각. 순서도는 `content.build_flowchart()` 가 글의 원문·요약·시장 영향에서 계산하므로 **이미 저장된 글과 새로 수집되는 글 모두** 내용에 맞는 4단계가 나옵니다(SEC 8-K 항목 코드·FOMC·한국은행·DART·김프/공포탐욕/시세 급변 등). 외부 사이트로 나가는 `공식 원문 ↗` 링크는 없앴고, 카드 제목도 외부로 이동하지 않습니다. 글에 원문이 제공한 실제 이미지(`og_image`·외부 `image_url`)가 있으면 모달 안에 정리해 보여 주고, 없거나 깨지면 이미지를 감춥니다(클레어덱스가 제목을 다시 그려 만든 OG 카드 PNG 는 제목 중복을 피하려고 모달에서 뺍니다).
+- **반응 · 댓글 · 대댓글 (모달 안)** — `👍 좋아요 · ⭐ 별표 · 🔥 호재 · ⚠️ 주의` 버튼은 누른 상태가 브라우저(localStorage)에 남아 다시 누르면 취소됩니다. 댓글은 `닉네임(선택) + 의견 + 등록`, `답글` 을 누르면 인라인 입력이 열려 대댓글이 들여쓰기로 붙습니다. 모두 `post_reactions`·`post_comments` 에 SQLite 로 저장되고(새로고침·다른 기기에서도 유지), 본문은 `textContent` 로만 그려 스크립트가 실행되지 않습니다.
+- **S등급 가입 게이트** — `importance === 'S'` 글은 비회원에게 제목 + 한 줄 티저만 보여 주고 순서도·결론을 블러 처리한 뒤 **`무료 가입하고 전체 보기 →`**(`signup.html`)와 **`이미 가입하셨나요? 로그인`** 을 함께 둡니다. 가입·로그인으로 `localStorage.claredex_member === '1'` 이 되면 그 자리에서 잠금이 풀립니다.
+- **헤더 로그인 (번호 + 비밀번호 · 문자 0원)** — 로그아웃 상태에서는 `로그인` + `무료 가입`, 로그인 상태에서는 `{닉네임} 님` + `로그아웃` 이 보입니다. 로그인 창은 휴대폰 번호 + 비밀번호 한 단계이고, 성공하면 헤더가 바뀌고 S등급이 즉시 열리며 30일 세션 쿠키가 유지됩니다. `비밀번호를 잊으셨나요?` → 문자 인증 1회로 재설정합니다.
 - **운영자 페이지(/admin)** — 비밀번호 로그인 게이트 → 초안 목록, 제목/서식 유지 본문/HTML/태그/이미지 링크 복사, 미리보기·HTML·텍스트 탭, 로그아웃. 정적 프리뷰에서는 초안 대신 비공개 안내를 표시합니다.
 
 ## 공식 일정(카운트다운) 데이터
@@ -256,7 +282,10 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **288/288 통과**
+`python3 verify.py` → **345/345 통과** · `python3 -m pytest` → **91 passed**
+- 상세 모달: 카드에서 `공식 원문 ↗` 제거·제목이 모달을 여는지, 네온 순서도 4단계(글마다 `flow` 계산), S등급 잠금·블러·가입/로그인 게이트, 반응 토글(0 미만 불가)·댓글·대댓글 트리·빈 댓글/500자 초과/없는 부모 400, 없는 글 404
+- 재방문 로그인: 가입 시 PBKDF2 해시 저장(평문 없음)·30일 세션 쿠키(`Max-Age=2592000`), `POST /api/login` 번호+비밀번호 200/401/404, `GET /api/me` 세션 조회, 비밀번호 미설정 기존 계정 409 `password_not_set`, 문자 1회 재설정 후 자동 로그인·이전 비밀번호 거부
+- 운영자 가입 알림: 설정이 없으면 발송 안 함(공개 채널 오발송 방지), 설정 시 데몬 스레드로 1통(성함·번호·관심자산·비상벨)
 - SNS 스튜디오: 미로그인 `/api/admin/sns-studio` 401, 7일 로테이션 포맷 중복 없음·금지 상투어 0건, 릴스 후킹·3컷·데이터 펀치라인 응답, 잘못된 `date` 400 — `tests/test_sns_studio.py` 19개(로테이션·금지어·지표 정규화·릴스 스크립트·H.264/AAC 렌더·썸네일 펀치라인)
 - SNS 오토파일럿: 미로그인 `/api/admin/sns-autopilot` 401, 일일 2건 상한·4시간 쿨다운·이슈 키 중복 방지·`--force`·dry-run/`no_credentials` 안전 종료, 인스타 토큰 미설정 dry-run, `tests/test_sns_autopilot.py` 39개
 - 인스타 릴스 공개 미디어: `/media/reels/*.mp4` 200 `video/mp4`·`Accept-Ranges`, `Range` 206/416, 없는 파일 404, 상위 경로 403

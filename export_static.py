@@ -22,6 +22,7 @@ import json
 from pathlib import Path
 
 import config
+import content
 import db
 
 OUT_DIR = config.PUBLIC_DIR / "data"
@@ -47,6 +48,8 @@ def post_json(post: dict) -> dict:
     out["importance_label"] = config.IMPORTANCE_LEVELS[level]["label"]
     out["image_path"] = rel_image(post.get("image_path"))
     out["image_url"] = out["image_path"]  # 정적 미리보기: 페이지 기준 상대 경로
+    # 상세 모달의 네온 순서도 — 서버 API 와 같은 계산 결과를 스냅샷에도 넣는다.
+    out["flow"] = content.build_flowchart(out)
     return out
 
 
@@ -72,8 +75,14 @@ def main() -> int:
     removed = purge_forbidden()
     with db.session() as conn:
         posts = db.list_posts(conn, limit=60)
+        counts = db.engagement_counts(conn, [int(p["id"]) for p in posts])
 
-    write("posts.json", {"ok": True, "count": len(posts), "posts": [post_json(p) for p in posts]})
+    items = []
+    for post in posts:
+        item = post_json(post)
+        item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
+        items.append(item)
+    write("posts.json", {"ok": True, "count": len(items), "posts": items})
 
     ticker: dict
     try:
