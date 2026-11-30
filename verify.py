@@ -56,6 +56,13 @@ def check(ok: bool, name: str, detail: str = "") -> bool:
     return bool(ok)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """리다이렉트를 따라가지 않고 3xx 응답을 그대로 본다 (/admin → /admin/ 확인용)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
 def http(url: str, method: str = "GET", body: dict | None = None, timeout: int = 15,
          cookie: str | None = None, extra_headers: dict | None = None):
     data = None
@@ -280,6 +287,27 @@ def server_checks(port: int) -> None:
               "S등급 가입 게이트 + 잠금 안 로그인 링크")
         check('id="reactions"' in html and 'id="commentForm"' in html and "답글" in html,
               "상세 모달 반응 버튼·댓글/대댓글 폼")
+
+        # --- 인터랙티브 마이크로 시각화 (읽기 진행률 · 공포탐욕 게이지 · 롱숏 · 즉시 검색)
+        check('id="scrollProgress"' in html and 'id="scrollProgressBar"' in html
+              and 'src="assets/app.js' in html,
+              "상단 2px 골드 읽기 진행률 헤어라인")
+        check('id="marketPulse"' in html and 'class="pulse-gauge"' in html
+              and 'id="fgArc"' in html and 'id="fgNeedleGroup"' in html,
+              "공포탐욕 SVG 반원 게이지")
+        check('id="ratioLong"' in html and 'id="ratioShort"' in html and 'id="longPct"' in html,
+              "롱/숏 2색 비율 바")
+        check("renderMarketPulse" in html and "/api/market" in html
+              and "fear_greed" in html and "long_pct" in html,
+              "게이지·롱숏 바를 /api/market 으로 채움")
+        check('id="feedSearch"' in html and "종목·키워드 검색" in html
+              and "function postMatchesQuery" in html and "search-hit" in html,
+              "즉시 검색 (종목·키워드) + 골드 하이라이트")
+        check('id="detailShare"' in html and "공유 링크 복사" in html
+              and "링크가 복사되었습니다" in html and "#post-" in html,
+              "상세 모달 공유 링크 복사 + 토스트")
+        check("feedReveal" in html or "feedReveal" in (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8"),
+              "카드 스태거 리빌(feedReveal) 정의")
         check('id="loginBtn"' in html and 'id="loginPassword"' in html
               and 'id="loginForgot"' in html and "login-scrim" in html,
               "헤더 로그인 · 번호+비밀번호 모달 · 비밀번호 찾기")
@@ -306,6 +334,13 @@ def server_checks(port: int) -> None:
               "카드 호버 글래스 바 · 다크 모달 · 네온 순서도 · 반응/대댓글 · 로그인 스타일")
         check("backdrop-filter" in css and "linear-gradient" in css and "box-shadow" in css,
               "글래스모픽·네온 글로우(box-shadow + gradient border) 적용")
+        check(all(token in css for token in (".scroll-progress", ".market-pulse", ".fg-arc",
+                                             ".ratio-track", ".feed-search", ".search-hit",
+                                             ".detail-share", ".feed-item")),
+              "진행률·게이지·롱숏 바·검색·공유 버튼 스타일")
+        check("@keyframes feedReveal" in css and "animation-delay: calc(min(var(--i" in css
+              and "prefers-reduced-motion" in css,
+              "카드 스태거 리빌 · reduced-motion 대응")
         ticker_pos = html.find('class="ticker"')
         hero_pos = html.find('class="hero"')
         featured_pos = html.find('id="featured"')
@@ -436,6 +471,19 @@ def server_checks(port: int) -> None:
         admin_html = raw.decode("utf-8", "replace")
         check(status == 200 and "운영자 로그인" in admin_html and "운영자 비밀번호" in admin_html,
               "GET /admin → 200 (관리자 콘솔 로그인 게이트)", f"HTTP {status}")
+        # 슬래시 없이 들어와도 상대경로 자산이 깨지지 않도록 /admin/ 으로 넘긴다
+        redirect_only = urllib.request.build_opener(_NoRedirect)
+        try:
+            with redirect_only.open(base + "/admin?tab=posts", timeout=10) as resp:
+                r_status, r_headers = resp.status, dict(resp.headers)
+        except urllib.error.HTTPError as exc:
+            r_status, r_headers = exc.code, dict(exc.headers)
+        check(r_status in (301, 302) and (r_headers.get("Location") or "").startswith("/admin/"),
+              "GET /admin (슬래시 없음) → /admin/ 리다이렉트",
+              f"HTTP {r_status} → {r_headers.get('Location')}")
+        check((r_headers.get("Cache-Control") or "") == "no-store"
+              and (r_headers.get("X-Robots-Tag") or "").startswith("noindex"),
+              "리다이렉트 응답 Cache-Control: no-store · noindex")
         check(headers.get("Cache-Control") == "no-store"
               and headers.get("X-Robots-Tag") == "noindex, nofollow",
               "관리자 화면 Cache-Control: no-store · X-Robots-Tag: noindex, nofollow")
@@ -456,6 +504,10 @@ def server_checks(port: int) -> None:
 
         status, headers, raw = http(base + "/assets/style.css")
         check(status == 200 and "text/css" in headers.get("Content-Type", ""), "GET /assets/style.css → 200")
+        status, headers, raw = http(base + "/assets/app.js")
+        check(status == 200 and "javascript" in headers.get("Content-Type", "")
+              and "scrollProgressBar" in raw.decode("utf-8", "replace"),
+              "GET /assets/app.js → 200 (읽기 진행률 스크립트)", f"HTTP {status}")
 
         status, headers, raw = http(base + "/images/posts/1.png")
         check(status == 200 and headers.get("Content-Type") == "image/png", "GET /images/posts/1.png → 200 image/png")
@@ -623,6 +675,36 @@ def server_checks(port: int) -> None:
               "POST /api/admin/posts/delete → 글 삭제")
         with db.session() as conn:
             check(db.get_post(conn, dummy_id) is None, "삭제 후 DB에서 사라짐")
+
+        # --- 댓글 관리: 목록 · 삭제(운영자 세션)
+        status, _, raw = http(base + "/api/admin/comments?limit=5", cookie=admin_cookie)
+        clog = json.loads(raw)
+        with db.session() as conn:
+            comment_total = db.count_comments(conn)
+        check(status == 200 and clog.get("ok") and isinstance(clog.get("items"), list)
+              and clog.get("total") == comment_total,
+              "GET /api/admin/comments → 댓글 목록·전체 건수", f"{clog.get('total')}건")
+        verify_comment_id = None
+        with db.session() as conn:
+            post_ids = [p["id"] for p in db.list_posts(conn, limit=1)]
+            if post_ids:
+                saved = db.add_comment(conn, post_ids[0], "검증", "댓글 삭제 검증용입니다.")
+                verify_comment_id = saved["id"]
+        if verify_comment_id:
+            status, _, raw = http(f"{base}/api/admin/comments/{verify_comment_id}", "DELETE")
+            check(status == 401, "미로그인 DELETE /api/admin/comments/<id> → 401", f"HTTP {status}")
+            status, _, raw = http(f"{base}/api/admin/comments/{verify_comment_id}", "DELETE",
+                                  cookie=admin_cookie)
+            deleted = json.loads(raw)
+            check(status == 200 and deleted.get("ok") and deleted.get("id") == verify_comment_id,
+                  "DELETE /api/admin/comments/<id> → 댓글 삭제", f"#{verify_comment_id}")
+            with db.session() as conn:
+                left = conn.execute("SELECT COUNT(*) FROM post_comments WHERE id = ?",
+                                    (verify_comment_id,)).fetchone()[0]
+            check(left == 0, "삭제한 댓글은 DB에서 사라짐")
+            status, _, _ = http(f"{base}/api/admin/comments/{verify_comment_id}", "DELETE",
+                                cookie=admin_cookie)
+            check(status == 404, "이미 지운 댓글 재삭제 → 404", f"HTTP {status}")
 
         # --- 수집기 상태 · 보안 정보
         status, _, raw = http(base + "/api/admin/collector", cookie=admin_cookie)
@@ -1153,6 +1235,36 @@ def engagement_checks(base: str) -> None:
     check(status == 400, "500자 초과 댓글 → 400", f"HTTP {status}")
     status, _, raw = http(f"{base}/api/posts/{pid}/comments", "POST", {"body": "부모 없음", "parent_id": 99999999})
     check(status == 400, "없는 부모 댓글 → 400", f"HTTP {status}")
+
+    # ---------- 스팸 방지: IP 기준 60초 슬라이딩 윈도우
+    limited_comment = {}
+    comment_codes: list[int] = []
+    for i in range(9):
+        status, headers, raw = http(f"{base}/api/posts/{pid}/comments", "POST",
+                                    {"author_name": "검증", "body": f"속도 제한 검증 {i}"})
+        comment_codes.append(status)
+        if status == 429:
+            limited_comment = json.loads(raw)
+            comment_retry = headers.get("Retry-After")
+            break
+    check(429 in comment_codes and limited_comment.get("code") == "rate_limited"
+          and "잠시 후 다시 시도해 주세요" in (limited_comment.get("error") or "")
+          and comment_codes.count(201) + 2 <= 5 and (comment_retry or "").isdigit(),
+          "댓글 5건/60초 초과 → 429 + 한국어 안내",
+          f"{comment_codes} · Retry-After {comment_retry}s")
+
+    limited_reaction = {}
+    reaction_codes: list[int] = []
+    for _ in range(36):
+        status, _, raw = http(f"{base}/api/posts/{pid}/reactions", "POST", {"kind": "like", "delta": 1})
+        reaction_codes.append(status)
+        if status == 429:
+            limited_reaction = json.loads(raw)
+            break
+    check(429 in reaction_codes and limited_reaction.get("code") == "rate_limited"
+          and reaction_codes.count(200) <= 30,
+          "반응 30회/60초 초과 → 429", f"{reaction_codes.count(200)}건 후 제한")
+
     with db.session() as conn:
         conn.execute("DELETE FROM post_comments WHERE author_name = '검증' AND post_id = ?", (pid,))
         conn.execute("DELETE FROM post_reactions WHERE post_id = ?", (pid,))
@@ -1648,6 +1760,21 @@ def realtime_source_checks() -> None:
           and fng_post["source_grade"] == config.SOURCE_GRADES["market"],
           "공포탐욕 속보: 관측 지수·코인 카테고리·시장 데이터 등급", fng_post["title"])
 
+    # ---- 공포탐욕 일일 글: 지수 날짜(KST) 기준 — 15시간 빠른 발행·같은 지수 중복 방지
+    fng_item = next(s for s in hit if s["rule"]["id"] == "fng_fear")["item"]
+    check(content.daily_index_day(fng_item["as_of"]) == "2026-11-27",
+          "공포탐욕: 지수가 가리키는 KST 날짜 추출",
+          f"{fng_item['as_of']} → {content.daily_index_day(fng_item['as_of'])}")
+    check(content.market_shock_key("fng_fear", "2026-11-28T00:00:04+09:00",
+                                   item=fng_item, kind="fng") == "claredex-shock-2026-11-27-fng_fear",
+          "공포탐욕: 자정 직후 실행도 전날 지수 키(=같은 지수 1건)",
+          content.market_shock_key("fng_fear", "2026-11-28T00:00:04+09:00", item=fng_item, kind="fng"))
+    check(fng_post["published_at"] == "2026-11-27T09:00:00+09:00"
+          and fng_post["published_at"].endswith("+09:00")
+          and "11-27 09:00" in " ".join(fng_post["summary_lines"]),
+          "공포탐욕: published_at = 지수 관측 시각 · 요약도 같은 KST 표기",
+          fng_post["published_at"])
+
     # ---- DB 중복 방지 (같은 날 같은 조건은 1건만) — 운영 DB 를 건드리지 않도록 임시 DB 사용
     saved_db_path = config.DB_PATH
     config.DB_PATH = VERIFY_TMP / "realtime_check.db"
@@ -1668,6 +1795,38 @@ def realtime_source_checks() -> None:
             check(bool(stored) and stored["source_hash"] == post["source_hash"]
                   and len(stored["summary_lines"]) == 3,
                   "속보 글 저장·재조회 (해시·3줄 요약)", f"#{first_id}")
+
+            # 공포탐욕 일일 글: 오늘(KST) 지수만 발행 · 같은 지수는 다시 만들지 않는다
+            import collector as _collector
+
+            today = config.now_kst().date().isoformat()
+            yesterday = (config.now_kst() - timedelta(days=1)).date().isoformat()
+
+            def fng_signal(day: str) -> dict:
+                return {
+                    "rule": {"id": "fng_fear", "kind": "fng", "item": "fear_greed",
+                             "field": "value", "op": "<=", "threshold": 15},
+                    "item": {"key": "fear_greed", "label": "공포탐욕", "value": 12,
+                             "display": "12 · 극단적 공포", "source": "Alternative.me",
+                             "as_of": f"{day}T09:00:00+09:00",
+                             "source_url": "https://api.alternative.me/fng/?limit=1"},
+                    "observed": 12.0, "values": {"fear_greed": 12.0},
+                }
+
+            kept, skipped = _collector.filter_shock_signals(
+                conn, [fng_signal(yesterday), fng_signal(today)], today=today)
+            check([s["item"]["as_of"][:10] for s in kept] == [today] and "fng_fear" in skipped,
+                  "공포탐욕: 오늘 지수가 아니면 발행하지 않음(15시간 빠른 글 차단)", skipped or "—")
+            fng_daily = content.market_shock_post(fng_signal(today), config.iso_kst())
+            fng_daily["created_at"] = config.iso_kst()
+            fng_daily["is_member_early"] = False
+            fng_id, fng_created = db.insert_post(conn, fng_daily)
+            kept2, skipped2 = _collector.filter_shock_signals(conn, [fng_signal(today)], today=today)
+            check(fng_created and kept2 == [] and "이미 발행" in skipped2,
+                  "공포탐욕: 같은 날 같은 지수는 DB 에 1건만 (예전 키 글 포함)", f"#{fng_id} · {skipped2}")
+            check((db.get_post(conn, int(fng_id)) or {}).get("published_at", "").endswith("+09:00")
+                  if fng_id else False,
+                  "공포탐욕 일일 글 published_at 은 KST(+09:00)", (db.get_post(conn, int(fng_id)) or {}).get("published_at"))
         finally:
             conn.close()
     finally:
@@ -1955,8 +2114,15 @@ def static_checks() -> None:
     check(not (config.PUBLIC_DIR / "admin-blog.html").exists(), "public/admin-blog.html 삭제됨")
 
     admin_html = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
+    admin_js = (config.PUBLIC_DIR / "admin" / "app.js").read_text(encoding="utf-8")
     check("noindex, nofollow" in admin_html and "admin.css" in admin_html and "app.js" in admin_html,
           "관리자 콘솔: noindex · 전용 CSS/JS")
+    check("댓글 관리" in admin_html and 'id="view-comments"' in admin_html
+          and 'id="commentRows"' in admin_html and 'id="commentSearch"' in admin_html,
+          "관리자 콘솔: 댓글 관리 탭(검색·목록·삭제)")
+    check("admin/comments" in admin_js and "method: \"DELETE\"" in admin_js
+          and "confirmDeleteComment" in admin_js and "comments: { title" in admin_js,
+          "관리자 콘솔: 댓글 목록 조회 · 삭제 호출")
     check("운영자 비밀번호" in admin_html and "지금 수집 실행" in admin_html
           and "비밀번호 변경" in admin_html,
           "관리자 콘솔: 로그인·수집기·비밀번호 변경 화면 포함")

@@ -32,8 +32,14 @@ public/ 정적 파일 + JSON API.
   POST /api/admin/logout             세션 쿠키 폐기
   POST /api/admin/posts/status       {id, status}  공개↔숨김
   POST /api/admin/posts/delete       {id}          글 삭제(연결 초안 포함)
+  GET  /api/admin/comments           ?q= &limit= &offset=   최근 댓글(스팸 점검용 · 글 제목 포함)
+  DELETE /api/admin/comments/<id>    댓글 삭제(대댓글 포함) — /admin/ 댓글 관리 탭에서 호출
   POST /api/admin/collect            {trigger}     collector.py → naver_drafts.py 백그라운드 실행
   POST /api/admin/change-password    {current_password, new_password, confirm_password}
+
+공개 참여 API 스팸 방지 (IP 기준 60초 슬라이딩 윈도우)
+  POST /api/posts/<id>/comments      댓글 5건/60초 초과 → 429 {code: rate_limited}
+  POST /api/posts/<id>/reactions     반응 30회/60초 초과 → 429 {code: rate_limited}
 
 운영자 인증
   · 비밀번호 해시는 data/admin_auth.json (컨테이너 /app/data/admin_auth.json · 마운트 볼륨) 에
@@ -91,6 +97,50 @@ ADMIN_LOGIN_WINDOW = 300.0  # 4xx 실패 누적 구간(초)
 _admin_lock = threading.Lock()
 _admin_sessions: dict[str, float] = {}  # token → 만료 시각(epoch)
 _admin_login_fails: dict[str, list[float]] = {}  # client ip → 실패 시각 목록
+
+# ---------------------------------------------------------------- 스팸 방지 (댓글·반응)
+# IP 기준 슬라이딩 윈도우. 저장까지 끝난 요청만 센다(형식 오류는 세지 않는다).
+ENGAGEMENT_RATE_LIMITS: dict[str, tuple[int, float]] = {
+    "comments": (5, 60.0),    # 60초에 댓글 5개
+    "reactions": (30, 60.0),  # 60초에 반응 30회
+}
+ENGAGEMENT_RATE_MESSAGE = "잠시 후 다시 시도해 주세요."
+_engagement_rate_lock = threading.Lock()
+_engagement_rate_hits: dict[str, dict[str, list[float]]] = {}  # 종류 → ip → 요청 시각
+
+
+def engagement_rate_status(kind: str, ip: str) -> tuple[bool, int]:
+    """(제한 초과 여부, 남은 대기 초). 아직 요청을 기록하지 않는다."""
+    limit, window = ENGAGEMENT_RATE_LIMITS[kind]
+    now = time.time()
+    with _engagement_rate_lock:
+        bucket = _engagement_rate_hits.setdefault(kind, {})
+        hits = [t for t in bucket.get(ip, []) if now - t < window]
+        if hits:
+            bucket[ip] = hits
+        else:
+            bucket.pop(ip, None)
+        if len(hits) >= limit:
+            retry_after = max(1, int(round(window - (now - hits[0]) + 0.5)))
+            return True, retry_after
+    return False, 0
+
+
+def engagement_rate_record(kind: str, ip: str) -> None:
+    """저장에 성공한 요청 1건을 기록한다."""
+    window = ENGAGEMENT_RATE_LIMITS[kind][1]
+    now = time.time()
+    with _engagement_rate_lock:
+        bucket = _engagement_rate_hits.setdefault(kind, {})
+        hits = [t for t in bucket.get(ip, []) if now - t < window]
+        hits.append(now)
+        bucket[ip] = hits
+
+
+def reset_engagement_rate_limits() -> None:
+    """검증·테스트에서 카운터를 비운다."""
+    with _engagement_rate_lock:
+        _engagement_rate_hits.clear()
 
 
 # 비밀번호 해시 파일 (기본: data/admin_auth.json — docker 볼륨으로 마운트되어 재시작에도 유지)
@@ -786,6 +836,8 @@ def build_overview() -> dict:
         drafts_today = db.count_drafts(conn, since_day=today)
         providers = db.provider_counts(conn)
         posts_today = db.count_posts_since(conn, today)
+        comments_total = db.count_comments(conn)
+        comments_today = db.count_comments(conn, since_day=today)
     state = collector_state()
     last = state.get("last") or {}
     categories = [
@@ -808,6 +860,8 @@ def build_overview() -> dict:
             "posts_today": posts_today,
             "drafts_total": drafts_total,
             "drafts_today": drafts_today,
+            "comments_total": comments_total,
+            "comments_today": comments_today,
             "collector": {
                 "running": bool(state.get("running")),
                 "last_run_at": last.get("last_run_at"),
@@ -833,18 +887,42 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     # ------------------------------------------------------------ helpers
-    def _send_json(self, obj: object, status: int = 200, cookies: list[str] | None = None) -> None:
+    def _send_json(self, obj: object, status: int = 200, cookies: list[str] | None = None,
+                   headers: dict[str, str] | None = None) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         for cookie in cookies or []:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def _send_redirect(self, location: str, status: int = 302) -> None:
+        """상대 경로 자산이 깨지지 않도록 디렉터리 슬래시로 넘긴다 (/admin → /admin/)."""
+        self.send_response(status)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Robots-Tag", "noindex, nofollow")
+        self.end_headers()
+
+    def _engagement_limited(self, kind: str) -> bool:
+        """한도 초과면 429 + 한국어 안내를 보내고 True."""
+        limited, retry_after = engagement_rate_status(kind, self._client_ip())
+        if not limited:
+            return False
+        self._send_json(
+            {"ok": False, "code": "rate_limited", "error": ENGAGEMENT_RATE_MESSAGE,
+             "retry_after": retry_after},
+            429, headers={"Retry-After": str(retry_after)},
+        )
+        return True
 
     def _send_file(self, path: Path, no_store: bool = False) -> None:
         if not path.is_file():
@@ -1266,6 +1344,21 @@ class Handler(BaseHTTPRequestHandler):
                 "stats": stats,
             })
             return
+        if route == "/api/admin/comments":
+            if not self._require_admin():
+                return
+            qtext = (qs.get("q") or [""])[0].strip()
+            try:
+                limit = max(1, min(int((qs.get("limit") or ["50"])[0]), 300))
+                offset = max(0, int((qs.get("offset") or ["0"])[0]))
+            except ValueError:
+                limit, offset = 50, 0
+            with db.session() as conn:
+                items = db.list_recent_comments(conn, q=qtext or None, limit=limit, offset=offset)
+                total = db.count_comments(conn, q=qtext or None)
+            self._send_json({"ok": True, "total": total, "count": len(items), "limit": limit,
+                             "offset": offset, "items": items})
+            return
         if route == "/api/admin/collector":
             if not self._require_admin():
                 return
@@ -1350,7 +1443,12 @@ class Handler(BaseHTTPRequestHandler):
         if route in ("/signup", "/signup/"):
             self._send_file(config.PUBLIC_DIR / "signup.html")
             return
-        if route in ("/admin", "/admin/", "/admin/index.html"):
+        if route in ("/admin", "/admin/index.html"):
+            # 상대 경로(admin.css · app.js)가 /admin.css 로 풀려 빈 화면이 되지 않게 슬래시로 넘긴다.
+            query = f"?{parsed.query}" if parsed.query else ""
+            self._send_redirect("/admin/" + query)
+            return
+        if route == "/admin/":
             self._send_file(config.PUBLIC_DIR / "admin" / "index.html", no_store=True)
             return
         if route.startswith("/admin/"):
@@ -1412,6 +1510,8 @@ class Handler(BaseHTTPRequestHandler):
         # ---------------------------------------------------- 반응(좋아요·별표·호재·주의)
         reaction_post_id = _post_id_from_route(route, "/reactions")
         if reaction_post_id is not None:
+            if self._engagement_limited("reactions"):
+                return
             kind = str(body.get("kind") or "").strip()
             if kind not in db.REACTION_KINDS:
                 self._send_json({"ok": False, "code": "invalid_kind",
@@ -1430,6 +1530,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
                     return
                 counts = db.bump_reaction(conn, reaction_post_id, kind, delta)
+            engagement_rate_record("reactions", self._client_ip())
             self._send_json({"ok": True, "post_id": reaction_post_id, "kind": kind,
                              "reactions": counts}, 200)
             return
@@ -1437,6 +1538,8 @@ class Handler(BaseHTTPRequestHandler):
         # ---------------------------------------------------- 댓글·대댓글
         comment_post_id = _post_id_from_route(route, "/comments")
         if comment_post_id is not None:
+            if self._engagement_limited("comments"):
+                return
             author = body.get("author_name")
             text = body.get("body")
             parent_id = body.get("parent_id")
@@ -1450,6 +1553,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "code": "invalid_comment", "error": str(exc)}, 400)
                     return
                 payload = _engagement_json(conn, comment_post_id)
+            engagement_rate_record("comments", self._client_ip())
             self._send_json(payload, 201)
             return
 
@@ -1885,11 +1989,35 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
 
+    def do_DELETE(self) -> None:  # noqa: N802
+        """운영자 댓글 삭제 — /api/admin/comments/<id> (대댓글 포함)"""
+        route = unquote(urlparse(self.path).path)
+        match = re.fullmatch(r"/api/admin/comments/(\d+)", route)
+        if not match:
+            self._send_json({"ok": False, "error": "method not allowed"}, 405)
+            return
+        if self._cross_origin():
+            self._send_json({"ok": False, "error": "cross-origin 요청은 허용하지 않습니다."}, 403)
+            return
+        if not self._require_admin():
+            return
+        comment_id = int(match.group(1))
+        with db.session() as conn:
+            removed = db.delete_comment(conn, comment_id)
+            total = db.count_comments(conn)
+        if not removed:
+            self._send_json({"ok": False, "error": "해당 댓글이 없습니다."}, 404)
+            return
+        audit("comment_delete",
+              f"#{comment_id} · 글 #{removed.get('post_id')} · {str(removed.get('body') or '')[:60]}",
+              self._client_ip())
+        self._send_json({"ok": True, "id": comment_id, "post_id": removed.get("post_id"),
+                         "deleted": 1 + int(removed.get("replies") or 0), "total": total})
+
     def do_PUT(self) -> None:  # noqa: N802
         self._send_json({"ok": False, "error": "method not allowed"}, 405)
 
     do_PATCH = do_PUT
-    do_DELETE = do_PUT
 
 
 def serve(port: int = 8000, host: str = "0.0.0.0") -> ThreadingHTTPServer:

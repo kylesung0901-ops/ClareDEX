@@ -76,6 +76,11 @@
         콘텐츠 관리
         <span class="count" id="navPosts">—</span>
       </a>
+      <a class="nav-item" href="#comments" data-nav="comments">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5h16v11H9l-5 3.5z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
+        댓글 관리
+        <span class="count" id="navComments">—</span>
+      </a>
       <a class="nav-item" href="#blog" data-nav="blog">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5.5h16v11H9l-5 3.5z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
         네이버 블로그 초안
@@ -224,6 +229,40 @@
             </table>
           </div>
           <div class="pager" id="userPager"></div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ 댓글 관리 -->
+      <section class="view" id="view-comments" hidden>
+        <div class="page-head">
+          <div>
+            <h2>댓글 관리</h2>
+            <p>회원·방문자가 속보에 남긴 댓글을 살펴보고 스팸을 바로 지웁니다. 대댓글이 붙은 댓글을 지우면 그 답글도 함께 지워집니다.</p>
+          </div>
+          <div class="page-actions">
+            <span class="badge muted" id="commentStatsBadge">—</span>
+          </div>
+        </div>
+
+        <div class="panel" style="padding:12px 16px;margin-bottom:14px;color:#5d6470;font-size:12.5px;line-height:1.65">
+          공개 댓글은 IP 당 60초에 5건까지만 저장됩니다(초과 시 429). 여기서 지운 댓글은 사라지고 되돌릴 수 없습니다.
+        </div>
+
+        <div class="toolbar">
+          <input class="input" id="commentSearch" type="search" placeholder="본문 · 닉네임 · 글 제목 검색" autocomplete="off">
+          <span class="result" id="commentResult">—</span>
+        </div>
+
+        <div class="panel table-panel">
+          <div class="table-scroll">
+            <table class="data">
+              <thead>
+                <tr><th>댓글</th><th>글</th><th>작성</th><th style="text-align:right">관리</th></tr>
+              </thead>
+              <tbody id="commentRows"><tr><td colspan="4" class="loading">댓글을 불러오는 중…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="pager" id="commentPager"></div>
         </div>
       </section>
 

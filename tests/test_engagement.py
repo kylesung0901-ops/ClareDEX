@@ -142,7 +142,7 @@ class EngagementDbTest(unittest.TestCase):
             # 다른 글의 댓글을 부모로 지정하면 거부한다
             with self.assertRaises(ValueError):
                 db.add_comment(conn, other_post, "x", "잘못된 부모", parent_id=other["id"])
-            self.assertEqual(db.count_comments if hasattr(db, "count_comments") else 1, 1)
+            self.assertEqual(db.count_comments(conn), 1)
 
     def test_delete_post_cascades(self) -> None:
         with db.session() as conn:

@@ -30,6 +30,7 @@
     overview: { title: "대시보드", eyebrow: "Overview" },
     members: { title: "회원 관리", eyebrow: "Members" },
     posts: { title: "콘텐츠 관리", eyebrow: "Content" },
+    comments: { title: "댓글 관리", eyebrow: "Comments" },
     system: { title: "수집기 · 시스템", eyebrow: "Collector" },
     blog: { title: "네이버 블로그 초안", eyebrow: "Blog desk" },
     security: { title: "보안 · 설정", eyebrow: "Security" }
@@ -108,6 +109,7 @@
     overview: null,
     users: { limit: 50, offset: 0, q: "", provider: "all", status: "all", total: 0, items: [], loaded: false },
     posts: { limit: 25, offset: 0, q: "", category: "all", source: "", status: "all", total: 0, items: [], loaded: false },
+    comments: { limit: 30, offset: 0, q: "", total: 0, items: [], loaded: false },
     drafts: [],
     draft: null,
     draftTab: "preview",
@@ -200,6 +202,7 @@
     if (name === "overview") loadOverview();
     else if (name === "members") loadUsers();
     else if (name === "posts") loadPosts();
+    else if (name === "comments") loadComments();
     else if (name === "system") loadSystem();
     else if (name === "blog") loadDrafts();
     else if (name === "security") loadSecurity();
@@ -291,6 +294,7 @@
       `서버 시각 ${fmtDate(data.generated_at)} KST · 가입·수집 데이터를 한 화면에 정리했습니다.`;
     $("#navUsers").textContent = num(k.users_total);
     $("#navPosts").textContent = num(k.posts_total);
+    if (k.comments_total != null) $("#navComments").textContent = num(k.comments_total);
     $("#navCollector").className = "dot" + (c.running ? " on" : "");
 
     $("#kpiGrid").innerHTML = [
@@ -703,6 +707,94 @@
       p.offset = 0;
       loadPosts();
     });
+  });
+
+  /* ============================================================= 댓글 관리 */
+  async function loadComments() {
+    const c = state.comments;
+    $("#commentRows").innerHTML = '<tr><td colspan="4" class="loading">댓글을 불러오는 중…</td></tr>';
+    const qs = new URLSearchParams({ q: c.q, limit: String(c.limit), offset: String(c.offset) });
+    let data;
+    try { ({ data } = await api("admin/comments?" + qs)); }
+    catch (e) {
+      if (e instanceof AuthError || e instanceof StaticMode) return;
+      $("#commentRows").innerHTML = '<tr><td colspan="4" class="empty-state">댓글을 불러오지 못했습니다.</td></tr>';
+      return;
+    }
+    c.total = data.total || 0;
+    c.items = data.items || [];
+    c.loaded = true;
+    $("#commentResult").textContent = `${num(c.total)}건`;
+    $("#commentStatsBadge").textContent = `전체 ${num(c.total)}건`;
+    $("#navComments").textContent = num(c.total);
+    const rows = $("#commentRows");
+    if (!c.items.length) {
+      rows.innerHTML = '<tr><td colspan="4"><div class="empty-state"><b>아직 댓글이 없습니다</b><p>속보 상세에서 댓글이 달리면 여기에 모입니다.</p></div></td></tr>';
+    } else {
+      rows.innerHTML = c.items.map((cm) => `
+        <tr data-id="${cm.id}">
+          <td>
+            <span class="cell-title">${esc(cm.body)}</span>
+            <span class="cell-sub">#${cm.id} · ${esc(cm.author_name || "익명")}${cm.parent_id ? " · 답글" : ""}${cm.reply_count ? ` · 답글 ${cm.reply_count}개` : ""}</span>
+          </td>
+          <td>
+            <span class="cell-sub" style="font-size:11px;color:#5d6470">${esc(cm.post_title || "(삭제된 글)")}</span>
+            <span class="cell-sub">글 #${cm.post_id}${cm.post_status === "hidden" ? " · 숨김" : ""}</span>
+          </td>
+          <td class="num">${esc(fmtDate(cm.created_at))}</td>
+          <td style="text-align:right;white-space:nowrap">
+            <a class="btn btn-sm" href="/#post-${cm.post_id}" target="_blank" rel="noopener">글 보기</a>
+            <button class="btn btn-sm btn-danger" type="button" data-act="delete" data-id="${cm.id}">삭제</button>
+          </td>
+        </tr>`).join("");
+    }
+    renderPager($("#commentPager"), c, loadComments);
+  }
+
+  $("#commentRows").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("button[data-act]");
+    if (!btn) return;
+    const id = Number(btn.dataset.id);
+    const comment = state.comments.items.find((x) => x.id === id);
+    if (comment && btn.dataset.act === "delete") confirmDeleteComment(comment);
+  });
+
+  function confirmDeleteComment(comment) {
+    const extra = comment.reply_count ? ` 이 댓글에 달린 답글 ${comment.reply_count}개도 함께 지워집니다.` : "";
+    openModal({
+      title: "댓글을 삭제할까요?",
+      body: `<p><b>${esc(comment.author_name || "익명")}</b> · 글 #${comment.post_id}</p>
+             <p style="white-space:pre-wrap">${esc(comment.body)}</p>
+             <p>삭제한 댓글은 되돌릴 수 없습니다.${extra}</p>`,
+      actions: `<button class="btn btn-sm" type="button" data-close="1">취소</button>
+                <button class="btn btn-sm btn-danger" type="button" id="confirmCommentDelete">삭제</button>`
+    });
+    $("#confirmCommentDelete").addEventListener("click", async () => {
+      const btn = $("#confirmCommentDelete");
+      btn.disabled = true;
+      try {
+        const { status, data } = await api(`admin/comments/${comment.id}`, { method: "DELETE" });
+        closeModal();
+        if (status !== 200 || !data.ok) { toast(data.error || "삭제하지 못했습니다.", "err"); return; }
+        toast("댓글을 삭제했습니다.", "ok");
+        state.comments.offset = Math.max(0, state.comments.offset - (state.comments.items.length === 1 ? state.comments.limit : 0));
+        await loadComments();
+        if (state.overview) loadOverview();
+      } catch (e) {
+        closeModal();
+        if (!(e instanceof AuthError || e instanceof StaticMode)) toast("삭제에 실패했습니다.", "err");
+      }
+    });
+  }
+
+  let commentTimer = null;
+  $("#commentSearch").addEventListener("input", (ev) => {
+    clearTimeout(commentTimer);
+    commentTimer = setTimeout(() => {
+      state.comments.q = ev.target.value.trim();
+      state.comments.offset = 0;
+      loadComments();
+    }, 280);
   });
 
   /* ============================================================= 수집기 · 시스템 */

@@ -12,9 +12,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201lux">
+<link rel="stylesheet" href="assets/style.css?v=20261201pulse">
+<script src="assets/app.js?v=20261201" defer></script>
 </head>
 <body>
+
+<!-- 읽기 진행률: 상단 2px 샴페인 골드 헤어라인 -->
+<div class="scroll-progress" id="scrollProgress" aria-hidden="true"><span class="scroll-progress-bar" id="scrollProgressBar"></span></div>
 
 <header class="site-header">
   <div class="wrap header-inner">
@@ -59,6 +63,44 @@
     <span class="alert-bar-main">⚡ 김프·공포탐욕·롱숟 1초 비상벨 설정 →</span>
     <span class="alert-bar-sub" id="alertBarNow">김프 · 공포탐욕 · 롱 비율 현재 수치</span>
   </a>
+
+  <!-- 공포탐욕 게이지 · 롱/숏 비율: /api/market 실시간 -->
+  <section class="market-pulse" id="marketPulse" aria-label="공포탐욕지수와 롱숏 비율">
+    <div class="pulse-gauge-wrap">
+      <svg class="pulse-gauge" viewBox="0 0 120 70" role="img" aria-labelledby="fgGaugeTitle">
+        <title id="fgGaugeTitle">공포탐욕지수 게이지</title>
+        <defs>
+          <linearGradient id="fgGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#fb7185"></stop>
+            <stop offset="46%" stop-color="#f2c94c"></stop>
+            <stop offset="100%" stop-color="#10b981"></stop>
+          </linearGradient>
+        </defs>
+        <path class="fg-track" d="M12 62 A48 48 0 0 1 108 62" pathLength="100"></path>
+        <path class="fg-arc" id="fgArc" d="M12 62 A48 48 0 0 1 108 62" pathLength="100" stroke-dasharray="0 100"></path>
+        <g class="fg-needle-group" id="fgNeedleGroup">
+          <line class="fg-needle" id="fgNeedle" x1="60" y1="62" x2="60" y2="31"></line>
+        </g>
+        <circle class="fg-hub-ring" cx="60" cy="62" r="6.2"></circle>
+        <circle class="fg-hub" cx="60" cy="62" r="2.8"></circle>
+      </svg>
+      <p class="fg-read"><b id="fgValue">—</b><span id="fgBand">공포탐욕지수</span></p>
+    </div>
+
+    <div class="pulse-ratio">
+      <div class="ratio-head">
+        <span class="ratio-side long">롱 <b id="longPct">—</b></span>
+        <span class="ratio-side short">숏 <b id="shortPct">—</b></span>
+      </div>
+      <div class="ratio-track" role="img" aria-label="롱숏 계정 비율">
+        <span class="ratio-long" id="ratioLong"></span>
+        <span class="ratio-short" id="ratioShort"></span>
+      </div>
+      <p class="ratio-note" id="ratioNote">롱/숏 계정 비율 · 불러오는 중</p>
+    </div>
+
+    <a class="pulse-cta" href="signup.html?alert=fng_low">이 선 넘으면 문자로 <span aria-hidden="true">→</span></a>
+  </section>
 
   <!-- 오늘의 한 장 (다크 카드 1장) -->
   <section class="featured" id="featured" aria-labelledby="featuredTitle">
@@ -106,6 +148,17 @@
       <span class="convert-main" id="convertText">고른 자산 S등급 급변 시 문자로 바로 받기 →</span>
       <span class="convert-count" id="convertCount"></span>
     </a>
+
+    <!-- 실시간 검색: 종목·키워드 한 글자부터 바로 거른다 -->
+    <div class="feed-tools">
+      <label class="feed-search" for="feedSearch">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input class="feed-search-input" id="feedSearch" type="search" placeholder="종목·키워드 검색"
+               aria-label="속보 검색 — 종목이나 키워드" autocomplete="off" spellcheck="false" maxlength="60">
+        <button class="feed-search-clear" id="feedSearchClear" type="button" aria-label="검색어 지우기" hidden>×</button>
+      </label>
+      <p class="feed-search-status" id="feedSearchStatus" role="status" aria-live="polite"></p>
+    </div>
 
     <div class="filters" role="group" aria-label="속보 필터">
       <button class="chip" type="button" data-category="all" aria-pressed="true">전체</button>
@@ -254,6 +307,12 @@
       </section>
 
       <p class="detail-source" id="detailSource"></p>
+      <div class="detail-share-row">
+        <button class="detail-share" id="detailShare" type="button" data-share-label="공유 링크 복사">
+          <span class="share-icon" aria-hidden="true">⧉</span><span id="detailShareLabel">공유 링크 복사</span>
+        </button>
+        <span class="detail-share-hint" id="detailShareHint">이 속보의 3초 요약을 그대로 보낼 수 있습니다.</span>
+      </div>
     </div>
   </div>
 </div>
@@ -307,18 +366,16 @@
     </div>
   </div>
 </div>
-</div>
-</div>
 
 <script>
 (function () {
   "use strict";
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
-  const state = { category: "all", importance: null, posts: [], featured: null, watch: null };
+  const state = { category: "all", importance: null, posts: [], featured: null, watch: null, query: "" };
 
   /* 정적 호스팅(GitHub Pages) 대응: API 가 없으면 public/data/*.json 스냅샷으로 대체 */
-  const API = { ticker: "/api/ticker", posts: "/api/posts?limit=60", calendar: "/api/calendar", stats: "/api/stats" };
+  const API = { ticker: "/api/ticker", market: "/api/market", posts: "/api/posts?limit=60", calendar: "/api/calendar", stats: "/api/stats" };
   const SNAPSHOT = { ticker: "data/ticker.json", posts: "data/posts.json", calendar: "data/calendar.json", stats: "data/stats.json" };
 
   async function getJSON(apiPath, snapshotPath) {
@@ -432,6 +489,7 @@
       note.textContent = (data.stale ? "지연 · " : "") + (data.generated_at ? hm(data.generated_at) + " KST" : "");
       box.appendChild(note);
       renderAlertBarNow(data.values || {});
+      renderMarketPulse(data);
     } catch (err) {
       box.innerHTML = '<span class="ticker-live"><span class="live-dot"></span>LIVE</span><span class="tick">시장 지표를 불러오지 못했습니다</span>';
     }
@@ -447,6 +505,108 @@
     if (num(values.fear_greed)) parts.push(`공포탐욕 ${Math.round(values.fear_greed)}`);
     if (num(values.long_pct)) parts.push(`롱 ${values.long_pct.toFixed(1)}%`);
     if (parts.length) el.textContent = "지금 " + parts.join(" · ");
+  }
+
+  /* ------------------------------------------------ 공포탐욕 게이지 · 롱/숏 비율 */
+  function fngBand(value) {
+    if (value <= 24) return "극단적 공포";
+    if (value <= 44) return "공포";
+    if (value <= 55) return "중립";
+    if (value <= 75) return "탐욕";
+    return "극단적 탐욕";
+  }
+
+  /* 바늘: SVG transform 속성을 rAF 로 부드럽게 돌린다(CSS transform-origin 이 SVG 에서 어긋나는 문제를 피한다) */
+  let needleFrame = null;
+  let needleDeg = -90;
+  function setNeedle(target) {
+    const group = $("#fgNeedleGroup");
+    if (!group) return;
+    const paint = (deg) => group.setAttribute("transform", `rotate(${deg.toFixed(1)} 60 62)`);
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || !window.requestAnimationFrame) {
+      needleDeg = target;
+      paint(target);
+      return;
+    }
+    const from = needleDeg;
+    const delta = target - from;
+    const t0 = performance.now();
+    if (needleFrame) cancelAnimationFrame(needleFrame);
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / 560);
+      const eased = 1 - Math.pow(1 - p, 3);
+      needleDeg = from + delta * eased;
+      paint(needleDeg);
+      needleFrame = p < 1 ? requestAnimationFrame(step) : null;
+    };
+    needleFrame = requestAnimationFrame(step);
+  }
+
+  function renderMarketPulse(data) {
+    const root = $("#marketPulse");
+    if (!root) return;
+    const values = (data && data.values) || {};
+    const metrics = (data && data.metrics) || {};
+    const items = {};
+    ((data && data.items) || []).forEach((it) => { if (it && it.key) items[it.key] = it; });
+    const num = (x) => typeof x === "number" && isFinite(x);
+    const pick = (metric, key) => {
+      const m = metrics[metric] && metrics[metric].value;
+      if (num(m)) return m;
+      return num(values[key]) ? values[key] : null;
+    };
+
+    const fng = pick("fng", "fear_greed");
+    const fngItem = items.fear_greed || {};
+    if (fng != null) {
+      const v = Math.max(0, Math.min(100, Number(fng)));
+      const arc = $("#fgArc");
+      if (arc) arc.setAttribute("stroke-dasharray", `${v.toFixed(1)} 100`);
+      setNeedle(-90 + v * 1.8);
+      const valueEl = $("#fgValue");
+      if (valueEl) valueEl.textContent = String(Math.round(v));
+      const bandEl = $("#fgBand");
+      if (bandEl) bandEl.textContent = fngItem.display && fngItem.display.includes("·")
+        ? fngItem.display.split("·").pop().trim() || fngBand(v)
+        : fngBand(v);
+      const gauge = $("#marketPulse .pulse-gauge-wrap");
+      if (gauge) gauge.setAttribute("data-band", v <= 24 ? "extreme-fear" : v <= 44 ? "fear" : v <= 55 ? "neutral" : v <= 75 ? "greed" : "extreme-greed");
+      root.setAttribute("data-ready", "1");
+    }
+
+    const longPct = pick("long_pct", "long_pct");
+    if (longPct != null) {
+      const long = Math.max(0, Math.min(100, Number(longPct)));
+      const short = 100 - long;
+      const longEl = $("#ratioLong");
+      const shortEl = $("#ratioShort");
+      if (longEl) longEl.style.width = `${long.toFixed(1)}%`;
+      if (shortEl) shortEl.style.width = `${short.toFixed(1)}%`;
+      const longLabel = $("#longPct");
+      const shortLabel = $("#shortPct");
+      if (longLabel) longLabel.textContent = `${long.toFixed(1)}%`;
+      if (shortLabel) shortLabel.textContent = `${short.toFixed(1)}%`;
+      const lsItem = items.long_short || {};
+      const note = $("#ratioNote");
+      if (note) {
+        const bits = ["롱/숏 계정 비율"];
+        if (lsItem.source) bits.push(String(lsItem.source).replace(/\s*계정 비율$/, ""));
+        if (lsItem.as_of) bits.push(`${mdhm(lsItem.as_of)} KST`);
+        if (data && data.stale) bits.push("지연");
+        note.textContent = bits.join(" · ");
+      }
+    }
+  }
+
+  async function loadMarket() {
+    try {
+      const data = await getJSON(API.market, SNAPSHOT.ticker);
+      renderMarketPulse(data);
+    } catch (err) {
+      const note = $("#ratioNote");
+      if (note) note.textContent = "시장 지표를 불러오지 못했습니다";
+    }
   }
 
   /* ------------------------------------------------ featured (오늘의 한 장) */
@@ -534,11 +694,54 @@
   carouselEl.addEventListener("mouseleave", startCarousel);
 
   /* ------------------------------------------------ feed */
+  function postHaystack(post) {
+    return [
+      post.title,
+      post.source_name,
+      post.category_label,
+      catLabel(post),
+      post.market_impact,
+      (post.tags || []).join(" "),
+      (post.summary_lines || []).join(" ")
+    ].filter(Boolean).join(" ").toLowerCase();
+  }
+
+  function queryTokens() {
+    return String(state.query || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
+  }
+
+  function postMatchesQuery(post, tokens) {
+    if (!tokens) tokens = queryTokens();
+    if (!tokens.length) return true;
+    const hay = postHaystack(post);
+    return tokens.every((t) => hay.includes(t));
+  }
+
   function matches(post) {
     if (state.category !== "all" && post.category !== state.category) return false;
     if (state.importance && imp(post) !== state.importance) return false;
     if (state.watch && !matchWatch(post, state.watch)) return false;
+    if (!postMatchesQuery(post)) return false;
     return true;
+  }
+
+  /* 검색어를 결과 글 안에서 골드 형광펜으로 표시한다(HTML 은 먼저 escape) */
+  function highlight(text, query) {
+    const raw = String(text == null ? "" : text);
+    const needle = String(query || "").trim();
+    if (!needle) return esc(raw);
+    let re;
+    try { re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"); }
+    catch (e) { return esc(raw); }
+    let out = "";
+    let last = 0;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      if (!m[0]) { re.lastIndex += 1; continue; }
+      out += esc(raw.slice(last, m.index)) + `<mark class="search-hit">${esc(m[0])}</mark>`;
+      last = m.index + m[0].length;
+    }
+    return out + esc(raw.slice(last));
   }
 
   function matchWatch(post, key) {
@@ -606,7 +809,16 @@
   function renderFeed() {
     const feed = $("#feed");
     const list = state.posts.filter(matches);
+    const tokens = queryTokens();
+    const q = String(state.query || "").trim();
+    renderSearchStatus(list.length, q);
     if (!list.length) {
+      if (q) {
+        feed.innerHTML = `<div class="feed-empty">‘${esc(q)}’에 맞는 속보가 없습니다.<br>다른 종목·키워드로 찾아보세요. <button class="link-button feed-empty-reset" type="button" id="feedEmptyReset">검색 지우기</button></div>`;
+        const reset = $("#feedEmptyReset");
+        if (reset) reset.addEventListener("click", () => setQuery(""));
+        return;
+      }
       if (state.watch) {
         feed.innerHTML = `<div class="feed-empty">아직 확인된 ${esc(state.watch)} 공식 원문이 없습니다.<br>발표가 확인되는 즉시 휴대폰으로 받아보세요. <a href="signup.html?watch=${encodeURIComponent(state.watch)}">알림 신청 →</a></div>`;
         return;
@@ -614,14 +826,14 @@
       feed.innerHTML = '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>';
       return;
     }
-    feed.innerHTML = list.map((p) => `
-      <article class="feed-item${imp(p) === "S" ? " is-s" : ""}" data-importance="${esc(imp(p))}" data-post-id="${esc(p.id)}">
+    feed.innerHTML = list.map((p, i) => `
+      <article class="feed-item${imp(p) === "S" ? " is-s" : ""}" data-importance="${esc(imp(p))}" data-post-id="${esc(p.id)}" style="--i:${i}">
         <p class="feed-label">${labelLine(p)}</p>
-        <h3><button class="post-title-btn" type="button" data-open-post="${esc(p.id)}">${esc(p.title)}</button></h3>
+        <h3><button class="post-title-btn" type="button" data-open-post="${esc(p.id)}">${highlight(p.title, q)}</button></h3>
         <p class="feed-body">${esc(bodyText(p, 3))}</p>
         ${p.market_impact ? `<p class="impact-line"><span>시장 영향</span> ${esc(p.market_impact)}</p>` : ""}
         <div class="feed-foot">
-          <span class="src-meta">출처 <b>${esc(p.source_name || "공식 원문")}</b> <span class="dot" aria-hidden="true">·</span> <time datetime="${esc(p.verified_at)}" title="${esc(absTime(p.verified_at))} KST 확인">${esc(mdhm(p.verified_at))} KST</time></span>
+          <span class="src-meta">출처 <b>${highlight(p.source_name || "공식 원문", q)}</b> <span class="dot" aria-hidden="true">·</span> <time datetime="${esc(p.verified_at)}" title="${esc(absTime(p.verified_at))} KST 확인">${esc(mdhm(p.verified_at))} KST</time></span>
           <span class="eng-badge" aria-hidden="true">${esc(engagementBadge(p))}</span>
         </div>
         <div class="card-veil">
@@ -629,6 +841,31 @@
           <button class="card-more" type="button" data-open-post="${esc(p.id)}">더 보기</button>
         </div>
       </article>`).join("");
+  }
+
+  function renderSearchStatus(count, q) {
+    const box = $("#feedSearchStatus");
+    const clear = $("#feedSearchClear");
+    if (clear) clear.hidden = !q;
+    if (!box) return;
+    box.textContent = q ? `${count}건 · ‘${q}’` : "";
+    box.classList.toggle("is-on", !!q);
+  }
+
+  /* 검색어 상태를 한 곳에서만 바꾼다(입력·지우기·Esc·빈 결과 버튼) */
+  let searchTimer = null;
+  function setQuery(value, immediate) {
+    const next = String(value || "").replace(/\s+/g, " ").trimStart().slice(0, 60);
+    state.query = next;
+    const input = $("#feedSearch");
+    if (input && input.value !== next) input.value = next;
+    if (immediate) {
+      clearTimeout(searchTimer);
+      renderFeed();
+      return;
+    }
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(renderFeed, 90);
   }
 
   async function loadPosts() {
@@ -958,8 +1195,76 @@
     const trigger = DETAIL.trigger;
     DETAIL.post = null;
     DETAIL.trigger = null;
+    clearPostHash();
     if (trigger && document.contains(trigger)) trigger.focus({ preventScroll: true });
   }
+
+  /* ------------------------------------- 공유 링크 (상세 모달) */
+  function postLink(post) {
+    return `${location.origin}${location.pathname}#post-${encodeURIComponent(post.id)}`;
+  }
+
+  function clearPostHash() {
+    if (!/^#post-\d+$/.test(location.hash || "")) return;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* 정적 파일은 그대로 */ }
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) { /* 아래 폴백으로 */ }
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.top = "-1000px";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(area);
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  const shareBtn = $("#detailShare");
+  if (shareBtn) {
+    shareBtn.addEventListener("click", async () => {
+      const post = DETAIL.post;
+      if (!post) return;
+      const url = postLink(post);
+      const ok = await copyText(url);
+      const label = $("#detailShareLabel");
+      const hint = $("#detailShareHint");
+      if (label) label.textContent = ok ? "링크가 복사되었습니다" : "공유 링크 복사";
+      if (hint) hint.textContent = ok ? "이 주소로 누구나 3초 요약을 바로 열 수 있습니다." : "주소창의 주소를 복사해 보내주세요.";
+      showToast(ok ? "링크가 복사되었습니다" : "링크를 복사하지 못했습니다. 주소창의 주소를 복사해 주세요.");
+      if (ok) {
+        try { history.replaceState(null, "", url); } catch (e) { /* file:// 등 */ }
+      }
+      setTimeout(() => {
+        if (label) label.textContent = "공유 링크 복사";
+        if (hint) hint.textContent = "이 속보의 3초 요약을 그대로 보낼 수 있습니다.";
+      }, 2600);
+    });
+  }
+
+  /* 공유 주소(#post-<id>)로 들어오면 그 글의 모달을 바로 연다 */
+  function openLinkedPost() {
+    const m = /^#post-(\d+)$/.exec(location.hash || "");
+    if (!m) return false;
+    const post = postById(m[1]);
+    if (!post) return false;
+    openDetail(post, null);
+    return true;
+  }
+  window.addEventListener("hashchange", () => { if (!openLinkedPost()) clearPostHash(); });
+
+  /* 카드 제목·'더 보기'·'오늘의 한 장' 제목 → 모두 같은 모달 */
 
   /* 바깥 클릭·ESC 로 닫기, 모달 안에서 포커스가 도는지 확인 */
   $("#detailClose").addEventListener("click", closeDetail);
@@ -977,8 +1282,7 @@
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
 
-  /* 카드 제목·'더 보기'·'오늘의 한 장' 제목 → 모두 같은 모달 */
-  document.addEventListener("click", (e) => {
+  /* 카드 제목·'더 보기'·'오늘의 한 장' 제목 → 모두 같은 모달 */  document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-open-post]");
     if (!opener) return;
     e.preventDefault();
@@ -1515,6 +1819,33 @@
   else if (new URLSearchParams(location.search).get("login") === "1") openLogin();
 
   /* ------------------------------------------------ filters */
+  /* 실시간 검색: 입력하는 대로 90ms 뒤 피드를 다시 그린다 */
+  const searchInput = $("#feedSearch");
+  if (searchInput) {
+    searchInput.addEventListener("input", () => setQuery(searchInput.value));
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); setQuery(""); renderFeed(); searchInput.blur(); }
+    });
+  }
+  const searchClear = $("#feedSearchClear");
+  if (searchClear) {
+    searchClear.addEventListener("click", () => {
+      setQuery("");
+      if (searchInput) searchInput.focus();
+    });
+  }
+  /* "/" 키로 검색창으로 바로 이동 (입력 중이 아닐 때만) */
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || !searchInput) return;
+    const el = e.target;
+    const typing = el instanceof HTMLElement
+      && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+    if (typing || !$("#detailScrim").hidden || !$("#loginScrim").hidden) return;
+    e.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+  });
+
   $$(".chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       $$(".chip").forEach((c) => c.setAttribute("aria-pressed", "false"));
@@ -1536,9 +1867,14 @@
   const initialKey = initialWatch ? (watchByKey(initialWatch) ? initialWatch : WATCH_ALIAS[initialWatch]) : null;
   if (initialKey && watchByKey(initialKey)) state.watch = initialKey;
   loadTicker();
+  loadMarket();
   loadCalendar();
-  loadPosts().then(loadStats);
+  loadPosts().then(() => {
+    openLinkedPost();
+    loadStats();
+  });
   setInterval(loadTicker, 30000);
+  setInterval(loadMarket, 60000);
   setInterval(loadPosts, 60000);
   setInterval(loadStats, 60000);
   setInterval(tickClock, 1000);

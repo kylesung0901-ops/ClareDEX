@@ -58,6 +58,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | 대시보드 | 총 회원수 · 오늘/7일 신규 · 총 속보·공시 · 블로그 초안 · 수집기 상태 KPI, 14일 가입 추이 차트, 카테고리·출처 분포, 최근 가입·최근 글 |
 | 회원 관리 | SQLite `users` 검색(이메일·이름·관심자산)·가입경로/상태 필터·페이지네이션·CSV 내보내기 |
 | 콘텐츠 관리 | 카테고리·출처·상태 필터, 공개↔숨김 전환(숨긴 글은 메인·공개 API에서 제외), 삭제, 본문 미리보기·원문 링크 |
+| 댓글 관리 | 속보에 달린 댓글을 본문·닉네임·글 제목으로 검색, 글 제목·답글 수 확인, `삭제`(대댓글 포함 · `DELETE /api/admin/comments/<id>`), `글 보기`(사이트의 `#post-<id>` 공유 주소) |
 | 수집기 · 시스템 | 마지막 실행·소요 시간·소스별 결과(Fed/SEC/DART/ECOS/시장), **지금 수집 실행**(`collector.py` → `naver_drafts.py`), 실행 로그, 시스템 정보 |
 | 네이버 블로그 초안 | 기존 SEO 초안 목록·미리보기·HTML/텍스트·1클릭 복사 도구 |
 | 보안 · 설정 | 비밀번호 변경(강도 표시), 해시 저장 방식·세션·잠금 정책, 최근 감사 로그 |
@@ -75,7 +76,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | 미 BEA RSS | 미국 성장·물가 | `apps.bea.gov/rss/rss.xml`, 최신 5건. GDP·개인소득·PCE·무역수지 중심, 여가·문화·해외직접투자 통계는 제외 |
 | 미 노동부 RSS | 미국 고용·물가·실업수당 | `dol.gov/rss/releases.xml`, 최신 2건. 주간 실업수당·CPI·PPI·고용상황 등 지표만 받고 개별 사업장 단속 보도자료는 제외 |
 | 미 SEC 보도자료 RSS | 규제·단속 | `sec.gov/news/pressreleases.rss`, 최신 3건. 자문위원회·회의 공지 제외 |
-| 시장 급변 속보 | BTC·ETH ±3%, 김프 +3.0%/-0.5%, 공포탐욕 15/75 | `collect_market()` 관측값이 기준선을 넘으면 그 자리에서 속보 글 생성. 같은 날 같은 조건은 `source_hash`(일자·조건 키)로 1건만 |
+| 시장 급변 속보 | BTC·ETH ±3%, 김프 +3.0%/-0.5%, 공포탐욕 15/75 | `collect_market()` 관측값이 기준선을 넘으면 그 자리에서 속보 글 생성. 같은 날 같은 조건은 `source_hash`(일자·조건 키)로 1건만. **공포탐욕은 하루 1번(UTC 00:00 = KST 09:00) 갱신되는 지표라 키를 '실행일'이 아니라 '지수가 가리키는 KST 날짜'로 만들고, 오늘 지수가 아니면 발행하지 않는다**(자정 직후 전날 지수가 15시간 빠른 시각으로 중복 발행되던 문제) |
 | 업비트 시세 API | BTC/ETH 원화 시세 | 김치프리미엄 계산의 원화 가격 |
 | Binance → Binance.US → Coinbase | BTC/USD | 이 환경에서는 Binance가 HTTP 451(지역 제한)로 막혀 **Binance.US로 자동 전환**되며, 응답의 `source`에 실제 사용한 소스가 표기됩니다 |
 | OKX 롱/숏 계정 비율 | BTC 롱숏 | Binance Futures가 차단되어 OKX로 대체. 계산식은 응답 `note`에 명시 |
@@ -111,13 +112,14 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 |---|---|---|
 | GET | `/` | 메인 (티커·히어로·오늘의 한 장·카운트다운·속보 타임라인·컴플라이언스 푸터) |
 | GET | `/signup.html`, `/signup` | 가치 먼저 · 휴대폰 1단계 가입 퍼널 (관심자산 → 3초 브리핑 → 휴대폰 OTP) |
-| GET | `/admin`, `/admin/` | 운영자 전용 관리자 콘솔 (미로그인 시 로그인 게이트, `noindex`·`no-store`) |
+| GET | `/admin` | **302 → `/admin/`** (상대경로 자산이 `/admin.css` 로 풀려 빈 화면이 되지 않도록 슬래시로 넘김) |
+| GET | `/admin/` | 운영자 전용 관리자 콘솔 (미로그인 시 로그인 게이트, `noindex`·`no-store`) |
 | GET | `/admin/admin.css`, `/admin/app.js` | 콘솔 전용 자산 |
 | GET | `/api/ticker` | BTC KRW/USD, 김치프리미엄, 공포탐욕, 롱숏, USD/KRW, ETH. 실패 시 `data/market_cache.json` 폴백(`stale: true`) |
 | GET | `/api/posts?category=&tag=&q=&importance=&limit=` | 속보 목록 (importance=S/A/B 필터) + 글마다 `flow`(4단계 네온 순서도) · `reaction_count` · `comment_count` |
 | GET | `/api/posts/<id>/engagement` | 상세 모달용 반응 집계 + 댓글·대댓글 트리(`replies`) + `comment_count` |
-| POST | `/api/posts/<id>/reactions` | `{kind: like\|star\|bull\|caution, delta: ±1}` → 갱신된 반응 카운트(0 미만 불가) |
-| POST | `/api/posts/<id>/comments` | `{author_name?, body, parent_id?}` → 댓글·대댓글 저장(익명 허용 · 500자 제한) + 갱신된 engagement |
+| POST | `/api/posts/<id>/reactions` | `{kind: like\|star\|bull\|caution, delta: ±1}` → 갱신된 반응 카운트(0 미만 불가). **IP 기준 60초 30회 초과 → 429** `rate_limited` |
+| POST | `/api/posts/<id>/comments` | `{author_name?, body, parent_id?}` → 댓글·대댓글 저장(익명 허용 · 500자 제한) + 갱신된 engagement. **IP 기준 60초 5건 초과 → 429** `rate_limited` + `Retry-After` |
 | POST | `/api/login` | `{phone, password}` → 200 + `Set-Cookie: claredex_member_session=…`(30일). **문자 발송 없음**. 틀린 비밀번호 401 `bad_password` · 없는 번호 404 `not_member` · 비밀번호 미설정 기존 계정 409 `password_not_set` |
 | POST | `/api/logout` | 회원 세션 쿠키 만료(`Max-Age=0`) |
 | POST | `/api/password-reset` | `{phone, code, new_password}` → 문자 인증 1회 확인 후 비밀번호 재설정 + 자동 로그인 |
@@ -138,6 +140,8 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/api/admin/security` | 비밀번호 저장 방식 · 보안 정책 · 감사 로그 |
 | GET | `/api/admin/sns-studio?date=` | 오늘의 쓰레드 글(요일별 7종 중 1개) + 7일 포맷 로테이션 미리보기 + 인스타 릴스 기획(후킹·3컷·데이터 펀치라인·캡션) |
 | GET | `/api/admin/sns-autopilot` | 오늘 발행 횟수/상한·쿨다운·이슈 키·쓰레드/텔레그램/인스타 자격증명 준비 상태 |
+| GET | `/api/admin/comments?q=&limit=&offset=` | 최근 댓글(본문·닉네임·글 제목 검색) + 글 제목·대댓글 수 + 전체 건수 |
+| DELETE | `/api/admin/comments/<id>` | 댓글 삭제(대댓글 포함) — 운영자 세션 필요 · 없으면 404 |
 | POST | `/api/admin/posts/status` | `{id, status}` 공개↔숨김 |
 | POST | `/api/admin/posts/delete` | `{id}` 글 삭제(연결 초안 포함) |
 | POST | `/api/admin/collect` | 수집기 + 초안 생성 백그라운드 실행 (`202`, 실행 중 `409`) |
@@ -258,6 +262,7 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 - **반응 · 댓글 · 대댓글 (모달 안)** — `👍 좋아요 · ⭐ 별표 · 🔥 호재 · ⚠️ 주의` 버튼은 누른 상태가 브라우저(localStorage)에 남아 다시 누르면 취소됩니다. 댓글은 `닉네임(선택) + 의견 + 등록`, `답글` 을 누르면 인라인 입력이 열려 대댓글이 들여쓰기로 붙습니다. 모두 `post_reactions`·`post_comments` 에 SQLite 로 저장되고(새로고침·다른 기기에서도 유지), 본문은 `textContent` 로만 그려 스크립트가 실행되지 않습니다.
 - **S등급 가입 게이트** — `importance === 'S'` 글은 비회원에게 제목 + 한 줄 티저만 보여 주고 순서도·결론을 블러 처리한 뒤 **`무료 가입하고 전체 보기 →`**(`signup.html`)와 **`이미 가입하셨나요? 로그인`** 을 함께 둡니다. 가입·로그인으로 `localStorage.claredex_member === '1'` 이 되면 그 자리에서 잠금이 풀립니다.
 - **헤더 로그인 (번호 + 비밀번호 · 문자 0원)** — 로그아웃 상태에서는 `로그인` + `무료 가입`, 로그인 상태에서는 `{닉네임} 님` + `로그아웃` 이 보입니다. 로그인 창은 휴대폰 번호 + 비밀번호 한 단계이고, 성공하면 헤더가 바뀌고 S등급이 즉시 열리며 30일 세션 쿠키가 유지됩니다. `비밀번호를 잊으셨나요?` → 문자 인증 1회로 재설정합니다.
+- **인터랙티브 마이크로 시각화** — 화면 맨 위 **2px 샴페인 골드 읽기 진행률**(`assets/app.js`, 스크롤 비율) · 비상벨 바 아래 **공포탐욕 SVG 반원 게이지**(`/api/market`의 `fng`, 바늘은 `requestAnimationFrame`으로 부드럽게 회전 · 값에 따라 극단적 공포~극단적 탐욕 색) · **롱/숏 2색 비율 바**(emerald 롱 vs coral 숏, OKX 계정 비율·관측 시각 표기) · 최신 속보 카드의 **스태거 리빌**(`opacity`+`translateY`, `prefers-reduced-motion` 에서는 즉시 표시) · 필터 위 **즉시 검색**(`종목·키워드 검색`, 제목·요약·태그·출처를 90ms 디바운스로 걸러내고 맞는 글자를 골드 형광펜 `<mark>` 로 표시, `/` 키로 포커스, 결과 건수 표시) · 상세 모달의 **`공유 링크 복사`**(`#post-<id>` 주소를 클립보드에 복사 · `링크가 복사되었습니다` 토스트 · 그 주소로 들어오면 해당 글 모달이 바로 열림).
 - **운영자 페이지(/admin)** — 비밀번호 로그인 게이트 → 초안 목록, 제목/서식 유지 본문/HTML/태그/이미지 링크 복사, 미리보기·HTML·텍스트 탭, 로그아웃. 정적 프리뷰에서는 초안 대신 비공개 안내를 표시합니다.
 
 ## 공식 일정(카운트다운) 데이터
@@ -282,7 +287,7 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **345/345 통과** · `python3 -m pytest` → **91 passed**
+`python3 verify.py` → **372/372 통과** · `python3 -m pytest` → **102 passed**
 - 상세 모달: 카드에서 `공식 원문 ↗` 제거·제목이 모달을 여는지, 네온 순서도 4단계(글마다 `flow` 계산), S등급 잠금·블러·가입/로그인 게이트, 반응 토글(0 미만 불가)·댓글·대댓글 트리·빈 댓글/500자 초과/없는 부모 400, 없는 글 404
 - 재방문 로그인: 가입 시 PBKDF2 해시 저장(평문 없음)·30일 세션 쿠키(`Max-Age=2592000`), `POST /api/login` 번호+비밀번호 200/401/404, `GET /api/me` 세션 조회, 비밀번호 미설정 기존 계정 409 `password_not_set`, 문자 1회 재설정 후 자동 로그인·이전 비밀번호 거부
 - 운영자 가입 알림: 설정이 없으면 발송 안 함(공개 채널 오발송 방지), 설정 시 데몬 스레드로 1통(성함·번호·관심자산·비상벨)
@@ -298,7 +303,10 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 - 메인 CTA: `내 종목 야간 S등급 비상벨 켜기 →` · `고른 자산 S등급 급변 시 문자로 바로 받기 (광고 전화 0건) →` · `30초 만에 무료 비상벨 켜기 →`
 - 메인: `오늘의 한 장` CTA 의 `watchKeyForPost` 연결, 관심자산 칩 4종, 화면 순서(티커→히어로→오늘의 한 장→최신 속보)
 - 글 1건당 초안 1건, 키워드 5~8, 텔레그램/웹 링크·고지·이미지 링크 포함, CTA 최대 유사도 0.40
-- HTTP: `/`, `/signup.html`, `/signup`, `/admin`·`/admin/`(관리자 콘솔 200·`no-store`·`noindex`), `/admin/admin.css`·`/admin/app.js`, `/assets/style.css`, `/images/posts/1.png`, `/api/ticker`, `/api/posts`(+category·q·importance), `/api/stats`, `/api/calendar` 200 / `/admin-blog.html`·`/admin-blog` 404
+- HTTP: `/`, `/signup.html`, `/signup`, `/admin`(**302 → `/admin/`** · `no-store`·`noindex`), `/admin/`(관리자 콘솔 200), `/admin/admin.css`·`/admin/app.js`, `/assets/style.css`·`/assets/app.js`, `/images/posts/1.png`, `/api/ticker`, `/api/posts`(+category·q·importance), `/api/stats`, `/api/calendar` 200 / `/admin-blog.html`·`/admin-blog` 404
+- 스팸 방지: 댓글 5건/60초 초과 → 429 `rate_limited` + `잠시 후 다시 시도해 주세요` + `Retry-After`, 반응 30회/60초 초과 → 429 (형식 오류 400 은 세지 않음)
+- 운영자 댓글 관리: `GET /api/admin/comments` 목록·건수, 미로그인 `DELETE /api/admin/comments/<id>` 401 → 세션 있으면 200·DB에서 사라짐 → 재삭제 404
+- 공포탐욕 일일 글: 지수 날짜(KST) 추출, 자정 직후 실행도 전날 지수 키(=1건), `published_at` 이 관측 시각 `+09:00`(15시간 앞당김 없음), 오늘 지수가 아니면 `filter_shock_signals` 가 건너뜀, 같은 날 같은 지수는 DB 1건
 - 관리자 API 보호: 미로그인 `/api/admin/*`·`/api/naver-drafts` 전부 401 → 틀린 비밀번호 401 → `login` 200·`HttpOnly; SameSite=Lax` 쿠키
 - 대시보드: KPI 6종·14일 가입 추이(빈 날 0 포함)·분포·최근 목록 / 회원 목록 / 글 목록(상태)
 - 콘텐츠: 숨김 전환 시 공개 `/api/posts` 에서 제외 → 재공개, 임시 글 삭제 후 DB에서 사라짐

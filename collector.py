@@ -654,6 +654,38 @@ def store_posts(conn, posts: list[dict], max_new: int | None = None) -> tuple[li
     return new_posts, duplicates, deferred
 
 
+def filter_shock_signals(conn, signals: list[dict], today: str | None = None) -> tuple[list[dict], str]:
+    """발행할 급변 신호만 남긴다.
+
+    · 공포탐욕지수는 하루 1번(UTC 00:00 = KST 09:00) 갱신되는 지표다. '오늘(KST)' 지수가
+      아니면 발행하지 않는다. 자정 직후 실행이 전날 09:00 지수를 오늘 글로 올려
+      15시간 빠른 시각이 되던 문제와, 같은 지수를 두 날짜로 중복 발행하던 문제를 함께 막는다.
+    · 같은 날 같은 조건의 글(예전 키 형식 포함)이 이미 있으면 건너뛴다.
+
+    돌려주는 값: (남길 신호, 건너뛴 이유 요약)
+    """
+    day = today or config.now_kst().date().isoformat()
+    kept: list[dict] = []
+    skipped: list[str] = []
+    for signal in signals:
+        rule = signal.get("rule") or {}
+        item = signal.get("item") or {}
+        if rule.get("kind") == "fng":
+            index_day = content.daily_index_day(item.get("as_of"))
+            if index_day != day:
+                skipped.append(f"{rule.get('id')}(지수 {index_day or '?'} · 오늘 갱신 전)")
+                continue
+            try:
+                if db.shock_post_exists(conn, index_day, str(rule.get("id")),
+                                        title_prefix="공포탐욕지수"):
+                    skipped.append(f"{rule.get('id')}(오늘 지수 이미 발행)")
+                    continue
+            except Exception:  # noqa: BLE001 — 중복 검사 실패가 수집을 멈추지 않는다
+                pass
+        kept.append(signal)
+    return kept, ", ".join(skipped)
+
+
 def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         max_new: int | None = None, rss_limit: int = 5) -> dict:
     config.ensure_dirs()
@@ -722,15 +754,18 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         if market_payload:
             try:
                 shock_signals = content.market_shock_signals(market_payload)
-                for signal in shock_signals:
+                kept, skipped = filter_shock_signals(conn, shock_signals)
+                for signal in kept:
                     posts.append(content.market_shock_post(signal, verified_at))
                 source_status["shock"] = (
-                    "ok (" + ", ".join(s["rule"]["id"] for s in shock_signals) + ")"
-                    if shock_signals else "none"
+                    "ok (" + ", ".join(s["rule"]["id"] for s in kept) + ")"
+                    if kept else (f"none ({skipped})" if skipped else "none")
                 )
-                if shock_signals:
+                if kept:
                     log("[급변 속보] " + ", ".join(
-                        f"{s['rule']['id']}={s['observed']:+.2f}" for s in shock_signals))
+                        f"{s['rule']['id']}={s['observed']:+.2f}" for s in kept))
+                if skipped:
+                    log(f"[급변 속보] 건너뜀 — {skipped}")
             except Exception as exc:  # noqa: BLE001
                 source_status["shock"] = f"fail: {exc}"
                 log(f"[급변 속보] 생성 실패: {exc}")
