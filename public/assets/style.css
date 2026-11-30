@@ -90,6 +90,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 
+/* 건너뛰기 링크: 평소엔 화면 밖에 있고 키보드 Tab 으로만 나타난다 */
+.skip-link {
+  position: fixed; left: 12px; top: 12px; z-index: 200;
+  transform: translateY(-180%);
+  padding: 10px 16px; border-radius: 8px;
+  background: var(--navy); color: #fbfaf6; font-size: 13px; font-weight: 600;
+  text-decoration: none; box-shadow: 0 10px 24px -12px rgba(11, 17, 32, .8);
+  transition: transform .18s ease;
+}
+.skip-link:focus { transform: none; outline: 2px solid var(--gold); outline-offset: 2px; }
+
 /* --------------------------------------------------------------- header */
 .site-header {
   position: sticky; top: 0; z-index: 60;
@@ -326,7 +337,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .featured-body {
   margin: 14px 0 0; font-size: 14.5px; line-height: 1.85; color: rgba(247, 245, 239, .78);
   max-width: 96%;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .featured .btn { margin-top: 24px; }
 
@@ -370,16 +381,24 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .story-card h3 a:hover { color: var(--gold-deep); }
 .story-excerpt {
   margin: 10px 0 0; font-size: 13.5px; line-height: 1.75; color: var(--body);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .story-time { margin: 14px 0 0; font-size: 11.5px; color: var(--faint); }
-.carousel-dots { display: flex; justify-content: center; align-items: center; gap: 6px; margin-top: 16px; }
+.carousel-dots { display: flex; justify-content: center; align-items: center; gap: 0; margin-top: 10px; }
+/* 손가락으로도 누를 수 있게 버튼은 24×24, 보이는 점은 그 안에서 6px 로 그린다 */
 .dot-btn {
-  width: 6px; height: 6px; padding: 0; border: 0; border-radius: 50%;
-  background: #d8d2c4; cursor: pointer; transition: all .2s;
+  width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
-.dot-btn.is-active { width: 20px; border-radius: 3px; background: var(--navy); }
-.dot-btn:hover { background: #b9b2a2; }
+.dot-btn::before {
+  content: ""; display: block; width: 6px; height: 6px; border-radius: 50%;
+  background: #d8d2c4; transition: width .2s, background .2s, border-radius .2s;
+}
+.dot-btn.is-active::before { width: 20px; border-radius: 3px; background: var(--navy); }
+.dot-btn:hover::before { background: #b9b2a2; }
+.dot-btn.is-active:hover::before { background: var(--navy); }
+.dot-btn:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 1px; border-radius: 999px; }
 
 /* --------------------------------------------------------------- latest feed */
 .latest { margin-top: 64px; }
@@ -512,7 +531,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .feed-item h3 a:hover { color: var(--gold-deep); }
 .feed-body {
   margin: 10px 0 0; font-size: 13.5px; line-height: 1.8; color: var(--body);
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 /* 핵심 1줄 결론(시장 영향) — 은은한 금빛 인셋 박스 */
 .impact-line {
@@ -522,7 +541,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border: 1px solid rgba(212, 175, 95, 0.24);
   border-left: 2px solid var(--gold-champagne);
   border-radius: 8px;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  /* '시장 영향'은 한 문장이 핵심이라 말줄임으로 자르지 않는다(자르면 상자 안에서 문장이 끊긴다) */
+  overflow-wrap: anywhere;
 }
 .impact-line span {
   color: var(--gold-deep); font-weight: 700; font-size: 10.5px;
@@ -660,7 +680,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* --------------------------------------------------------------- footer */
 .site-footer { margin-top: 84px; border-top: 1px solid var(--line); background: var(--paper-2); }
-.site-footer .col { padding-top: 40px; padding-bottom: 32px; }
+.site-footer .col { padding-top: 40px; padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px)); }
 .footer-top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
 .footer-line { margin: 0; font-size: 12.5px; color: var(--muted); }
 .footer-links {
@@ -1650,14 +1670,34 @@ body.modal-open { overflow: hidden; }
 .login-form .login-submit { margin-top: 6px; }
 #loginPane[hidden], #resetPane[hidden] { display: none; }
 
-/* 모바일에서도 '로그인'/'로그아웃'은 헤더에 남긴다 (재방문 회원 동선) */
+/* 모바일에서도 '로그인'/'로그아웃'은 헤더에 남긴다 (재방문 회원 동선) — 손가락 타깃 40px */
 @media (max-width: 640px) {
   .header-actions { gap: 10px; }
   .header-actions #loginBtn,
-  .header-actions #logoutBtn { display: inline-flex; align-items: center; font-size: 13px; }
+  .header-actions #logoutBtn { display: inline-flex; align-items: center; font-size: 13px; min-height: 40px; padding: 0 2px; }
   .header-actions .member-chip { max-width: 104px; font-size: 12px; padding: 4px 9px; }
-  .header-actions .btn-sm { padding: 8px 12px; font-size: 12px; }
+  .header-actions .btn-sm { padding: 8px 14px; font-size: 12px; min-height: 40px; }
+  .watch-chip, .fav-chip, .chip, .alt-chip { min-height: 40px; }
+  .card-more { padding: 10px 16px; min-height: 40px; }
+  /* 카드 제목도 손가락으로 누르기 쉽게 — 보이는 글자 위치는 그대로 두고 타깃만 넓힌다 */
+  .post-title-btn { padding: 8px 0; margin: -8px 0; }
+  /* 타점 비상벨 직접 입력: 지표·조건은 나란히, 숫자·적용은 한 줄씩 */
+  .alt-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .alt-custom select { width: 100%; }
+  .alt-custom input, .alt-custom .btn-mini { grid-column: 1 / -1; width: 100%; }
+  .alt-custom .btn-mini { min-height: 40px; }
 }
+
+/* 터치 기기: 누를 때 생기는 회색 번쩍임을 없애고 두 번 탭 확대 지연을 줄인다 */
+button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigger, .dot-btn {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* 키보드 포커스는 어느 조작요소에서든 또렷하게 보이게 (색만 다른 요소 보완) */
+:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 3px; }
+/* 건너뛰기로 이동한 본문 영역은 테두리 대신 스크롤 위치로 알린다 */
+#main:focus, #main:focus-visible { outline: none; }
 
 /* ==========================================================================
    인터랙티브 마이크로 시각화 · 즉시 검색 · 공유 링크
@@ -2227,7 +2267,7 @@ body.modal-open { overflow: hidden; }
 .prefs-alert-row.is-failed .prefs-alert-status { color: #ff9c93; background: rgba(255, 156, 147, .12); border-color: rgba(255, 156, 147, .32); }
 .prefs-alert-text {
   font-size: 10.8px; line-height: 1.55; color: #8fa0b8;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 /* 속보 이력은 글 바로가기(#post-<id>) 링크 — 읽기 좋은 색만 달리한다 */
 .prefs-alert-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
