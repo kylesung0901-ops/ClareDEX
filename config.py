@@ -15,6 +15,9 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 PUBLIC_DIR = BASE_DIR / "public"
 IMAGE_DIR = PUBLIC_DIR / "images" / "posts"
+# 인스타 릴스 MP4 — Meta 가 video_url 로 직접 내려받는 공개 정적 경로(server.py 가 Range 지원)
+MEDIA_DIR = PUBLIC_DIR / "media"
+REELS_MEDIA_DIR = MEDIA_DIR / "reels"
 DB_PATH = DATA_DIR / "claredex.db"
 MARKET_CACHE_PATH = DATA_DIR / "market_cache.json"
 # 공식 일정은 저장소에 커밋해 버전 관리한다(공식 원문에서 확인한 일정만).
@@ -166,7 +169,7 @@ def fmt_krw(value: float) -> str:
 
 
 def ensure_dirs() -> None:
-    for path in (DATA_DIR, PUBLIC_DIR, IMAGE_DIR):
+    for path in (DATA_DIR, PUBLIC_DIR, IMAGE_DIR, REELS_MEDIA_DIR):
         path.mkdir(parents=True, exist_ok=True)
 
 

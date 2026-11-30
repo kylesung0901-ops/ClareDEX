@@ -18,6 +18,8 @@ services:
       - ./data:/app/data
       # 수집기가 새로 만드는 썸네일 PNG (재배포해도 유지)
       - ./public/images/posts:/app/public/images/posts
+      # 인스타 릴스 MP4 — Meta 가 /media/reels/{파일}.mp4 로 내려받는다 (재배포해도 유지)
+      - ./public/media:/app/public/media
     networks:
       - proxy
     logging:

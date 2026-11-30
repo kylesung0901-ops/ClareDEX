@@ -761,6 +761,20 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         else:
             source_status["alerts"] = "skip (시세 없음)"
 
+    # 새 S/A급 속보·급변이 있으면 텔레그램·쓰레드·인스타 릴스를 유동 발행한다(하루 최대 2회).
+    # 발행이 실패해도 수집 결과는 그대로 남긴다.
+    if str(os.environ.get("SNS_AUTOPILOT_ENABLED", "1")).strip().lower() not in ("0", "false", "no", "off"):
+        try:
+            import sns_autopilot
+
+            auto = sns_autopilot.run(posts=new_posts, market=market_payload)
+            source_status["autopilot"] = (auto.get("summary") or auto.get("reason") or "")[:160]
+            if auto.get("posted"):
+                log(f"[autopilot] {auto.get('summary')}")
+        except Exception as exc:  # noqa: BLE001 — SNS 실패가 수집을 멈추지 않는다
+            source_status["autopilot"] = f"fail: {exc}"
+            log(f"[autopilot] 실패: {exc}")
+
     total = db.count_posts(conn)
     log("")
     log("=" * 72)

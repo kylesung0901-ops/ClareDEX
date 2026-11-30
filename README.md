@@ -115,6 +115,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/api/admin/collector` | 수집기 실행 상태 · 최근 결과 · 로그 |
 | GET | `/api/admin/security` | 비밀번호 저장 방식 · 보안 정책 · 감사 로그 |
 | GET | `/api/admin/sns-studio?date=` | 오늘의 쓰레드 글(요일별 7종 중 1개) + 7일 포맷 로테이션 미리보기 + 인스타 릴스 기획(후킹·3컷·데이터 펀치라인·캡션) |
+| GET | `/api/admin/sns-autopilot` | 오늘 발행 횟수/상한·쿨다운·이슈 키·쓰레드/텔레그램/인스타 자격증명 준비 상태 |
 | POST | `/api/admin/posts/status` | `{id, status}` 공개↔숨김 |
 | POST | `/api/admin/posts/delete` | `{id}` 글 삭제(연결 초안 포함) |
 | POST | `/api/admin/collect` | 수집기 + 초안 생성 백그라운드 실행 (`202`, 실행 중 `409`) |
@@ -172,6 +173,56 @@ python3 sns_studio.py reels --date 2026-11-30 --market live \
 
 생성 컷은 `data/sns_assets/shots/` 에 날짜·프롬프트 해시로 캐시된다 (`data/` 는 커밋하지 않는다).
 
+## SNS 오토파일럿 (`sns_autopilot.py`) — 속보에 맞춘 하루 최대 2회 유동 발행
+
+"시간을 딱 정하지 말고, 그 속보에 맞게 유동적으로 하루에 2개" 요구를 그대로 옮긴 스케줄러다.
+`collector.py` 가 새 S/A급 속보·급변을 넣으면 같은 실행 안에서 판정하고, 조건이 맞을 때만
+**텔레그램 · 쓰레드 · 인스타 릴스**를 한 묶음으로 발행한다.
+
+### 판정 규칙 (`data/sns_autopilot_state.json`)
+
+| 항목 | 값 |
+|---|---|
+| 하루 발행 상한 | `SNS_AUTOPILOT_DAILY_LIMIT` (기본 **2**) |
+| 최소 간격(쿨다운) | `SNS_AUTOPILOT_COOLDOWN_HOURS` (기본 **4시간**) |
+| 이슈 키(dedupe) | 급변 `shock:{규칙}:{날짜}` · 속보 `post:{source_hash}` — 같은 이슈는 다시 올리지 않음 |
+| 트리거 | 김프 +3.0%/-0.5% · 공포탐욕 15/75 · BTC·ETH ±3% (`content.SHOCK_RULES`) 또는 최근 2시간 내 S/A급 공시·속보 |
+| 기록 | 날짜(`date`) · `count` · `last_post_at` · `posted_keys` · `history`(최근 30건) |
+
+발행이 하나도 성공하지 못하면(네트워크·토큰 오류) 일일 횟수를 소모하지 않고 다음 실행에서 다시 시도한다.
+같은 순간 두 실행이 겹치면 `data/sns_autopilot.lock` 으로 한 번만 발행한다.
+
+### 발행 채널 (없는 채널은 건너뛴다)
+
+| 채널 | 환경변수 | 동작 |
+|---|---|---|
+| 쓰레드 | `THREADS_ACCESS_TOKEN` (+ 선택 `THREADS_USER_ID`) | `graph.threads.net/v1.0` 컨테이너 생성 → `threads_publish` (본문 480자 이내) |
+| 텔레그램 | `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHANNEL_ID` | `sendMessage` (속보 헤드라인 + 오늘 포맷 본문 + 전문 링크) |
+| 인스타 릴스 | `INSTAGRAM_ACCESS_TOKEN` + `IG_USER_ID` | `sns_studio.generate_reels_video` 로 MP4 생성 → Graph API 컨테이너 → 상태 폴링 → `media_publish` |
+
+- 인스타 릴스 MP4 는 `public/media/reels/reels_{YYYYMMDD}_{HHMM}.mp4` 로 저장되고 `https://www.claredex.com/media/reels/{파일}.mp4` 로 공개된다 (Meta 가 `video_url` 로 직접 내려받는다). `server.py` 가 이 경로에 **Range(206) · `video/mp4`** 로 응답한다.
+- `CLAREDEX_PUBLIC_BASE_URL` 기본값은 `https://www.claredex.com` 이다. localhost 면 Meta 가 영상을 받을 수 없으므로 업로드하지 않고 `not_public_base_url` 로 알린다.
+- 토큰이 없으면 크래시하지 않고 dry-run 결과(빠진 환경변수·다음에 할 일)만 돌려준다.
+- MP4 생성은 인스타 자격증명이 있을 때만 한다 (`SNS_AUTOPILOT_VIDEO=always` 면 채널과 무관하게 생성).
+
+```bash
+python3 sns_autopilot.py status                 # 오늘 횟수·쿨다운·채널 준비 상태
+python3 sns_autopilot.py run --dry-run          # 네트워크·상태 변경 없이 쓰레드/릴스 미리보기
+python3 sns_autopilot.py run --force            # 새 이슈가 없어도 1건 (상한·쿨다운 유지)
+python3 sns_autopilot.py run --force --ignore-cooldown   # 수동 테스트
+python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주소 설정 확인
+```
+
+운영자 콘솔에서는 `GET /api/admin/sns-autopilot` 로 같은 상태를 본다. `collector` 훅은
+`SNS_AUTOPILOT_ENABLED=0` 으로 끌 수 있다.
+
+### Meta 토큰 준비 (인스타 릴스)
+
+1. 인스타그램 계정을 **비즈니스/크리에이터**로 전환하고 Facebook 페이지와 연결한다.
+2. Meta 개발자 콘솔 → 앱 → 제품 **Instagram Graph API** 추가 → `instagram_basic` · `instagram_content_publish` · `pages_show_list` 권한으로 액세스 토큰 발급.
+3. `IG_USER_ID` 는 인스타 비즈니스 계정 ID (Graph `me/accounts` → 페이지 → `instagram_business_account.id`).
+4. VPS `/root/claredex-v2/.env` 에 두 값을 넣고 `docker compose up -d`.
+
 ## 화면
 
 - **메인 (TUPL 톤 · 오프화이트 `#FAF8F4` · 720px 단일 컬럼)** — 시장 지표 티커(항목별 출처 표기) → 히어로 → **오늘의 한 장**(다크 카드 1장, 최근 72시간 S등급 우선 · `내 종목 야간 S등급 비상벨 켜기 →` 는 글 태그에 따라 `signup.html?watch=BTC|NVDA|AAPL|연준·금리` 로 연결) → 주요 속보 캐러셀 → 최신 속보(관심자산 1초 미리보기 BTC·NVDA·AAPL·연준·금리, S/A/B·카테고리 필터, 3줄 요약·시장 영향 한 줄·`공식 원문 ↗`) → 공식 일정(KST 카운트다운·D-day·S/A/B 배지·`이 일정 발표 알림 받기 →`) → 무료/Pro 안내 → 컴플라이언스 푸터.
@@ -202,6 +253,8 @@ python3 sns_studio.py reels --date 2026-11-30 --market live \
 
 `python3 verify.py` → **288/288 통과**
 - SNS 스튜디오: 미로그인 `/api/admin/sns-studio` 401, 7일 로테이션 포맷 중복 없음·금지 상투어 0건, 릴스 후킹·3컷·데이터 펀치라인 응답, 잘못된 `date` 400 — `tests/test_sns_studio.py` 19개(로테이션·금지어·지표 정규화·릴스 스크립트·H.264/AAC 렌더·썸네일 펀치라인)
+- SNS 오토파일럿: 미로그인 `/api/admin/sns-autopilot` 401, 일일 2건 상한·4시간 쿨다운·이슈 키 중복 방지·`--force`·dry-run/`no_credentials` 안전 종료, 인스타 토큰 미설정 dry-run, `tests/test_sns_autopilot.py` 39개
+- 인스타 릴스 공개 미디어: `/media/reels/*.mp4` 200 `video/mp4`·`Accept-Ranges`, `Range` 206/416, 없는 파일 404, 상위 경로 403
 - 타점 비상벨: `alert_rules`·`alert_logs` 필수 컴럼, `POST /api/signup` + `alert_rule` 201·SQLite 저장(지표·연산자·임계치·6시간 쿨다운·회원 연결), 잘못된 지표·범위 밖 임계값 400 `invalid_alert_rule`, `GET /api/market` 지표, `GET`/`POST /api/alerts` 조회·변경·끄기(활성 1개 정책), 관리자 회원 목록의 타점 요약
 - 비상벨 엔진: 임계치 도달 시 `[클레어덱스 비상벨]` 1줄 발송 · 6시간 쿨다운 내 중복 차단 · 미도달/지표 없음 미발송 · 공포탐욕 조건 · 발송 실패는 실패 기록 후 재시도 가능 · SMS 미설정 시 `test_mode` 안전 반환
 - 3개 테이블·필수 컬럼(중요도 `posts.importance` 포함), `sha256(source_url)` 일치·중복 없음, 3줄 요약·태그·KST · 금지 표현 없음, 9개 썸네일 1200×630 PNG
