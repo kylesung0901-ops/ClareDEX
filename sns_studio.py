@@ -17,6 +17,9 @@ CLI 예)
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
+import io
 import json
 import math
 import os
@@ -27,6 +30,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import wave
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -81,8 +86,9 @@ ASSETS_DIR = config.DATA_DIR / "sns_assets"
 # 릴스 기본 규격
 REELS_SIZE = (1080, 1920)
 REELS_FPS = 30
-REELS_DURATION = 9.0
-REELS_PUNCH_AT = 6.0          # 하단 데이터 반전 펀치라인이 올라오는 시각(초) — 3번째 컷과 같은 지점
+REELS_DURATION = 15.0         # 3컷 × 5초 — '영상이 너무 짧다' 피드백 반영 (이전 9초)
+REELS_PUNCH_AT = 9.5          # 하단 데이터 반전 펀치라인이 올라오는 시각(초) — 3번째 컷 직전 한 박자
+REELS_PUNCH_TAIL = 1.5        # 펀치라인이 최소한 이만큼은 머무르도록 클립 길이에 맞춰 당긴다
 REELS_CAPTION_AT = 0.5        # 씬 설명 자막이 붙는 시각(초)
 
 
@@ -635,7 +641,7 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
     hook = theme["hook"]
     if m.get("btc_krw"):
         hook = f"{hook}\n지금 {_man(m['btc_krw'])}"
-    punch_at = min(REELS_PUNCH_AT, duration * 0.62)
+    punch_at = min(REELS_PUNCH_AT, max(0.0, duration - REELS_PUNCH_TAIL))
     data_line, sentence = _punch_lines(m)
     scenes = [{"prompt": prompt, "caption": caption} for prompt, caption in theme["scenes"]]
     caption_lines = [
@@ -848,36 +854,249 @@ def _shots_dir(assets_dir: Path | None = None) -> Path:
     return Path(assets_dir) if assets_dir else ASSETS_DIR
 
 
-def generate_scene_images(script: dict, assets_dir: Path | None = None,
-                          skip_existing: bool = True) -> list[Path]:
-    """images CLI 로 씬 이미지를 만든다. 실패하면 추상 배경으로 대체한다."""
-    import hashlib
+# Gemini 이미지 생성 REST API — 컨테이너 안에 images CLI 가 없어도 진짜 컷을 만든다.
+GEMINI_IMAGE_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
+GEMINI_IMAGE_MODEL = "gemini-2.5-flash-image"
+GEMINI_FALLBACK_IMAGE_MODEL = "imagen-3.0-generate-002"
+GEMINI_TIMEOUT = 120.0
+SHOT_META_SUFFIX = ".meta.json"      # 어떤 경로(CLI·API·배경)로 만든 컷인지 옆에 남긴다
+REAL_IMAGE_SOURCES = ("cli", "gemini_api")
 
+
+def gemini_api_key() -> str:
+    """이미지 생성용 Gemini 키. GEMINI_API_KEY → GOOGLE_API_KEY 순."""
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _shot_meta_path(path: Path) -> Path:
+    return path.with_name(path.name + SHOT_META_SUFFIX)
+
+
+def _read_shot_meta(path: Path) -> dict:
+    try:
+        return json.loads(_shot_meta_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_shot_meta(path: Path, *, source: str, prompt: str, model: str = "") -> None:
+    payload = {
+        "source": source,
+        "model": model,
+        "prompt_sha1": hashlib.sha1(prompt.encode("utf-8")).hexdigest(),
+        "saved_at": config.iso_kst(),
+    }
+    try:
+        _shot_meta_path(path).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _safe_error(exc: Exception) -> str:
+    """로그에 남길 실패 사유 — 키 값은 지우고 300자로 끊는다."""
+    detail = ""
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            detail = exc.read().decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001 - 본문을 못 읽어도 예외 이름만 남긴다
+            detail = ""
+    status = getattr(exc, "code", "")
+    text = f"{type(exc).__name__} {status} {detail or exc}".strip()
+    key = gemini_api_key()
+    if key:
+        text = text.replace(key, "<key>")
+    return re.sub(r"\s+", " ", text)[:300]
+
+
+def _http_post_json(url: str, payload: dict, *, api_key: str,
+                    timeout: float = GEMINI_TIMEOUT) -> dict:
+    """Gemini REST 호출 — 추가 pip 의존성 없이 urllib 만 쓴다. 키는 헤더로만 보낸다."""
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        url, data=data, method="POST",
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        body = response.read().decode("utf-8", "replace")
+    return json.loads(body or "{}")
+
+
+def _inline_image_b64(payload: dict) -> str:
+    """gemini-*-image:generateContent 응답의 inlineData(base64)를 꺼낸다."""
+    for candidate in payload.get("candidates") or []:
+        parts = ((candidate or {}).get("content") or {}).get("parts") or []
+        for part in parts:
+            inline = (part or {}).get("inlineData") or (part or {}).get("inline_data") or {}
+            data = inline.get("data")
+            if data:
+                return str(data)
+    return ""
+
+
+def _prediction_image_b64(payload: dict) -> str:
+    """imagen predict 응답의 bytesBase64Encoded 를 꺼낸다."""
+    for prediction in payload.get("predictions") or []:
+        holders = (prediction or {}, (prediction or {}).get("image") or {})
+        for holder in holders:
+            data = holder.get("bytesBase64Encoded") or holder.get("bytes_base64_encoded")
+            if data:
+                return str(data)
+    return ""
+
+
+def _decode_image_b64(data: str) -> bytes:
+    if not data:
+        return b""
+    try:
+        raw = base64.b64decode(data, validate=False)
+    except (ValueError, TypeError):
+        return b""
+    return raw if len(raw) > 1_000 else b""
+
+
+def _gemini_image_bytes(prompt: str, api_key: str) -> tuple[bytes, str]:
+    """Gemini 로 1:1 시네마틱 컷 1장.
+
+    gemini-2.5-flash-image(generateContent) → imagen-3.0-generate-002(predict) 순으로 시도하고
+    둘 다 실패하면 RuntimeError(사유 포함)를 올린다.
+    """
+    text = prompt.strip()
+    if "no text" not in text.lower():
+        text = f"{text}, no text"
+    text = f"{text}, square 1:1 composition, cinematic color grading"
+    errors: list[str] = []
+    try:
+        payload = _http_post_json(
+            f"{GEMINI_IMAGE_ENDPOINT}/{GEMINI_IMAGE_MODEL}:generateContent",
+            {"contents": [{"parts": [{"text": text}]}],
+             "generationConfig": {"responseModalities": ["IMAGE"]}},
+            api_key=api_key,
+        )
+        raw = _decode_image_b64(_inline_image_b64(payload))
+        if raw:
+            return raw, GEMINI_IMAGE_MODEL
+        errors.append(f"{GEMINI_IMAGE_MODEL}: 응답에 이미지 파트 없음")
+    except Exception as exc:  # noqa: BLE001 - 다음 모델로 넘어간다
+        errors.append(f"{GEMINI_IMAGE_MODEL}: {_safe_error(exc)}")
+    try:
+        payload = _http_post_json(
+            f"{GEMINI_IMAGE_ENDPOINT}/{GEMINI_FALLBACK_IMAGE_MODEL}:predict",
+            {"instances": [{"prompt": text}],
+             "parameters": {"sampleCount": 1, "aspectRatio": "1:1"}},
+            api_key=api_key,
+        )
+        raw = _decode_image_b64(_prediction_image_b64(payload))
+        if raw:
+            return raw, GEMINI_FALLBACK_IMAGE_MODEL
+        errors.append(f"{GEMINI_FALLBACK_IMAGE_MODEL}: 응답에 이미지 없음")
+    except Exception as exc:  # noqa: BLE001 - 여기까지 실패하면 추상 배경
+        errors.append(f"{GEMINI_FALLBACK_IMAGE_MODEL}: {_safe_error(exc)}")
+    raise RuntimeError(" · ".join(errors))
+
+
+def _save_shot_bytes(raw: bytes, path: Path) -> bool:
+    """API 가 준 PNG/JPEG 바이트를 PNG 로 저장한다(크기 미달이면 실패 처리)."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            img.convert("RGB").save(path, "PNG")
+    except Exception:  # noqa: BLE001 - 깨진 응답은 실패로 본다
+        path.unlink(missing_ok=True)
+        return False
+    return path.exists() and path.stat().st_size > 20_000
+
+
+def generate_scene_images(script: dict, assets_dir: Path | None = None,
+                          skip_existing: bool = True,
+                          report: dict | None = None) -> list[Path]:
+    """씬 이미지 3장 — images CLI → Gemini API → 추상 배경 순으로 시도한다.
+
+    어떤 경로로 만들었는지 `report`(dict)에 남긴다:
+        image_source  : 'cli' | 'gemini_api' | 'fallback' | 'disabled'
+        image_sources : 씬별 {'index', 'source', 'model', 'path'}
+        image_models  : 실제로 성공한 모델 이름
+        image_errors  : 실패 사유(최근 것부터 최대 6개)
+        images_cli / gemini_key : 이 실행에서 CLI·키를 쓸 수 있었는지
+    """
     out_dir = _shots_dir(assets_dir) / "shots"
     out_dir.mkdir(parents=True, exist_ok=True)
-    paths: list[Path] = []
     cli = shutil.which("images")
+    api_key = gemini_api_key()
+    better_source = bool(cli or api_key)
+    paths: list[Path] = []
+    sources: list[dict] = []
+    models: list[str] = []
+    errors: list[str] = []
     for i, scene in enumerate(script["scenes"]):
         prompt = scene["prompt"]
         digest = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:10]
         path = out_dir / f"{script['date']}_{i}_{digest}.png"
-        if skip_existing and path.exists():
+        meta = _read_shot_meta(path) if path.exists() else {}
+        cached_source = str(meta.get("source") or "")
+        # 진짜 이미지로 만든 캐시는 재사용. 예전 추상 배경은 더 나은 경로가 생겼으면 다시 만든다.
+        reusable = cached_source in REAL_IMAGE_SOURCES or not better_source
+        if skip_existing and path.exists() and path.stat().st_size > 20_000 and reusable:
             paths.append(path)
+            sources.append({"index": i, "source": cached_source or "fallback",
+                            "model": str(meta.get("model") or ""), "path": str(path),
+                            "cached": True})
             continue
-        ok = False
+        source, model = "fallback", ""
         if cli:
             for attempt in range(3):
                 proc = subprocess.run([cli, prompt, "--out", str(path)],
                                       capture_output=True, text=True, cwd=str(config.BASE_DIR.parent))
                 if proc.returncode == 0 and path.exists() and path.stat().st_size > 200_000:
-                    ok = True
+                    source = "cli"
                     break
+                errors.append(f"images CLI: exit {proc.returncode} {(proc.stderr or '').strip()[:160]}")
                 time.sleep(1.5 * (attempt + 1))
-        if ok:
-            paths.append(path)
-            continue
-        _abstract_backdrop(path, index=i)
+        if source != "cli" and api_key:
+            try:
+                raw, model = _gemini_image_bytes(prompt, api_key)
+                if _save_shot_bytes(raw, path):
+                    source = "gemini_api"
+                else:
+                    errors.append("gemini: 응답 이미지를 읽지 못함")
+                    model = ""
+            except Exception as exc:  # noqa: BLE001 - 추상 배경으로 내려간다
+                errors.append(_safe_error(exc))
+        if source == "fallback":
+            _abstract_backdrop(path, index=i)
+        _write_shot_meta(path, source=source, prompt=prompt, model=model)
+        if model and model not in models:
+            models.append(model)
         paths.append(path)
+        sources.append({"index": i, "source": source, "model": model, "path": str(path)})
+
+    found = {item["source"] for item in sources}
+    if "cli" in found:
+        overall = "cli"
+    elif "gemini_api" in found:
+        overall = "gemini_api"
+    elif "fallback" in found:
+        overall = "fallback"
+    else:  # 전부 캐시 재사용이고 캐시 출처를 모름
+        overall = "fallback"
+    if report is not None:
+        report.update({
+            "image_source": overall,
+            "image_sources": sources,
+            "image_models": models,
+            "image_errors": errors[-6:],
+            "images_cli": bool(cli),
+            "gemini_key": bool(api_key),
+        })
+    if overall != "cli":
+        print(f"[sns_studio] 씬 이미지 소스: {overall} (images CLI={'있음' if cli else '없음'}, "
+              f"GEMINI_API_KEY={'있음' if api_key else '없음'})", file=sys.stderr)
+        for err in errors[-3:]:
+            print(f"[sns_studio] 이미지 생성 실패: {err}", file=sys.stderr)
     return paths
 
 
@@ -1089,12 +1308,16 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     script = script or build_reels_script(date, market_data, duration)
-    punch_at = float(script.get("punch_at") or min(REELS_PUNCH_AT, duration * 0.62))
+    punch_at = float(script.get("punch_at") or min(REELS_PUNCH_AT, max(0.0, duration - REELS_PUNCH_TAIL)))
     bases: list = []
+    image_report: dict = {}
     if generate_images:
-        for path in generate_scene_images(script, Path(assets_dir) if assets_dir else None):
+        for path in generate_scene_images(script, Path(assets_dir) if assets_dir else None,
+                                          report=image_report):
             with Image.open(path) as shot:
                 bases.append(_square(shot.convert("RGB")))
+    else:
+        image_report["image_source"] = "disabled"
     if not bases:
         for i in range(len(script["scenes"])):
             fallback = Path(tempfile.mkdtemp(prefix="sns-shot-")) / f"{i}.png"
@@ -1144,6 +1367,12 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
         "duration_target": duration,
         "fps_target": fps,
         "audio": bool(wav_path),
+        "image_source": image_report.get("image_source", "fallback"),
+        "image_sources": image_report.get("image_sources") or [],
+        "image_models": image_report.get("image_models") or [],
+        "image_errors": image_report.get("image_errors") or [],
+        "images_cli": image_report.get("images_cli"),
+        "gemini_key": image_report.get("gemini_key"),
         "script": {k: script[k] for k in ("date", "hook", "punch_data", "punch_line", "caption")},
     })
     return info
@@ -1264,6 +1493,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"규격  : {info.get('width')}x{info.get('height')} · {info.get('video_codec')} · "
               f"{info.get('audio_codec') or '무음'} · {info.get('duration', 0):.2f}s · "
               f"{info['size_bytes'] / 1024 / 1024:.1f}MB")
+        print(f"이미지: {info.get('image_source')} "
+              f"{'/'.join(info.get('image_models') or []) or ''}".strip())
         print("\n" + info["script"]["caption"])
     return 0
 

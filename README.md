@@ -158,13 +158,14 @@ python3 sns_studio.py week --market cache          # 7일치 한 번에
 `generate_reels_video(...)` 가 고조회수 공식을 그대로 만든다.
 
 1. **상단**: 흰색 + 노랑(가격) 굵은 1인칭 후킹 자막 (요일별 7개 테마)
-2. **중앙**: `images` CLI 로 만든 시네마틱 컷 3장, 켄번즈 줌 + 크로스페이드
-3. **하단**: `claredex.com` 실시간 지표 반전 펀치라인 (`공포탐욕 19 · 롱 76% · 김프 +1.33%` + 한 문장)
+2. **중앙**: 시네마틱 컷 3장(각 5초, 켄번즈 줌/팬). 이미지는 `images` CLI → Gemini API(`GEMINI_API_KEY`) → 추상 배경 순으로 만들고, 어떤 경로를 썼는지 `image_source`(`cli` | `gemini_api` | `fallback`)에 남긴다.
+3. **하단**: `claredex.com` 실시간 지표 반전 펀치라인 (`공포탐욕 19 · 롱 76% · 김프 +1.33%` + 한 문장, 9.5초에 등장)
 4. **오디오**: numpy 없이 합성한 미니멀 비트(킥·하이햇·서브베이스·펀치 임팩트) → AAC 128k
 
 - 한글은 `NotoSansCJKkr`(없으면 시스템 한글 폰트)로만 그린다. 폰트를 못 찾으면 렌더를 중단한다 (깨진 글자 금지).
 - ffmpeg 는 `SNS_FFMPEG` 환경변수 → `imageio_ffmpeg` 바이너리 → `PATH` 순으로 찾는다.
-- 출력: 1080×1920 · H.264(High, yuv420p) · AAC 44.1k · 30fps · 기본 9초 · `+faststart`.
+- Gemini 이미지 생성은 `GEMINI_API_KEY`(또는 `GOOGLE_API_KEY`)만 있으면 되고 추가 pip 패키지는 없다 — `gemini-2.5-flash-image:generateContent` → `imagen-3.0-generate-002:predict` 순으로 시도한다.
+- 출력: 1080×1920 · H.264(High, yuv420p) · AAC 44.1k · 30fps · 기본 15초(3컷 × 5초) · `+faststart`.
 
 ```bash
 python3 sns_studio.py reels --date 2026-11-30 --market live \
