@@ -687,6 +687,75 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
+    def _send_media(self, path: Path) -> None:
+        """영상 정적 파일 — Range 요청(206)까지 지원한다.
+
+        Meta(인스타 릴스)가 video_url 을 내려받을 때와 브라우저 재생(탐색)이 모두 Range 를 쓴다.
+        전체를 메모리에 올리지 않고 필요한 구간만 스트리밍한다.
+        """
+        import mimetypes
+
+        if not path.is_file():
+            self._send_json({"ok": False, "error": "not found"}, 404)
+            return
+        size = path.stat().st_size
+        ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if path.suffix == ".mp4":
+            ctype = "video/mp4"
+
+        start, end = 0, size - 1
+        partial = False
+        raw_range = (self.headers.get("Range") or "").strip()
+        if raw_range.startswith("bytes="):
+            spec = raw_range[len("bytes="):].split(",")[0].strip()  # 다중 범위는 첫 구간만
+            first, _, second = spec.partition("-")
+            try:
+                if first == "":  # bytes=-500 → 마지막 500바이트
+                    length = int(second)
+                    if length > 0:
+                        start, end = max(0, size - length), size - 1
+                        partial = True
+                else:
+                    start = int(first)
+                    end = int(second) if second else size - 1
+                    partial = True
+            except ValueError:
+                partial = False
+        if partial:
+            if start >= size or start < 0 or end < start:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            end = min(end, size - 1)
+            length = end - start + 1
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            length = size
+            self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "public, max-age=600")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        try:
+            with path.open("rb") as handle:
+                handle.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = handle.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
     # ----------------------------------------------------------- 운영자 인증
     def _cookie_token(self) -> str:
         raw = self.headers.get("Cookie") or ""
@@ -975,6 +1044,14 @@ class Handler(BaseHTTPRequestHandler):
                     return
             self._send_json(build_sns_studio_payload(day))
             return
+        if route == "/api/admin/sns-autopilot":
+            # 하루 최대 2회 유동 발행 상태 (오늘 횟수·쿨다운·채널 자격증명 준비 여부)
+            if not self._require_admin():
+                return
+            import sns_autopilot
+
+            self._send_json(sns_autopilot.status())
+            return
         if route == "/api/naver-drafts":
             if not self._is_admin():
                 self._send_json({"ok": False, "error": "운영자 로그인이 필요합니다.", "login": "/admin/"}, 401)
@@ -1024,6 +1101,17 @@ class Handler(BaseHTTPRequestHandler):
             if target.is_dir():
                 target = target / "index.html"
             self._send_file(target, no_store=True)
+            return
+        if route.startswith("/media/"):
+            # 인스타 릴스 MP4 등 공개 미디어 (Range · video/mp4) — public/media 아래만
+            media_root = config.MEDIA_DIR.resolve()
+            target = (media_root / route[len("/media/"):]).resolve()
+            try:
+                target.relative_to(media_root)
+            except ValueError:
+                self._send_json({"ok": False, "error": "forbidden"}, 403)
+                return
+            self._send_media(target)
             return
         if route == "/favicon.ico":
             self._send_json({"ok": False, "error": "not found"}, 404)

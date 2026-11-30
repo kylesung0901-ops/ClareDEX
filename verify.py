@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import timedelta
 from pathlib import Path
 
 import config
@@ -54,7 +55,8 @@ def check(ok: bool, name: str, detail: str = "") -> bool:
     return bool(ok)
 
 
-def http(url: str, method: str = "GET", body: dict | None = None, timeout: int = 15, cookie: str | None = None):
+def http(url: str, method: str = "GET", body: dict | None = None, timeout: int = 15,
+         cookie: str | None = None, extra_headers: dict | None = None):
     data = None
     headers = {"Accept": "*/*"}
     if body is not None:
@@ -62,6 +64,7 @@ def http(url: str, method: str = "GET", body: dict | None = None, timeout: int =
         headers["Content-Type"] = "application/json"
     if cookie:
         headers["Cookie"] = cookie
+    headers.update(extra_headers or {})
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -493,7 +496,7 @@ def server_checks(port: int) -> None:
         # --- 운영자 API 전체 미로그인 401
         for path in ("/api/admin/overview", "/api/admin/users", "/api/admin/posts",
                      "/api/admin/collector", "/api/admin/security", "/api/admin/sns-studio",
-                     "/api/naver-drafts"):
+                     "/api/admin/sns-autopilot", "/api/naver-drafts"):
             status, _, raw = http(base + path)
             check(status == 401, f"미로그인 GET {path} → 401", f"HTTP {status}")
         for path, body in (
@@ -1015,6 +1018,52 @@ def server_checks(port: int) -> None:
 
         status, _, raw = http(base + "/%2e%2e/config.py")
         check(status in (403, 404), "상위 경로 접근 차단", f"HTTP {status}")
+
+        # --- 인스타 릴스 공개 미디어 (/media/reels) — video/mp4 · Range 206
+        import sns_studio
+
+        config.REELS_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+        sample = config.REELS_MEDIA_DIR / "verify_sample.mp4"
+        try:
+            subprocess.run([sns_studio.ffmpeg_path(), "-y", "-hide_banner", "-loglevel", "error",
+                            "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10", "-t", "1",
+                            "-pix_fmt", "yuv420p", str(sample)], capture_output=True, timeout=90)
+        except Exception as exc:  # noqa: BLE001
+            check(False, "릴스 샘플 MP4 생성 (ffmpeg)", str(exc))
+        size = sample.stat().st_size if sample.exists() else 0
+        check(size > 1000, "/media/reels 샘플 MP4 생성", f"{size} bytes")
+        status, headers, raw = http(base + "/media/reels/verify_sample.mp4")
+        check(status == 200 and headers.get("Content-Type", "").startswith("video/mp4")
+              and headers.get("Accept-Ranges") == "bytes" and len(raw) == size,
+              "GET /media/reels/*.mp4 → 200 video/mp4 · Accept-Ranges",
+              f"HTTP {status} · {len(raw)}/{size} bytes")
+        status, headers, raw = http(base + "/media/reels/verify_sample.mp4",
+                                    extra_headers={"Range": "bytes=0-99"})
+        check(status == 206 and len(raw) == 100
+              and headers.get("Content-Range") == f"bytes 0-99/{size}",
+              "Range bytes=0-99 → 206 · Content-Range (Meta/브라우저 탐색)",
+              f"HTTP {status} · {len(raw)} bytes")
+        status, _, raw = http(base + "/media/reels/verify_sample.mp4",
+                              extra_headers={"Range": "bytes=-50"})
+        check(status == 206 and len(raw) == 50, "Range bytes=-50 → 마지막 50바이트", f"{len(raw)} bytes")
+        status, _, _ = http(base + "/media/reels/verify_sample.mp4",
+                            extra_headers={"Range": f"bytes={size + 10}-"})
+        check(status == 416, "범위 밖 Range → 416", f"HTTP {status}")
+        status, _, _ = http(base + "/media/reels/missing.mp4")
+        check(status == 404, "없는 릴스 파일 → 404", f"HTTP {status}")
+        status, _, _ = http(base + "/media/reels/%2e%2e/%2e%2e/config.py")
+        check(status in (403, 404), "media 상위 경로 접근 차단", f"HTTP {status}")
+        sample.unlink(missing_ok=True)
+
+        status, _, raw = http(base + "/api/admin/sns-autopilot")
+        check(status == 401, "미로그인 GET /api/admin/sns-autopilot → 401", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/sns-autopilot", cookie=admin_cookie)
+        autopilot_info = json.loads(raw)
+        check(status == 200 and autopilot_info.get("limit") == 2
+              and autopilot_info.get("quota_left") is not None
+              and set(autopilot_info.get("channels") or {}) == {"threads", "telegram", "instagram"},
+              "GET /api/admin/sns-autopilot → 오늘 횟수·쿨다운·채널 준비 상태",
+              f"HTTP {status} · {autopilot_info.get('count')}/{autopilot_info.get('limit')}")
     finally:
         proc.terminate()
         try:
@@ -1157,6 +1206,82 @@ def alert_engine_checks() -> None:
           and probe.get("test_mode") is True and probe.get("mode") == "unconfigured",
           "SMS 자격증명 미설정 → send_sms_text test_mode 안전 반환 (실제 발송 없음)",
           str({k: probe.get(k) for k in ("mode", "sent", "test_mode")}))
+
+
+def sns_autopilot_checks() -> None:
+    print("\n── SNS 오토파일럿 — 하루 2회 속보 유동 발행 ───────────")
+    import sns_autopilot as sa
+    import ig_reels_publish as ig
+
+    now = config.now_kst()
+    market = {"values": {"btc_krw": 79_924_000, "kimp_pct": 4.21, "fng": 12, "long_pct": 71},
+              "items": [{"key": "kimchi_premium", "value": 4.21},
+                        {"key": "fear_greed", "value": 12}]}
+
+    def st(count=0, last=None, keys=None):
+        state = sa.empty_state()
+        state.update({"date": now.date().isoformat(), "count": count, "posted_keys": list(keys or [])})
+        if last:
+            state["last_post_at"] = config.iso_kst(last)
+        return state
+
+    cap = sa.decide(st(count=2), now=now, market=market)
+    check(not cap["publish"] and cap["reason"] == "daily_limit",
+          "일일 상한 2건 — 세 번째 요청은 daily_limit", f"{cap['count']}/{cap['limit']}")
+    cool = sa.decide(st(count=1, last=now - timedelta(hours=1)), now=now, market=market)
+    check(not cool["publish"] and cool["reason"] == "cooldown",
+          "쿨다운 4시간 — 1시간 전 발행이면 대기", f"남은 {cool['cooldown_left_s']}초")
+    ready = sa.decide(st(count=1, last=now - timedelta(hours=4, minutes=1)), now=now, market=market)
+    check(ready["publish"] and ready["issue"]["kind"] == "shock",
+          "4시간 경과 + 급변 감지 → 발행 조건 충족", str(ready["issue"]["key"]))
+
+    issues = sa.issues_from_market(market, now)
+    dedupe = sa.decide(st(keys=[i["key"] for i in issues]), now=now, market=market)
+    check(not dedupe["publish"] and dedupe["reason"] == "no_new_issue",
+          "이미 발행한 이슈 키(김프·공포탐욕) 재발행 방지", f"{len(issues)}개 키")
+    forced = sa.decide(st(), now=now, force=True, market={})
+    check(forced["publish"] and forced["issue"]["kind"] == "manual",
+          "--force: 새 이슈가 없어도 1건 (상한·쿨다운은 유지)")
+
+    key = issues[0]["key"] if issues else "shock"
+    content = sa.build_content({"key": key, "headline": "김치프리미엄 +4.21%",
+                                "hook_line": "지금 김프 +4.21%", "url": config.WEB_URL},
+                               market, now.date())
+    check(content["threads"]["char_count"] <= sa.THREADS_TEXT_LIMIT
+          and not content["threads"]["banned_hits"] and "속보 · " in content["threads"]["text"],
+          "쓰레드 글: 480자 이내·금지 상투어 0건·속보 헤드라인 포함",
+          f"{content['threads']['char_count']}자")
+
+    with tempfile.TemporaryDirectory(prefix="claredex-autopilot-") as tmp:
+        state_path = Path(tmp) / "state.json"
+        saved = {k: os.environ.pop(k, "") for k in ("THREADS_ACCESS_TOKEN", "TELEGRAM_BOT_TOKEN",
+                                                     "TELEGRAM_CHANNEL_ID", "INSTAGRAM_ACCESS_TOKEN",
+                                                     "IG_USER_ID")}
+        try:
+            dry = sa.run(force=True, dry_run=True, market=market, posts=[], now=now,
+                         state_path=state_path)
+            check(dry["status"] == "dry_run" and dry["texts"]["threads"]["text"]
+                  and not state_path.exists(),
+                  "dry-run: 본문 미리보기만 — 네트워크·상태 파일 변경 없음")
+            no_cred = sa.run(force=True, market=market, posts=[], now=now,
+                             state_path=state_path, use_lock=False)
+            check(no_cred["reason"] == "no_credentials" and not no_cred["posted"]
+                  and not state_path.exists(),
+                  "토큰 미설정 → no_credentials 안전 종료 (일일 횟수 미소모)",
+                  ", ".join(no_cred.get("missing") or []))
+
+            video = Path(tmp) / "clip.mp4"
+            video.write_bytes(b"0" * 5000)
+            dryrun_ig = ig.publish_reels_to_instagram(video, "캡션")
+            check(dryrun_ig["dry_run"] and dryrun_ig["reason"] == "missing_credentials"
+                  and "INSTAGRAM_ACCESS_TOKEN" in dryrun_ig["missing"]
+                  and dryrun_ig["video_url"].endswith("/media/reels/clip.mp4"),
+                  "인스타 업로더: 토큰 미설정 시 크래시 없이 dry-run + 안내",
+                  dryrun_ig["video_url"])
+        finally:
+            for name, value in saved.items():
+                if value:
+                    os.environ[name] = value
 
 
 def realtime_source_checks() -> None:
@@ -1699,6 +1824,7 @@ def main() -> int:
     server_checks(port)
     collector_job_checks()
     alert_engine_checks()
+    sns_autopilot_checks()
     realtime_source_checks()
     if args.live_sources:
         live_source_checks()
