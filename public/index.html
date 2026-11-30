@@ -60,6 +60,9 @@
 </head>
 <body>
 
+<!-- 키보드 사용자가 첫 탭 한 번으로 본문에 닿게 하는 건너뛰기 링크 -->
+<a class="skip-link" href="#main">본문으로 바로 가기</a>
+
 <!-- 읽기 진행률: 상단 2px 샴페인 골드 헤어라인 -->
 <div class="scroll-progress" id="scrollProgress" aria-hidden="true"><span class="scroll-progress-bar" id="scrollProgressBar"></span></div>
 
@@ -87,14 +90,14 @@
 </header>
 
 <!-- 시장 지표: 얇은 한 줄 -->
-<div class="ticker" aria-label="실시간 시장 지표">
+<div class="ticker" role="region" aria-label="실시간 시장 지표">
   <div class="wrap ticker-inner" id="ticker" role="list">
     <span class="ticker-live" aria-hidden="true"><span class="live-dot"></span>LIVE</span>
     <span class="tick tick-skeleton" role="listitem"><b>BTC/KRW</b> 불러오는 중…</span>
   </div>
 </div>
 
-<main class="col">
+<main class="col" id="main" tabindex="-1">
 
   <!-- 히어로 -->
   <section class="hero" aria-labelledby="heroTitle">
@@ -104,9 +107,9 @@
     <p class="hero-sub">오늘의 시장, 공식 원문 3초 결론</p>
   </section>
 
-  <!-- 타점 비상벨: 김프·공포탐욕·롱숟이 선을 넘는 순간 1초 문자 -->
+  <!-- 타점 비상벨: 김프·공포탐욕·롱숏이 선을 넘는 순간 1초 문자 -->
   <a class="alert-bar" id="alertBar" href="signup.html?alert=kimp_high">
-    <span class="alert-bar-main">⚡ 김프·공포탐욕·롱숟 1초 비상벨 설정 →</span>
+    <span class="alert-bar-main">⚡ 김프·공포탐욕·롱숏 1초 비상벨 설정 →</span>
     <span class="alert-bar-sub" id="alertBarNow">김프 · 공포탐욕 · 롱 비율 현재 수치</span>
   </a>
 
@@ -240,7 +243,9 @@
       </button>
     </div>
 
-    <div class="feed" id="feed" aria-live="polite">
+    <!-- 필터·검색으로 목록이 바뀔 때만 건수를 읽어 준다(카드 전체를 다시 읽지 않게 live 영역을 따로 둔다) -->
+    <p class="sr-only" id="feedLive" role="status" aria-live="polite"></p>
+    <div class="feed" id="feed" role="region" aria-label="최신 속보 목록">
       <div class="feed-empty">공식 원문을 확인하는 중입니다…</div>
     </div>
   </section>
@@ -758,6 +763,7 @@
     });
     const note = document.createElement("span");
     note.className = "ticker-note";
+    note.setAttribute("role", "listitem");
     note.textContent = (data.stale ? "지연 · " : "") + (data.generated_at ? hm(data.generated_at) + " KST" : "");
     box.appendChild(note);
     renderAlertBarNow(data.values || {});
@@ -955,8 +961,14 @@
   function startCarousel() {
     clearInterval(carouselTimer);
     if (slides.length < 2) return;
-    carouselTimer = setInterval(() => showSlide(slideIndex + 1), 7000);
+    /* 움직임을 줄이도록 설정했거나 다른 탭을 보고 있으면 넘기지 않는다(자동 재생 정지) */
+    if (reducedMotion()) return;
+    carouselTimer = setInterval(() => { if (!document.hidden) showSlide(slideIndex + 1); }, 7000);
   }
+  function reducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) clearInterval(carouselTimer); else startCarousel(); });
   const carouselEl = $("#carousel");
   carouselEl.addEventListener("mouseenter", () => clearInterval(carouselTimer));
   carouselEl.addEventListener("focusin", () => clearInterval(carouselTimer));
@@ -986,11 +998,12 @@
     return tokens.every((t) => hay.includes(t));
   }
 
-  function matches(post) {
+  function matches(post, favKeys) {
     if (state.category !== "all" && post.category !== state.category) return false;
     if (state.importance && imp(post) !== state.importance) return false;
     if (state.watch && !matchWatch(post, state.watch)) return false;
-    if (state.favOnly && !favs.some((key) => matchFav(post, key))) return false;
+    /* '내 종목만'은 이 기기에 담은 종목 + 계정(내 알림 설정) 관심종목을 함께 본다 — 카드 배지와 같은 기준 */
+    if (state.favOnly && !(favKeys || myFavKeys()).some(function (key) { return matchAssetTag(post, key); })) return false;
     if (!postMatchesQuery(post)) return false;
     return true;
   }
@@ -1090,10 +1103,11 @@
     const pill = $("#favFilter");
     if (pill) {
       pill.setAttribute("aria-pressed", String(state.favOnly));
+      const total = myFavKeys().length;
       const box = $("#favFilterCount");
-      if (box) box.textContent = favs.length ? ` ${favs.length}` : "";
-      pill.title = favs.length
-        ? `담은 종목 ${favs.length}개만 모아 보기`
+      if (box) box.textContent = total ? ` ${total}` : "";
+      pill.title = total
+        ? `담은 종목 ${total}개만 모아 보기`
         : "위 ‘내 종목’에서 ☆를 눌러 담아 보세요";
     }
   }
@@ -1116,11 +1130,13 @@
 
   function renderFeed() {
     const feed = $("#feed");
-    const list = state.posts.filter(matches);
+    const favKeys = myFavKeys();
+    const list = state.posts.filter((p) => matches(p, favKeys));
     const tokens = queryTokens();
     const q = String(state.query || "").trim();
-    const favBadgeKeys = myFavKeys();   // 카드마다 저장소를 다시 읽지 않도록 한 번만 고른다
+    const favBadgeKeys = favKeys;   // 카드마다 저장소를 다시 읽지 않도록 한 번만 고른다
     renderSearchStatus(list.length, q);
+    renderFeedLive(list.length);
     if (!list.length) {
       if (q) {
         feed.innerHTML = `<div class="feed-empty">‘${esc(q)}’에 맞는 속보가 없습니다.<br>다른 종목·키워드로 찾아보세요. <button class="link-button feed-empty-reset" type="button" id="feedEmptyReset">검색 지우기</button></div>`;
@@ -1132,12 +1148,12 @@
         feed.innerHTML = `<div class="feed-empty">아직 확인된 ${esc(state.watch)} 공식 원문이 없습니다.<br>발표가 확인되는 즉시 휴대폰으로 받아보세요. <a href="signup.html?watch=${encodeURIComponent(state.watch)}">알림 신청 →</a></div>`;
         return;
       }
-      if (state.favOnly && !favs.length) {
-        feed.innerHTML = "<div class=\"feed-empty\">아직 담은 종목이 없습니다.<br>위 <b>내 종목</b>에서 ☆를 눌러 담으면 이 자리에 모아 봅니다.</div>";
+      if (state.favOnly && !favKeys.length) {
+        feed.innerHTML = "<div class=\"feed-empty\">아직 담은 종목이 없습니다.<br>위 <b>내 종목</b>에서 ☆를 눌러 담거나, <b>내 알림 설정</b>에서 관심종목을 고르면 이 자리에 모아 봅니다.</div>";
         return;
       }
       if (state.favOnly) {
-        feed.innerHTML = `<div class="feed-empty">담은 종목(${esc(favs.join(" · "))})의 공식 원문이 아직 없습니다.<br>발표가 확인되는 즉시 모아 보여 드립니다.</div>`;
+        feed.innerHTML = `<div class="feed-empty">담은 종목(${esc(favKeys.join(" · "))})의 공식 원문이 아직 없습니다.<br>발표가 확인되는 즉시 모아 보여 드립니다.</div>`;
         return;
       }
       feed.innerHTML = '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>';
@@ -1167,6 +1183,15 @@
     if (!box) return;
     box.textContent = q ? `${count}건 · ‘${q}’` : "";
     box.classList.toggle("is-on", !!q);
+  }
+
+  /* 목록 건수가 실제로 바뀔 때만 한 번 읽어 준다(필터·검색·새 속보 반영) */
+  let lastFeedCount = -1;
+  function renderFeedLive(count) {
+    const box = $("#feedLive");
+    if (!box || count === lastFeedCount) return;
+    lastFeedCount = count;
+    box.textContent = count ? `속보 ${count}건을 보여 드립니다.` : "조건에 맞는 속보가 없습니다.";
   }
 
   /* 검색어 상태를 한 곳에서만 바꾼다(입력·지우기·Esc·빈 결과 버튼) */
@@ -1800,7 +1825,24 @@
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   });
 
-  /* 카드 제목·'더 보기'·'오늘의 한 장' 제목 → 모두 같은 모달 */  document.addEventListener("click", (e) => {
+  /* 모달 안에 포커스를 가둔다 — Tab 이 배경 페이지로 새지 않게(상세·로그인·알림 설정 공통) */
+  function trapFocus(e, root) {
+    if (e.key !== "Tab" || !root) return false;
+    const focusable = $$('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])', root)
+      .filter((el) => !el.disabled && el.offsetParent !== null);
+    if (!focusable.length) return false;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault(); first.focus();
+    }
+    return true;
+  }
+
+  /* 카드 제목·'더 보기'·'오늘의 한 장' 제목 → 모두 같은 모달 */
+  document.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-open-post]");
     if (!opener) return;
     e.preventDefault();
@@ -1833,7 +1875,7 @@
     let data = null;
     try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok || !data || data.ok === false) {
-      const err = new Error((data && data.error) || `요청을 처리하지 못었습니다 (HTTP ${res.status})`);
+      const err = new Error((data && data.error) || `요청을 처리하지 못했습니다 (HTTP ${res.status})`);
       err.payload = data;
       throw err;
     }
@@ -2088,6 +2130,7 @@
   /* ------------------------------------------------ 회원 로그인 (번호 + 비밀번호 · 30일 유지) */
   const MEMBER_INFO_KEY = "claredex_member_info";
   let loginContext = null;
+  let loginReturn = null;
 
   function memberInfo() {
     if (!isMember()) return null;
@@ -2162,6 +2205,7 @@
   const prefsState = { assets: [], threshold: "S_only", sms: true, nickname: "" };
   let prefsBusy = false;
   let prefsOpenOnce = false;
+  let prefsReturn = null;
 
   function renderPrefsCount() {
     const el = $("#prefsCount");
@@ -2286,6 +2330,7 @@
     if (!memberInfo()) { openLogin(); return; }
     const scrim = $("#prefsScrim");
     if (!scrim) return;
+    prefsReturn = document.activeElement;
     scrim.hidden = false;
     prefsMsg("", false);
     prefsOpenOnce = true;
@@ -2301,6 +2346,10 @@
     prefsBusy = false;
     const btn = $("#prefsSave");
     if (btn) { btn.disabled = false; btn.textContent = "저장"; }
+    if (prefsReturn && document.contains(prefsReturn)) {
+      try { prefsReturn.focus({ preventScroll: true }); } catch (e) { /* 구형 브라우저 */ }
+    }
+    prefsReturn = null;
   }
 
   async function savePrefs() {
@@ -2383,7 +2432,10 @@
   const prefsNickEl = $("#prefsNickname");
   if (prefsNickEl) prefsNickEl.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); savePrefs(); } });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && prefsOpenOnce && !$("#prefsScrim").hidden) { e.preventDefault(); closePrefs(); }
+    if (prefsOpenOnce && !$("#prefsScrim").hidden) {
+      if (e.key === "Escape") { e.preventDefault(); closePrefs(); return; }
+      trapFocus(e, $("#prefsModal"));
+    }
   });
 
   function showLoginPane(mode) {
@@ -2406,6 +2458,7 @@
 
   function openLogin(mode) {
     loginContext = DETAIL.post ? { post: DETAIL.post, trigger: DETAIL.trigger } : null;
+    if ($("#loginScrim").hidden) loginReturn = document.activeElement;
     $("#loginScrim").hidden = false;
     $("#loginNote").hidden = true;
     $("#resetNote").hidden = true;
@@ -2417,15 +2470,22 @@
   }
 
   function closeLogin() {
+    const wasOpen = !$("#loginScrim").hidden;
     $("#loginScrim").hidden = true;
     loginContext = null;
+    if (wasOpen && loginReturn && document.contains(loginReturn)) {
+      try { loginReturn.focus({ preventScroll: true }); } catch (e) { /* 구형 브라우저 */ }
+    }
+    loginReturn = null;
   }
 
   $("#loginBtn").addEventListener("click", () => openLogin());
   $("#loginClose").addEventListener("click", closeLogin);
   $("#loginScrim").addEventListener("click", (e) => { if (e.target === $("#loginScrim")) closeLogin(); });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("#loginScrim").hidden) { e.preventDefault(); closeLogin(); }
+    if ($("#loginScrim").hidden) return;
+    if (e.key === "Escape") { e.preventDefault(); closeLogin(); return; }
+    trapFocus(e, $("#loginModal"));
   });
   $("#loginForgot").addEventListener("click", () => showLoginPane("reset"));
   $("#resetBack").addEventListener("click", () => showLoginPane("login"));

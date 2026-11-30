@@ -2545,7 +2545,7 @@ def static_checks() -> None:
     check(bool(snap_posts) and all(k in snap_posts[0] for k in ("importance", "category_label")),
           "posts.json: 정적 화면용 필드(importance·category_label)")
 
-    # ── 타점 비상벨(김프·공포탐욕·롱숟) 화면·프리셋·JS 문법
+    # ── 타점 비상벨(김프·공포탐욕·롱숏) 화면·프리셋·JS 문법
     presets = ("🔥 김프 +3.0% 이상", "❄️ 역프 -0.5% 이하", "😱 공포탐욕 15 이하",
                "🤑 공포탐욕 75 이상", "⚖️ 롱 비율 65% 돌파")
     missing_presets = [p for p in presets if p not in signup_html]
@@ -2564,7 +2564,7 @@ def static_checks() -> None:
           "가입 화면: 선택한 타점 조건을 /api/signup alert_rule 로 전송")
     check('id="alertSummary"' in signup_html and "타점 비상벨 조건" in signup_html,
           "가입 완료 화면에 설정된 타점 비상벨 조건 표시")
-    check('alert=kimp_high' in index_html and "김프·공포탐욕·롱숟 1초 비상벨 설정" in index_html,
+    check('alert=kimp_high' in index_html and "김프·공포탐욕·롱숏 1초 비상벨 설정" in index_html,
           "메인 상단/관심자산 영역에 타점 비상벨 설정 바")
 
     # ── PR #21 내 알림 설정 모달 · 60초 자동 갱신 · 금색 알약 · 캐시 갱신
@@ -2639,6 +2639,52 @@ def static_checks() -> None:
     check("admin/posts/duplicates" in admin_js and "data-dup-hide" in admin_js
           and "오래된 것" in admin_js,
           "관리자 콘솔: 중복 묶음 조회 · 1클릭 숨김 호출")
+
+    # ── PR #25 최종 폴리시: 표기 오타 · 키보드 접근성 · 모바일 타치 타깃
+    check("롱숟" not in index_html and "롱숏" in index_html,
+          "메인 문구: '김프·공포탐욕·롱숏' 표기 정상")
+    check("못었습니다" not in index_html and "못었습니다" not in signup_html,
+          "화면 문구: '못었습니다' 오타 없음")
+    check('class="skip-link" href="#main"' in index_html and 'id="main"' in index_html
+          and ".skip-link" in css_text,
+          "키보드: 본문으로 바로 가기(건너뛰기) 링크 · 스타일")
+    check('id="feedLive"' in index_html and 'role="status"' in index_html
+          and "function renderFeedLive" in index_html
+          and 'id="feed" role="region"' in index_html,
+          "접근성: 피드 전체 대신 건수만 읽어 주는 live 영역")
+    check("function trapFocus" in index_html and "trapFocus(e, $(\"#prefsModal\"))" in index_html
+          and "trapFocus(e, $(\"#loginModal\"))" in index_html,
+          "접근성: 알림 설정·로그인 모달 안에 키보드 포커스 가둠")
+    check("prefsReturn" in index_html and "loginReturn" in index_html,
+          "접근성: 모달을 닫으면 열었던 버튼으로 포커스 복귀")
+    check('.dot-btn {\n  width: 24px; height: 24px;' in css_text and ".dot-btn::before" in css_text,
+          "모바일: 캐러셀 도트를 24×24 타치 영역으로 (보이는 점은 6px)")
+    check(".header-actions #loginBtn," in css_text and "min-height: 40px" in css_text
+          and css_text.count("min-height: 40px") >= 4,
+          "모바일: 헤더 버튼·칩·더 보기를 40px 타치 타깃으로")
+    check("touch-action: manipulation" in css_text and "tap-highlight-color" in css_text,
+          "모바일: 탭 지연·회색 번쩍임 제거")
+    check("env(safe-area-inset-bottom" in css_text,
+          "모바일: 하단 홈 인디케이터 safe-area 여백")
+    check("function reducedMotion" in index_html and "prefers-reduced-motion: reduce" in index_html
+          and 'document.addEventListener("visibilitychange", () => { if (document.hidden) clearInterval(carouselTimer)' in index_html,
+          "접근성: 움직임 줄이기 설정·백그라운드 탭에서 캐러셀 자동 넘김 정지")
+    check("(favKeys || myFavKeys()).some" in index_html and "function matchAssetTag" in index_html
+          and "const favKeys = myFavKeys();" in index_html,
+          "내 종목만: 기기 목록 + 계정(내 알림 설정) 관심종목을 함께 거른다")
+    check('role="region" aria-label="실시간 시장 지표"' in index_html
+          and 'note.setAttribute("role", "listitem")' in index_html,
+          "시세 리본: region 라벨 + 목록 항목 역할")
+    check(all(f'id="{k}" type="search"' in admin_html and f'aria-label=' in admin_html
+              for k in ("userSearch", "commentSearch", "postSearch")),
+          "관리자: 검색 입력 3종에 접근 가능한 이름(aria-label)")
+    check(admin_html.count('aria-hidden="true" focusable="false"') >= 7,
+          "관리자: 사이드바 장식 아이콘을 스크린리더에서 제외")
+    check("assets: list" in signup_html and "watchlist: list" in signup_html,
+          "가입 완료: 관심종목을 watchlist·assets 두 이름으로 저장 (메인 배지 일관성)")
+    check("consentReturn" in signup_html and 'document.activeElement' in signup_html,
+          "가입 화면: 동의 모달을 닫으면 [보기] 버튼으로 포커스 복귀")
+
     js_syntax_check(signup_html, "signup.html")
     js_syntax_check(index_html, "index.html")
 
