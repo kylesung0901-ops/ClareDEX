@@ -572,6 +572,13 @@ def server_checks(port: int) -> None:
         status, headers, raw = http(base + "/images/posts/1.png")
         check(status == 200 and headers.get("Content-Type") == "image/png", "GET /images/posts/1.png → 200 image/png")
 
+        # PR #23 og:image — 공유 미리보기가 실제로 받아 가는 파일
+        status, headers, raw = http(base + "/images/og-claredex.png")
+        check(status == 200 and headers.get("Content-Type") == "image/png"
+              and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) > 20_000,
+              "GET /images/og-claredex.png → 200 image/png (OG 공유 카드)",
+              f"HTTP {status} · {len(raw) // 1024}KB")
+
         status, headers, raw = http(base + "/api/ticker")
         ticker = json.loads(raw)
         keys = [i["key"] for i in ticker.get("items", [])]
@@ -716,6 +723,23 @@ def server_checks(port: int) -> None:
                               {"id": target.get("id"), "status": "published"}, cookie=admin_cookie)
         check(status == 200 and (json.loads(raw).get("post") or {}).get("status") == "published",
               "POST /api/admin/posts/status → 다시 공개")
+
+        # --- 콘텐츠 관리: 중복 글 정리 (PR #23)
+        status, _, raw = http(base + "/api/admin/posts/duplicates")
+        check(status == 401, "GET /api/admin/posts/duplicates (쿠키 없음) → 401", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/posts/duplicates", cookie=admin_cookie)
+        dups = json.loads(raw) if raw else {}
+        groups = dups.get("groups") or []
+        check(status == 200 and isinstance(groups, list)
+              and dups.get("duplicate_count") == sum(len(g.get("hide_ids") or []) for g in groups)
+              and all(g.get("keep_id") not in (g.get("hide_ids") or []) for g in groups),
+              "GET /api/admin/posts/duplicates → 중복 묶음·숨길 후보",
+              f"HTTP {status} · 묶음 {len(groups)}개")
+        check(db.post_title_key("공포탐욕지수 27 — 15 이하 진입")
+              == db.post_title_key("공포탐욕지수 21 — 15 이하 진입")
+              and db.post_title_key("엔비디아(NVDA), 8-K 제출 (2026-11-23)")
+              == db.post_title_key("엔비디아(NVDA), 8-K 제출 (2026-11-17)"),
+              "중복 판단: 날짜·숫자만 다른 제목은 같은 묶음")
 
         # --- 콘텐츠 관리: 임시 글 삭제
         dummy_url = f"https://example.com/verify/{int(time.time())}"
@@ -1436,6 +1460,36 @@ def engagement_checks(base: str) -> None:
                           extra_headers={"Origin": "https://evil.example"})
     check(status == 403 and (json.loads(raw) or {}).get("code") == "cross_origin",
           "다른 출처의 PATCH → 403 (CSRF 차단)", f"HTTP {status}")
+
+    # ---------- 내 알림 이력 (PR #23): 쿠키 없이 401 · 로그인하면 최근 10건
+    status, _, raw = http(base + "/api/me/alerts")
+    anon_alerts = json.loads(raw) if raw else {}
+    check(status == 401 and anon_alerts.get("code") == "login_required",
+          "GET /api/me/alerts (쿠키 없음) → 401 login_required", f"HTTP {status}")
+    with db.session() as conn:
+        db.log_alert_delivery(conn, None, phone, "kimp_pct", 3.42, "김프 +3.42% 비상벨", "sent",
+                              config.iso_kst())
+        db.log_alert_delivery(conn, None, phone, "fng", 12.0, "공포탐욕 12", "test_mode",
+                              config.iso_kst())
+    status, _, raw = http(base + "/api/me/alerts", cookie=token_cookie)
+    mine = json.loads(raw) if raw else {}
+    alerts = mine.get("alerts") or []
+    check(status == 200 and mine.get("count") == len(alerts) and alerts
+          and alerts[0].get("status") == "test_mode"
+          and alerts[0].get("status_label") == db.ALERT_STATUS_LABELS["test_mode"]
+          and alerts[1].get("value_display") == "+3.42%",
+          "GET /api/me/alerts → 최근 발송 이력(최신순·상태 라벨·지표 표기)",
+          f"HTTP {status} · {len(alerts)}건")
+    check(mine.get("limit") == db.MY_ALERT_LIMIT and mine.get("empty_text") == db.ALERT_EMPTY_TEXT,
+          "GET /api/me/alerts → 10건 상한·빈 상태 문구 동봉", (mine.get("empty_text") or "")[:24] + "…")
+    with db.session() as conn:
+        conn.execute("DELETE FROM alert_logs WHERE phone = ?", (phone,))
+        conn.commit()
+    status, _, raw = http(base + "/api/me/alerts", cookie=token_cookie)
+    empty = json.loads(raw) if raw else {}
+    check(status == 200 and empty.get("alerts") == [] and empty.get("count") == 0
+          and "아직 발송된 알림이 없습니다" in (empty.get("empty_text") or ""),
+          "GET /api/me/alerts → 이력이 없을 때 깨끗한 빈 상태", f"HTTP {status}")
 
     status, _, raw = http(base + "/api/login", "POST", {"phone": phone, "password": "wrong-pass-9"})
     check(status == 401 and json.loads(raw).get("code") == "bad_password",
@@ -2365,14 +2419,58 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
-    check('style.css?v=20261201v21' in index_html and 'app.js?v=20261201v21' in index_html
-          and 'style.css?v=20261201v21' in signup_html
-          and 'admin.css?v=20261201v21' in admin_html_cache
-          and 'app.js?v=20261201v21' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v21")
+    check('style.css?v=20261201v23' in index_html and 'app.js?v=20261201v23' in index_html
+          and 'style.css?v=20261201v23' in signup_html
+          and 'admin.css?v=20261201v23' in admin_html_cache
+          and 'app.js?v=20261201v23' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v23")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
+
+    # ── PR #23 ★ 내 관심종목 배지 · 최근 알림 이력 · OG 공유 카드 · 중복 글 정리
+    check('id="prefsAlertList"' in index_html and "/api/me/alerts" in index_html
+          and "아직 발송된 알림이 없습니다" in index_html and "renderMyAlerts" in index_html,
+          "메인: '내 알림 설정' 모달 하단 최근 알림 이력 (/api/me/alerts · 빈 상태 문구)")
+    check("favBadge" in index_html and "fav-pill" in index_html and "내 관심종목" in index_html
+          and "claredex_watchlist" in index_html and "info.assets" in index_html,
+          "메인: 담은 종목 카드의 ★ 내 관심종목 배지 (기기 목록 + 계정 관심종목)")
+    check("matchAssetTag" in index_html and "EXTRA_MATCH" in index_html
+          and all(k in index_html for k in ("ETH", "TSLA", "나스닥", "코스피")),
+          "배지 매칭: 내 알림 설정의 10가지 관심종목 모두 태그로 매칭")
+    check(".fav-pill" in css_text and ".prefs-alert-list" in css_text
+          and ".prefs-alert-row" in css_text,
+          "스타일: 샴페인 골드 배지 · 최근 알림 목록")
+    og_image = config.PUBLIC_DIR / "images" / "og-claredex.png"
+    og_width = og_height = 0
+    if og_image.exists():
+        try:
+            from PIL import Image
+            with Image.open(og_image) as im:
+                og_width, og_height = im.size
+        except Exception:  # noqa: BLE001
+            og_width = og_height = 0
+    check(og_image.exists() and (og_width, og_height) == (1200, 630)
+          and og_image.stat().st_size > 20_000,
+          "OG 이미지: public/images/og-claredex.png (1200×630 PNG 실파일)",
+          f"{og_width}×{og_height} · {og_image.stat().st_size // 1024 if og_image.exists() else 0}KB")
+    og_required = ('og:title', 'og:description', 'og:image', 'og:image:width', 'og:image:height')
+    check(all(f'property="{k}"' in signup_html for k in og_required)
+          and 'name="twitter:card" content="summary_large_image"' in signup_html
+          and 'name="twitter:image"' in signup_html
+          and 'https://www.claredex.com/images/og-claredex.png' in signup_html,
+          "가입 화면: OpenGraph + Twitter summary_large_image 카드")
+    check(all(f'property="{k}"' in index_html for k in og_required)
+          and 'name="twitter:card" content="summary_large_image"' in index_html
+          and 'name="twitter:image"' in index_html
+          and 'https://www.claredex.com/images/og-claredex.png' in index_html,
+          "메인: OpenGraph + Twitter summary_large_image 카드")
+    check('id="dupPanel"' in admin_html and 'id="dupGroups"' in admin_html
+          and "중복 글 정리" in admin_html,
+          "관리자 콘솔: 중복 글 정리 패널 (제목이 같은 옛 글 모음)")
+    check("admin/posts/duplicates" in admin_js and "data-dup-hide" in admin_js
+          and "오래된 것" in admin_js,
+          "관리자 콘솔: 중복 묶음 조회 · 1클릭 숨김 호출")
     js_syntax_check(signup_html, "signup.html")
     js_syntax_check(index_html, "index.html")
 

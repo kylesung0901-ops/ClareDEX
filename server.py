@@ -20,6 +20,7 @@ public/ 정적 파일 + JSON API.
   POST /api/watchlist        {email|phone, watchlist}
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
   PATCH /api/me/preferences  {watchlist?, sms_enabled?, alert_threshold?, nickname?}  보낸 항목만 저장 (POST 도 같은 동작)
+  GET  /api/me/alerts        내 최근 비상벨 발송 이력 10건 (쿠키 없으면 401) · '내 알림 설정' 모달 하단
   GET  /api/alerts           ?phone=   내 타점 비상벨 조건 조회
   POST /api/alerts           {phone, alert_rule:{metric, operator, threshold, label?}} | {phone, active:false}
 
@@ -28,6 +29,7 @@ public/ 정적 파일 + JSON API.
   GET  /api/admin/overview           KPI · 14일 가입 추이 · 분포 · 최근 가입/글 · 수집기 상태
   GET  /api/admin/users              ?q= &provider= &limit= &offset=   회원 목록
   GET  /api/admin/posts              ?category= &source= &status= &q= &limit= &offset=   글 목록
+  GET  /api/admin/posts/duplicates   제목이 같은공개 글 묶음 (오래된 중복 숨김용) · 최신 1건만 남긴다
   GET  /api/admin/collector          수집기 상태 · 최근 실행 결과 · 로그
   GET  /api/admin/security           비밀번호 저장 방식 · 보안 설정 · 최근 감사 로그
   GET  /api/admin/sns-studio         오늘의 쓰레드 글 + 7일 포맷 로테이션 + 인스타 릴스 기획
@@ -627,6 +629,25 @@ def _alert_rule_json(rule: dict | None) -> dict | None:
     out["metric_label"] = config.alert_metric_label(rule.get("metric", ""))
     out["threshold_display"] = config.fmt_alert_value(rule.get("metric", ""), rule.get("threshold"))
     return out
+
+
+def _my_alert_json(log: dict) -> dict:
+    """alert_logs 행 → '내 알림 설정' 모달의 최근 알림 한 줄."""
+    metric = str(log.get("metric") or "")
+    value = log.get("observed_value")
+    status = str(log.get("status") or "")
+    return {
+        "id": int(log.get("id") or 0),
+        "rule_id": log.get("rule_id"),
+        "metric": metric,
+        "metric_label": config.alert_metric_label(metric),
+        "observed_value": value,
+        "value_display": config.fmt_alert_value(metric, value) if value is not None else None,
+        "message": (log.get("message") or "").strip(),
+        "status": status,
+        "status_label": db.ALERT_STATUS_LABELS.get(status, status or "기록"),
+        "created_at": log.get("created_at"),
+    }
 
 
 # ---------------------------------------------------------------- 운영자 텔레그램 알림
@@ -1268,13 +1289,13 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ 내 알림 설정 (PR #21)
     # 로그인한 회원이 자기 알림 설정을 읽고 고친다. 쿠키가 없으면 401 (남의 설정은 건드릴 수 없다).
-    def _prefs_member(self, conn):
+    def _prefs_member(self, conn, message: str | None = None):
         """쿠키로 로그인한 회원 — 없으면 401 응답을 보내고 None."""
         user = self._member_user(conn)
         if not user:
             self._send_json(
                 {"ok": False, "code": "login_required",
-                 "error": "로그인하면 내 알림 설정을 바꿀 수 있습니다."},
+                 "error": message or "로그인하면 내 알림 설정을 바꿀 수 있습니다."},
                 401,
             )
             return None
@@ -1294,6 +1315,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
             prefs = db.member_preferences(user)
         self._send_json({"ok": True, "preferences": prefs, "member": True}, 200)
+
+    def _handle_my_alerts_get(self) -> None:
+        """내 알림 이력: 로그인한 회원 번호로 나간 최근 발송 기록 10건 (PR #23)."""
+        with db.session() as conn:
+            user = self._prefs_member(conn, message="로그인하면 최근 알림 이력을 볼 수 있습니다.")
+            if not user:
+                return
+            logs = db.list_alert_logs_by_phone(conn, str(user.get("phone") or ""),
+                                               limit=db.MY_ALERT_LIMIT)
+        alerts = [_my_alert_json(item) for item in logs]
+        self._send_json({
+            "ok": True, "member": True, "count": len(alerts), "limit": db.MY_ALERT_LIMIT,
+            "alerts": alerts, "empty_text": db.ALERT_EMPTY_TEXT,
+        }, 200)
 
     def _handle_preferences_patch(self, body: dict | None = None) -> None:
         if self._cross_origin():
@@ -1453,6 +1488,10 @@ class Handler(BaseHTTPRequestHandler):
             # 내 알림 설정: 로그인한 회원만 (401 = 쿠키 없음)
             self._handle_preferences_get()
             return
+        if route == "/api/me/alerts":
+            # 최근 비상벨 발송 이력 10건 — '내 알림 설정' 모달 하단 (PR #23)
+            self._handle_my_alerts_get()
+            return
         if route == "/api/me":
             # 헤더·잠금 상태 확인용.
             # · 서명된 30일 쿠키가 있으면 그 회원의 정보를 돌려준다(다른 기기에서도 그대로).
@@ -1554,6 +1593,20 @@ class Handler(BaseHTTPRequestHandler):
                                for c in cats],
                 "stats": stats,
             })
+            return
+        if route == "/api/admin/posts/duplicates":
+            # 제목이 같은(날짜·숫자만 다른) 공개 글 묶음 — 오래된 중복 글을 한 번에 숨길 때 (PR #23)
+            if not self._require_admin():
+                return
+            try:
+                limit = max(1, min(int((qs.get("limit") or ["20"])[0]), 100))
+            except ValueError:
+                limit = 20
+            with db.session() as conn:
+                groups = db.duplicate_post_groups(conn, limit=limit)
+            hide_total = sum(len(g["hide_ids"]) for g in groups)
+            self._send_json({"ok": True, "count": len(groups), "duplicate_count": hide_total,
+                             "groups": groups}, 200)
             return
         if route == "/api/admin/comments":
             if not self._require_admin():

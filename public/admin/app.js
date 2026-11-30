@@ -201,7 +201,7 @@
 
     if (name === "overview") loadOverview();
     else if (name === "members") loadUsers();
-    else if (name === "posts") loadPosts();
+    else if (name === "posts") { loadPosts(); loadDuplicates(); }
     else if (name === "comments") loadComments();
     else if (name === "system") loadSystem();
     else if (name === "blog") loadDrafts();
@@ -708,6 +708,68 @@
       loadPosts();
     });
   });
+
+  /* ------------------------------------------------------------- 중복 글 정리 (PR #23) */
+  async function loadDuplicates() {
+    const box = $("#dupGroups");
+    const panel = $("#dupPanel");
+    if (!box || !panel) return;
+    try {
+      const { data } = await api("admin/posts/duplicates");
+      const groups = data.groups || [];
+      if (!groups.length) {
+        panel.hidden = true;
+        box.innerHTML = "";
+        return;
+      }
+      panel.hidden = false;
+      $("#dupStamp").textContent = `묶음 ${num(groups.length)} · 숨길 후보 ${num(data.duplicate_count || 0)}건`;
+      box.innerHTML = groups.map((g) => `
+        <div class="dup-row" data-dup-key="${esc(g.key)}">
+          <div class="dup-main">
+            <span class="dup-title">${esc(g.title)}</span>
+            <span class="dup-meta">공개 ${num(g.count)}건${g.hidden ? ` · 이미 숨김 ${num(g.hidden)}건` : ""} · 최신 #${g.keep_id} 유지</span>
+          </div>
+          <button class="btn btn-sm btn-danger" type="button" data-dup-hide="${g.hide_ids.join(",")}">오래된 것 ${num(g.hide_ids.length)}건 숨기기</button>
+        </div>`).join("");
+    } catch (e) {
+      if (e instanceof AuthError || e instanceof StaticMode) return;
+      panel.hidden = true;
+    }
+  }
+
+  if ($("#dupGroups")) {
+    $("#dupGroups").addEventListener("click", async (ev) => {
+      const btn = ev.target.closest("button[data-dup-hide]");
+      if (!btn) return;
+      const ids = String(btn.dataset.dupHide || "").split(",")
+        .map((x) => Number(String(x).trim())).filter((n) => n > 0);
+      if (!ids.length) return;
+      const label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "숨기는 중…";
+      let done = 0;
+      let failed = 0;
+      for (const id of ids) {
+        try {
+          const { status, data } = await api("admin/posts/status", postJSON({ id, status: "hidden" }));
+          if (status === 200 && data.ok) done += 1;
+          else failed += 1;
+        } catch (e) {
+          if (e instanceof AuthError || e instanceof StaticMode) { failed += 1; break; }
+          failed += 1;
+        }
+      }
+      btn.disabled = false;
+      btn.textContent = label;
+      toast(failed
+        ? `${num(done)}건 숨김 · ${num(failed)}건 실패 — 아래 표에서 상태를 확인해 주세요.`
+        : `오래된 글 ${num(done)}건을 숨겼습니다. 메인·공개 API에서 제외됩니다.`,
+        failed ? "err" : "ok");
+      await loadPosts();
+      await loadDuplicates();
+    });
+  }
 
   /* ============================================================= 댓글 관리 */
   async function loadComments() {

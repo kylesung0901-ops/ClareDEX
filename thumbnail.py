@@ -178,10 +178,102 @@ def size_of(path: Path) -> tuple[int, int]:
         return im.size
 
 
+# ---------------------------------------------------------------- 브랜드 공유 카드 (OG · PR #23)
+# 카카오톡·텔레그램·쓰레드·X 에 claredex.com 을 붙였을 때 뜨는 1200x630 카드.
+# og:image 가 가리키는 실제 파일(public/images/og-claredex.png)을 이 함수로 만든다.
+OG_W, OG_H = 1200, 630
+OG_INK = "#0B1120"
+OG_INK_DEEP = "#070B14"
+OG_GOLD = "#F2C94C"
+OG_GOLD_DEEP = "#A07830"
+OG_CREAM = "#F7F3E8"
+OG_MUTED = "#9FB0C4"
+OG_SERIF_CANDIDATES = [
+    "/usr/share/fonts/pickle-hwp/NotoSerifCJKkr-Regular.otf",
+    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/nanum/NanumMyeongjo.ttf",
+]
+
+
+def _serif(size: int) -> ImageFont.FreeTypeFont:
+    for path in OG_SERIF_CANDIDATES:
+        if Path(path).exists():
+            return ImageFont.truetype(path, size)
+    return _font(size)
+
+
+def render_brand_og(out: Path | None = None) -> Path:
+    """브랜드 공유 카드(1200x630)를 그려 저장한다 — 공유 미리보기의 og:image."""
+    config.ensure_dirs()
+    img = Image.new("RGB", (OG_W, OG_H), OG_INK)
+    draw = ImageDraw.Draw(img)
+
+    # 위→아래 깊어지는 남색 바탕 + 왼쪽 위 은은한 금빛 광원
+    for y in range(OG_H):
+        t = y / (OG_H - 1)
+        r = int(11 + (7 - 11) * t)
+        g = int(17 + (11 - 17) * t)
+        b = int(32 + (20 - 32) * t)
+        draw.line([(0, y), (OG_W, y)], fill=(r, g, b))
+    glow = Image.new("RGB", (OG_W, OG_H), (0, 0, 0))
+    gdraw = ImageDraw.Draw(glow)
+    for i in range(26, 0, -1):
+        radius = int(520 * i / 26)
+        gold = int(110 * (1 - i / 26))
+        gdraw.ellipse([120 - radius, -40 - radius, 120 + radius, -40 + radius],
+                      fill=(gold, int(gold * 0.78), int(gold * 0.3)))
+    img = Image.blend(img, glow, 0.35)
+    draw = ImageDraw.Draw(img)
+
+    # 금색 헤어라인 프레임
+    draw.rectangle([26, 26, OG_W - 27, OG_H - 27], outline="#2A3550", width=1)
+    draw.line([(26, 26), (26, 150)], fill=OG_GOLD_DEEP, width=2)
+    draw.line([(26, 26), (150, 26)], fill=OG_GOLD_DEEP, width=2)
+    draw.line([(OG_W - 27, OG_H - 150), (OG_W - 27, OG_H - 27)], fill=OG_GOLD_DEEP, width=2)
+    draw.line([(OG_W - 150, OG_H - 27), (OG_W - 27, OG_H - 27)], fill=OG_GOLD_DEEP, width=2)
+
+    # 브랜드 마크: 금색 다이아몬드 + 워드마크
+    cx, cy, half = 88, 96, 11
+    draw.polygon([(cx, cy - half), (cx + half, cy), (cx, cy + half), (cx - half, cy)],
+                 fill=OG_GOLD)
+    f_word = _font(25)
+    _tracked(draw, (118, 80), "CLAREDEX", f_word, OG_CREAM, tracking=5)
+    f_kicker = _font(15)
+    draw.text((118, 118), "공식 원문 속보 · 3초 결론", font=f_kicker, fill=OG_MUTED)
+
+    # 헤드라인 (세리프 · 두 줄)
+    f_head = _serif(62)
+    draw.text((88, 214), "찌라시 없이, 공식 원문만", font=f_head, fill=OG_CREAM)
+    draw.text((88, 292), "오늘의 시장 3초 결론", font=f_head, fill=OG_CREAM)
+
+    # 금색 룰 + 설명
+    draw.line([(88, 392), (148, 392)], fill=OG_GOLD, width=3)
+    f_sub = _font(22)
+    for i, line in enumerate(("연준·BLS·BEA·SEC·DART 확인 즉시 3줄 요약과 시장 영향 한 줄",
+                              "중요도 S/A/B · 확인 시각까지 사실 그대로")):
+        draw.text((88, 424 + i * 34), line, font=f_sub, fill=OG_MUTED)
+
+    # 하단: 사이트 주소 + 관심종목 배지 문구
+    f_foot = _font(19)
+    draw.line([(88, 534), (OG_W - 88, 534)], fill="#232C42", width=1)
+    draw.text((88, 552), "claredex.com", font=f_foot, fill=OG_GOLD)
+    badge = "★ 내 관심종목만 모아 보기"
+    bw = draw.textlength(badge, font=f_foot)
+    draw.text((OG_W - 88 - bw, 552), badge, font=f_foot, fill=OG_MUTED)
+
+    target = out or (config.PUBLIC_DIR / "images" / "og-claredex.png")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    img.save(target, "PNG", optimize=True)
+    return target
+
+
 if __name__ == "__main__":
     import sys
 
-    if "--all" in sys.argv:
+    if "--og" in sys.argv:
+        path = render_brand_og()
+        print("브랜드 공유 카드 생성:", path, size_of(path))
+    elif "--all" in sys.argv:
         import db
 
         with db.session() as conn:

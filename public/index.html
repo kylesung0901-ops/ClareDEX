@@ -12,14 +12,23 @@
 <meta property="og:url" content="https://www.claredex.com/">
 <meta property="og:site_name" content="클레어덱스">
 <meta property="og:locale" content="ko_KR">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://www.claredex.com/images/og-claredex.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="클레어덱스 — 공식 원문 속보, 오늘의 시장 3초 결론">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="클레어덱스 | 공식 원문 기반 실시간 속보">
+<meta name="twitter:description" content="찌라시 없이 공식 출처와 확인 시각만. 발표 확인 즉시 3줄 요약과 시장 영향 한 줄.">
+<meta name="twitter:image" content="https://www.claredex.com/images/og-claredex.png">
+<meta name="twitter:image:alt" content="클레어덱스 — 공식 원문 속보, 오늘의 시장 3초 결론">
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="https://www.claredex.com/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201v21">
-<script src="assets/app.js?v=20261201v21" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261201v23">
+<script src="assets/app.js?v=20261201v23" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -525,6 +534,17 @@
       </div>
     </div>
 
+    <!-- 최근 알림 이력: 이 번호로 실제 나간 비상벨 기록 10건 (PR #23) — 저장 버튼 위에 늘 보이게 -->
+    <div class="prefs-alert-block">
+      <div class="prefs-block-head">
+        <p class="prefs-label">최근 알림</p>
+        <span class="prefs-count" id="prefsAlertCount">—</span>
+      </div>
+      <ul class="prefs-alert-list" id="prefsAlertList" aria-live="polite">
+        <li class="prefs-alert-empty" id="prefsAlertEmpty">아직 발송된 알림이 없습니다 — 조건이 감지되면 3초 안에 도착합니다</li>
+      </ul>
+    </div>
+
     <div class="prefs-foot">
       <button class="btn btn-gold btn-block prefs-save" id="prefsSave" type="button">저장</button>
       <p class="prefs-msg" id="prefsMsg" role="status"></p>
@@ -610,6 +630,44 @@
 
   function favCount(key) {
     return state.posts.filter((p) => matchFav(p, key)).length;
+  }
+
+  /* 계정 관심종목 — 로그인해 내 알림 설정에 저장해 둔 종목이면 이 기기에 담지 않아도 배지가 붙는다.
+     이 기기 칩(6가지)에 없는 나머지 4가지(ETH·TSLA·나스닥·코스피)는 별도 태그로 맞춰 본다. */
+  const EXTRA_MATCH = {
+    "ETH": ["ETH", "이더리움", "이더"],
+    "TSLA": ["TSLA", "테슬라"],
+    "나스닥": ["나스닥", "NASDAQ", "NDX"],
+    "코스피": ["코스피", "KOSPI", "KRX"]
+  };
+
+  function matchAssetTag(post, key) {
+    const fav = FAVORITES.find((f) => f.key === key);
+    const patterns = fav ? fav.match : EXTRA_MATCH[key];
+    if (!patterns) return false;
+    const tags = (post.tags || []).map((t) => String(t).toUpperCase());
+    return patterns.some((t) => tags.includes(String(t).toUpperCase()));
+  }
+
+  function accountFavKeys() {
+    const info = memberInfo();
+    const list = info && Array.isArray(info.assets) ? info.assets : [];
+    return list.filter((k) => typeof k === "string" && k);
+  }
+
+  /* 이 기기 목록 + 계정 목록 (중복 없이) — 카드 배지가 두 곳을 함께 본다 */
+  function myFavKeys() {
+    const out = favs.slice();
+    accountFavKeys().forEach((k) => { if (out.indexOf(k) < 0) out.push(k); });
+    return out;
+  }
+
+  /* 카드의 ★ 내 관심종목 배지 — 담은 종목의 카드에만 샴페인 골드 알약으로 붙는다 */
+  function favBadge(post, keys) {
+    const list = keys || myFavKeys();
+    const hit = list.find((key) => matchAssetTag(post, key));
+    if (!hit) return "";
+    return `<span class="fav-pill" data-fav-key="${esc(hit)}" title="내 관심종목 · ${esc(hit)}"><span class="fav-pill-star" aria-hidden="true">★</span> 내 관심종목</span>`;
   }
 
   function absTime(iso) {
@@ -1061,6 +1119,7 @@
     const list = state.posts.filter(matches);
     const tokens = queryTokens();
     const q = String(state.query || "").trim();
+    const favBadgeKeys = myFavKeys();   // 카드마다 저장소를 다시 읽지 않도록 한 번만 고른다
     renderSearchStatus(list.length, q);
     if (!list.length) {
       if (q) {
@@ -1086,7 +1145,7 @@
     }
     feed.innerHTML = list.map((p, i) => `
       <article class="feed-item${imp(p) === "S" ? " is-s" : ""}" data-importance="${esc(imp(p))}" data-post-id="${esc(p.id)}" style="--i:${i}">
-        <p class="feed-label">${labelLine(p)}</p>
+        <p class="feed-label">${labelLine(p)}${favBadge(p, favBadgeKeys)}</p>
         <h3><button class="post-title-btn" type="button" data-open-post="${esc(p.id)}">${highlight(p.title, q)}</button></h3>
         <p class="feed-body">${esc(bodyText(p, 3))}</p>
         ${p.market_impact ? `<p class="impact-line"><span>시장 영향</span> ${esc(p.market_impact)}</p>` : ""}
@@ -2161,6 +2220,49 @@
     box.classList.toggle("is-ok", !!ok);
   }
 
+  /* ------------------------------------------------ 최근 알림 이력 (PR #23) */
+  /* 로그인한 회원 번호로 나간 비상벨 기록 10건 — 모달 맨 아래에 한 줄씩 보여 준다. */
+  const ALERT_EMPTY_TEXT = "아직 발송된 알림이 없습니다 — 조건이 감지되면 3초 안에 도착합니다";
+
+  function renderMyAlerts(payload) {
+    const list = $("#prefsAlertList");
+    const count = $("#prefsAlertCount");
+    if (!list) return;
+    const alerts = payload && Array.isArray(payload.alerts) ? payload.alerts : [];
+    const empty = (payload && payload.empty_text) || ALERT_EMPTY_TEXT;
+    if (count) count.textContent = alerts.length ? `${alerts.length}건` : "";
+    if (!alerts.length) {
+      list.innerHTML = `<li class="prefs-alert-empty">${esc(empty)}</li>`;
+      return;
+    }
+    list.innerHTML = alerts.map((a) => `
+      <li class="prefs-alert-row is-${esc(a.status || "record")}">
+        <span class="prefs-alert-top">
+          <b>${esc(a.metric_label || a.metric || "알림")}</b>${a.value_display ? `<em>${esc(a.value_display)}</em>` : ""}
+          <span class="prefs-alert-status">${esc(a.status_label || "")}</span>
+          <time datetime="${esc(a.created_at || "")}">${esc(mdhm(a.created_at))}</time>
+        </span>
+        ${a.message ? `<span class="prefs-alert-text">${esc(a.message)}</span>` : ""}
+      </li>`).join("");
+  }
+
+  async function loadMyAlerts() {
+    const list = $("#prefsAlertList");
+    if (list) list.innerHTML = '<li class="prefs-alert-empty">최근 알림을 불러오는 중…</li>';
+    try {
+      const res = await fetch("/api/me/alerts", { cache: "no-store" });
+      if (res.status === 401) {
+        renderMyAlerts({ alerts: [], empty_text: "로그인하면 최근 알림 이력을 볼 수 있습니다." });
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data || data.ok === false) throw new Error("alerts");
+      renderMyAlerts(data);
+    } catch (err) {
+      renderMyAlerts({ alerts: [], empty_text: "최근 알림을 불러오지 못했습니다. 잠시 후 다시 열어 주세요." });
+    }
+  }
+
   async function loadPrefs() {
     try {
       const res = await fetch("/api/me/preferences", { cache: "no-store" });
@@ -2189,6 +2291,7 @@
     prefsOpenOnce = true;
     try { $("#prefsModal").focus({ preventScroll: true }); } catch (e) { /* 구형 브라우저 */ }
     await loadPrefs();
+    loadMyAlerts();
   }
 
   function closePrefs() {
@@ -2236,6 +2339,11 @@
       }
       const saved = data.preferences || {};
       applyPrefs(saved);
+      // 저장한 관심종목을 이 기기 '내 종목' 칩에도 반영한다 — 계정과 카드 배지가 어긋나지 않게.
+      const known = (saved.watchlist || []).filter((k) => FAVORITES.some((f) => f.key === k));
+      const added = known.filter((k) => favs.indexOf(k) < 0);
+      if (added.length) { favs = favs.concat(added); saveFavs(); renderFav(); }
+      renderFeed();
       // 헤더·다른 화면이 바로 따라오도록 이 기기의 회원 정보도 맞춘다.
       const info = memberInfo() || {};
       writeLocal(MEMBER_INFO_KEY, Object.assign({}, info, {
@@ -2468,6 +2576,7 @@
         try { localStorage.removeItem(MEMBER_KEY); } catch (e) {}
       }
       renderMemberHeader();
+      if (state.posts.length) renderFeed();   // 계정 관심종목(다른 기기에서 저장한 것)까지 배지에 반영 — 피드가 이미 그려졌을 때만
     } catch (e) { /* 네트워크 없음 — 로컬 표시 유지 */ }
   }
 

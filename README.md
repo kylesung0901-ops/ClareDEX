@@ -126,6 +126,8 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/api/me` | 세션 쿠키가 있으면 로그인 회원 정보, 없으면 `{member, signed_in:false}` |
 | GET | `/api/me/preferences` | **내 알림 설정** — `{watchlist, sms_enabled, alert_threshold(S_only\|S_and_A), nickname}` + 선택 가능한 목록(`allowed_assets`, `allowed_thresholds`). **쿠키 없으면 401 `login_required`** |
 | PATCH | `/api/me/preferences` | 보낸 항목만 저장 `{watchlist?, sms_enabled?, alert_threshold?, nickname?}` → 갱신된 설정 · `changed`. 검증 실패 400(`invalid_threshold`·`invalid_watchlist`·`invalid_sms_enabled`·`nickname_too_long`) · 다른 출처 403 `cross_origin`. PATCH 가 막힌 환경을 위해 `POST /api/me/preferences` 도 같은 동작 |
+| GET | `/api/me/alerts` | **내 최근 알림 이력** — 로그인 회원 번호로 나간 비상벨 `alert_logs` 최신 10건(`metric_label`·`value_display`·`status_label`·`message`·`created_at`) + `limit`·`empty_text`. **쿠키 없으면 401 `login_required`** |
+| GET | `/api/admin/posts/duplicates` | **중복 글 정리** — 제목에서 날짜·숫자만 다른 공개 글을 묶어 `{groups:[{key,title,count,hidden,keep_id,hide_ids,items}], duplicate_count}` 반환. 자동으로 숨기지 않고 운영자가 1클릭으로 오래된 것만 숨긴다(`POST /api/admin/posts/status`) · 미로그인 401 |
 | GET | `/api/naver-drafts` | 초안 목록 (본문 HTML 포함) — **운영자 로그인 필요, 미로그인 401** |
 | GET | `/api/calendar` | KST 공식 일정 (중요도 S/A/B·기관·공식 원문 링크 포함) |
 | GET | `/api/stats` | 오늘(KST 자정 기준)·최근 확인 건수, 전체 글 수 |
@@ -265,10 +267,13 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 - **S등급 가입 게이트** — `importance === 'S'` 글은 비회원에게 제목 + 한 줄 티저만 보여 주고 순서도·결론을 블러 처리한 뒤 **`무료 가입하고 전체 보기 →`**(`signup.html`)와 **`이미 가입하셨나요? 로그인`** 을 함께 둡니다. 가입·로그인으로 `localStorage.claredex_member === '1'` 이 되면 그 자리에서 잠금이 풀립니다.
 - **헤더 로그인 (번호 + 비밀번호 · 문자 0원)** — 로그아웃 상태에서는 `로그인` + `무료 가입`, 로그인 상태에서는 `{닉네임} 님` + `🔔 내 알림 설정` + `로그아웃` 이 보입니다. 로그인 창은 휴대폰 번호 + 비밀번호 한 단계이고, 성공하면 헤더가 바뀌고 S등급이 즉시 열리며 30일 세션 쿠키가 유지됩니다. `비밀번호를 잊으셨나요?` → 문자 인증 1회로 재설정합니다.
 - **내 알림 설정 모달 (PR #21 · 다크 글라스)** — 헤더 닉네임 옆 `🔔 내 알림 설정`(모바일에서는 종 아이콘만)을 누르면 회원 전용 모달이 열립니다. **관심종목 칩 10종**(가입 화면과 같은 목록, 선택 상태는 골드 테두리 · 화면 상한 6개) · **알림 등급 `S등급만` / `S+A등급`**(2분할 토글) · **야간 SMS 수신 토글**(22:00–07:00 KST) · **닉네임**(헤더 표시, 비우면 이름으로 복귀) → `저장` 은 `PATCH /api/me/preferences` 로 계정에 저장되므로 기기와 상관없이 유지되고, 저장 즉시 토스트 + 모달 안 안내가 뜨며 헤더 닉네임이 바뀝니다. 쿠키가 없으면 모달 대신 로그인 창이 열리고, 다른 출처의 PATCH 는 403 으로 막습니다. 끈 야간 문자는 비상벨 엔진이 그 시간대에 발송하지 않고 `alert_logs.status='quiet_hours'` 로 남기며, 쿨다운을 걸지 않아 07:00 이후 다시 판정합니다.
+- **★ 내 관심종목 카드 배지 (PR #23)** — 이 기기에서 ☆로 담은 종목(`localStorage.claredex_watchlist`) **또는 로그인 계정의 관심종목**(`users.watchlist` → `/api/me` `member_info.assets`)에 맞는 속보 카드는 라벨 줄에 샴페인 골드 알약 **`★ 내 관심종목`**(호버 시 종목명, `data-fav-key` 노출)이 붙습니다. 내 알림 설정의 10가지 관심종목(ETH·TSLA·나스닥·코스피 포함)을 태그로 매칭하며, 모달에서 저장하면 이 기기 '내 종목' 칩에도 함께 반영됩니다.
+- **최근 알림 이력 (PR #23 · 내 알림 설정 모달의 저장 버튼 위)** — `GET /api/me/alerts` 로 이 번호에 실제로 나간 비상벨 기록 10건을 최신순으로 보여 줍니다. 한 줄에 지표 라벨·관측값(`+3.42%`, `공포탐욕 12`)·상태 배지(`발송 완료`·`테스트 발송`·`야간 보류`·`발송 실패`)·시각(`11.30 21:10`)이 오고 그 아래 문자 본문이 2줄까지 붙습니다. 기록이 없으면 **`아직 발송된 알림이 없습니다 — 조건이 감지되면 3초 안에 도착합니다`** 를 보여 주며, 모달 본문 스크롤과 별도로 늘 보입니다.
+- **공유 미리보기 카드 (PR #23 · OpenGraph + Twitter)** — 메인·가입 화면 모두 `og:title/description/type/url/site_name/locale` + `og:image`(`https://www.claredex.com/images/og-claredex.png` · **1200×630 PNG 실파일**, `thumbnail.py --og` 로 생성) + `og:image:width/height/type/alt` + `twitter:card=summary_large_image` + `twitter:title/description/image` 를 갖춰 카카오톡·텔레그램·쓰레드·X 에서 남색·금색 럭셔리 카드가 뜹니다.
 - **60초 자동 갱신 (탭이 보일 때만)** — `document.hidden` 이면 요청도 렌더도 하지 않고, 보이면 60초마다 `/api/market` 과 `/api/posts` 를 폴링합니다. 시세 리본·공포탐욕 게이지·롱숏 비율은 조용히 다시 칠하고, **새 글은 읽던 피드를 밀지 않고** 필터 아래에 샴페인 골드 알약 `✨ 새 공식 속보 N건 도착 · 지금 보기`(`position: sticky` 로 스크롤 중에도 보임)를 띄웁니다. 누르면 그때 피드·오늘의 한 장·캐러셀·건수가 갱신되고 새로 들어온 카드만 금색 테두리로 2.6초 강조됩니다. 탭으로 돌아오면 60초가 지난 경우 즉시 한 번 맞춥니다.
-- **캐시 갱신** — `style.css`·`app.js`·`admin.css` 를 `?v=20261201v21` 로 올려 배포 직후 브라우저가 PR #17–#21 화면을 바로 받도록 했습니다.
+- **캐시 갱신** — `style.css`·`app.js`·`admin.css` 를 `?v=20261201v23` 로 올려 배포 직후 브라우저가 PR #17–#23 화면을 바로 받도록 했습니다.
 - **인터랙티브 마이크로 시각화** — 화면 맨 위 **2px 샴페인 골드 읽기 진행률**(`assets/app.js`, 스크롤 비율) · 비상벨 바 아래 **공포탐욕 SVG 반원 게이지**(`/api/market`의 `fng`, 바늘은 `requestAnimationFrame`으로 부드럽게 회전 · 값에 따라 극단적 공포~극단적 탐욕 색) · **롱/숏 2색 비율 바**(emerald 롱 vs coral 숏, OKX 계정 비율·관측 시각 표기) · 최신 속보 카드의 **스태거 리빌**(`opacity`+`translateY`, `prefers-reduced-motion` 에서는 즉시 표시) · 필터 위 **즉시 검색**(`종목·키워드 검색`, 제목·요약·태그·출처를 90ms 디바운스로 걸러내고 맞는 글자를 골드 형광펜 `<mark>` 로 표시, `/` 키로 포커스, 결과 건수 표시) · 상세 모달의 **`공유 링크 복사`**(`#post-<id>` 주소를 클립보드에 복사 · `링크가 복사되었습니다` 토스트 · 그 주소로 들어오면 해당 글 모달이 바로 열림).
-- **운영자 페이지(/admin)** — 비밀번호 로그인 게이트 → 초안 목록, 제목/서식 유지 본문/HTML/태그/이미지 링크 복사, 미리보기·HTML·텍스트 탭, 로그아웃. 정적 프리뷰에서는 초안 대신 비공개 안내를 표시합니다.
+- **운영자 페이지(/admin)** — 비밀번호 로그인 게이트 → **콘텐츠 관리의 `상태 전체 / 공개 / 숨김` 필터 + 행별 `숨김·공개` 1클릭 토글**, 그리고 **`중복 글 정리` 패널**(PR #23: 제목에서 날짜·숫자만 다른 공개 글을 묶어 `오래된 것 N건 숨기기` 한 번으로 최신 1건만 남김 · 숨긴 글은 표에서 언제든 복원) → 초안 목록, 제목/서식 유지 본문/HTML/태그/이미지 링크 복사, 미리보기·HTML·텍스트 탭, 로그아웃. 정적 프리뷰에서는 초안 대신 비공개 안내를 표시합니다.
 
 ## 공식 일정(카운트다운) 데이터
 
@@ -292,7 +297,9 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **407/407 통과** · `python3 -m pytest` → **128 passed**
+`python3 verify.py` → **424/424 통과** · `python3 -m pytest` → **143 passed**
+- 개인화·공유·중복 정리(PR #23): `GET /api/me/alerts` 401(쿠키 없음)·200(최신순·10건 상한·상태 라벨·빈 상태 문구), `GET /api/admin/posts/duplicates` 401·200(최신 1건 유지 · 숨길 후보), `db.post_title_key`/`duplicate_post_groups`, OG·Twitter 메타태그와 실재하는 1200×630 `og:image`, 배지·최근 알림 마크업 — `tests/test_personalization_og.py` 15개
+- ★ 내 관심종목 배지 · 최근 알림 이력 · 중복 글 정리 1클릭 숨김 — Playwright 1440×900 / 390×844 실측(NVDA 카드 2장 배지, 모달 알림 3건, 운영자 숨김 후 0→1건, 콘솔 에러 0, 가로 넘침 0)
 - 내 알림 설정(PR #21): `GET`/`PATCH /api/me/preferences` 401(쿠키 없음)·200(조회/수정)·저장 유지·닉네임 비우기, 잘못된 등급/관심종목/불리언/20자 초과 닉네임 400, 다른 출처 PATCH 403 `cross_origin`, `users.nickname·sms_enabled·alert_threshold` 컬럼(기본 `sms_enabled=1`) — `tests/test_member_preferences.py` 14개
 - 야간 문자 게이트: 야간(22:00–07:00 KST)에 끈 회원은 미발송 + `quiet_hours` 기록 + 쿨다운 없음, 기본값·비회원 번호는 지금처럼 발송 — `tests/test_member_preferences.py`
 - 60초 자동 갱신: `document.hidden` 가드 · 새 글 알약(스크롤 중 sticky) · 누르면 피드 반영·새 카드 강조 — Playwright 1440×900 / 390×844 실측(콘솔 에러 0, 가로 넘침 0)
