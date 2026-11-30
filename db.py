@@ -52,7 +52,11 @@ CREATE TABLE IF NOT EXISTS users (
     email_verified  INTEGER NOT NULL DEFAULT 0,
     phone_verified  INTEGER NOT NULL DEFAULT 0,
     marketing_agreed    INTEGER NOT NULL DEFAULT 0,
-    marketing_agreed_at TEXT
+    marketing_agreed_at TEXT,
+    -- 내 알림 설정: 화면에 보일 이름 · 야간(22:00–07:00 KST) 문자 수신 · 알림 등급(S_only / S_and_A)
+    nickname        TEXT,
+    sms_enabled     INTEGER NOT NULL DEFAULT 1,
+    alert_threshold TEXT NOT NULL DEFAULT 'S_only'
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
@@ -228,6 +232,17 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
                 conn.execute(ddl)
         # 휴대폰 단독 가입: email 이 없어도 회원을 만들 수 있게 UNIQUE 제약은 남기고 NOT NULL 만 푼다.
         _make_users_email_nullable(conn)
+        # 내 알림 설정(PR #21): 회원이 직접 고치는 관심종목·알림 등급·야간 문자.
+        # 위의 테이블 재생성 뒤에 더한다(재생성은 이 컬럼들을 모르는 시점의 스키마를 쓴다).
+        # 기본값은 지금 동작 그대로다 — 기존 회원의 야간 문자를 끄지 않는다.
+        user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+        for column, ddl in (
+            ("nickname", "ALTER TABLE users ADD COLUMN nickname TEXT"),
+            ("sms_enabled", "ALTER TABLE users ADD COLUMN sms_enabled INTEGER NOT NULL DEFAULT 1"),
+            ("alert_threshold", "ALTER TABLE users ADD COLUMN alert_threshold TEXT NOT NULL DEFAULT 'S_only'"),
+        ):
+            if column not in user_cols:
+                conn.execute(ddl)
         conn.commit()
         _backfill_importance(conn)
         _backfill_tags(conn)
@@ -263,7 +278,12 @@ def _make_users_email_nullable(conn: sqlite3.Connection) -> None:
                email_verified  INTEGER NOT NULL DEFAULT 0,
                phone_verified  INTEGER NOT NULL DEFAULT 0,
                marketing_agreed    INTEGER NOT NULL DEFAULT 0,
-               marketing_agreed_at TEXT
+               marketing_agreed_at TEXT,
+               password_hash   TEXT,
+               password_updated_at TEXT,
+               nickname        TEXT,
+               sms_enabled     INTEGER NOT NULL DEFAULT 1,
+               alert_threshold TEXT NOT NULL DEFAULT 'S_only'
            )"""
     )
     conn.execute(f"INSERT INTO users ({quoted}) SELECT {quoted} FROM users_legacy")
@@ -871,6 +891,94 @@ def set_watchlist_by_id(conn: sqlite3.Connection, user_id: int, watchlist: list[
     )
     conn.commit()
     return get_user_by_id(conn, int(user_id))  # type: ignore[return-value]
+
+
+# ---------------------------------------------------------------- 내 알림 설정 (PR #21)
+# 회원이 직접 고치는 세 가지: 관심종목(watchlist) · 알림 등급(alert_threshold) · 야간 문자(sms_enabled).
+# 관심종목은 기존 users.watchlist 컬럼을 그대로 쓴다(가입 화면과 같은 목록).
+ALERT_THRESHOLDS = ("S_only", "S_and_A")
+ALERT_THRESHOLD_LABELS = {"S_only": "S등급만", "S_and_A": "S+A등급"}
+
+
+def normalize_alert_threshold(value: Any, default: str = "S_only") -> str:
+    """알림 등급 값을 저장 가능한 값으로 정리한다(모르는 값은 기본값)."""
+    raw = str(value or "").strip()
+    return raw if raw in ALERT_THRESHOLDS else default
+
+
+def member_preferences(user: dict[str, Any]) -> dict[str, Any]:
+    """users 행 → 화면·API 가 함께 쓰는 알림 설정 모양."""
+    assets = user.get("watchlist") or []
+    if isinstance(assets, str):
+        try:
+            assets = json.loads(assets)
+        except Exception:  # noqa: BLE001
+            assets = []
+    threshold = normalize_alert_threshold(user.get("alert_threshold"))
+    return {
+        "watchlist": [str(a) for a in assets if str(a).strip()],
+        "sms_enabled": bool(int(user.get("sms_enabled") if user.get("sms_enabled") is not None else 1)),
+        "alert_threshold": threshold,
+        "alert_threshold_label": ALERT_THRESHOLD_LABELS[threshold],
+        "nickname": (user.get("nickname") or None),
+        "allowed_assets": list(config.WATCHLIST_ASSETS),
+        "allowed_thresholds": list(ALERT_THRESHOLDS),
+    }
+
+
+def update_member_preferences(
+    conn: sqlite3.Connection,
+    user_id: int,
+    watchlist: list[str] | None = None,
+    sms_enabled: bool | None = None,
+    alert_threshold: str | None = None,
+    nickname: str | None = None,
+) -> dict[str, Any]:
+    """보낸 항목만 바꿉니다(보내지 않은 설정은 그대로 둡니다).
+
+    검증은 호출한 쪽(server)이 먼저 끝낸다. 여기서는 저장과 반환만 책임진다.
+    """
+    sets: list[str] = []
+    params: list[Any] = []
+    if watchlist is not None:
+        sets.append("watchlist = ?")
+        params.append(json.dumps(list(watchlist), ensure_ascii=False))
+    if sms_enabled is not None:
+        sets.append("sms_enabled = ?")
+        params.append(1 if sms_enabled else 0)
+    if alert_threshold is not None:
+        sets.append("alert_threshold = ?")
+        params.append(normalize_alert_threshold(alert_threshold))
+    if nickname is not None:
+        # 빈 문자열은 '지우기'로 본다(헤더는 이름, 그것도 없으면 회원 인증됨으로 보인다).
+        sets.append("nickname = ?")
+        params.append(str(nickname).strip() or None)
+    if sets:
+        params.append(int(user_id))
+        conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = ?", params)
+        conn.commit()
+    user = get_user_by_id(conn, int(user_id))
+    return member_preferences(user or {})
+
+
+def member_sms_enabled(conn: sqlite3.Connection, phone: str | None) -> bool:
+    """야간 문자 수신 여부 — 회원으로 저장되지 않은 번호는 지금 동작(수신)을 유지한다."""
+    phone = (phone or "").strip()
+    if not phone:
+        return True
+    try:
+        row = conn.execute(
+            "SELECT sms_enabled FROM users WHERE phone = ? ORDER BY id DESC LIMIT 1", (phone,)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        # 아직 스키마가 올라가지 않은 DB — 발송을 막지 않는다.
+        return True
+    if not row or row[0] is None:
+        return True
+    try:
+        return bool(int(row[0]))
+    except (TypeError, ValueError):
+        return True
 
 
 # ---------------------------------------------------------------- 본인인증 OTP

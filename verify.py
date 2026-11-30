@@ -107,6 +107,14 @@ def db_checks() -> None:
                      "email_verified", "phone_verified", "marketing_agreed", "marketing_agreed_at"}
     check(required_user <= user_cols, "users 필수 컴럼 (연락처·인증·마케팅 동의)",
           ", ".join(sorted(required_user - user_cols)) or "모두 존재")
+    # PR #21 내 알림 설정: 닉네임 · 야간 문자 · 알림 등급 (기존 회원은 기본값으로 보존)
+    pref_cols = {"nickname", "sms_enabled", "alert_threshold"}
+    check(pref_cols <= user_cols, "users 내 알림 설정 컴럼 (닉네임·야간 문자·알림 등급)",
+          ", ".join(sorted(pref_cols - user_cols)) or "모두 존재")
+    sms_col = [r for r in conn.execute("PRAGMA table_info(users)") if r[1] == "sms_enabled"]
+    check(bool(sms_col) and str(sms_col[0][4]) == "1",
+          "users.sms_enabled 기본값 1 (기존 회원의 야간 문자를 끄지 않는다)",
+          f"default={sms_col[0][4] if sms_col else '?'}")
     otp_cols = {r[1] for r in conn.execute("PRAGMA table_info(auth_otp)")}
     check({"channel", "target", "code_hash", "sent_at", "expires_at", "attempts", "consumed_at"} <= otp_cols,
           "auth_otp 컴럼 (코드 해시·만료·시도 횟수)")
@@ -1359,6 +1367,76 @@ def engagement_checks(base: str) -> None:
     me = json.loads(raw)
     check(status == 200 and me.get("signed_in") is True and (me.get("member_info") or {}).get("phone") == phone,
           "GET /api/me (세션 쿠키) → 로그인 회원 정보", f"HTTP {status}")
+
+    # ---------- 내 알림 설정 (PR #21): 쿠키 없이 401 · 로그인하면 읽고 쓰기
+    status, _, raw = http(base + "/api/me/preferences")
+    anon_prefs = json.loads(raw) if raw else {}
+    check(status == 401 and anon_prefs.get("code") == "login_required",
+          "GET /api/me/preferences (쿠키 없음) → 401 login_required", f"HTTP {status}")
+    status, _, raw = http(base + "/api/me/preferences", "PATCH", {"sms_enabled": False})
+    check(status == 401, "PATCH /api/me/preferences (쿠키 없음) → 401", f"HTTP {status}")
+    status, _, raw = http(base + "/api/me/preferences", cookie=token_cookie)
+    prefs = (json.loads(raw) or {}).get("preferences") or {}
+    check(status == 200 and {"watchlist", "sms_enabled", "alert_threshold", "nickname"} <= set(prefs),
+          "GET /api/me/preferences → 관심종목·야간문자·알림등급·닉네임",
+          f"HTTP {status} · {sorted(prefs)[:4]}")
+    check(prefs.get("allowed_assets") == config.WATCHLIST_ASSETS
+          and prefs.get("allowed_thresholds") == list(db.ALERT_THRESHOLDS),
+          "GET /api/me/preferences → 선택 가능한 관심종목·등급 목록 동봉",
+          f"{len(prefs.get('allowed_assets') or [])}종목 · {prefs.get('allowed_thresholds')}")
+    # 검사를 몇 번 다시 돌려도 같은 결과가 나오도록 먼저 기본값으로 되돌린다(닉네임 지우기 포함).
+    status, _, raw = http(base + "/api/me/preferences", "PATCH",
+                          {"watchlist": ["BTC", "NVDA"], "sms_enabled": True,
+                           "alert_threshold": "S_only", "nickname": ""}, cookie=token_cookie)
+    base_prefs = (json.loads(raw) or {}).get("preferences") or {}
+    check(status == 200 and base_prefs.get("watchlist") == ["BTC", "NVDA"]
+          and base_prefs.get("sms_enabled") is True
+          and base_prefs.get("alert_threshold") == "S_only"
+          and base_prefs.get("alert_threshold_label") == "S등급만"
+          and base_prefs.get("nickname") is None,
+          "PATCH 기본값으로 되돌리기 · 닉네임 비우면 삭제",
+          f"HTTP {status} · {base_prefs.get('alert_threshold')}")
+    status, _, raw = http(base + "/api/me/preferences", "PATCH",
+                          {"watchlist": ["NVDA", "AAPL", "NVDA"], "sms_enabled": False,
+                           "alert_threshold": "S_and_A", "nickname": "검증닉"}, cookie=token_cookie)
+    saved = json.loads(raw) if raw else {}
+    saved_prefs = saved.get("preferences") or {}
+    check(status == 200 and saved.get("changed") is True
+          and saved_prefs.get("watchlist") == ["NVDA", "AAPL"]
+          and saved_prefs.get("sms_enabled") is False
+          and saved_prefs.get("alert_threshold") == "S_and_A"
+          and saved_prefs.get("nickname") == "검증닉",
+          "PATCH /api/me/preferences → 저장 (관심종목·야간문자·등급·닉네임)",
+          f"HTTP {status} · {saved_prefs.get('watchlist')} · {saved_prefs.get('alert_threshold')}")
+    status, _, raw = http(base + "/api/me/preferences", cookie=token_cookie)
+    again = (json.loads(raw) or {}).get("preferences") or {}
+    check(status == 200 and again.get("watchlist") == ["NVDA", "AAPL"]
+          and again.get("sms_enabled") is False and again.get("nickname") == "검증닉",
+          "다시 읽어도 바뀐 설정 유지 (새로고침·다른 기기)", f"HTTP {status}")
+    status, _, raw = http(base + "/api/me", cookie=token_cookie)
+    check((json.loads(raw) or {}).get("member_info", {}).get("nickname") == "검증닉",
+          "GET /api/me 헤더 정보에 닉네임 포함")
+    status, _, raw = http(base + "/api/me/preferences", "PATCH",
+                          {"alert_threshold": "all"}, cookie=token_cookie)
+    bad = json.loads(raw) if raw else {}
+    check(status == 400 and bad.get("code") == "invalid_threshold" and bad.get("error"),
+          "모르는 알림 등급 → 400 + 한국어 안내", f"HTTP {status}")
+    status, _, raw = http(base + "/api/me/preferences", "PATCH",
+                          {"watchlist": ["DOGE"]}, cookie=token_cookie)
+    bad_watch = json.loads(raw) if raw else {}
+    check(status == 400 and bad_watch.get("code") == "invalid_watchlist"
+          and bad_watch.get("allowed") == config.WATCHLIST_ASSETS,
+          "지원하지 않는 관심종목 → 400 + 허용 목록", f"HTTP {status}")
+    status, _, raw = http(base + "/api/me/preferences", "PATCH",
+                          {"nickname": "가" * 30}, cookie=token_cookie)
+    check(status == 400 and (json.loads(raw) or {}).get("code") == "nickname_too_long",
+          "닉네임 20자 초과 → 400", f"HTTP {status}")
+    status, _, raw = http(base + "/api/me/preferences", "PATCH",
+                          {"sms_enabled": False}, cookie=token_cookie,
+                          extra_headers={"Origin": "https://evil.example"})
+    check(status == 403 and (json.loads(raw) or {}).get("code") == "cross_origin",
+          "다른 출처의 PATCH → 403 (CSRF 차단)", f"HTTP {status}")
+
     status, _, raw = http(base + "/api/login", "POST", {"phone": phone, "password": "wrong-pass-9"})
     check(status == 401 and json.loads(raw).get("code") == "bad_password",
           "틀린 비밀번호 → 401 bad_password", f"HTTP {status}")
@@ -1564,6 +1642,58 @@ def alert_engine_checks() -> None:
         finally:
             conn.execute("DELETE FROM alert_logs WHERE phone = ?", (phone,))
             conn.execute("DELETE FROM alert_rules WHERE phone = ?", (phone,))
+            conn.commit()
+
+    # ── PR #21: 내 알림 설정의 '야간 SMS' 가 실제 발송에 반영되는가
+    #    (다른 회원의 규칙이 이 검사 때문에 발송·쿨다운 되는 일이 없도록 잠시 꺼 둔다)
+    from datetime import datetime as _dt, timezone as _tz
+    night = _dt(2026, 12, 1, 2, 30, tzinfo=_tz(timedelta(hours=9)))
+    morning = _dt(2026, 12, 1, 10, 0, tzinfo=_tz(timedelta(hours=9)))
+    quiet_phone = "010-5555-6611"
+    quiet_sent: list[tuple[str, str]] = []
+
+    def quiet_send(p: str, text: str) -> dict:
+        quiet_sent.append((p, text))
+        return {"ok": True, "sent": True, "mode": "stub", "test_mode": False}
+
+    with db.session() as conn:
+        others = [(r[0], r[1]) for r in conn.execute(
+            "SELECT id, active FROM alert_rules WHERE phone != ?", (quiet_phone,))]
+        conn.execute("UPDATE alert_rules SET active = 0 WHERE phone != ?", (quiet_phone,))
+        conn.execute("DELETE FROM alert_logs WHERE phone = ?", (quiet_phone,))
+        conn.execute("DELETE FROM alert_rules WHERE phone = ?", (quiet_phone,))
+        conn.execute("DELETE FROM users WHERE phone = ?", (quiet_phone,))
+        conn.commit()
+        try:
+            quiet_user = db.upsert_user(conn, email=None, name="야간끔", provider="phone",
+                                        watchlist=["BTC"], phone=quiet_phone, phone_verified=True)
+            db.update_member_preferences(conn, int(quiet_user["id"]), sms_enabled=False)
+            db.upsert_user_alert_rule(conn, phone=quiet_phone, metric="kimp_pct", operator=">=",
+                                      threshold=3.0, label="김프 +3.0% 이상")
+            hit = {"values": {"kimchi_premium": 3.42, "fear_greed": 50, "long_pct": 55.0}}
+            quiet_result = collector.evaluate_market_alerts(conn, hit, send_fn=quiet_send, now=night)
+            check(quiet_result["sent"] == 0 and quiet_result["skipped_quiet"] == 1 and not quiet_sent,
+                  "야간 문자를 끈 회원 → 22:00–07:00 KST 에는 발송하지 않음",
+                  f"skipped_quiet={quiet_result['skipped_quiet']} · 발송 {len(quiet_sent)}건")
+            quiet_log = conn.execute(
+                "SELECT status FROM alert_logs WHERE phone = ? ORDER BY id DESC LIMIT 1", (quiet_phone,)
+            ).fetchone()
+            quiet_rule = conn.execute(
+                "SELECT last_triggered_at FROM alert_rules WHERE phone = ?", (quiet_phone,)
+            ).fetchone()
+            check(bool(quiet_log and quiet_log["status"] == "quiet_hours")
+                  and not (quiet_rule and quiet_rule["last_triggered_at"]),
+                  "야간 보류는 quiet_hours 로 기록하고 쿨다운을 걸지 않음(아침에 다시 판정)",
+                  str(quiet_log["status"] if quiet_log else None))
+            morning_result = collector.evaluate_market_alerts(conn, hit, send_fn=quiet_send, now=morning)
+            check(morning_result["sent"] == 1 and len(quiet_sent) == 1,
+                  "같은 조건이 낮(07:00 이후)에 도달하면 정상 발송",
+                  f"sent={morning_result['sent']}")
+        finally:
+            conn.execute("DELETE FROM alert_logs WHERE phone = ?", (quiet_phone,))
+            conn.execute("DELETE FROM alert_rules WHERE phone = ?", (quiet_phone,))
+            conn.execute("DELETE FROM users WHERE phone = ?", (quiet_phone,))
+            conn.executemany("UPDATE alert_rules SET active = ? WHERE id = ?", others)
             conn.commit()
 
     # 자격증명 미설정 시 실제 발송 없이 test_mode 로 안전하게 돌려준다.
@@ -2216,6 +2346,33 @@ def static_checks() -> None:
           "가입 완료 화면에 설정된 타점 비상벨 조건 표시")
     check('alert=kimp_high' in index_html and "김프·공포탐욕·롱숟 1초 비상벨 설정" in index_html,
           "메인 상단/관심자산 영역에 타점 비상벨 설정 바")
+
+    # ── PR #21 내 알림 설정 모달 · 60초 자동 갱신 · 금색 알약 · 캐시 갱신
+    check('id="prefsBtn"' in index_html and "내 알림 설정" in index_html,
+          "메인: 헤더에 '내 알림 설정' 버튼 (로그인 시 표시)")
+    check(all(k in index_html for k in ('id="prefsScrim"', 'id="prefsModal"', 'id="prefsAssets"',
+                                        'id="prefsSms"', 'id="prefsNickname"', 'id="prefsSave"')),
+          "메인: 내 알림 설정 모달 (관심종목·야간 SMS·닉네임·저장)")
+    check('data-threshold="S_only"' in index_html and 'data-threshold="S_and_A"' in index_html
+          and "S등급만" in index_html and "S+A등급" in index_html,
+          "모달: 알림 등급 S등급만 / S+A등급 선택")
+    check("/api/me/preferences" in index_html and 'method: "PATCH"' in index_html
+          and "내 알림 설정을 저장했습니다" in index_html,
+          "모달: /api/me/preferences PATCH 저장 + 저장 완료 안내")
+    check('id="newPill"' in index_html and "새 공식 속보" in index_html and "지금 보기" in index_html,
+          "메인: 새 속보 도착 금색 알약 (누르면 피드 반영)")
+    check("document.hidden" in index_html and "setInterval(pollTick" in index_html
+          and "/api/market" in index_html,
+          "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
+    admin_html_cache = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
+    check('style.css?v=20261201v21' in index_html and 'app.js?v=20261201v21' in index_html
+          and 'style.css?v=20261201v21' in signup_html
+          and 'admin.css?v=20261201v21' in admin_html_cache
+          and 'app.js?v=20261201v21' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v21")
+    css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
+    check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
+          "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
     js_syntax_check(signup_html, "signup.html")
     js_syntax_check(index_html, "index.html")
 

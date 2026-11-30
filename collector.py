@@ -528,6 +528,18 @@ def alert_cooldown_left(rule: dict, now: datetime | None = None) -> int:
     return max(0, int(minutes * 60 - elapsed))
 
 
+# 야간(22:00–07:00 KST) 문자 — 회원이 '내 알림 설정'에서 끄면 그 시간대에는 보내지 않고 기록만 남긴다.
+# 회원으로 등록되지 않은 번호·기본값은 지금까지처럼 받는다(기존 회원의 야간 문자를 끄지 않는다).
+QUIET_START_HOUR = 22
+QUIET_END_HOUR = 7
+
+
+def is_quiet_hours(when: datetime | None = None) -> bool:
+    """지금이 야간 구간(22:00–07:00 KST)인지."""
+    hour = (when or config.now_kst()).hour
+    return hour >= QUIET_START_HOUR or hour < QUIET_END_HOUR
+
+
 def format_alert_message(rule: dict, observed: float, when: datetime | None = None) -> str:
     """문자에 그대로 들어가는 1줄 경보."""
     metric = rule.get("metric") or ""
@@ -559,7 +571,8 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
     rules = db.list_active_alert_rules(conn)
     result: dict = {
         "ok": True, "checked": 0, "matched": 0, "sent": 0, "test_mode": 0,
-        "skipped_cooldown": 0, "failed": 0, "missing_metrics": [], "triggers": [],
+        "skipped_cooldown": 0, "skipped_quiet": 0, "failed": 0,
+        "missing_metrics": [], "triggers": [],
     }
     missing: set[str] = set()
     for rule in rules:
@@ -582,6 +595,18 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
             continue
 
         message = format_alert_message(rule, observed, now)
+        # 야간 문자를 끈 회원은 그 시간대에 보내지 않는다 — 보낸 것처럼 기록하지 않고 사유를 남긴다.
+        if is_quiet_hours(now) and not db.member_sms_enabled(conn, rule["phone"]):
+            result["skipped_quiet"] += 1
+            db.log_alert_delivery(
+                conn, int(rule["id"]), rule["phone"], metric, observed, message,
+                "quiet_hours", config.iso_kst(now),
+            )
+            result["triggers"].append({
+                "rule_id": rule["id"], "phone": rule["phone"], "metric": metric,
+                "observed": observed, "status": "quiet_hours", "message": message,
+            })
+            continue
         try:
             sent = send_fn(rule["phone"], message)
         except Exception as exc:  # noqa: BLE001 — 한 건 실패가 전체 평가를 멈추지 않는다
@@ -612,7 +637,7 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
     log(
         f"[비상벨] 활성 규칙 {len(rules)}개 · 판정 {result['checked']}개 · 조건 도달 {result['matched']}개 "
         f"· 발송 {result['sent']}건(테스트 {result['test_mode']}) · 쿨다운 {result['skipped_cooldown']}건 "
-        f"· 실패 {result['failed']}건"
+        f"· 야간 보류 {result['skipped_quiet']}건 · 실패 {result['failed']}건"
     )
     return result
 
