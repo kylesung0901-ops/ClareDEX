@@ -20,7 +20,7 @@ public/ 정적 파일 + JSON API.
   POST /api/watchlist        {email|phone, watchlist}
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
   PATCH /api/me/preferences  {watchlist?, sms_enabled?, alert_threshold?, nickname?}  보낸 항목만 저장 (POST 도 같은 동작)
-  GET  /api/me/alerts        내 최근 비상벨 발송 이력 10건 (쿠키 없으면 401) · '내 알림 설정' 모달 하단
+  GET  /api/me/alerts        내 최근 비상벨·S/A등급 속보 발송 이력 10건 (쿠키 없으면 401) · '내 알림 설정' 모달 하단
   GET  /api/alerts           ?phone=   내 타점 비상벨 조건 조회
   POST /api/alerts           {phone, alert_rule:{metric, operator, threshold, label?}} | {phone, active:false}
 
@@ -632,22 +632,46 @@ def _alert_rule_json(rule: dict | None) -> dict | None:
 
 
 def _my_alert_json(log: dict) -> dict:
-    """alert_logs 행 → '내 알림 설정' 모달의 최근 알림 한 줄."""
+    """alert_logs 행 → '내 알림 설정' 모달의 최근 알림 한 줄.
+
+    타점 비상벨(지표)과 S/A등급 속보(PR #24 · post_id)를 같은 모양으로 돌려준다.
+    속보에는 제목·등급 라벨('S긴급 속보'/'A주요 속보')과 글 바로가기(post_url)를 채운다.
+    """
     metric = str(log.get("metric") or "")
     value = log.get("observed_value")
     status = str(log.get("status") or "")
-    return {
+    base = {
         "id": int(log.get("id") or 0),
         "rule_id": log.get("rule_id"),
         "metric": metric,
-        "metric_label": config.alert_metric_label(metric),
-        "observed_value": value,
-        "value_display": config.fmt_alert_value(metric, value) if value is not None else None,
         "message": (log.get("message") or "").strip(),
         "status": status,
         "status_label": db.ALERT_STATUS_LABELS.get(status, status or "기록"),
         "created_at": log.get("created_at"),
     }
+    post_id = log.get("post_id")
+    if post_id is not None:
+        importance = str(log.get("importance") or "S").upper()
+        try:
+            post_id = int(post_id)
+        except (TypeError, ValueError):
+            post_id = None
+    if post_id:
+        return dict(base,
+                    kind="breaking",
+                    importance=importance,
+                    metric_label=config.breaking_alert_label(importance),
+                    observed_value=None,
+                    value_display=None,
+                    post_id=post_id,
+                    post_url=f"/#post-{post_id}")
+    return dict(base,
+                kind="indicator",
+                metric_label=config.alert_metric_label(metric),
+                observed_value=value,
+                value_display=config.fmt_alert_value(metric, value) if value is not None else None,
+                post_id=None,
+                post_url=None)
 
 
 # ---------------------------------------------------------------- 운영자 텔레그램 알림
@@ -1317,7 +1341,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"ok": True, "preferences": prefs, "member": True}, 200)
 
     def _handle_my_alerts_get(self) -> None:
-        """내 알림 이력: 로그인한 회원 번호로 나간 최근 발송 기록 10건 (PR #23)."""
+        """내 알림 이력: 로그인한 회원 번호로 나간 최근 발송 기록 10건 (PR #23 · 속보 PR #24)."""
         with db.session() as conn:
             user = self._prefs_member(conn, message="로그인하면 최근 알림 이력을 볼 수 있습니다.")
             if not user:

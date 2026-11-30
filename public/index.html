@@ -27,8 +27,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201v23">
-<script src="assets/app.js?v=20261201v23" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261201v24">
+<script src="assets/app.js?v=20261201v24" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -2242,7 +2242,7 @@
           <span class="prefs-alert-status">${esc(a.status_label || "")}</span>
           <time datetime="${esc(a.created_at || "")}">${esc(mdhm(a.created_at))}</time>
         </span>
-        ${a.message ? `<span class="prefs-alert-text">${esc(a.message)}</span>` : ""}
+        ${a.message ? `<span class="prefs-alert-text">${a.post_url ? `<a href="${esc(a.post_url)}">${esc(a.message)}</a>` : esc(a.message)}</span>` : ""}
       </li>`).join("");
   }
 

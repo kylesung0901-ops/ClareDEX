@@ -642,6 +642,209 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
     return result
 
 
+# ------------------------------------------------------------------ S/A등급 속보 문자 (PR #24)
+# 새로 발행된 S/A등급 속보를 회원 관심종목·알림 등급에 맞춰 문자로 보낸다.
+# · S: 'S긴급', A: 'A주요' — 한 통(SMS 90바이트)에 들어가게 제목과 결론을 자른다
+# · 같은 번호에 같은 글은 한 번만 — alert_logs 의 (phone, post_id) 로 막는다
+BREAKING_MESSAGE_SEP = " · "
+
+
+def _one_line(value: object, limit: int = 400) -> str:
+    """문자에 넣을 1줄 값 — 줄바꿈·중복 공백을 없애고 너무 길면 자른다(잘린 자는 뒤에서 다시 맞춘다)."""
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _sms_bytes(text: str) -> int:
+    """SMS 길이 기준 바이트 — 글자마다 EUC-KR 로 못 적는 글자는 UTF-8 로 세(짧은 쪽 기준)."""
+    total = 0
+    for ch in text:
+        try:
+            total += len(ch.encode("euc-kr"))
+        except UnicodeEncodeError:
+            total += len(ch.encode("utf-8"))
+    return total
+
+
+# 문자에 들어가면 EUC-KR 로는 나갈 수 없는 글자(—·스마트따옴표 등)를 가까운 글자로 바꾼다.
+_SMS_CHAR_MAP = {
+    "—": "-", "–": "-", "―": "-", "‒": "-",
+    "“": '"', "”": '"', "‘": "'", "’": "'",
+    "•": "*", "‧": "·", "∙": "·", "\u00a0": " ",
+}
+
+
+def _sms_safe(text: str) -> str:
+    """SMS(EUC-KR)로 나갈 수 있는 글자만 남긴다 — 못 쓰는 기호는 가까운 글자로, 이모지는 버린다."""
+    out: list[str] = []
+    for ch in text:
+        try:
+            ch.encode("euc-kr")
+        except UnicodeEncodeError:
+            out.append(_SMS_CHAR_MAP.get(ch, ""))
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def _clip_sms(text: str, budget: int) -> str:
+    """budget 바이트 안으로 자른다(넘치면 … 붙임)."""
+    text = _sms_safe(_one_line(text))
+    if budget <= 0:
+        return ""
+    if _sms_bytes(text) <= budget:
+        return text
+    ellipsis = "…"
+    room = budget - _sms_bytes(ellipsis)
+    out = ""
+    for ch in text:
+        if _sms_bytes(out + ch) > room:
+            break
+        out += ch
+    out = out.rstrip(" ,·-—")
+    return f"{out}{ellipsis}" if out else ""
+
+
+def format_breaking_alert(post: dict, max_bytes: int | None = None) -> str:
+    """문자 1통으로 나가는 속보 — `[ClareDEX S긴급] 제목 · 결론 claredex.com/#post-{id}`."""
+    level = str(post.get("importance") or "").upper()
+    tag = config.BREAKING_ALERT_SMS_LABELS.get(level, "속보")
+    post_id = post.get("id")
+    link = config.BREAKING_ALERT_LINK.format(id=post_id if post_id is not None else 0)
+    head = f"[ClareDEX {tag}] "
+    tail = f" {link}"
+    budget = (int(max_bytes) if max_bytes else config.BREAKING_ALERT_MAX_BYTES) \
+        - _sms_bytes(head) - _sms_bytes(tail)
+    title = _one_line(post.get("title"))
+    summary = post.get("summary_lines") or []
+    if isinstance(summary, str):
+        summary = [summary]
+    conclusion = _one_line(post.get("market_impact")) or _one_line(summary[0] if summary else "")
+    if conclusion and budget > _sms_bytes(BREAKING_MESSAGE_SEP) + 8:
+        title_budget = max(8, budget - _sms_bytes(BREAKING_MESSAGE_SEP) - 12)
+        title_text = _clip_sms(title, title_budget)
+        rest = budget - _sms_bytes(title_text) - _sms_bytes(BREAKING_MESSAGE_SEP)
+        conclusion_text = _clip_sms(conclusion, rest)
+        body = (f"{title_text}{BREAKING_MESSAGE_SEP}{conclusion_text}"
+                if conclusion_text else title_text)
+    else:
+        body = _clip_sms(title, budget)
+    return f"{head}{body}{tail}"
+
+
+def dispatch_breaking_news_alerts(conn, new_posts: list[dict], send_fn=None,
+                                 now: datetime | None = None) -> dict:
+    """새로 발행된 S/A등급 속보를 회원별로 문자 발송한다.
+
+    · 대상 글: importance 가 S/A 이고 status 가 published 인 글만(숨김·초안은 보내지 않는다).
+    · 대상 회원: 활동 중(정지 아님)·휴대폰 있음·관심종목 있음.
+    · alert_threshold: 'S_only' 는 S 만, 'S_and_A' 는 S·A 모두.
+    · 관심종목: 글 제목·태그·종목명이 회원 관심자산(config.WATCHLIST_ASSET_TAGS)과 겹칠 때만.
+    · 야간(22:00–07:00 KST)에 야간 문자를 끈 회원(sms_enabled=0)은 보내지 않고 quiet_hours 로 남긴다.
+    · 같은 번호·같은 글은 두 번 보내지 않는다(alert_logs 의 post_id).
+    · send_fn(phone, text) 기본값은 authflow.send_sms_text(테스트에서는 스텁).
+    """
+    now = now or config.now_kst()
+    if send_fn is None:
+        import authflow  # 순환 임포트 방지: 호출 시점에만 가져온다
+        send_fn = authflow.send_sms_text
+
+    result: dict = {
+        "ok": True, "posts": 0, "members": 0, "matched": 0, "sent": 0,
+        "test_mode": 0, "quiet_hours": 0, "skipped_duplicate": 0,
+        "skipped_threshold": 0, "skipped_watchlist": 0, "failed": 0, "triggers": [],
+    }
+
+    candidates: list[dict] = []
+    for post in new_posts or []:
+        if not isinstance(post, dict):
+            continue
+        resolved = post
+        post_id = post.get("id")
+        if post_id is not None:
+            try:
+                # 저장된 행을 기준으로 본다 — 발행 직후 숨김·초안으로 바뀌었으면 보내지 않는다.
+                stored = db.get_post(conn, int(post_id))
+                if stored:
+                    resolved = stored
+            except Exception:  # noqa: BLE001 — 조회 실패는 넘긴 값으로 판단한다
+                resolved = post
+        if str(resolved.get("status") or "published") != "published":
+            continue
+        if str(resolved.get("importance") or "").upper() not in config.BREAKING_ALERT_LEVELS:
+            continue
+        candidates.append(resolved)
+    result["posts"] = len(candidates)
+    if not candidates:
+        return result
+
+    members = db.list_alert_members(conn)
+    result["members"] = len(members)
+    quiet = is_quiet_hours(now)
+    for post in candidates:
+        importance = str(post.get("importance")).upper()
+        message = format_breaking_alert(post)
+        metric = f"post:{int(post.get('id') or 0)}"
+        for member in members:
+            threshold = db.normalize_alert_threshold(member.get("alert_threshold"))
+            if threshold == "S_only" and importance != "S":
+                result["skipped_threshold"] += 1
+                continue
+            watchlist = member.get("watchlist") or []
+            if not db.post_watch_assets(post, watchlist):
+                result["skipped_watchlist"] += 1
+                continue
+            phone = str(member.get("phone") or "").strip()
+            if not phone:
+                continue
+            result["matched"] += 1
+            post_id = int(post.get("id") or 0)
+            if db.breaking_alert_logged(conn, phone, post_id):
+                result["skipped_duplicate"] += 1
+                continue
+            sms_enabled = member.get("sms_enabled")
+            sms_enabled = True if sms_enabled is None else bool(int(sms_enabled))
+            if quiet and not sms_enabled:
+                db.log_alert_delivery(
+                    conn, None, phone, metric, None, message, "quiet_hours",
+                    config.iso_kst(now), post_id=post_id, importance=importance,
+                )
+                result["quiet_hours"] += 1
+                result["triggers"].append({
+                    "post_id": post_id, "phone": phone, "importance": importance,
+                    "status": "quiet_hours", "message": message,
+                })
+                continue
+            try:
+                sent = send_fn(phone, message)
+            except Exception as exc:  # noqa: BLE001 — 한 건 실패가 전체를 멈추지 않는다
+                sent = {"ok": False, "error": str(exc)}
+            if isinstance(sent, bool):
+                sent = {"ok": sent, "sent": sent}
+            sent = sent if isinstance(sent, dict) else {
+                "ok": False, "error": "발송 결과를 확인할 수 없습니다."}
+            if sent.get("ok"):
+                status = "sent" if sent.get("sent") else "test_mode"
+                result[status] += 1
+            else:
+                status = "failed"
+                result["failed"] += 1
+            db.log_alert_delivery(
+                conn, None, phone, metric, None, message, status,
+                config.iso_kst(now), post_id=post_id, importance=importance,
+            )
+            result["triggers"].append({
+                "post_id": post_id, "phone": phone, "importance": importance,
+                "status": status, "message": message,
+            })
+    log(
+        f"[속보 문자] S/A 글 {result['posts']}건 · 대상 회원 {result['members']}명 "
+        f"· 조건 일치 {result['matched']}건 · 발송 {result['sent']}건(테스트 {result['test_mode']}) "
+        f"· 야간 보류 {result['quiet_hours']}건 · 중복 {result['skipped_duplicate']}건 "
+        f"· 실패 {result['failed']}건"
+    )
+    return result
+
+
 # ------------------------------------------------------------------ 글 저장
 
 
@@ -805,6 +1008,21 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     if max_new is not None:
         posts = list(reversed(posts))
     new_posts, duplicates, deferred = store_posts(conn, posts, max_new=max_new)
+
+    # 새로 발행된 S/A등급 속보를 회원 관심종목·알림 등급에 맞춰 문자로 보낸다.
+    # 문자 쪽 예외가 전체 수집을 멈추지 않게 따로 감싼다.
+    if new_posts:
+        try:
+            breaking = dispatch_breaking_news_alerts(conn, new_posts)
+            source_status["breaking"] = (
+                f"posts {breaking['posts']} · matched {breaking['matched']} "
+                f"· sent {breaking['sent']} · test {breaking['test_mode']} "
+                f"· quiet {breaking['quiet_hours']} · dup {breaking['skipped_duplicate']} "
+                f"· fail {breaking['failed']}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            source_status["breaking"] = f"fail: {exc}"
+            log(f"[속보 문자] 발송 실패: {exc}")
 
     if collect_market_too:
         # 시세 수집 직후 타점 비상벨 판정. 알림 쪽 예외가 전체 수집을 멈추지 않게 따로 감싼다.

@@ -2229,6 +2229,9 @@ body.modal-open { overflow: hidden; }
   font-size: 10.8px; line-height: 1.55; color: #8fa0b8;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
+/* 속보 이력은 글 바로가기(#post-<id>) 링크 — 읽기 좋은 색만 달리한다 */
+.prefs-alert-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.prefs-alert-text a:hover { color: #f1f5fb; }
 .prefs-alert-empty {
   padding: 10px 2px 8px; font-size: 11.2px; line-height: 1.65; color: #7d8ea6;
 }
