@@ -1268,6 +1268,23 @@ def post_exists(conn: sqlite3.Connection, post_id: int) -> bool:
     return row is not None
 
 
+def shock_post_exists(conn: sqlite3.Connection, day: str, rule_id: str,
+                      title_prefix: str | None = None) -> bool:
+    """같은 날 같은 급변 조건의 속보가 이미 있는지 본다(숨김 글 제외).
+
+    source_url 의 일자·조건 키로 먼저 보고, title_prefix 가 있으면 발표일이 같은
+    같은 종류의 글도 중복으로 본다(예전 형식 키로 들어간 글까지 잡기 위해).
+    """
+    sql = ("SELECT 1 FROM posts WHERE COALESCE(status, 'published') != 'hidden' "
+           "AND (source_url LIKE ?")
+    params: list[Any] = [f"%#claredex-shock-{day}-{rule_id}%"]
+    if title_prefix:
+        sql += " OR (substr(COALESCE(published_at, verified_at), 1, 10) = ? AND title LIKE ?)"
+        params.extend([day, f"{title_prefix}%"])
+    sql += ") LIMIT 1"
+    return conn.execute(sql, params).fetchone() is not None
+
+
 def reaction_counts(conn: sqlite3.Connection, post_id: int) -> dict[str, int]:
     """글 1건의 반응 집계 — 종류별 0으로 채운 dict."""
     counts = {kind: 0 for kind in REACTION_KINDS}
@@ -1370,6 +1387,64 @@ def comment_tree(conn: sqlite3.Connection, post_id: int, limit: int = 300) -> li
         else:
             roots.append(node)
     return roots
+
+
+def count_comments(conn: sqlite3.Connection, q: str | None = None,
+                   since_day: str | None = None) -> int:
+    """댓글 수. q 는 본문·닉네임 검색, since_day 는 KST 날짜(YYYY-MM-DD) 기준."""
+    sql = "SELECT COUNT(*) FROM post_comments WHERE 1=1"
+    params: list[Any] = []
+    if q:
+        sql += " AND (body LIKE ? OR author_name LIKE ?)"
+        params.extend([f"%{q}%", f"%{q}%"])
+    if since_day:
+        sql += " AND substr(created_at, 1, 10) = ?"
+        params.append(since_day)
+    return int(conn.execute(sql, params).fetchone()[0])
+
+
+def list_recent_comments(conn: sqlite3.Connection, q: str | None = None, limit: int = 50,
+                         offset: int = 0) -> list[dict[str, Any]]:
+    """운영자 댓글 관리용 — 최근 댓글 + 글 제목·주소·대댓글 수."""
+    sql = """
+        SELECT c.*, p.title AS post_title, p.status AS post_status,
+               (SELECT COUNT(*) FROM post_comments r WHERE r.parent_id = c.id) AS reply_count
+          FROM post_comments c
+          LEFT JOIN posts p ON p.id = c.post_id
+         WHERE 1=1
+    """
+    params: list[Any] = []
+    if q:
+        sql += " AND (c.body LIKE ? OR c.author_name LIKE ? OR p.title LIKE ?)"
+        params.extend([f"%{q}%", f"%{q}%", f"%{q}%"])
+    sql += " ORDER BY c.id DESC LIMIT ? OFFSET ?"
+    params.extend([max(1, int(limit)), max(0, int(offset))])
+    out: list[dict[str, Any]] = []
+    for row in conn.execute(sql, params).fetchall():
+        item = _comment_dict(row)
+        item.update({
+            "post_title": row["post_title"],
+            "post_status": row["post_status"] or "published",
+            "reply_count": int(row["reply_count"] or 0),
+        })
+        out.append(item)
+    return out
+
+
+def delete_comment(conn: sqlite3.Connection, comment_id: int) -> dict[str, Any] | None:
+    """댓글 1건 삭제(대댓글 포함). 없으면 None, 있으면 삭제한 댓글 요약을 돌려준다."""
+    row = conn.execute("SELECT * FROM post_comments WHERE id = ?", (int(comment_id),)).fetchone()
+    if not row:
+        return None
+    replies = int(conn.execute(
+        "SELECT COUNT(*) FROM post_comments WHERE parent_id = ?", (int(comment_id),)
+    ).fetchone()[0])
+    conn.execute("DELETE FROM post_comments WHERE parent_id = ?", (int(comment_id),))
+    conn.execute("DELETE FROM post_comments WHERE id = ?", (int(comment_id),))
+    conn.commit()
+    removed = _comment_dict(row)
+    removed["replies"] = replies
+    return removed
 
 
 def engagement_payload(conn: sqlite3.Connection, post_id: int) -> dict[str, Any]:

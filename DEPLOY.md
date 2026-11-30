@@ -99,6 +99,7 @@ docker exec claredex-v2 python verify.py
 
 - 변수는 `collect.sh` 가 읽는 환경변수다. `CLAREDEX_MAX_NEW_PER_RUN`(기본 5) · `CLAREDEX_NAVER_PER_RUN`(기본 1) · `CLAREDEX_NAVER_ENABLED`(기본 1, 0이면 네이버 단계 생략).
 - 10분 주기로 돌리고 싶으면 `*/10` 으로 바꾸면 된다. 실행이 겹치면 `source_hash` 중복 검사로 같은 글은 한 번만 들어간다.
+- 공포탐욕지수 일일 속보는 지표가 KST 09:00(UTC 00:00)에 갱신되므로, 그 전 실행(자정 직후)에서는 전날 지수를 발행하지 않고 건너뛴다. 09:00 이후 첫 실행에서 그날 지수 1건만 올라간다.
 - 유닛을 바꾼 뒤에는 `crontab`/`cron.d` 를 다시 읽히고(`systemctl reload cron`), 한 번 수동 실행해 `/admin` 수집기 탭의 `source_status` 에 `rss_bok`·`rss_bea`·`rss_dol`·`rss_sec_press`·`shock` 이 찍히는지 본다.
 
 로그: `/var/log/claredex-v2-collect.log` (logrotate 주간 8개 보관)

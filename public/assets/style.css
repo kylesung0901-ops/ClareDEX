@@ -1643,3 +1643,176 @@ body.modal-open { overflow: hidden; }
   .header-actions .member-chip { max-width: 104px; font-size: 12px; padding: 4px 9px; }
   .header-actions .btn-sm { padding: 8px 12px; font-size: 12px; }
 }
+
+/* ==========================================================================
+   인터랙티브 마이크로 시각화 · 즉시 검색 · 공유 링크
+   (읽기 진행률 헤어라인 · 공포탐욕 게이지 · 롱숏 바 · 카드 스태거 리빌)
+   ========================================================================== */
+
+/* ------------------------------------------------ 상단 2px 샴페인 골드 진행률 */
+.scroll-progress {
+  position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 80;
+  background: rgba(15, 23, 42, 0.05); pointer-events: none;
+}
+.scroll-progress-bar {
+  display: block; height: 100%; width: 0;
+  background: linear-gradient(90deg, #b8912f 0%, var(--gold-champagne) 42%, #ffe7a6 100%);
+  box-shadow: 0 0 10px rgba(212, 175, 95, 0.55);
+  transition: width .09s linear;
+}
+
+/* ------------------------------------------------ 공포탐욕 게이지 · 롱/숏 비율 */
+.market-pulse {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center; gap: 14px 24px;
+  margin: -8px 0 26px; padding: 15px 20px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background:
+    radial-gradient(120% 150% at 0% 0%, rgba(242, 201, 76, 0.10), rgba(242, 201, 76, 0) 58%),
+    linear-gradient(180deg, #fffdf8, #f8f4ea);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.85) inset, 0 20px 42px -38px rgba(15, 23, 42, 0.55);
+}
+.pulse-gauge-wrap {
+  display: flex; align-items: center; gap: 12px; min-width: 0;
+}
+.pulse-gauge { flex: none; width: 126px; height: auto; display: block; overflow: visible; }
+.fg-track {
+  fill: none; stroke: url(#fgGrad); stroke-width: 7; stroke-linecap: round; opacity: .17;
+}
+.fg-arc {
+  fill: none; stroke: url(#fgGrad); stroke-width: 7; stroke-linecap: round;
+  transition: stroke-dasharray .65s cubic-bezier(.2, .8, .2, 1);
+}
+.fg-needle-group { transition: none; }
+.fg-needle {
+  stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round;
+}
+.fg-hub { fill: var(--ink); }
+.fg-hub-ring { fill: none; stroke: rgba(212, 175, 95, 0.65); stroke-width: 1.2; }
+.fg-min, .fg-max {
+  font-family: var(--mono); font-size: 7.5px; fill: var(--faint); letter-spacing: .02em;
+}
+.fg-read { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.fg-read b {
+  font-family: var(--serif); font-size: 30px; line-height: 1; font-weight: 700;
+  letter-spacing: -0.02em; color: var(--ink);
+}
+.fg-read span {
+  font-size: 10.5px; letter-spacing: .06em; color: var(--muted);
+  text-transform: uppercase; white-space: nowrap;
+}
+.market-pulse .pulse-gauge-wrap[data-band="extreme-fear"] .fg-read b { color: #e11d48; }
+.market-pulse .pulse-gauge-wrap[data-band="fear"] .fg-read b { color: #d97706; }
+.market-pulse .pulse-gauge-wrap[data-band="neutral"] .fg-read b { color: var(--gold-deep); }
+.market-pulse .pulse-gauge-wrap[data-band="greed"] .fg-read b { color: #0f9d76; }
+.market-pulse .pulse-gauge-wrap[data-band="extreme-greed"] .fg-read b { color: #059669; }
+
+.pulse-ratio { min-width: 0; }
+.ratio-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  margin-bottom: 7px; font-size: 11.5px; color: var(--muted); letter-spacing: .02em;
+}
+.ratio-side b { font-family: var(--mono); font-size: 12.5px; font-weight: 500; }
+.ratio-side.long b { color: #0b7f63; }
+.ratio-side.short b { color: #c2410c; }
+.ratio-track {
+  display: flex; height: 9px; border-radius: 999px; overflow: hidden;
+  background: var(--paper-3); box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.10);
+}
+.ratio-long, .ratio-short { display: block; height: 100%; width: 0; transition: width .65s cubic-bezier(.2, .8, .2, 1); }
+.ratio-long { background: linear-gradient(90deg, #34d8a8, var(--emerald)); }
+.ratio-short { background: linear-gradient(90deg, var(--coral), #f43f5e); }
+.ratio-note {
+  margin: 7px 0 0; font-size: 10.5px; color: var(--faint); letter-spacing: .01em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pulse-cta {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  padding: 9px 14px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: #fff;
+  font-size: 11.5px; font-weight: 700; color: var(--ink); text-decoration: none;
+  white-space: nowrap; transition: border-color .15s ease, background .15s ease, color .15s ease;
+}
+.pulse-cta:hover { border-color: var(--gold-champagne); background: #fffdf4; color: var(--gold-deep); }
+
+/* ------------------------------------------------ 즉시 검색 */
+.feed-tools { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; flex-wrap: wrap; }
+.feed-search {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  flex: 1 1 220px; max-width: 330px; height: 38px; padding: 0 12px;
+  border: 1px solid var(--line-2); border-radius: 999px; background: #fff;
+  transition: border-color .15s ease, box-shadow .18s ease, background .15s ease;
+}
+.feed-search:hover { border-color: var(--gold-champagne); }
+.feed-search:focus-within {
+  border-color: var(--gold-champagne); background: #fffdf7;
+  box-shadow: 0 0 0 3px rgba(242, 201, 76, 0.16);
+}
+.search-icon { flex: none; font-size: 15px; line-height: 1; color: var(--faint); }
+.feed-search-input {
+  flex: 1; min-width: 0; border: 0; background: transparent; padding: 0;
+  font-size: 13px; color: var(--ink); outline: none; -webkit-appearance: none; appearance: none;
+}
+.feed-search-input::placeholder { color: var(--faint); }
+.feed-search-input::-webkit-search-cancel-button,
+.feed-search-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+.feed-search-clear {
+  flex: none; border: 0; background: transparent; padding: 2px 3px; cursor: pointer;
+  font-size: 16px; line-height: 1; color: var(--faint); border-radius: 50%;
+}
+.feed-search-clear:hover { color: var(--ink); background: var(--paper-2); }
+.feed-search-status {
+  margin: 0; font-size: 11.5px; font-weight: 600; color: var(--gold-deep);
+  letter-spacing: .01em; opacity: 0; transition: opacity .15s ease;
+}
+.feed-search-status.is-on { opacity: 1; }
+.search-hit {
+  background: linear-gradient(180deg, rgba(242, 201, 76, 0.05), rgba(242, 201, 76, 0.62));
+  color: inherit; border-radius: 3px; padding: 0 1.5px; box-decoration-break: clone;
+}
+.feed-empty-reset { font-size: 12px; color: var(--gold-deep); text-decoration: underline; text-underline-offset: 2px; }
+
+/* ------------------------------------------------ 카드 스태거 리빌 */
+@keyframes feedReveal {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.feed-item {
+  animation: feedReveal .46s cubic-bezier(.2, .8, .2, 1) backwards;
+  animation-delay: calc(min(var(--i, 0), 8) * 52ms);
+}
+
+/* ------------------------------------------------ 상세 모달 공유 링크 */
+.detail-share-row {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 20px 0 2px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.detail-share {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 16px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(242, 201, 76, 0.4); background: rgba(242, 201, 76, 0.10);
+  font-size: 12.5px; font-weight: 700; color: #ffe6a3;
+  transition: background .15s ease, border-color .15s ease, transform .12s ease;
+}
+.detail-share:hover { background: rgba(242, 201, 76, 0.19); border-color: rgba(242, 201, 76, 0.62); }
+.detail-share:active { transform: translateY(1px); }
+.detail-share:focus-visible { outline: 2px solid var(--gold-champagne); outline-offset: 3px; }
+.share-icon { font-size: 13px; line-height: 1; }
+.detail-share-hint { font-size: 11.5px; color: rgba(234, 239, 247, 0.5); letter-spacing: .01em; }
+
+/* ------------------------------------------------ 좁은 화면 */
+@media (max-width: 720px) {
+  .market-pulse { grid-template-columns: minmax(0, 1fr) auto; gap: 12px 16px; padding: 14px 16px; }
+  .pulse-gauge-wrap { grid-column: 1; }
+  .pulse-ratio { grid-column: 1 / -1; }
+  .pulse-cta { grid-column: 2; grid-row: 1; align-self: start; }
+  .pulse-gauge { width: 104px; }
+  .fg-read b { font-size: 26px; }
+}
+@media (max-width: 480px) {
+  .market-pulse { grid-template-columns: 1fr; }
+  .pulse-cta { grid-column: 1; grid-row: auto; justify-content: center; width: 100%; }
+  .feed-search { max-width: none; flex-basis: 100%; }
+  .feed-tools { gap: 6px; }
+}

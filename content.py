@@ -773,9 +773,31 @@ def market_shock_signals(payload: dict | None) -> list[dict]:
     return signals
 
 
-def market_shock_key(rule_id: str, verified_at: str) -> str:
-    """같은 날 같은 조건은 1건만 — 일자·조건으로 만든 고유 키."""
-    day = config.parse_kst(verified_at).strftime("%Y-%m-%d")
+def daily_index_day(value: str | None) -> str | None:
+    """하루 1번 갱신되는 지표의 관측 날짜(KST, YYYY-MM-DD). 15시간 빠른 표기를 막는 기준이다.
+
+    Alternative.me 공포탐욕지수의 timestamp 는 UTC 00:00 이라 KST 로는 09:00 이다.
+    자정(KST) 직후 실행하면 아직 전날 지수가 남아 있어, 그대로 발행하면 '어제 09:00' 글이
+    오늘 올라온다. 그래서 지수가 가리키는 KST 날짜를 별도로 꺼내 쓴다.
+    """
+    if not value:
+        return None
+    try:
+        return config.parse_kst(str(value)).strftime("%Y-%m-%d")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def market_shock_key(rule_id: str, verified_at: str, item: dict | None = None,
+                     kind: str | None = None) -> str:
+    """같은 날 같은 조건은 1건만 — 일자·조건으로 만든 고유 키.
+
+    가격·김프처럼 수시로 바뀌는 지표는 '수집한 날' 기준(같은 날 여러 번 와도 1건).
+    공포탐욕지수처럼 하루 1번 갱신되는 지표는 '지수가 가리키는 날' 기준이다.
+    자정 직후 실행이 전날 지수를 오늘 날짜로 다시 발행하던 중복을 막는다.
+    """
+    day = daily_index_day((item or {}).get("as_of")) if kind == "fng" else None
+    day = day or config.parse_kst(verified_at).strftime("%Y-%m-%d")
     return f"claredex-shock-{day}-{rule_id}"
 
 
@@ -795,7 +817,7 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
     rule = signal["rule"]
     item = signal["item"]
     observed = float(signal["observed"])
-    key = market_shock_key(rule["id"], verified_at)
+    key = market_shock_key(rule["id"], verified_at, item=item, kind=rule["kind"])
     base_url = (item.get("source_url") or config.WEB_URL).split("#")[0]
     source_url = f"{base_url}#{key}"
     as_of_label = _as_of_label(item.get("as_of"))
@@ -862,6 +884,8 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
 
     published = None
     try:
+        # as_of 는 이미 KST(+09:00) 표기다. 시간대가 없는 값도 KST 로 해석한다.
+        # (UTC 로 잘못 읽으면 9시간, 자정 직후 지수는 15시간 빠른 시각이 글이 된다)
         published = config.parse_kst(str(item.get("as_of") or ""))
     except Exception:  # noqa: BLE001
         published = None
