@@ -492,7 +492,8 @@ def server_checks(port: int) -> None:
 
         # --- 운영자 API 전체 미로그인 401
         for path in ("/api/admin/overview", "/api/admin/users", "/api/admin/posts",
-                     "/api/admin/collector", "/api/admin/security", "/api/naver-drafts"):
+                     "/api/admin/collector", "/api/admin/security", "/api/admin/sns-studio",
+                     "/api/naver-drafts"):
             status, _, raw = http(base + path)
             check(status == 401, f"미로그인 GET {path} → 401", f"HTTP {status}")
         for path, body in (
@@ -610,6 +611,27 @@ def server_checks(port: int) -> None:
         check(status == 200 and (sec.get("auth") or {}).get("algorithm") == "pbkdf2_sha256"
               and "policy" in sec and isinstance(sec.get("audit"), list),
               "GET /api/admin/security → 해시 방식·정책·감사 로그")
+
+        # --- SNS 스튜디오 (쓰레드 7일 포맷 + 릴스 기획)
+        status, _, raw = http(base + "/api/admin/sns-studio", cookie=admin_cookie)
+        studio = json.loads(raw)
+        today = studio.get("today") or {}
+        week = studio.get("week") or []
+        reels = studio.get("reels") or {}
+        check(status == 200 and studio.get("ok") and len(week) == 7
+              and today.get("format_id") and today.get("text"),
+              "GET /api/admin/sns-studio → 오늘 쓰레드 + 7일 포맷",
+              f"HTTP {status} · {today.get('format_name')} · {len(week)}일")
+        check(len({p.get("format_id") for p in week}) == 7 and not studio.get("banned_hits"),
+              "SNS 스튜디오: 7종 포맷 중복 없음 · 금지 상투어 0건",
+              f"금지어 {studio.get('banned_hits')}")
+        check(bool(reels.get("hook")) and len(reels.get("scenes") or []) == 3
+              and "claredex.com" in (reels.get("caption") or "")
+              and reels.get("punch_data"),
+              "SNS 스튜디오: 릴스 후킹·3컷·데이터 펀치라인",
+              reels.get("punch_data", ""))
+        status, _, raw = http(base + "/api/admin/sns-studio?date=2026-13-01", cookie=admin_cookie)
+        check(status == 400, "GET /api/admin/sns-studio?date=잘못된 날짜 → 400", f"HTTP {status}")
 
         # --- 네이버 초안 (로그인 상태)
         status, _, raw = http(base + "/api/naver-drafts", cookie=admin_cookie)

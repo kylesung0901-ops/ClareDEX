@@ -26,6 +26,7 @@ public/ 정적 파일 + JSON API.
   GET  /api/admin/posts              ?category= &source= &status= &q= &limit= &offset=   글 목록
   GET  /api/admin/collector          수집기 상태 · 최근 실행 결과 · 로그
   GET  /api/admin/security           비밀번호 저장 방식 · 보안 설정 · 최근 감사 로그
+  GET  /api/admin/sns-studio         오늘의 쓰레드 글 + 7일 포맷 로테이션 + 인스타 릴스 기획
   GET  /api/naver-drafts             네이버 초안 목록
   POST /api/admin/login              {password} → 세션 쿠키 발급
   POST /api/admin/logout             세션 쿠키 폐기
@@ -56,6 +57,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -67,6 +69,7 @@ config.load_env()
 import authflow  # noqa: E402
 import collector  # noqa: E402
 import db  # noqa: E402
+import sns_studio  # noqa: E402
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 PROVIDERS = {"email", "phone", "kakao", "google", "naver"}
@@ -506,6 +509,40 @@ def get_market_payload() -> dict:
     return payload
 
 
+def build_sns_studio_payload(day=None) -> dict:
+    """SNS 스튜디오 — 오늘의 쓰레드 글, 7일 포맷 로테이션, 인스타 릴스 기획을 한 번에 만든다."""
+    today = day or config.now_kst().date()
+    market: dict = dict(get_market_payload())
+    market["events"] = config.load_calendar().get("events") or []
+    try:
+        with db.session() as conn:
+            posts = db.list_posts(conn, limit=12)
+    except Exception:  # noqa: BLE001
+        posts = []
+    market["posts"] = posts
+    market["fng_history"], market["btc_history"] = sns_studio.history_from_posts(posts)
+
+    week = sns_studio.generate_threads_week(today, market)
+    reels = sns_studio.build_reels_script(today, market)
+    reels.pop("market", None)
+    hits = sorted({phrase for post in week for phrase in sns_studio.check_threads_text(post["text"])})
+    normalized = sns_studio.normalize_market(market)
+    return {
+        "ok": True,
+        "generated_at": config.iso_kst(),
+        "date": today.isoformat(),
+        "weekday": week[0]["weekday"] if week else "",
+        "market": {k: normalized.get(k) for k in
+                   ("btc_krw", "kimp_pct", "fng", "long_pct", "btc_delta_pct", "fng_band", "as_of")},
+        "today": week[0] if week else None,
+        "week": week,
+        "formats": [{"index": i, "weekday": sns_studio.WEEKDAY_KR[i], **fmt}
+                    for i, fmt in enumerate(sns_studio.THREAD_FORMATS)],
+        "reels": reels,
+        "banned_hits": hits,
+    }
+
+
 def _parse_alert_rule(raw: object) -> dict:
     """요청으로 받은 alert_rule 을 검증해 DB 저장용 dict 로 만든다. 잘못되면 ValueError."""
     if not isinstance(raw, dict):
@@ -923,6 +960,20 @@ class Handler(BaseHTTPRequestHandler):
                     "hash": f"{info['algorithm']} · salt · {info['iterations']:,}회",
                 },
             })
+            return
+        if route == "/api/admin/sns-studio":
+            # 쓰레드 7일 포맷 미리보기 + 릴스 기획 (운영자 전용)
+            if not self._require_admin():
+                return
+            day = None
+            raw_day = (qs.get("date") or [""])[0].strip()
+            if raw_day:
+                try:
+                    day = datetime.fromisoformat(raw_day).date()
+                except ValueError:
+                    self._send_json({"ok": False, "error": "date 는 YYYY-MM-DD 형식이어야 합니다."}, 400)
+                    return
+            self._send_json(build_sns_studio_payload(day))
             return
         if route == "/api/naver-drafts":
             if not self._is_admin():
