@@ -9,7 +9,9 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
 from typing import Any, Iterable
 
@@ -1361,6 +1363,87 @@ def recent_alert_logs(conn: sqlite3.Connection, limit: int = 20) -> list[dict[st
         "SELECT * FROM alert_logs ORDER BY id DESC LIMIT ?", (int(limit),)
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------- 내 알림 이력 (PR #23)
+# 회원이 '내 알림 설정' 모달에서 자기 번호로 나간 최근 비상벨 발송 기록을 본다.
+MY_ALERT_LIMIT = 10
+ALERT_STATUS_LABELS = {
+    "sent": "발송 완료",
+    "test_mode": "테스트 발송",
+    "failed": "발송 실패",
+    "quiet_hours": "야간 보류",
+}
+ALERT_EMPTY_TEXT = "아직 발송된 알림이 없습니다 — 조건이 감지되면 3초 안에 도착합니다"
+
+
+def list_alert_logs_by_phone(
+    conn: sqlite3.Connection, phone: str, limit: int = MY_ALERT_LIMIT
+) -> list[dict[str, Any]]:
+    """회원 번호로 나간 최근 발송 이력 (최신순 · 기본 10건)."""
+    rows = conn.execute(
+        "SELECT * FROM alert_logs WHERE phone = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+        ((phone or "").strip(), max(1, int(limit))),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------- 중복 글 정리 (PR #23)
+# 운영자가 오래된 중복 글(예: 며칠째 반복 발행된 공포탐욕 속보)을 한 번에 숨길 수 있게
+# 제목에서 날짜·숫자만 다른 글을 같은 묶음으로 모은다. 자동으로 숨기지는 않는다 — 누르는 것은 운영자다.
+_TITLE_DATE = re.compile(r"\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]\s*\d{1,2}\s*일?")
+_TITLE_NOISE = re.compile(r"[^0-9a-z가-힣]+")
+_NUMERIC = re.compile(r"\d+")
+
+
+def post_title_key(title: str) -> str:
+    """중복 판단용 제목 키 — 날짜·숫자·문장부호를 뺀 나머지 글자만 남긴다."""
+    text = unicodedata.normalize("NFKC", str(title or "")).lower()
+    text = _TITLE_DATE.sub(" ", text)
+    text = _NUMERIC.sub(" ", text)
+    text = _TITLE_NOISE.sub(" ", text)
+    return " ".join(text.split())
+
+
+def duplicate_post_groups(conn: sqlite3.Connection, limit: int = 20,
+                          min_count: int = 2) -> list[dict[str, Any]]:
+    """공개 글이 2건 이상 같은 제목 키로 묶이는 그룹 — 최신 1건만 남기고 숨길 id 를 함께 준다."""
+    rows = conn.execute(
+        """SELECT id, title, status, verified_at, published_at, category, source_name
+               FROM posts ORDER BY id DESC"""
+    ).fetchall()
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        item = dict(row)
+        key = post_title_key(item.get("title") or "")
+        if not key:
+            continue
+        buckets.setdefault(key, []).append(item)
+
+    groups: list[dict[str, Any]] = []
+    for key, items in buckets.items():
+        published = [i for i in items if (i.get("status") or "published") == "published"]
+        if len(published) < min_count:
+            continue
+        ordered = sorted(published,
+                         key=lambda i: (str(i.get("verified_at") or ""), int(i["id"])),
+                         reverse=True)
+        groups.append({
+            "key": key,
+            "title": ordered[0].get("title") or "",
+            "count": len(published),
+            "total": len(items),
+            "hidden": len(items) - len(published),
+            "keep_id": int(ordered[0]["id"]),
+            "hide_ids": [int(i["id"]) for i in ordered[1:]],
+            "items": [{"id": int(i["id"]), "title": i.get("title") or "",
+                        "status": i.get("status") or "published",
+                        "verified_at": i.get("verified_at"),
+                        "category": i.get("category"),
+                        "source_name": i.get("source_name")} for i in ordered],
+        })
+    groups.sort(key=lambda g: (len(g["hide_ids"]), g["count"]), reverse=True)
+    return groups[: max(1, int(limit))]
 
 
 # ---------------------------------------------------------------- 반응 · 댓글 (상세 모달)
