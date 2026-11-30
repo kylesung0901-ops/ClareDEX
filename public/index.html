@@ -9,11 +9,45 @@
 <meta property="og:title" content="클레어덱스 | 공식 원문 기반 실시간 속보">
 <meta property="og:description" content="찌라시 없이 공식 출처와 확인 시각만. 발표 확인 즉시 3줄 요약과 시장 영향 한 줄.">
 <meta property="og:type" content="website">
+<meta property="og:url" content="https://www.claredex.com/">
+<meta property="og:site_name" content="클레어덱스">
+<meta property="og:locale" content="ko_KR">
+<meta name="twitter:card" content="summary">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://www.claredex.com/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201pulse">
+<link rel="stylesheet" href="assets/style.css?v=20261201count">
 <script src="assets/app.js?v=20261201" defer></script>
+
+<!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://www.claredex.com/#website",
+      "url": "https://www.claredex.com/",
+      "name": "클레어덱스",
+      "alternateName": "ClareDEX",
+      "inLanguage": "ko-KR",
+      "description": "연준·BLS·BEA·SEC·DART 공식 원문을 확인 즉시 중요도(S/A/B)와 3줄 요약, 시장 영향 한 줄로 전합니다.",
+      "publisher": { "@id": "https://www.claredex.com/#organization" }
+    },
+    {
+      "@type": "Organization",
+      "@id": "https://www.claredex.com/#organization",
+      "name": "웨일파트너스",
+      "alternateName": "클레어덱스",
+      "url": "https://www.claredex.com/",
+      "email": "AdminContact@claredex.com",
+      "sameAs": ["https://t.me/Clare_PerpDEX"]
+    }
+  ]
+}
+</script>
 </head>
 <body>
 
@@ -144,6 +178,20 @@
       </div>
     </div>
 
+    <!-- 내 종목 저장: 고른 종목을 이 기기에 담아 두고 '내 종목만'으로 모아 본다 -->
+    <div class="fav-strip">
+      <p class="watch-strip-label" id="favLabel">내 종목</p>
+      <div class="fav-chips" id="favChips" role="group" aria-labelledby="favLabel">
+        <button class="fav-chip" type="button" data-fav="BTC" aria-pressed="false"><span class="fav-star" aria-hidden="true">☆</span>BTC</button>
+        <button class="fav-chip" type="button" data-fav="NVDA" aria-pressed="false"><span class="fav-star" aria-hidden="true">☆</span>NVDA</button>
+        <button class="fav-chip" type="button" data-fav="AAPL" aria-pressed="false"><span class="fav-star" aria-hidden="true">☆</span>AAPL</button>
+        <button class="fav-chip" type="button" data-fav="연준·금리" aria-pressed="false"><span class="fav-star" aria-hidden="true">☆</span>연준·금리</button>
+        <button class="fav-chip" type="button" data-fav="삼성전자" aria-pressed="false"><span class="fav-star" aria-hidden="true">☆</span>삼성전자</button>
+        <button class="fav-chip" type="button" data-fav="SK하이닉스" aria-pressed="false"><span class="fav-star" aria-hidden="true">☆</span>SK하이닉스</button>
+      </div>
+      <p class="fav-hint" id="favHint">☆를 눌러 담으면 ‘내 종목만’으로 모아 봅니다</p>
+    </div>
+
     <a class="convert-bar" id="convertBar" href="signup.html" hidden>
       <span class="convert-main" id="convertText">고른 자산 S등급 급변 시 문자로 바로 받기 →</span>
       <span class="convert-count" id="convertCount"></span>
@@ -169,6 +217,7 @@
       <button class="chip" type="button" data-category="kr-stock" aria-pressed="false">국내주식</button>
       <button class="chip" type="button" data-category="coin" aria-pressed="false">코인</button>
       <button class="chip" type="button" data-category="macro" aria-pressed="false">경제</button>
+      <button class="chip chip-fav" type="button" id="favFilter" aria-pressed="false"><span class="fav-star" aria-hidden="true">★</span> 내 종목만<span class="fav-count" id="favFilterCount"></span></button>
     </div>
 
     <div class="feed" id="feed" aria-live="polite">
@@ -221,6 +270,54 @@
         </ul>
         <p class="plan-fine">가격과 출시 일정은 확정되는 대로 공지합니다. 무료 회원은 계속 무료입니다.</p>
       </div>
+    </div>
+
+    <!-- 3초 비상벨 시뮬레이터: 트리거를 누르면 실제 도착하는 문자를 그대로 보여 준다 -->
+    <div class="sim" id="simBell" aria-labelledby="simTitle">
+      <div class="sim-head">
+        <p class="sim-eyebrow">3-SECOND ALERT SIMULATOR</p>
+        <h3 id="simTitle">3초 비상벨, 실제로 이렇게 옵니다</h3>
+        <p class="sim-sub">트리거를 눌러 지금 받게 될 문자를 미리 확인하세요. 조건 판정에서 발송까지 3초.</p>
+      </div>
+
+      <div class="sim-body">
+        <div class="sim-triggers" role="tablist" aria-label="비상벨 트리거">
+          <button class="sim-trigger" type="button" role="tab" id="simTabKimp" data-sim="kimp" aria-selected="true" aria-controls="simPanel">
+            <span class="sim-trigger-top"><span class="sim-dot" aria-hidden="true"></span>김프 · 시세</span>
+            <b>김치프리미엄 +3.5% 급등</b>
+            <em>업비트·바이낸스 괴리율 3.5% 돌파 순간</em>
+          </button>
+          <button class="sim-trigger" type="button" role="tab" id="simTabSec" data-sim="sec" aria-selected="false" aria-controls="simPanel">
+            <span class="sim-trigger-top"><span class="sim-dot" aria-hidden="true"></span>SEC · 공시</span>
+            <b>SEC 8-K 긴급 공시</b>
+            <em>내 종목 8-K가 EDGAR에 접수되는 순간</em>
+          </button>
+          <button class="sim-trigger" type="button" role="tab" id="simTabFng" data-sim="fng" aria-selected="false" aria-controls="simPanel">
+            <span class="sim-trigger-top"><span class="sim-dot" aria-hidden="true"></span>심리 · 지수</span>
+            <b>공포·탐욕 지수 10 돌파</b>
+            <em>극단적 공포 구간 진입 순간</em>
+          </button>
+        </div>
+
+        <div class="sim-phone" id="simPanel" role="tabpanel" aria-labelledby="simTabKimp">
+          <div class="sim-phone-bar"><span class="sim-cam" aria-hidden="true"></span></div>
+          <div class="sim-screen">
+            <p class="sim-screen-top"><span>지금</span><b id="simClock">--:--</b><span>KST</span></p>
+            <div class="sim-noti" id="simNoti">
+              <div class="sim-noti-head">
+                <span class="sim-app"><span class="sim-app-mark" aria-hidden="true"></span>클레어덱스</span>
+                <span class="sim-latency" id="simLatency">3.0초</span>
+              </div>
+              <p class="sim-noti-title" id="simNotiTitle">김치프리미엄 +3.5% 돌파</p>
+              <p class="sim-noti-body" id="simNotiBody">BTC 김프 +3.50% · 업비트 1억 4,285만원 / 해외 환산 1억 3,801만원. 지금 확인하세요.</p>
+              <p class="sim-noti-foot" id="simNotiFoot">업비트·바이낸스 공식 시세 · 3초 판정</p>
+            </div>
+            <p class="sim-caption"><span class="sim-caption-dot" aria-hidden="true"></span>설정한 조건을 넘은 순간, 이 문자 한 통이 도착합니다.</p>
+          </div>
+        </div>
+      </div>
+
+      <a class="sim-cta" id="simCta" href="signup.html?from=sim&alert=kimp_high">내 종목으로 이 알림 켜기 <span aria-hidden="true">→</span></a>
     </div>
   </section>
 </main>
@@ -372,7 +469,7 @@
   "use strict";
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
-  const state = { category: "all", importance: null, posts: [], featured: null, watch: null, query: "" };
+  const state = { category: "all", importance: null, posts: [], featured: null, watch: null, query: "", favOnly: false };
 
   /* 정적 호스팅(GitHub Pages) 대응: API 가 없으면 public/data/*.json 스냅샷으로 대체 */
   const API = { ticker: "/api/ticker", market: "/api/market", posts: "/api/posts?limit=60", calendar: "/api/calendar", stats: "/api/stats" };
@@ -407,6 +504,44 @@
     { key: "연준·금리", tags: ["연준", "금리", "FOMC", "CPI", "PCE"] }
   ];
   const watchByKey = (key) => WATCHES.find((w) => w.key === key) || null;
+
+  /* 내 종목 저장 목록 — BTC·NVDA·AAPL·연준·금리 + 국내 삼성전자·SK하이닉스.
+     빠른 보기(WATCHES)와 달리 국내 종목까지 담고, localStorage(claredex_watchlist)에 남긴다. */
+  const FAVORITES = [
+    { key: "BTC", match: ["BTC", "비트코인"] },
+    { key: "NVDA", match: ["NVDA", "엔비디아"] },
+    { key: "AAPL", match: ["AAPL", "애플"] },
+    { key: "연준·금리", match: ["연준", "금리", "FOMC", "CPI", "PCE"] },
+    { key: "삼성전자", match: ["삼성전자", "005930"] },
+    { key: "SK하이닉스", match: ["SK하이닉스", "하이닉스", "000660"] }
+  ];
+  const FAV_KEY = "claredex_watchlist";
+  let favs = [];
+
+  function loadFavs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(FAV_KEY) || "[]");
+      favs = Array.isArray(raw)
+        ? raw.filter((k, i) => typeof k === "string" && FAVORITES.some((f) => f.key === k) && raw.indexOf(k) === i)
+        : [];
+    } catch (e) { favs = []; }
+    return favs;
+  }
+
+  function saveFavs() {
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch (e) { /* 저장소를 못 쓰는 화면은 그대로 둔다 */ }
+  }
+
+  function matchFav(post, key) {
+    const fav = FAVORITES.find((f) => f.key === key);
+    if (!fav) return false;
+    const tags = (post.tags || []).map((t) => String(t).toUpperCase());
+    return fav.match.some((t) => tags.includes(String(t).toUpperCase()));
+  }
+
+  function favCount(key) {
+    return state.posts.filter((p) => matchFav(p, key)).length;
+  }
 
   function absTime(iso) {
     const d = new Date(iso);
@@ -721,6 +856,7 @@
     if (state.category !== "all" && post.category !== state.category) return false;
     if (state.importance && imp(post) !== state.importance) return false;
     if (state.watch && !matchWatch(post, state.watch)) return false;
+    if (state.favOnly && !favs.some((key) => matchFav(post, key))) return false;
     if (!postMatchesQuery(post)) return false;
     return true;
   }
@@ -792,15 +928,53 @@
 
   function setWatch(key) {
     state.watch = key && watchByKey(key) ? key : null;
+    state.favOnly = false;
     if (state.watch) {
       state.category = "all";
       state.importance = null;
       $$(".chip").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.category === "all")));
     }
     renderWatch();
+    renderFav();
     renderFeed();
     syncUrl();
   }
+
+  /* 내 종목 칩 · ‘내 종목만’ 필터를 한 곳에서 그린다 */
+  function renderFav() {
+    $$("#favChips .fav-chip").forEach((chip) => {
+      const on = favs.includes(chip.dataset.fav);
+      chip.setAttribute("aria-pressed", String(on));
+      const star = chip.querySelector(".fav-star");
+      if (star) star.textContent = on ? "★" : "☆";
+      const n = favCount(chip.dataset.fav);
+      chip.title = on
+        ? `내 종목 · ${n ? `공식 원문 ${n}건` : "발표 대기"} · 한 번 더 누르면 빼기`
+        : `눌러서 내 종목에 담기 · ${n ? `공식 원문 ${n}건` : "아직 원문 없음"}`;
+      chip.classList.toggle("is-empty", !!state.posts.length && n === 0);
+    });
+    const pill = $("#favFilter");
+    if (pill) {
+      pill.setAttribute("aria-pressed", String(state.favOnly));
+      const box = $("#favFilterCount");
+      if (box) box.textContent = favs.length ? ` ${favs.length}` : "";
+      pill.title = favs.length
+        ? `담은 종목 ${favs.length}개만 모아 보기`
+        : "위 ‘내 종목’에서 ☆를 눌러 담아 보세요";
+    }
+  }
+
+  function toggleFav(key) {
+    if (!FAVORITES.some((f) => f.key === key)) return;
+    favs = favs.includes(key) ? favs.filter((k) => k !== key) : favs.concat(key);
+    saveFavs();
+    renderFav();
+    renderFeed();
+  }
+
+  $$("#favChips .fav-chip").forEach((chip) => {
+    chip.addEventListener("click", () => toggleFav(chip.dataset.fav));
+  });
 
   $$("#watchChips .watch-chip").forEach((chip) => {
     chip.addEventListener("click", () => setWatch(chip.dataset.watch === state.watch ? null : chip.dataset.watch));
@@ -821,6 +995,14 @@
       }
       if (state.watch) {
         feed.innerHTML = `<div class="feed-empty">아직 확인된 ${esc(state.watch)} 공식 원문이 없습니다.<br>발표가 확인되는 즉시 휴대폰으로 받아보세요. <a href="signup.html?watch=${encodeURIComponent(state.watch)}">알림 신청 →</a></div>`;
+        return;
+      }
+      if (state.favOnly && !favs.length) {
+        feed.innerHTML = "<div class=\"feed-empty\">아직 담은 종목이 없습니다.<br>위 <b>내 종목</b>에서 ☆를 눌러 담으면 이 자리에 모아 봅니다.</div>";
+        return;
+      }
+      if (state.favOnly) {
+        feed.innerHTML = `<div class="feed-empty">담은 종목(${esc(favs.join(" · "))})의 공식 원문이 아직 없습니다.<br>발표가 확인되는 즉시 모아 보여 드립니다.</div>`;
         return;
       }
       feed.innerHTML = '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>';
@@ -873,6 +1055,7 @@
       const data = await getJSON(API.posts, SNAPSHOT.posts);
       state.posts = data.posts || [];
       renderWatch();
+      renderFav();
       renderFeatured();
       renderCarousel();
       renderFeed();
@@ -957,23 +1140,61 @@
       return;
     }
     list.innerHTML = upcoming.map((e) => {
-      const diff = new Date(e.datetime_kst).getTime() - now;
-      const days = Math.max(0, Math.floor(diff / 86400000));
-      const dday = days === 0 ? "D-DAY" : `D-${days}`;
       const when = mdhm(e.datetime_kst);
-      const check = e.checkpoint
-        ? `<p class="ev-check"><span>${esc(e.checkpoint)}</span><a href="${watchHref(e)}">이 일정 발표 알림 받기 →</a></p>`
-        : "";
-      return `<li class="event" data-importance="${esc(e.importance || "A")}">
+      const note = e.checkpoint ? `<span>${esc(e.checkpoint)}</span>` : "<span></span>";
+      return `<li class="event" data-importance="${esc(e.importance || "A")}" data-event-id="${esc(e.id || "")}">
         <div class="ev-row">
-          <span class="dday">${dday}</span>
+          <span class="ev-cd">
+            <span class="ev-pill" hidden></span>
+            <span class="dday" data-countdown="${esc(e.datetime_kst)}" title="${esc(e.datetime_kst)} 발표">D-—</span>
+          </span>
           <span class="ev-main"><b>${esc(e.title)}</b> <em>${esc(e.org)} · ${esc(e.local_time || "")}</em></span>
           <span class="ev-when">${esc(when)}</span>
           ${eventGrade(e)}
         </div>
-        ${check}
+        <p class="ev-check">${note}<a class="ev-alert" href="${watchHref(e)}">발표 10분 전 알림 받기 <span aria-hidden="true">→</span></a></p>
       </li>`;
     }).join("");
+    tickCountdowns();
+  }
+
+  /* 일정 카드의 실시간 카운트다운 — KST 달력 기준 D-N · HH:MM:SS, 오늘/이번 주 루비·엠버 필 */
+  const DAY_MS = 86400000;
+  function kstDayKey(ms) {
+    return new Date(ms).toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
+  }
+  function kstWeekStart(dayKey) {
+    const t = Date.parse(dayKey + "T00:00:00Z");
+    return t - new Date(t).getUTCDay() * DAY_MS;
+  }
+  function tickCountdowns() {
+    const now = Date.now();
+    const todayKey = kstDayKey(now);
+    const thisWeek = kstWeekStart(todayKey);
+    $$("#eventList [data-countdown]").forEach((el) => {
+      const target = new Date(el.dataset.countdown).getTime();
+      if (isNaN(target)) return;
+      const li = el.closest("li.event");
+      const pill = li ? li.querySelector(".ev-pill") : null;
+      let diff = Math.floor((target - now) / 1000);
+      if (diff <= 0) {
+        el.textContent = "발표 완료";
+        if (pill) pill.hidden = true;
+        return;
+      }
+      const targetKey = kstDayKey(target);
+      const days = Math.round((Date.parse(targetKey + "T00:00:00Z") - Date.parse(todayKey + "T00:00:00Z")) / DAY_MS);
+      const d = Math.floor(diff / 86400); diff %= 86400;
+      el.textContent = (days <= 0 ? "" : `D-${days} · `) + `${pad(Math.floor(diff / 3600))}:${pad(Math.floor((diff % 3600) / 60))}:${pad(diff % 60)}`;
+      el.dataset.days = String(days);
+      if (pill) {
+        const sameDay = targetKey === todayKey;
+        const sameWeek = !sameDay && kstWeekStart(targetKey) === thisWeek;
+        pill.hidden = !(sameDay || sameWeek);
+        pill.textContent = sameDay ? "오늘" : sameWeek ? "이번 주" : "";
+        pill.className = "ev-pill" + (sameDay ? " ev-pill-today" : sameWeek ? " ev-pill-week" : "");
+      }
+    });
   }
 
   async function loadCalendar() {
@@ -1014,6 +1235,72 @@
     const s = diff % 60;
     clock.textContent = `D-${pad(d)} ${pad(h)}:${pad(m)}:${pad(s)}`;
   }
+
+  /* ------------------------------------------------ 3초 비상벨 시뮬레이터 */
+  const SIM = {
+    kimp: {
+      tab: "simTabKimp",
+      title: "김치프리미엄 +3.5% 돌파",
+      body: "BTC 김프 +3.50% · 업비트 1억 4,285만원 / 해외 환산 1억 3,801만원. 지금 확인하세요.",
+      foot: "업비트·바이낸스 공식 시세 · 3초 판정",
+      cta: "signup.html?from=sim&alert=kimp_high"
+    },
+    sec: {
+      tab: "simTabSec",
+      title: "SEC 8-K 접수 · 엔비디아(NVDA)",
+      body: "NVDA 8-K 제출 — Item 2.02. 원문 접수 즉시 3줄 요약과 시장 영향 한 줄을 보냅니다.",
+      foot: "SEC EDGAR 원문 · 접수 03:11:58 KST",
+      cta: "signup.html?from=sim&watch=NVDA"
+    },
+    fng: {
+      tab: "simTabFng",
+      title: "공포·탐욕 지수 10 이하",
+      body: "공포탐욕지수 9 (극단적 공포). 설정한 10 이하에 닿은 순간, 3초 안에 문자로 알려드립니다.",
+      foot: "Alternative.me 공식 지수 · 03:12 KST",
+      cta: "signup.html?from=sim&alert=fng_low"
+    }
+  };
+  let simKey = "kimp";
+
+  function renderSim(key) {
+    const d = SIM[key];
+    if (!d) return;
+    simKey = key;
+    $$("#simBell .sim-trigger").forEach((btn) => {
+      const on = btn.dataset.sim === key;
+      btn.setAttribute("aria-selected", String(on));
+      btn.classList.toggle("is-on", on);
+    });
+    const panel = $("#simPanel");
+    if (panel) panel.setAttribute("aria-labelledby", d.tab);
+    const clock = $("#simClock");
+    if (clock) clock.textContent = hm(new Date().toISOString());
+    const set = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
+    set("#simNotiTitle", d.title);
+    set("#simNotiBody", d.body);
+    set("#simNotiFoot", d.foot);
+    const cta = $("#simCta");
+    if (cta) cta.href = d.cta;
+    const noti = $("#simNoti");
+    if (noti) {
+      /* 알림이 새로 도착하는 느낌으로 한 번 띄운다 */
+      noti.classList.remove("is-in");
+      void noti.offsetWidth;
+      noti.classList.add("is-in");
+    }
+  }
+
+  $$("#simBell .sim-trigger").forEach((btn) => {
+    btn.addEventListener("click", () => renderSim(btn.dataset.sim));
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      const keys = Object.keys(SIM);
+      const i = keys.indexOf(btn.dataset.sim);
+      renderSim(keys[(i + (e.key === "ArrowRight" ? 1 : keys.length - 1)) % keys.length]);
+    });
+  });
+  if ($("#simBell")) renderSim(simKey);
 
   /* ------------------------------------------------ 상세 모달 · 반응 · 댓글 */
   const DETAIL = { post: null, trigger: null, online: false, locked: false, counts: {}, reacted: new Set(), loading: false };
@@ -1847,17 +2134,41 @@
   });
 
   $$(".chip").forEach((chip) => {
+    if (chip.classList.contains("chip-fav")) return;
     chip.addEventListener("click", () => {
       $$(".chip").forEach((c) => c.setAttribute("aria-pressed", "false"));
       chip.setAttribute("aria-pressed", "true");
       state.category = chip.dataset.category || "all";
       state.importance = chip.dataset.importance || null;
       state.watch = null;
+      state.favOnly = false;
       renderWatch();
+      renderFav();
       renderFeed();
       syncUrl();
     });
   });
+
+  /* ‘내 종목만’ 필터: 담은 종목의 원문만 모아 본다 */
+  const favFilter = $("#favFilter");
+  if (favFilter) {
+    favFilter.addEventListener("click", () => {
+      state.favOnly = !state.favOnly;
+      if (state.favOnly) {
+        state.category = "all";
+        state.importance = null;
+        state.watch = null;
+        $$(".chip").forEach((c) => {
+          if (c.classList.contains("chip-fav")) return;
+          c.setAttribute("aria-pressed", String(c.dataset.category === "all"));
+        });
+        renderWatch();
+      }
+      renderFav();
+      renderFeed();
+      syncUrl();
+    });
+  }
 
   /* ------------------------------------------------ boot */
   /* 공식 일정의 watch 값(FOMC·CPI·고용보고서 …)은 관심자산 키로 바꿔 걸러본다
@@ -1866,6 +2177,8 @@
   const initialWatch = new URLSearchParams(location.search).get("watch");
   const initialKey = initialWatch ? (watchByKey(initialWatch) ? initialWatch : WATCH_ALIAS[initialWatch]) : null;
   if (initialKey && watchByKey(initialKey)) state.watch = initialKey;
+  loadFavs();
+  renderFav();
   loadTicker();
   loadMarket();
   loadCalendar();
@@ -1878,6 +2191,7 @@
   setInterval(loadPosts, 60000);
   setInterval(loadStats, 60000);
   setInterval(tickClock, 1000);
+  setInterval(tickCountdowns, 1000);
 })();
 </script>
 </body>

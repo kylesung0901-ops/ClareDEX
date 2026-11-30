@@ -341,6 +341,58 @@ def server_checks(port: int) -> None:
         check("@keyframes feedReveal" in css and "animation-delay: calc(min(var(--i" in css
               and "prefers-reduced-motion" in css,
               "카드 스태거 리빌 · reduced-motion 대응")
+
+        # --- PR #20: 실시간 카운트다운 · 3초 비상벨 시뮬레이터 · 내 종목 · SEO
+        check('id="simBell"' in html and all(f'data-sim="{k}"' in html for k in ("kimp", "sec", "fng"))
+              and "내 종목으로 이 알림 켜기" in html and 'id="simNoti"' in html,
+              "3초 비상벨 시뮬레이터: 트리거 3종 · 알림 목업 · 가입 CTA")
+        check("function renderSim" in html and "SIM = {" in html and "simNotiTitle" in html
+              and "simLatency" in html and "3.0초" in html,
+              "시뮬레이터: 트리거를 누르면 실제 문자 내용으로 교체 (3초 표시)")
+        check('data-countdown' in html and "function tickCountdowns" in html
+              and "ev-pill-today" in css and "ev-pill-week" in css,
+              "공식 일정 카드: 1초마다 갱신되는 D-N · HH:MM:SS 카운트다운 · 오늘/이번 주 필")
+        check("발표 10분 전 알림 받기" in html and "signup.html?watch=" in html,
+              "공식 일정 카드: 발표 10분 전 알림 링크")
+        check("claredex_watchlist" in html and 'id="favFilter"' in html and "내 종목만" in html
+              and "localStorage.setItem(FAV_KEY" in html
+              and all(f'data-fav="{k}"' in html for k in
+                      ("BTC", "NVDA", "AAPL", "연준·금리", "삼성전자", "SK하이닉스")),
+              "관심종목 저장(localStorage claredex_watchlist) · 내 종목만 필터")
+
+        ld_blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
+        ld_ok, ld_detail = False, "블록 없음"
+        if ld_blocks:
+            try:
+                ld_data = json.loads(ld_blocks[0])
+                nodes = ld_data.get("@graph") or ([ld_data] if isinstance(ld_data, dict) else [])
+                ld_types = {node.get("@type") for node in nodes if isinstance(node, dict)}
+                ld_ok = {"WebSite", "Organization"} <= ld_types and ld_data.get("@context") == "https://schema.org"
+                ld_detail = ",".join(sorted(t for t in ld_types if t))
+            except Exception as exc:  # noqa: BLE001
+                ld_detail = str(exc)[:120]
+        check(ld_ok, "JSON-LD: WebSite + Organization 구조화 데이터", ld_detail)
+        check('rel="canonical"' in html and 'og:url' in html and 'name="robots" content="index, follow"' in html,
+              "메인: canonical · og:url · robots index")
+
+        status, headers, raw = http(base + "/sitemap.xml")
+        sitemap = raw.decode("utf-8", "replace") if raw else ""
+        check(status == 200 and "xml" in headers.get("Content-Type", "")
+              and "<urlset" in sitemap and f"{config.PUBLIC_BASE_URL}/" in sitemap
+              and f"{config.PUBLIC_BASE_URL}/signup.html" in sitemap and "#post-" in sitemap,
+              "GET /sitemap.xml → 메인·가입·최근 공개 글",
+              f"HTTP {status} · url {sitemap.count('<url>')}개")
+        status, headers, raw = http(base + "/robots.txt")
+        robots = raw.decode("utf-8", "replace") if raw else ""
+        check(status == 200 and "text/plain" in headers.get("Content-Type", "")
+              and "User-agent: *" in robots and "Allow: /" in robots
+              and "Disallow: /admin/" in robots and "Disallow: /api/" in robots
+              and f"Sitemap: {config.PUBLIC_BASE_URL}/sitemap.xml" in robots,
+              "GET /robots.txt → 크롤러 허용/차단 + sitemap 위치", f"HTTP {status}")
+        with db.session() as conn:
+            hidden_ids = {str(p["id"]) for p in db.list_posts(conn, limit=200, include_hidden=True, status="hidden")}
+        leaked = [pid for pid in hidden_ids if f"#post-{pid}<" in sitemap]
+        check(not leaked, "sitemap: 숨김 글 미포함", ",".join(leaked) or f"공개 {sitemap.count('<url>') - 2}건")
         ticker_pos = html.find('class="ticker"')
         hero_pos = html.find('class="hero"')
         featured_pos = html.find('id="featured"')
@@ -2054,7 +2106,9 @@ def _js_balanced(src: str) -> bool:
 
 def js_syntax_check(html_text: str, name: str) -> None:
     """페이지의 인라인 스크립트 문법을 검사한다 (esprima 우선 · 없으면 괄호 짝 검사)."""
-    scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html_text, re.S)
+    scripts = re.findall(r"<script(?![^>]*\bsrc=)([^>]*)>(.*?)</script>", html_text, re.S)
+    # JSON-LD 같은 데이터 블록은 JS 가 아니므로 문법 검사에서 뺀다.
+    scripts = [body for attrs, body in scripts if "ld+json" not in attrs.lower()]
     if not scripts:
         check(False, f"{name}: 인라인 스크립트 존재")
         return
