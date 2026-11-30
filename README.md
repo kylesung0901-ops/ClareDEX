@@ -114,6 +114,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/api/admin/posts?category=&source=&status=&q=&limit=&offset=` | 글 목록(상태 포함) + 필터 옵션 + 통계 |
 | GET | `/api/admin/collector` | 수집기 실행 상태 · 최근 결과 · 로그 |
 | GET | `/api/admin/security` | 비밀번호 저장 방식 · 보안 정책 · 감사 로그 |
+| GET | `/api/admin/sns-studio?date=` | 오늘의 쓰레드 글(요일별 7종 중 1개) + 7일 포맷 로테이션 미리보기 + 인스타 릴스 기획(후킹·3컷·데이터 펀치라인·캡션) |
 | POST | `/api/admin/posts/status` | `{id, status}` 공개↔숨김 |
 | POST | `/api/admin/posts/delete` | `{id}` 글 삭제(연결 초안 포함) |
 | POST | `/api/admin/collect` | 수집기 + 초안 생성 백그라운드 실행 (`202`, 실행 중 `409`) |
@@ -124,6 +125,52 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | POST | `/api/watchlist` | `{email\|phone, watchlist}` → 관심자산 갱신 (이메일 없는 휴대폰 단독 회원은 `phone`) |
 | POST | `/api/admin/login` | `{password}` → 200 + `Set-Cookie: claredex_admin=…` (틀리면 401) |
 | POST | `/api/admin/logout` | 세션 폐기 + 쿠키 만료 (`Max-Age=0`) |
+
+## SNS 스튜디오 (`sns_studio.py`)
+
+쓰레드(`@claredex_kr`)와 인스타그램 릴스(`@claredex_kr/reels/`)용 소재를 만든다.
+
+### 쓰레드 — 요일별 7종 포맷 로테이터
+
+`generate_threads_post(date, market_data)` 가 요일에 따라 다른 폼으로 글을 만든다.
+
+| 요일 | 포맷 | 내용 |
+|---|---|---|
+| 월 | 팩트체크 1줄 반전 | 흔한 말("김프 끝났다") 하나를 오늘 숫자로 뒤집기 |
+| 화 | 3초 숫자 카드 | 김프·공포탐욕·롱숏 숫자 3개 |
+| 수 | 코인러 POV 공감 | 1인칭 상황극 + 짤방 감성 |
+| 목 | 속보 3줄 + D-day | 오늘 속보 2줄 + 지표 1줄, 다가오는 공식 일정 |
+| 금 | 찬반 논쟁 1문장 | 갈리는 한 문장 + 롱숏 포지션 반박 |
+| 토 | 과거 데이터 비교 | 최근 며칠 공포탐욕·비트 가격 추이 |
+| 일 | 다음 주 체크리스트 | 다음 8일 공식 일정 3개 체크박스 |
+
+- `BANNED_PHRASES` 가 `재료로는`, `재료에 확인되는`, `확인 항목입니다`, `도움 됐다면`, `정보 제공 목적`, `투자 권유` 등 기존 AI 상투어를 막는다 (`verify.py`·테스트가 7일치 전부 확인).
+- 지표는 `/api/market`·`/api/ticker`·`data/market_cache.json` 어느 모양이든 `normalize_market()` 이 받는다 (`kimchi_premium`/`kimp`/`kimp_pct`, `fear_greed`/`fng`, `long_pct`/`long_short`).
+
+```bash
+python3 sns_studio.py threads --date 2026-11-30 --market live
+python3 sns_studio.py week --market cache          # 7일치 한 번에
+```
+
+### 인스타 릴스 — 1080×1920 MP4 생성기
+
+`generate_reels_video(...)` 가 고조회수 공식을 그대로 만든다.
+
+1. **상단**: 흰색 + 노랑(가격) 굵은 1인칭 후킹 자막 (요일별 7개 테마)
+2. **중앙**: `images` CLI 로 만든 시네마틱 컷 3장, 켄번즈 줌 + 크로스페이드
+3. **하단**: `claredex.com` 실시간 지표 반전 펀치라인 (`공포탐욕 19 · 롱 76% · 김프 +1.33%` + 한 문장)
+4. **오디오**: numpy 없이 합성한 미니멀 비트(킥·하이햇·서브베이스·펀치 임팩트) → AAC 128k
+
+- 한글은 `NotoSansCJKkr`(없으면 시스템 한글 폰트)로만 그린다. 폰트를 못 찾으면 렌더를 중단한다 (깨진 글자 금지).
+- ffmpeg 는 `SNS_FFMPEG` 환경변수 → `imageio_ffmpeg` 바이너리 → `PATH` 순으로 찾는다.
+- 출력: 1080×1920 · H.264(High, yuv420p) · AAC 44.1k · 30fps · 기본 9초 · `+faststart`.
+
+```bash
+python3 sns_studio.py reels --date 2026-11-30 --market live \
+  --out ../downloads/claredex_reels_20261130.mp4
+```
+
+생성 컷은 `data/sns_assets/shots/` 에 날짜·프롬프트 해시로 캐시된다 (`data/` 는 커밋하지 않는다).
 
 ## 화면
 
@@ -153,7 +200,8 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **233/233 통과**
+`python3 verify.py` → **288/288 통과**
+- SNS 스튜디오: 미로그인 `/api/admin/sns-studio` 401, 7일 로테이션 포맷 중복 없음·금지 상투어 0건, 릴스 후킹·3컷·데이터 펀치라인 응답, 잘못된 `date` 400 — `tests/test_sns_studio.py` 19개(로테이션·금지어·지표 정규화·릴스 스크립트·H.264/AAC 렌더·썸네일 펀치라인)
 - 타점 비상벨: `alert_rules`·`alert_logs` 필수 컴럼, `POST /api/signup` + `alert_rule` 201·SQLite 저장(지표·연산자·임계치·6시간 쿨다운·회원 연결), 잘못된 지표·범위 밖 임계값 400 `invalid_alert_rule`, `GET /api/market` 지표, `GET`/`POST /api/alerts` 조회·변경·끄기(활성 1개 정책), 관리자 회원 목록의 타점 요약
 - 비상벨 엔진: 임계치 도달 시 `[클레어덱스 비상벨]` 1줄 발송 · 6시간 쿨다운 내 중복 차단 · 미도달/지표 없음 미발송 · 공포탐욕 조건 · 발송 실패는 실패 기록 후 재시도 가능 · SMS 미설정 시 `test_mode` 안전 반환
 - 3개 테이블·필수 컬럼(중요도 `posts.importance` 포함), `sha256(source_url)` 일치·중복 없음, 3줄 요약·태그·KST · 금지 표현 없음, 9개 썸네일 1200×630 PNG
