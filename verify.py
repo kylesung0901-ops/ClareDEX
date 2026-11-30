@@ -1491,6 +1491,23 @@ def engagement_checks(base: str) -> None:
           and "아직 발송된 알림이 없습니다" in (empty.get("empty_text") or ""),
           "GET /api/me/alerts → 이력이 없을 때 깨끗한 빈 상태", f"HTTP {status}")
 
+    # PR #24: S/A등급 속보 이력도 같은 목록에 'S긴급 속보' 라벨·글 바로가기로 보인다
+    with db.session() as conn:
+        db.log_alert_delivery(conn, None, phone, "post:90210", None,
+                              "[ClareDEX S긴급] BTC 급락 · 심리 위축 claredex.com/#post-90210",
+                              "sent", config.iso_kst(), post_id=90210, importance="S")
+    status, _, raw = http(base + "/api/me/alerts", cookie=token_cookie)
+    breaking_alerts = (json.loads(raw) if raw else {}).get("alerts") or []
+    check(status == 200 and breaking_alerts and breaking_alerts[0].get("kind") == "breaking"
+          and breaking_alerts[0].get("metric_label") == "S긴급 속보"
+          and breaking_alerts[0].get("post_url") == "/#post-90210"
+          and breaking_alerts[0].get("post_id") == 90210,
+          "GET /api/me/alerts → S/A등급 속보는 'S긴급 속보' 라벨·글 바로가기로 표시",
+          f"HTTP {status} · {(breaking_alerts[0].get('metric_label') if breaking_alerts else '없음')}")
+    with db.session() as conn:
+        conn.execute("DELETE FROM alert_logs WHERE phone = ?", (phone,))
+        conn.commit()
+
     status, _, raw = http(base + "/api/login", "POST", {"phone": phone, "password": "wrong-pass-9"})
     check(status == 401 and json.loads(raw).get("code") == "bad_password",
           "틀린 비밀번호 → 401 bad_password", f"HTTP {status}")
@@ -1760,6 +1777,155 @@ def alert_engine_checks() -> None:
           and probe.get("test_mode") is True and probe.get("mode") == "unconfigured",
           "SMS 자격증명 미설정 → send_sms_text test_mode 안전 반환 (실제 발송 없음)",
           str({k: probe.get(k) for k in ("mode", "sent", "test_mode")}))
+
+
+def breaking_news_checks() -> None:
+    print("\n── 5-2. S/A등급 속보 문자 발송 엔진 (PR #24) ─────────────")
+    import collector  # noqa: E402
+    from datetime import datetime as _dt, timezone as _tz
+
+    kst = _tz(timedelta(hours=9))
+    day = _dt(2026, 12, 1, 10, 0, tzinfo=kst)
+    night = _dt(2026, 12, 1, 23, 30, tzinfo=kst)
+    sent: list[tuple[str, str]] = []
+
+    def stub_send(p: str, text: str) -> dict:
+        sent.append((p, text))
+        return {"ok": True, "sent": True, "mode": "stub", "test_mode": False}
+
+    phones = {
+        "s_only": "010-5555-7701",
+        "s_and_a": "010-5555-7702",
+        "nvda": "010-5555-7703",
+        "quiet_off": "010-5555-7704",
+        "suspended": "010-5555-7705",
+    }
+    posts_made: list[int] = []
+    stamp = config.iso_kst().replace(":", "").replace("-", "").replace("+", "").replace("T", "")
+
+    def make_post(title: str, importance: str = "S", tags: list[str] | None = None,
+                  status: str = "published") -> dict:
+        payload = {
+            "title": title,
+            "category": "coin",
+            "source_name": "업비트",
+            "source_grade": "A",
+            "source_url": f"https://example.com/verify-breaking/{len(posts_made) + 1}",
+            "source_hash": f"verify-breaking-{stamp}-{len(posts_made) + 1}",
+            "verified_at": config.iso_kst(),
+            "summary_lines": ["검증용 속보 요약"],
+            "market_impact": "관련 자산 심리에 닿을 수 있습니다.",
+            "tags": tags or [],
+            "created_at": config.iso_kst(),
+            "importance": importance,
+        }
+        with db.session() as conn:
+            post_id, created = db.insert_post(conn, payload)
+            if not created:
+                raise RuntimeError("검증용 글을 넣지 못했습니다.")
+            posts_made.append(int(post_id))
+            if status != "published":
+                conn.execute("UPDATE posts SET status = ? WHERE id = ?", (status, post_id))
+                conn.commit()
+            return db.get_post(conn, int(post_id))
+
+    # 관심자산 태그 표가 config 와 가입 화면에서 같은 10종을 가리키는지
+    check(set(config.WATCHLIST_ASSET_TAGS) == set(config.WATCHLIST_ASSETS)
+          and len(config.WATCHLIST_ASSETS) == 10,
+          "관심자산 10종 태그 표 = config.WATCHLIST_ASSETS",
+          f"{len(config.WATCHLIST_ASSET_TAGS)}종")
+    matched = {asset: db.post_watch_assets(
+        {"title": f"{config.WATCHLIST_ASSET_TAGS[asset][0]} 관련 속보", "tags": []}, [asset])
+        for asset in config.WATCHLIST_ASSETS}
+    check(all(matched[a] == [a] for a in config.WATCHLIST_ASSETS),
+          "속보 관심종목 매칭: 10종 모두 자기 글을 찾는다",
+          ", ".join(a for a in config.WATCHLIST_ASSETS if matched[a] != [a]) or "전체 일치")
+
+    # 검사는 전용 임시 DB 에서 한다 — 실제 회원·발송 이력에 검증용 문자가 쌓이지 않는다.
+    saved_db_path = config.DB_PATH
+    config.DB_PATH = VERIFY_TMP / "breaking_alerts.db"
+    try:
+        db.init_db()
+        with db.session() as conn:
+            for key, phone in phones.items():
+                watchlist = ["NVDA"] if key == "nvda" else ["BTC"]
+                user = db.upsert_user(conn, email=None, name=f"속보검증-{key}", provider="phone",
+                                      watchlist=watchlist, phone=phone, phone_verified=True)
+                db.update_member_preferences(
+                    conn, int(user["id"]), watchlist=watchlist,
+                    sms_enabled=key != "quiet_off",
+                    alert_threshold="S_only" if key == "s_only" else "S_and_A",
+                )
+                if key == "suspended":
+                    conn.execute("UPDATE users SET status = 'suspended' WHERE id = ?", (user["id"],))
+                    conn.commit()
+
+        post_s = make_post("BTC 전일 대비 -5.20% 급락 (검증)", "S", ["BTC"])
+        with db.session() as conn:
+            first = collector.dispatch_breaking_news_alerts(conn, [post_s], send_fn=stub_send, now=day)
+        check(first["posts"] == 1 and first["members"] == 4 and first["sent"] == 3,
+              "S등급 속보 → 활동 회원 4명 중 BTC 관심 3명에게 발송",
+              f"members={first['members']} sent={first['sent']} "
+              f"watchlist={first['skipped_watchlist']} threshold={first['skipped_threshold']}")
+        check(first["skipped_watchlist"] == 1 and first["skipped_threshold"] == 0,
+              "관심종목(NVDA) 불일치 회원은 받지 않는다", f"건너뜀 {first['skipped_watchlist']}명")
+        message = sent[0][1] if sent else ""
+        check(message.startswith("[ClareDEX S긴급] ") and message.endswith(f"claredex.com/#post-{post_s['id']}")
+              and "·" in message and "\n" not in message
+              and len(message.encode("euc-kr", "ignore")) <= config.BREAKING_ALERT_MAX_BYTES,
+              "속보 문자: [ClareDEX S긴급] 한 줄 · 글 바로가기 · SMS 90바이트 이내", message)
+        check(len({phone for phone, _ in sent}) == 3, "같은 글을 회원마다 한 번씩만 발송",
+              f"수신 {len({p for p, _ in sent})}명")
+
+        with db.session() as conn:
+            again = collector.dispatch_breaking_news_alerts(conn, [post_s], send_fn=stub_send, now=day)
+            logs = conn.execute(
+                "SELECT status, metric, importance, post_id FROM alert_logs WHERE post_id = ?",
+                (int(post_s["id"]),)).fetchall()
+        check(again["sent"] == 0 and again["skipped_duplicate"] == 3 and len(sent) == 3,
+              "같은 회원·같은 글 재발송 차단 (phone, post_id)",
+              f"중복 {again['skipped_duplicate']}건 · 누적 발송 {len(sent)}건")
+        check(len(logs) == 3 and all(r["status"] == "sent" and r["importance"] == "S"
+                                     and r["metric"] == f"post:{post_s['id']}" for r in logs),
+              "alert_logs 기록: status=sent · importance=S · metric=post:{id}", f"{len(logs)}행")
+
+        post_a = make_post("비트코인 현물 ETF 자금 유입 3주 연속 (검증)", "A", ["BTC"])
+        with db.session() as conn:
+            graded = collector.dispatch_breaking_news_alerts(conn, [post_a], send_fn=stub_send, now=day)
+        a_messages = [text for _, text in sent if "A주요" in text]
+        check(graded["sent"] == 2 and graded["skipped_threshold"] == 1 and a_messages
+              and a_messages[0].startswith("[ClareDEX A주요] "),
+              "A등급: S_and_A 회원 2명 발송 · S_only 회원 제외",
+              f"sent={graded['sent']} threshold={graded['skipped_threshold']}")
+
+        post_b = make_post("비트코인 거래량 소폭 증가 (검증)", "B", ["BTC"])
+        post_hidden = make_post("BTC 폭락 속보 (숨김 검증)", "S", ["BTC"], status="hidden")
+        with db.session() as conn:
+            skipped = collector.dispatch_breaking_news_alerts(
+                conn, [post_b, post_hidden], send_fn=stub_send, now=day)
+        check(skipped["posts"] == 0 and skipped["sent"] == 0,
+              "B등급·숨김 글은 속보 문자 대상이 아니다", f"대상 글 {skipped['posts']}건")
+
+        post_night = make_post("BTC 전일 대비 +6.10% 급등 (야간 검증)", "S", ["BTC"])
+        before_night = len(sent)
+        with db.session() as conn:
+            night_result = collector.dispatch_breaking_news_alerts(
+                conn, [post_night], send_fn=stub_send, now=night)
+            quiet_log = conn.execute(
+                "SELECT status, post_id, importance FROM alert_logs WHERE phone = ? AND post_id = ?",
+                (phones["quiet_off"], int(post_night["id"]))).fetchone()
+        night_phones = {p for p, _ in sent[before_night:]}
+        check(night_result["sent"] == 2 and night_result["quiet_hours"] == 1
+              and night_phones == {phones["s_only"], phones["s_and_a"]},
+              "야간(23:30 KST) 야간 문자를 끈 회원 → 발송 없이 quiet_hours",
+              f"sent={night_result['sent']} quiet={night_result['quiet_hours']}")
+        check(bool(quiet_log and quiet_log["status"] == "quiet_hours"
+                   and int(quiet_log["post_id"]) == int(post_night["id"])
+                   and quiet_log["importance"] == "S"),
+              "야간 보류도 alert_logs 에 글 단위로 남긴다",
+              str(quiet_log["status"] if quiet_log else None))
+    finally:
+        config.DB_PATH = saved_db_path
 
 
 def sns_autopilot_checks() -> None:
@@ -2419,10 +2585,10 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
-    check('style.css?v=20261201v23' in index_html and 'app.js?v=20261201v23' in index_html
-          and 'style.css?v=20261201v23' in signup_html
-          and 'admin.css?v=20261201v23' in admin_html_cache
-          and 'app.js?v=20261201v23' in admin_html_cache,
+    check('style.css?v=20261201v24' in index_html and 'app.js?v=20261201v24' in index_html
+          and 'style.css?v=20261201v24' in signup_html
+          and 'admin.css?v=20261201v24' in admin_html_cache
+          and 'app.js?v=20261201v24' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v23")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -2432,6 +2598,8 @@ def static_checks() -> None:
     check('id="prefsAlertList"' in index_html and "/api/me/alerts" in index_html
           and "아직 발송된 알림이 없습니다" in index_html and "renderMyAlerts" in index_html,
           "메인: '내 알림 설정' 모달 하단 최근 알림 이력 (/api/me/alerts · 빈 상태 문구)")
+    check("a.post_url" in index_html and ".prefs-alert-text a" in css_text,
+          "최근 알림 이력: S/A등급 속보는 글 바로가기(#post-<id>) 링크로 표시")
     check("favBadge" in index_html and "fav-pill" in index_html and "내 관심종목" in index_html
           and "claredex_watchlist" in index_html and "info.assets" in index_html,
           "메인: 담은 종목 카드의 ★ 내 관심종목 배지 (기기 목록 + 계정 관심종목)")
@@ -2529,6 +2697,7 @@ def main() -> int:
     server_checks(port)
     collector_job_checks()
     alert_engine_checks()
+    breaking_news_checks()
     sns_autopilot_checks()
     realtime_source_checks()
     if args.live_sources:

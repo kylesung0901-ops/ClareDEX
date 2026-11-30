@@ -115,6 +115,9 @@ CREATE INDEX IF NOT EXISTS idx_alert_rules_phone  ON alert_rules(phone, active);
 CREATE INDEX IF NOT EXISTS idx_alert_rules_active ON alert_rules(active);
 
 -- 타점 비상벨 발송 이력 (같은 조건의 중복 발송·실패를 사실대로 남긴다)
+-- post_id 는 S/A등급 속보 문자(PR #24) 이력을 같은 표에 쌓기 위한 컬럼이다.
+--   · metric = 'post:{post_id}' · rule_id = NULL · importance = 'S'|'A'
+--   · 같은 번호에 같은 글을 두 번 보내지 않도록 (phone, post_id) 로 막는다
 CREATE TABLE IF NOT EXISTS alert_logs (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     rule_id        INTEGER,
@@ -123,11 +126,14 @@ CREATE TABLE IF NOT EXISTS alert_logs (
     observed_value REAL,
     message        TEXT,
     status         TEXT NOT NULL,
-    created_at     TEXT NOT NULL
+    created_at     TEXT NOT NULL,
+    post_id        INTEGER,
+    importance     TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_alert_logs_rule ON alert_logs(rule_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_alert_logs_phone ON alert_logs(phone, created_at DESC);
+-- post_id 인덱스는 init_db 의 마이그레이션에서 만든다(예전 DB 에 컬럼이 아직 없기 때문).
 
 -- 네이버 블로그 발행 이력
 CREATE TABLE IF NOT EXISTS naver_publish (
@@ -245,6 +251,18 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
         ):
             if column not in user_cols:
                 conn.execute(ddl)
+        # S/A등급 속보 문자(PR #24): 같은 alert_logs 표에 글 단위 이력을 함께 쌓는다.
+        # 기존 타점 비상벨 기록은 그대로 두고 두 컬럼만 더한다(post_id 가 NULL 이면 기존 기록).
+        alert_cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_logs)")}
+        for column, ddl in (
+            ("post_id", "ALTER TABLE alert_logs ADD COLUMN post_id INTEGER"),
+            ("importance", "ALTER TABLE alert_logs ADD COLUMN importance TEXT"),
+        ):
+            if column not in alert_cols:
+                conn.execute(ddl)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_alert_logs_post ON alert_logs(post_id, phone)"
+        )
         conn.commit()
         _backfill_importance(conn)
         _backfill_tags(conn)
@@ -1319,16 +1337,90 @@ def log_alert_delivery(
     message: str,
     status: str,
     when: str | None = None,
+    post_id: int | None = None,
+    importance: str | None = None,
 ) -> int:
+    """발송 1건을 alert_logs 에 남긴다.
+
+    타점 비상벨은 rule_id·observed_value 를, S/A등급 속보(PR #24)는 post_id·importance 를 쓴다.
+    """
     cur = conn.execute(
         """INSERT INTO alert_logs
-               (rule_id, phone, metric, observed_value, message, status, created_at)
-           VALUES (?,?,?,?,?,?,?)""",
+               (rule_id, phone, metric, observed_value, message, status, created_at,
+                post_id, importance)
+           VALUES (?,?,?,?,?,?,?,?,?)""",
         (int(rule_id) if rule_id else None, phone, metric, observed_value, message,
-         status, when or config.iso_kst()),
+         status, when or config.iso_kst(),
+         int(post_id) if post_id is not None else None,
+         (str(importance).upper() if importance else None)),
     )
     conn.commit()
     return int(cur.lastrowid)
+
+
+def breaking_alert_logged(conn: sqlite3.Connection, phone: str, post_id: int) -> bool:
+    """같은 번호에 같은 글을 이미 보냈(거나 보류·실패로 기록했)는지 — 두 번 보내지 않는다."""
+    phone = (phone or "").strip()
+    if not phone or post_id is None:
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM alert_logs WHERE phone = ? AND post_id = ? LIMIT 1",
+        (phone, int(post_id)),
+    ).fetchone()
+    return bool(row)
+
+
+# ---------------------------------------------------------------- 속보 대상 회원 (PR #24)
+# 글 1건을 받을 회원: 활동 중(정지 아님) + 휴대폰 있음 + 관심종목 있음.
+# 같은 번호로 여러 행이 있으면 가장 최근 행(최대 id)의 설정을 쓴다 — 같은 번호는 한 번만 계산한다.
+def list_alert_members(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """SELECT u.* FROM users u
+             JOIN (SELECT phone, MAX(id) AS max_id FROM users
+                    WHERE COALESCE(phone, '') <> ''
+                      AND COALESCE(status, 'active') = 'active'
+                    GROUP BY phone) m
+               ON u.id = m.max_id
+            ORDER BY u.id DESC"""
+    ).fetchall()
+    members: list[dict[str, Any]] = []
+    for row in rows:
+        member = dict(row)
+        try:
+            member["watchlist"] = json.loads(member.get("watchlist") or "[]")
+        except (TypeError, ValueError):
+            member["watchlist"] = []
+        members.append(member)
+    return members
+
+
+def post_watch_assets(post: dict[str, Any], assets: Iterable[str] | None = None) -> list[str]:
+    """글 1건에 해당하는 관심자산 — 제목·태그·종목명을 config.WATCHLIST_ASSET_TAGS 규칙으로 본다.
+
+    가입 화면(public/signup.html ASSET_TAGS)과 같은 규칙이라 BTC·NVDA·삼성전자·연준·금리 등
+    10종이 같은 글을 가리킨다. 돌려주는 값은 회원 관심목록과의 교집합(관심목록 순서).
+    """
+    tags = post.get("tags") or []
+    if isinstance(tags, str):
+        try:
+            tags = json.loads(tags)
+        except (TypeError, ValueError):
+            tags = [tags]
+    pieces = [str(t) for t in tags]
+    pieces.append(str(post.get("title") or ""))
+    pieces.append(str(post.get("topic") or ""))
+    pieces.append(str(post.get("ticker") or ""))
+    haystack = unicodedata.normalize("NFKC", " ".join(pieces)).upper()
+    wanted = list(assets) if assets is not None else list(config.WATCHLIST_ASSETS)
+    hits: list[str] = []
+    for asset in wanted:
+        key = str(asset or "").strip()
+        if not key:
+            continue
+        keywords = config.WATCHLIST_ASSET_TAGS.get(key, [key])
+        if any(unicodedata.normalize("NFKC", str(kw)).upper() in haystack for kw in keywords):
+            hits.append(key)
+    return hits
 
 
 def alert_rule_summaries(conn: sqlite3.Connection, phones: Iterable[str | None]) -> dict[str, dict[str, Any]]:

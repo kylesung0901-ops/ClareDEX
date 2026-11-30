@@ -75,6 +75,28 @@ ALERT_COOLDOWN_MIN = 30
 ALERT_COOLDOWN_MAX = 1440
 ALERT_LABEL_MAX = 60
 
+# ---------------------------------------------------------------- S/A등급 속보 문자 (PR #24)
+# 관심자산 10종 → 공식 원문 태그. public/signup.html 의 ASSET_TAGS 와 같은 규칙을 쓴다.
+# (BTC·비트코인, 엔비디아·NVDA, 하이닉스 같은 별칭까지 같은 글을 가리키도록 맞춘다)
+WATCHLIST_ASSET_TAGS = {
+    "BTC": ["BTC", "비트코인"],
+    "ETH": ["ETH", "이더리움", "이더"],
+    "NVDA": ["NVDA", "엔비디아"],
+    "AAPL": ["AAPL", "애플"],
+    "TSLA": ["TSLA", "테슬라"],
+    "삼성전자": ["삼성전자", "005930"],
+    "SK하이닉스": ["SK하이닉스", "하이닉스", "000660"],
+    "나스닥": ["나스닥", "NASDAQ", "NDX"],
+    "코스피": ["코스피", "KOSPI", "KRX"],
+    "연준·금리": ["연준", "금리", "FOMC", "CPI", "PCE"],
+}
+# 문자 앞머리·링크. 한 통(SMS 90바이트)에 들어가는 길이로 자릅니다.
+BREAKING_ALERT_SMS_LABELS = {"S": "S긴급", "A": "A주요"}
+BREAKING_ALERT_API_LABELS = {"S": "S긴급 속보", "A": "A주요 속보"}
+BREAKING_ALERT_LINK = "claredex.com/#post-{id}"
+BREAKING_ALERT_MAX_BYTES = 90
+BREAKING_ALERT_LEVELS = ("S", "A")
+
 
 # ---------------------------------------------------------------- 중요도 등급
 # S(긴급) · A(주요) · B(일반). 화면에서는 S 를 빨간 배지로 강조한다.
@@ -126,6 +148,11 @@ def iso_kst(dt: datetime | None = None) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=KST)
     return dt.astimezone(KST).replace(microsecond=0).isoformat()
+
+
+def breaking_alert_label(importance: str | None) -> str:
+    """속보 문자 제목 — S 는 'S긴급 속보', A 는 'A주요 속보'."""
+    return BREAKING_ALERT_API_LABELS.get(str(importance or "").upper(), "속보")
 
 
 def alert_metric_label(metric: str) -> str:
