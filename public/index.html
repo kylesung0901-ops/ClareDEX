@@ -4,14 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>클레어덱스 | 공식 원문 속보, 오늘의 시장 3초 결론</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1120'/%3E%3Crect x='11' y='11' width='10' height='10' rx='1.5' transform='rotate(45 16 16)' fill='%23f2c94c'/%3E%3C/svg%3E">
 <meta name="description" content="연준·BLS·BEA·SEC·DART 공식 원문을 확인 즉시 중요도(S/A/B)와 3줄 요약·시장 영향 한 줄로 전합니다. 휴대폰 인증 한 번으로 내 관심자산 속보를 받으세요.">
 <meta property="og:title" content="클레어덱스 | 공식 원문 기반 실시간 속보">
 <meta property="og:description" content="찌라시 없이 공식 출처와 확인 시각만. 발표 확인 즉시 3줄 요약과 시장 영향 한 줄.">
 <meta property="og:type" content="website">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201modal">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css?v=20261201lux">
 </head>
 <body>
 
@@ -419,7 +420,11 @@
         const delta = typeof it.delta === "number" && it.key !== "kimchi_premium"
           ? ` <em class="${it.delta > 0 ? "up" : it.delta < 0 ? "down" : ""}">${it.delta > 0 ? "+" : ""}${it.delta.toFixed(2)}%</em>`
           : "";
-        el.innerHTML = `<b>${esc(it.label)}</b> ${esc(it.display)}${delta}`;
+        el.dataset.key = it.key;
+        const fgDot = it.key === "fear_greed" && typeof it.value === "number"
+          ? `<i class="fg-dot ${it.value <= 25 ? "extreme-fear" : it.value < 45 ? "fear" : it.value <= 55 ? "neutral" : it.value < 75 ? "greed" : "extreme-greed"}" aria-hidden="true"></i>`
+          : "";
+        el.innerHTML = `<b>${esc(it.label)}</b> ${fgDot}${esc(it.display)}${delta}`;
         box.appendChild(el);
       });
       const note = document.createElement("span");
