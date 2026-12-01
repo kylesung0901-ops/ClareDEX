@@ -2689,6 +2689,113 @@ def static_checks() -> None:
     js_syntax_check(index_html, "index.html")
 
 
+def insights_checks() -> None:
+    print("\n── 6-1. 온체인 인사이트 — 2소스 수집 · 출처 비공개 · 즉시 발행 ──")
+    import insights_collector as ic  # noqa: E402
+    import sns_studio  # noqa: E402
+
+    dirty = ("Bitcoin Supply in Loss MA7d surging to 54.76%. Its highest level since the December "
+             "2018 capitulation — as BTC trades near $59.9k. More in Morning Brief #311 on "
+             "https://axeladlerjr.com/x/ (Axel Adler Jr., CryptoQuant, @adlerinsight on Substack). "
+             "크립토퀀트 퀵테이크 원문.")
+    quicktake_html = (
+        '<li class="border-border-subtle border-b p-4"><p class="text-12r">A'
+        '<time dateTime="2026-12-01T04:11:51.085Z">2026-12-01</time></p>'
+        '<a class="block" href="/ko/insights/quicktake/6b0e490753e00349d2219850-slug">'
+        '<h2 class="text-16m">Reserve contraction halves</h2></a>'
+        '<p class="text-15r text-text-primary line-clamp-3">Reserve change 49.45% reduction.…</p></li>')
+    parsed = ic._parse_quicktake_list(quicktake_html)
+    check(len(parsed) == 1 and parsed[0].title == "Reserve contraction halves"
+          and parsed[0].published_at.startswith("2026-12-01T13:11"),
+          "퀵테이크 목록 HTML 파서 — 제목·시각·상세 URL", parsed[0].title if parsed else "0건")
+
+    sample = ic.Insight(id="q-verify", source="quicktake", title="underwater", body=dirty,
+                        published_at=config.iso_kst(config.now_kst()))
+    sample.summary = ic.summarize(sample, {})
+    threads_text = ic.build_threads_text(sample.summary)
+    caption = ic.build_telegram_caption(sample.summary)
+    leaks = ic.source_leaks(" ".join([threads_text, caption, " ".join(sample.summary["hook_lines"])]))
+    check(not leaks and "54.76%" in threads_text and "claredex.com" in caption,
+          "출처 비공개 — 요약·텔레그램·쓰레드에 소스·작성자·링크 0건", ", ".join(leaks))
+    check(ic.source_leaks(ic.strip_source_mentions(dirty)) == [],
+          "정리기 — 출처·링크 제거, 우리 브랜드는 유지")
+
+    calls: list[tuple[str, str, object]] = []
+
+    def opener(method, url, params=None, **kwargs):
+        calls.append((url, str((params or {}).get("media_type") or ""), (params or {}).get("photo")))
+        return {"ok": True, "id": "1", "result": {"message_id": 1}}
+
+    import sns_autopilot as sa  # noqa: E402
+
+    sa.publish_telegram(caption, token="t", chat_id="c", photo_url="https://x/media/insights/a.jpg",
+                        opener=opener)
+    sa.publish_threads(threads_text, token="t", user_id="1",
+                       image_url="https://x/media/insights/a.jpg", opener=opener)
+    check(any("/sendPhoto" in url and photo for url, _, photo in calls),
+          "텔레그램: 차트가 있으면 sendPhoto(사진+캡션)", calls[0][0].rsplit("/", 1)[-1] if calls else "")
+    check(any(media == "IMAGE" for _, media, _ in calls),
+          "쓰레드: image_url 이 있으면 media_type=IMAGE")
+
+    with tempfile.TemporaryDirectory(prefix="claredex-insights-") as tmp:
+        seen = Path(tmp) / "seen.json"
+        item = ic.Insight(id="q-verify", source="quicktake", title="underwater", body=dirty,
+                          published_at=config.iso_kst(config.now_kst()))
+
+        def fake_fetch():
+            return [item], []
+
+        def fake_telegram(text, photo_url=None):
+            return {"ok": True, "status": "published", "message_id": 1}
+
+        def fake_threads(text, image_url=None):
+            return {"ok": True, "status": "published", "post_id": "1"}
+
+        first = ic.check_and_publish(now=config.now_kst(), market={}, state_path=seen,
+                                     cache_path=Path(tmp) / "cache.json", fetch=fake_fetch,
+                                     download=False,
+                                     publishers={"telegram": fake_telegram, "threads": fake_threads})
+        second = ic.check_and_publish(now=config.now_kst(), market={}, state_path=seen,
+                                      cache_path=Path(tmp) / "cache.json", fetch=fake_fetch,
+                                      download=False,
+                                      publishers={"telegram": fake_telegram, "threads": fake_threads})
+        check(first["published"] and second["reason"] == "no_new_insight",
+              "중복 차단 — 같은 ID 는 두 번 발행하지 않는다", second.get("summary", ""))
+        check(Path(tmp, "cache.json").exists(), "릴스용 캐시 — data/insights_cache.json 에 최신 인사이트")
+
+    chart = Path(tempfile.gettempdir()) / "verify_chart.jpg"
+    try:
+        from PIL import Image, ImageDraw
+
+        image = Image.new("RGB", (1200, 320), (22, 24, 30))
+        draw = ImageDraw.Draw(image)
+        for x in range(0, 1200, 9):
+            draw.line([(x, 260 - (x * 7) % 200), (x, 300)], fill=(200, 190, 80), width=2)
+        image.save(chart, "JPEG")
+    except Exception:  # noqa: BLE001
+        chart = Path("")
+    item.image_path = str(chart)
+    item.summary = sample.summary
+    script = sns_studio.build_insight_reels_script(item.as_dict(), None, {"values": {"fng": 12}})
+    labels = [label["text"] for label in script["scenes"][0]["labels"]]
+    check(len(script["scenes"]) == 3 and script["scenes"][1]["chart_path"] == str(chart)
+          and labels == ["내 계좌"] and script["scenes"][2]["labels"][0]["text"] == "나",
+          "릴스 대본 — 밈·차트·밈 3컷 + 나/내 계좌 라벨", "/".join(
+              [scene["giphy_query"] or "차트" for scene in script["scenes"]]))
+    check(ic.source_leaks(script["caption"] + script["hook"]) == [],
+          "릴스 캡션·후킹에도 출처 0건", script["template_id"])
+
+    collector_text = (config.BASE_DIR / "collector.py").read_text(encoding="utf-8")
+    check("insights_collector.check_and_publish" in collector_text
+          and "SNS_INSIGHTS_ENABLED" in collector_text
+          and collector_text.index("insights_collector.check_and_publish")
+          < collector_text.index("sns_autopilot.run"),
+          "collector.py — 매 수집 주기마다 인사이트 확인·발행(릴스보다 먼저)")
+    dockerfile = (config.BASE_DIR / "Dockerfile").read_text(encoding="utf-8")
+    check("insights_collector.py" in dockerfile and "/app/public/media/insights" in dockerfile,
+          "Dockerfile — 새 모듈 COPY · 공개 미디어 디렉터리")
+
+
 def live_source_checks() -> None:
     """실제 네트워크로 신규 소스가 살아 있는지 확인한다(기본 검증에는 포함하지 않음)."""
     print("\n── 7. 실시간 소스 라이브 점검 (--live-sources) ────────────")
@@ -2709,6 +2816,24 @@ def live_source_checks() -> None:
               "SEC 라이브: 감시 종목 제출 확인", ",".join(sorted(got)))
     except Exception as exc:  # noqa: BLE001
         check(False, "SEC 라이브: 감시 종목 제출 확인", str(exc)[:140])
+    try:
+        import insights_collector as ic  # noqa: E402
+
+        notes = ic.fetch_substack(limit=5)
+        check(len(notes) > 0, "인사이트 라이브: 노트 수집",
+              f"{len(notes)}건 · {notes[0].published_at if notes else '-'}")
+        quick = ic.fetch_quicktake()
+        check(len(quick) > 0, "인사이트 라이브: 퀵테이크 수집",
+              f"{len(quick)}건 · {(quick[0].title[:50] if quick else '-')}")
+        if quick:
+            detail = ic.enrich(quick[0])
+            check(bool(detail.image_url) and len(detail.body) >= len(quick[0].body),
+                  "인사이트 라이브: 상세 본문·차트 이미지", detail.image_url[-40:])
+            summary = ic.summarize(detail, {})
+            check(ic.source_leaks(ic.build_threads_text(summary)) == [],
+                  "인사이트 라이브: 발행 문구 출처 0건", summary["title"])
+    except Exception as exc:  # noqa: BLE001
+        check(False, "인사이트 라이브: 2소스 수집", str(exc)[:140])
     try:
         payload = collector.collect_market()
         signals = content.market_shock_signals(payload)
@@ -2745,6 +2870,7 @@ def main() -> int:
     alert_engine_checks()
     breaking_news_checks()
     sns_autopilot_checks()
+    insights_checks()
     realtime_source_checks()
     if args.live_sources:
         live_source_checks()

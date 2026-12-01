@@ -99,6 +99,10 @@ REELS_TOP_SAFE = 0.135        # 인스타 상단 프로필/오디오 바가 덮�
 REELS_TOP_GAP = 0.015         # 후킹과 사각 씬 사이 최소 여백
 REELS_BOTTOM_SAFE = 0.10      # 인스타 하단 UI 바가 덮는 높이 (192px)
 
+# 온체인 인사이트 하이브리드 릴스 — 밈 2컷 + 차트 1컷
+INSIGHT_TEMPLATE_ID = "insight_hybrid"
+INSIGHT_CHART_ZOOM = 1.06     # 차트는 읽혀야 하므로 줌은 아주 살짝
+
 
 # --------------------------------------------------------------------------- 지표
 def _to_float(value: Any) -> float | None:
@@ -1073,6 +1077,89 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
     }
 
 
+def build_insight_reels_script(insight: dict, day: date | None = None,
+                               market_data: dict | None = None,
+                               duration: float = REELS_DURATION, *,
+                               summary: dict | None = None,
+                               seed: str | None = None) -> dict:
+    """온체인 인사이트 하이브리드 릴스 대본 — 밈 2컷 + 차트 1컷.
+
+    1컷(0~3초) 움직이는 밈 + 한국어 POV 후킹 + '내 계좌' 라벨
+    2컷(3~6초) 인사이트 차트(어두운 배경에 또렷하게) + 핵심 데이터 한 줄
+    3컷(6~9초) 두 번째 반응 밈 + 실시간 클레어덱스 펀치라인
+    """
+    import giphy_clips
+
+    day = day or config.now_kst().date()
+    m = normalize_market(market_data)
+    summary = dict(summary or insight.get("summary") or {})
+    if not summary.get("lines"):
+        summary = {"title": str(insight.get("title") or "온체인 지표"),
+                   "hook_lines": [str(insight.get("title") or "온체인 지표")],
+                   "lines": [str(insight.get("title") or "")],
+                   "takeaway": "숫자보다 방향이 먼저입니다"}
+    hook_lines = [str(x) for x in (summary.get("hook_lines") or []) if str(x).strip()][:3]
+    if not hook_lines:
+        hook_lines = [str(summary.get("title") or "온체인 지표")]
+    hook = "\n".join(hook_lines)
+    chart_path = str(insight.get("image_path") or "")
+    data_line, sentence = _punch_lines(m)
+    core = str((summary.get("lines") or [""])[0] or summary.get("title") or "")[:24]
+    sentiment = _insight_mood(insight)
+    first_tags = ["shock", "surprise"] if sentiment != "loss" else ["crying", "loss"]
+    third_tags = ["deadpan", "this is fine"] if sentiment == "loss" else ["money", "greed"]
+    scenes = [
+        {"prompt": "", "caption": "", "labels": [{"text": "내 계좌", "pos": "br"}],
+         "tags": first_tags, "giphy_query": giphy_clips.query_for_tags(first_tags),
+         "meme_id": "", "meme_path": "", "meme_kind": "", "meme_fit": ""},
+        {"prompt": "", "caption": core, "labels": [], "tags": [], "giphy_query": "",
+         "chart_path": chart_path, "still": False,
+         "meme_id": "", "meme_path": "", "meme_kind": "", "meme_fit": ""},
+        {"prompt": "", "caption": "", "labels": [{"text": "나", "pos": "bl"}],
+         "tags": third_tags, "giphy_query": giphy_clips.query_for_tags(third_tags),
+         "meme_id": "", "meme_path": "", "meme_kind": "", "meme_fit": ""},
+    ]
+    punch_at = min(REELS_PUNCH_AT, max(0.0, duration - REELS_PUNCH_TAIL))
+    caption_lines = [str(summary.get("title") or ""), ""]
+    caption_lines += [f"· {line}" for line in (summary.get("lines") or [])[:3]]
+    caption_lines += ["", str(summary.get("takeaway") or ""), "", "실시간 지표는 claredex.com",
+                      "#클레어덱스 #비트코인 #온체인 #코인 #릴스 #reels"]
+    return {
+        "date": day.isoformat(),
+        "weekday": WEEKDAY_KR[day.weekday()],
+        "template_id": INSIGHT_TEMPLATE_ID,
+        "template_name": "온체인 인사이트 하이브리드",
+        "hook": hook,
+        "hook_lines": hook_lines,
+        "scenes": scenes,
+        "memes": [],
+        "giphy_queries": [scene["giphy_query"] for scene in scenes],
+        "recent_giphy_ids": [],
+        "punch_data": data_line,
+        "punch_line": sentence,
+        "brand": "claredex.com · @claredex_kr",
+        "caption": "\n".join(caption_lines).strip(),
+        "duration": duration,
+        "punch_at": punch_at,
+        "fps": REELS_FPS,
+        "market": m,
+        "insight_id": str(insight.get("id") or ""),
+        "chart_path": chart_path,
+        "insight_summary": summary,
+    }
+
+
+def _insight_mood(insight: dict) -> str:
+    text = " ".join([str(insight.get("title") or ""), str(insight.get("body") or "")]).lower()
+    if any(word in text for word in ("loss", "underwater", "drawdown", "liquidat", "fear", "sell")):
+        return "loss"
+    if any(word in text for word in ("inflow", "deposit", "reserve")):
+        return "inflow"
+    if any(word in text for word in ("growth", "rise", "rally", "improve")):
+        return "up"
+    return "neutral"
+
+
 # --------------------------------------------------------------------------- ffmpeg
 def ffmpeg_path() -> str:
     for candidate in FFMPEG_CANDIDATES:
@@ -1582,6 +1669,27 @@ def _contain(img, size: int = 1210, bg=(6, 7, 9)):
     return canvas
 
 
+def _chart_stage(img, size: int = 1210, aspect: float = 1.35):
+    """차트 컷 — 흐려진 같은 차트를 배경으로 깔고, 또렷한 차트를 가운데 카드로 올린다.
+
+    온체인 차트는 가로로 긴 띠(3~4:1)라 정사각에 그대로 넣으면 실오라기처럼 보인다.
+    최근 구간(오른쪽)을 남기고 1.35:1 로 잘라 카드로 올리면 축·추세가 읽히면서도
+    프레임이 비지 않는다. 차트 자체는 좌우만 남기고 잘리지 않는다(축 라벨은 아래 띠만 제거됨).
+    """
+    from PIL import Image, ImageFilter
+
+    width, height = img.size
+    if height and width / height > aspect:
+        keep = max(1, int(height * aspect))
+        img = img.crop((max(0, width - keep), 0, width, height))
+    backdrop = _square(img, size).filter(ImageFilter.GaussianBlur(radius=18))
+    veil = Image.new("RGB", (size, size), (4, 5, 7))
+    frame = Image.blend(backdrop, veil, 0.6)
+    sharp = _contain(img, int(size * 0.96))
+    frame.paste(sharp, ((size - sharp.width) // 2, (size - sharp.height) // 2))
+    return frame
+
+
 def _scene_crop(base, t_local: float, seg: float, out_size: int, pan_x: float = 0.0,
                 pan_y: float = 0.0, zoom_from: float = 1.0, zoom_to: float = 1.12,
                 still: bool = False):
@@ -1617,6 +1725,7 @@ class _MediaSource:
         self.frames: list[Path] = []
         self.fps = int(self.item.get("fps") or 15)
         self.clip_duration = float(self.item.get("clip_duration") or 0.0)
+        self.fit = str(self.item.get("fit") or "cover")
         self._base = None
         self._last_index = -1
         self._last_image = None
@@ -1634,7 +1743,11 @@ class _MediaSource:
                 with Image.open(path) as img:
                     img = img.convert("RGB")
                     fit = str(self.item.get("fit") or "cover")
-                    self._base = (_square(img) if fit != "contain" else _contain(img))
+                    # 차트는 잘리면 안 된다(축·범례가 사라짐). 어두운 배경 위 카드로 올린다.
+                    if fit == "chart":
+                        self._base = _chart_stage(img)
+                    else:
+                        self._base = _contain(img) if fit == "contain" else _square(img)
 
     @property
     def ready(self) -> bool:
@@ -1658,6 +1771,10 @@ class _MediaSource:
             return cached
         if self._base is None:
             self._base = _compose_background((out_size, out_size))
+        if self.fit == "chart":
+            # 차트는 고정된 그림이라 켄번즈 대신 아주 천천히 다가가는 줌만 준다
+            return _scene_crop(self._base, t_local, seg, out_size, zoom_from=1.0,
+                              zoom_to=INSIGHT_CHART_ZOOM)
         keep_still = still or self.kind == "image" and str(self.item.get("fit")) == "contain" \
             or bool(self.scene.get("still"))
         return _scene_crop(self._base, t_local, seg, out_size, still=keep_still)
@@ -1983,14 +2100,17 @@ def _giphy_sources(script: dict, *, allow_fetch: bool, report: dict | None = Non
     scenes = script.get("scenes") or []
     wanted: list[str] = []
     for scene in scenes:
+        if str(scene.get("chart_path") or ""):   # 차트 컷은 밈 대신 그림을 쓴다
+            wanted.append("")
+            continue
         wanted.append(str(scene.get("giphy_query") or giphy_clips.query_for_tags(scene.get("tags"))))
     cached = giphy_clips.cached_clips()
     fetched: list = []
     if allow_fetch:
         try:
             fetched = giphy_clips.ensure_for_queries(
-                wanted, limit=4, exclude=script.get("recent_giphy_ids") or (),
-                max_queries=max_queries)
+                [query for query in wanted if query], limit=4,
+                exclude=script.get("recent_giphy_ids") or (), max_queries=max_queries)
         except Exception as exc:  # noqa: BLE001 - 오프라인이어도 렌더는 계속
             if report is not None:
                 report.setdefault("errors", []).append(f"giphy: {exc}")
@@ -2000,6 +2120,9 @@ def _giphy_sources(script: dict, *, allow_fetch: bool, report: dict | None = Non
     media: list[dict] = []
     for i, scene in enumerate(scenes):
         query = wanted[i] if i < len(wanted) else ""
+        if not query:
+            media.append({"kind": "", "source": "none"})
+            continue
         clip = giphy_clips.pick_clip(clips, prefer_query=query,
                                      exclude=list(script.get("recent_giphy_ids") or []) + used,
                                      seed=f"{script.get('date')}|{script.get('template_id')}|{i}")
@@ -2059,6 +2182,13 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
             if item.get("kind"):
                 fixed[i] = item
         media = fixed
+
+    # ①-2 인사이트 차트 — 밈보다 우선해서 그 컷만 차트로 채운다(비율 유지 + 미세 줌)
+    for i, scene in enumerate(script.get("scenes") or []):
+        chart = Path(str(scene.get("chart_path") or ""))
+        if chart.is_file():
+            media[i] = {"kind": "image", "source": "insight", "path": str(chart), "fit": "chart"}
+            report.setdefault("charts", []).append(str(chart))
 
     # ② 정지 밈 / ③ AI 이미지 / ④ 추상 배경
     for i, scene in enumerate(script.get("scenes") or []):
@@ -2147,7 +2277,8 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
         "audio": bool(wav_path),
         "audio_levels": levels,
         "audio_ok": bool(levels.get("max_db", -999) > -40) if audio else False,
-        "image_source": ("giphy" if "giphy" in sources_used else
+        "image_source": ("insight" if "insight" in sources_used else
+                         "giphy" if "giphy" in sources_used else
                          next((s for s in sources_used if s in ("meme", "cli", "gemini_api")),
                               "fallback")),
         "scene_sources": sources_used,
@@ -2156,6 +2287,8 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
         "giphy_ids": [m.get("giphy_id") for m in media if m.get("giphy_id")],
         "giphy_queries": [m.get("giphy_query") for m in media if m.get("giphy_query")],
         "meme_ids": [m.get("meme_id") for m in media if m.get("meme_id")],
+        "insight_id": script.get("insight_id"),
+        "charts": report.get("charts") or [],
         "template_id": script.get("template_id"),
         "layout": {k: v for k, v in reels_layout(size).items() if v is not None},
         "script": {k: script.get(k) for k in ("date", "template_id", "hook", "punch_data",
