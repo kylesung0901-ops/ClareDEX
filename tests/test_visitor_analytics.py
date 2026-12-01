@@ -685,6 +685,8 @@ class StaticInstrumentationTest(unittest.TestCase):
         self.signup_html = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
         self.track_js = (config.PUBLIC_DIR / "assets" / "track.js").read_text(encoding="utf-8")
         self.admin_html = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
+        # PR #36: 콘솔 본문은 로그인 후에만 내려가는 console.html 로 분리됐다.
+        self.admin_console_html = (config.PUBLIC_DIR / "admin" / "console.html").read_text(encoding="utf-8")
         self.admin_js = (config.PUBLIC_DIR / "admin" / "app.js").read_text(encoding="utf-8")
 
     def test_track_script_is_loaded_on_public_pages(self) -> None:
@@ -713,13 +715,19 @@ class StaticInstrumentationTest(unittest.TestCase):
         self.assertIn('stage("signup_view"', self.track_js)
 
     def test_admin_has_visitors_tab(self) -> None:
-        self.assertIn('data-nav="visitors"', self.admin_html)
-        self.assertIn("방문자 · 유입경로", self.admin_html)
-        self.assertIn('id="visitorFunnel"', self.admin_html)
-        self.assertIn('id="visitorJourneyRows"', self.admin_html)
+        self.assertIn('data-nav="visitors"', self.admin_console_html)
+        self.assertIn("방문자 · 유입경로", self.admin_console_html)
+        self.assertIn('id="visitorFunnel"', self.admin_console_html)
+        self.assertIn('id="visitorJourneyRows"', self.admin_console_html)
         self.assertIn("admin/analytics", self.admin_js)
         self.assertIn("renderFunnel", self.admin_js)
         self.assertIn("renderJourneys", self.admin_js)
+
+    def test_admin_gate_does_not_ship_console_markup(self) -> None:
+        """로그인 전 문서에는 콘솔 본문 마크업이 없어야 한다(PR #36)."""
+        self.assertIn("운영자 로그인", self.admin_html)
+        for console_only in ('data-nav="visitors"', "방문자 · 유입경로", "회원 관리", "수집기 · 시스템"):
+            self.assertNotIn(console_only, self.admin_html, console_only)
 
 
 if __name__ == "__main__":

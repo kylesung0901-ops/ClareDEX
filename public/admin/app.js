@@ -9,7 +9,7 @@
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 
-  const BASE = location.pathname.replace(/admin(\/index\.html)?\/?$/i, "");
+  const BASE = location.pathname.replace(/admin\/(index|console)\.html$/i, "").replace(/admin\/?$/i, "");
   const API = (path) => BASE + "api/" + path;
 
   const PROVIDER_LABEL = { email: "이메일", phone: "휴대폰", kakao: "카카오", google: "구글" , naver: "네이버" };
@@ -131,63 +131,18 @@
     system: null
   };
 
-  /* ------------------------------------------------------------- 로그인 */
-  const loginView = $("#loginView");
+  /* ------------------------------------------------------------- 게이트
+     로그인 화면은 /admin/ (index.html) 이 맡는다. 이 스크립트는 세션이 있는
+     /admin/console.html 에서만 실행되고, 세션이 없으면 서버가 게이트를 다시 내려준다. */
   const appView = $("#appView");
   const sidebar = $("#sidebar");
 
-  function showLogin(message) {
-    appView.hidden = true;
-    loginView.hidden = false;
-    $("#loginForm").hidden = false;
-    $("#staticNotice").hidden = true;
-    $("#gateTitle").textContent = "운영자 로그인";
-    $("#gateLead").textContent = "관리자 콘솔입니다. 운영자 비밀번호를 입력해 주세요.";
-    $("#loginErr").textContent = message || "";
-    const btn = $("#loginBtn");
-    btn.disabled = false;
-    btn.textContent = "로그인 →";
-    $("#password").value = "";
-    document.title = "운영자 로그인 · 클레어덱스";
-    setTimeout(() => $("#password").focus(), 40);
+  function gotoGate() {
+    try { location.replace(BASE + "admin/"); } catch (e) { location.reload(); }
   }
-
-  function showStatic() {
-    appView.hidden = true;
-    loginView.hidden = false;
-    $("#staticNotice").hidden = false;
-    $("#loginForm").hidden = true;
-    $("#gateTitle").textContent = "관리자 콘솔";
-    $("#gateLead").textContent = "운영자 전용 화면입니다.";
-    document.title = "정적 프리뷰 · 관리자 콘솔 · 클레어덱스";
-  }
-
-  $("#loginForm").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const input = $("#password");
-    const password = input.value;
-    if (!password) {
-      $("#loginErr").textContent = "비밀번호를 입력해 주세요.";
-      input.focus();
-      return;
-    }
-    const btn = $("#loginBtn");
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span> 확인 중…';
-    $("#loginErr").textContent = "";
-    try {
-      const { status, data } = await api("admin/login", postJSON({ password }));
-      if (status === 200 && data.ok) {
-        input.value = "";
-        await enterApp();
-        return;
-      }
-      showLogin(data.error || "비밀번호가 올바르지 않습니다.");
-    } catch (e) {
-      if (e instanceof StaticMode) { showStatic(); return; }
-      showLogin("로그인 요청을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.");
-    }
-  });
+  /* 세션이 끊긴 화면에서 같은 이름을 쓰는 코드(api 401 처리)를 그대로 둔다. */
+  function showLogin() { gotoGate(); }
+  function showStatic() { gotoGate(); }
 
   async function logout() {
     try { await api("admin/logout", postJSON({})); } catch (e) { /* 화면은 어차피 게이트로 */ }
@@ -197,9 +152,10 @@
     state.drafts = [];
     state.draft = null;
     if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
-    showLogin("로그아웃되었습니다.");
+    gotoGate();
   }
-  $("#logoutBtn").addEventListener("click", logout);
+  const logoutBtn = $("#logoutBtn");
+  if (logoutBtn) logoutBtn.addEventListener("click", logout);
 
   /* ------------------------------------------------------------- 라우터 */
   function go(name) {
@@ -1595,7 +1551,6 @@
 
   /* ============================================================= 시작 */
   async function enterApp() {
-    loginView.hidden = true;
     appView.hidden = false;
     try {
       const { data } = await api("admin/session");
@@ -1616,11 +1571,8 @@
   (async function init() {
     try {
       const { data } = await api("admin/session");
-      if (data.authenticated) await enterApp();
-      else showLogin("");
-    } catch (e) {
-      if (e instanceof StaticMode) { showStatic(); return; }
-      showLogin("");
-    }
+      if (data.authenticated) { await enterApp(); return; }
+    } catch (e) { /* 세션 확인 실패도 게이트로 */ }
+    gotoGate();
   })();
 })();

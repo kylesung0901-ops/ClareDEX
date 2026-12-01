@@ -151,6 +151,17 @@
     stage("s_gate_hit", { title: title || "무료 가입 게이트", once: true });
   }
 
+  /* CTA 4종(가입·텔레그램·1:1 문의·Pro 대기)과 상세 모달 행동을 따로 센다.
+     name: hero_cta_click · cta_click · inquiry_click · pro_waitlist_submit ·
+           alarm_preview_tap · push_permission_allow · detail_modal_open · source_link_click
+     label: 어느 버튼인지(cta_id) — 운영자 화면에서 '어느 버튼이 가입을 만들었는지'로 읽린다. */
+  var CTA_EVENTS = ["hero_cta_click", "cta_click", "inquiry_click", "pro_waitlist_submit",
+                    "alarm_preview_tap", "push_permission_allow", "detail_modal_open", "source_link_click"];
+  function cta(name, label) {
+    if (CTA_EVENTS.indexOf(name) === -1) return;
+    stage(name, { title: String(label || "").slice(0, 120), once: true });
+  }
+
   /* 체류 시간: 페이지를 벗어날 때 한 번만, ms 만 보낸다(개인정보 없음). */
   function watchDwell() {
     var startedAt = Date.now();
@@ -203,7 +214,9 @@
     watchDwell();
   }
 
-  window.ClareDEXTrack = { stage: stage, gate: gate, visitorId: visitorId, sessionId: sessionId,
+  window.ClareDEXTrack = { stage: stage, gate: gate, cta: cta, attribution: attribution,
+                           ctaEvents: CTA_EVENTS.slice(),
+                           visitorId: visitorId, sessionId: sessionId,
                            automated: automated };
 
   if (document.readyState === "loading") {

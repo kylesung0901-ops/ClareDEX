@@ -27,10 +27,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201v27">
-<script src="assets/track.js?v=20261201v27" defer></script>
-<script src="assets/push.js?v=20261201v27" defer></script>
-<script src="assets/app.js?v=20261201v27" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261201v28">
+<script src="assets/track.js?v=20261201v28" defer></script>
+<!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
+<script src="assets/push.js?v=20261201v28" defer></script>
+<script src="assets/app.js?v=20261201v28" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -93,20 +94,26 @@
 
 <!-- 시장 지표: 얇은 한 줄 -->
 <div class="ticker" role="region" aria-label="실시간 시장 지표">
-  <div class="wrap ticker-inner" id="ticker" role="list">
-    <span class="ticker-live" aria-hidden="true"><span class="live-dot"></span>LIVE</span>
-    <span class="tick tick-skeleton" role="listitem"><b>BTC/KRW</b> 불러오는 중…</span>
-  </div>
+  <div class="wrap ticker-inner" id="ticker" role="list"><!--ssr:ticker--><span class="ticker-live" aria-hidden="true"><span class="live-dot"></span>LIVE</span>
+    <span class="tick tick-skeleton" role="listitem"><b>BTC/KRW</b> 불러오는 중…</span><!--/ssr:ticker--></div>
 </div>
 
 <main class="col" id="main" tabindex="-1">
 
-  <!-- 히어로 -->
+  <!-- 히어로 — 결핍 1+2+3 소구 · CTA 4종 역할 분리 (가입/텔레그램/문의/Pro 대기) -->
   <section class="hero" aria-labelledby="heroTitle">
     <span class="eyebrow">OFFICIAL BREAKING</span>
-    <h1 id="heroTitle">공식 원문으로 읽는 오늘의 시장</h1>
+    <h1 id="heroTitle">뉴스로 보면 이미 늦습니다. 공식 원문 3초 결론</h1>
     <span class="hero-rule" aria-hidden="true"></span>
-    <p class="hero-sub">오늘의 시장, 공식 원문 3초 결론</p>
+    <p class="hero-sub">찌라시 빼고 기관 원문 수치와 확인 시각(KST)만, 내 종목만 골라 잠금화면 푸시로</p>
+
+    <div class="hero-cta" id="heroCta" role="group" aria-label="시작하기">
+      <a class="btn btn-gold hero-cta-main" id="heroSignup" href="signup.html?cta_id=hero_signup" data-cta="hero_signup">내 종목 S등급 푸시 받기 <span aria-hidden="true">→</span></a>
+      <a class="hero-cta-alt" id="heroTelegram" href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener" data-cta="hero_telegram">텔레그램 실시간 속보</a>
+      <a class="hero-cta-alt" id="heroInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="hero_inquiry">1:1 문의 · 설정 요청</a>
+      <button class="hero-cta-alt hero-cta-pro" id="heroPro" type="button" data-cta="hero_pro" aria-haspopup="dialog" aria-controls="proScrim">Pro 대기 신청</button>
+    </div>
+    <p class="hero-cta-fine">가입은 휴대폰 인증 한 번 · 광고 전화 없음 · 언제든 해지</p>
   </section>
 
   <!-- 10초 안에 '내 이득' 보여주기: 방금 뜬 S등급이 내 폰에 오는 모습을 1탭으로 체험 -->
@@ -119,8 +126,8 @@
     <div class="aha-phone" aria-hidden="true">
       <div class="aha-phone-bar"><span class="aha-cam"></span><span class="aha-now">지금</span></div>
       <div class="aha-sms" id="ahaSms">
-        <p class="aha-sms-head">클레어덱스 <span>실시간 푸시</span></p>
-        <p class="aha-sms-line" id="ahaLine1">[S등급] 삼성전자 8-K 긴급 공시 접수</p>
+        <p class="aha-sms-head">클레어덱스 <span>실시간 푸시</span><span class="aha-sample" id="ahaSampleBadge">[예시]</span></p>
+        <p class="aha-sms-line" id="ahaLine1"><span id="ahaLine1Text">[S등급] 삼성전자 8-K 긴급 공시 접수</span></p>
         <p class="aha-sms-line" id="ahaLine2">3초 결론 · 자사주 매입 10조, 수급 개선 기대</p>
         <p class="aha-sms-line aha-sms-meta" id="ahaLine3">원문 확인 21:04 KST · 내 관심종목 알림</p>
       </div>
@@ -132,7 +139,7 @@
       <button class="aha-tap" type="button" data-aha="fng" aria-pressed="false">공포탐욕 10</button>
     </div>
 
-    <a class="btn btn-gold btn-block aha-cta" id="ahaCta" href="signup.html?from=hero-aha">내 폰으로 바로 받기 →</a>
+    <a class="btn btn-gold btn-block aha-cta" id="ahaCta" href="signup.html?from=hero-aha&amp;cta_id=hero_aha">내 폰으로 바로 받기 →</a>
     <p class="aha-fine">휴대폰 인증 한 번 · 잠금화면 푸시 · 광고 전화 없음 · 언제든 해지</p>
   </section>
 
@@ -181,26 +188,25 @@
   </section>
 
   <!-- 오늘의 한 장 (다크 카드 1장) -->
-  <section class="featured" id="featured" aria-labelledby="featuredTitle">
+  <section class="featured" id="featured" aria-labelledby="featuredTitle"><!--ssr:featured-->
     <p class="featured-label" id="featuredMeta">오늘의 한 장 · 확인 중</p>
     <h2 id="featuredTitle">지금 가장 먼저 확인된 공식 원문을 불러오고 있습니다.</h2>
     <p class="featured-body" id="featuredBody">발표가 확인되는 즉시 3줄 요약과 시장 영향 한 줄로 정리해 드립니다.</p>
-    <a class="btn btn-gold" id="featuredCta" href="signup.html?from=featured">내 종목 야간 S등급 비상벨 켜기 →</a>
+    <a class="btn btn-gold" id="featuredCta" href="signup.html?from=featured">내 종목 야간 S등급 비상벨 켜기 →</a><!--/ssr:featured-->
   </section>
 
   <!-- 주요 속보 캐러셀 -->
   <section class="carousel-block" aria-labelledby="carouselLabel">
     <p class="section-label" id="carouselLabel">주요 속보</p>
     <div class="carousel" id="carousel">
-      <div class="carousel-track" id="carouselTrack">
+      <div class="carousel-track" id="carouselTrack"><!--ssr:carousel-->
         <article class="story-card">
           <p class="story-label">확인 중</p>
           <h3>주요 속보를 불러오고 있습니다.</h3>
           <p class="story-excerpt">잠시만 기다려 주세요.</p>
           <p class="story-time">—</p>
-        </article>
-      </div>
-      <div class="carousel-dots" id="carouselDots" role="tablist" aria-label="주요 속보 넘기기"></div>
+        </article><!--/ssr:carousel--></div>
+      <div class="carousel-dots" id="carouselDots" role="tablist" aria-label="주요 속보 넘기기"><!--ssr:carousel-dots--><!--/ssr:carousel-dots--></div>
     </div>
   </section>
 
@@ -208,7 +214,7 @@
   <section class="latest" id="breaking" aria-labelledby="latestLabel">
     <div class="latest-head">
       <p class="section-label" id="latestLabel">최신 속보</p>
-      <p class="latest-meta" id="countLine">오늘 확인 <strong>0</strong>건</p>
+      <p class="latest-meta" id="countLine"><!--ssr:count-->오늘 확인 <strong>0</strong>건<!--/ssr:count--></p>
     </div>
 
     <!-- 관심자산 1초 미리보기: 로그인 없이 한 번 눌러 공식 원문만 보기 -->
@@ -274,8 +280,8 @@
 
     <!-- 필터·검색으로 목록이 바뀔 때만 건수를 읽어 준다(카드 전체를 다시 읽지 않게 live 영역을 따로 둔다) -->
     <p class="sr-only" id="feedLive" role="status" aria-live="polite"></p>
-    <div class="feed" id="feed" role="region" aria-label="최신 속보 목록">
-      <div class="feed-empty">공식 원문을 확인하는 중입니다…</div>
+    <div class="feed" id="feed" role="region" aria-label="최신 속보 목록"><!--ssr:feed-->
+      <div class="feed-empty">공식 원문을 확인하는 중입니다…</div><!--/ssr:feed-->
     </div>
   </section>
 
@@ -283,18 +289,18 @@
   <section class="schedule" id="calendar" aria-labelledby="scheduleLabel">
     <p class="section-label" id="scheduleLabel">공식 일정 · KST</p>
 
-    <div class="next-event">
+    <div class="next-event"><!--ssr:calendar-next-->
       <h3 class="next-title" id="cdTitle">공식 일정 불러오는 중</h3>
       <div class="next-row">
         <p class="next-org" id="cdOrg">기관 공식 일정 확인 중</p>
         <p class="next-clock" id="cdClock">D-00 00:00:00</p>
       </div>
       <p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span><a id="cdWatch" href="signup.html?watch=FOMC">이 일정 발표 알림 받기 →</a></p>
-      <p class="next-sub"><span id="cdNote">공식 일정 원문에서 확인한 시각입니다.</span> <a id="cdLink" href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener">공식 일정 ↗</a></p>
+      <p class="next-sub"><span id="cdNote">공식 일정 원문에서 확인한 시각입니다.</span> <a id="cdLink" href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener">공식 일정 ↗</a></p><!--/ssr:calendar-next-->
     </div>
 
-    <ul class="event-list" id="eventList">
-      <li class="event-empty">공식 일정을 불러오는 중입니다…</li>
+    <ul class="event-list" id="eventList"><!--ssr:calendar-list-->
+      <li class="event-empty">공식 일정을 불러오는 중입니다…</li><!--/ssr:calendar-list-->
     </ul>
   </section>
 
@@ -465,6 +471,12 @@
         <span class="detail-share-hint" id="detailShareHint">이 속보의 3초 요약을 그대로 보낼 수 있습니다.</span>
       </div>
     </div>
+
+    <!-- 상세 하단 고정: 해석이 궁금하면 바로 사람에게, 받아보고 싶으면 바로 가입으로 -->
+    <div class="detail-cta-row" id="detailCtaRow">
+      <a class="detail-cta-inquiry" id="detailInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="detail_inquiry">1:1 문의 · 이 발표 해석 물어보기</a>
+      <a class="detail-cta-signup" id="detailSignup" href="signup.html?cta_id=detail_signup">내 종목 푸시 받기</a>
+    </div>
   </div>
 </div>
 
@@ -596,6 +608,46 @@
   </div>
 </div>
 
+<!-- Pro 대기 신청 · 국내주식 출시 알림 · 1:1 문의 리드: 번호 한 줄만 남기고 대기명단에 올린다 (POST /api/leads) -->
+<div class="lead-scrim" id="proScrim" hidden>
+  <div class="lead-modal" id="proModal" role="dialog" aria-modal="true" aria-labelledby="proTitle" tabindex="-1">
+    <button class="lead-close" id="proClose" type="button" aria-label="닫기">×</button>
+    <p class="lead-eyebrow" id="proEyebrow">PRO WAITLIST</p>
+    <h2 class="lead-title" id="proTitle">Pro 대기 신청</h2>
+    <p class="lead-sub" id="proSub">무지연 속보·공시 상세 천착·무제한 관심종목을 먼저 엽니다. 번호만 남기면 출시 당일 순서대로 알려드립니다.</p>
+
+    <form class="lead-form" id="proForm" novalidate>
+      <label class="lead-label" for="proPhone">휴대폰 번호 <span class="lead-req">필수</span></label>
+      <input class="lead-input" id="proPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="010-1234-5678" maxlength="20" required>
+
+      <label class="lead-label" for="proInterest">관심분야 <span class="lead-opt">선택</span></label>
+      <select class="lead-input" id="proInterest">
+        <option value="">골라 주세요</option>
+        <option value="미국주식 공시">미국주식 공시</option>
+        <option value="국내주식(DART)">국내주식(DART)</option>
+        <option value="연준·경제지표">연준·경제지표</option>
+        <option value="코인·김프">코인·김프</option>
+        <option value="전체">전체</option>
+      </select>
+
+      <label class="lead-label" for="proNote">하고 싶은 설정이 있으면 <span class="lead-opt">선택</span></label>
+      <input class="lead-input" id="proNote" type="text" maxlength="120" placeholder="예: 삼성전자 공시만, 야간에도 받기">
+
+      <button class="btn btn-gold btn-block lead-submit" id="proSubmit" type="submit">대기명단에 올리기 →</button>
+      <p class="lead-msg" id="proMsg" role="status"></p>
+    </form>
+
+    <div class="lead-done" id="proDone" hidden>
+      <p class="lead-done-title">명단에 올렸습니다 ✓</p>
+      <p class="lead-done-text" id="proDoneText">출시 준비가 끝나면 이 번호로 먼저 알려드립니다.</p>
+      <a class="btn btn-ghost btn-block" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="pro_telegram">지금 바로 물어보기 · 텔레그램 1:1 문의 t.me/claredex_kr ↗</a>
+      <button class="lead-again" id="proAgain" type="button">다시 닫기</button>
+    </div>
+
+    <p class="lead-fine">번호는 Pro 출시 안내와 1:1 답변에만 씁니다. 광고 전화는 보내지 않습니다.</p>
+  </div>
+</div>
+
 <script>
 (function () {
   "use strict";
@@ -607,6 +659,8 @@
   const gateTrack = (label) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.gate) window.ClareDEXTrack.gate(label); } catch (e) { /* noop */ } };
   const trackExplore = () => track("feed_explore", { once: true });
   const state = { category: "all", importance: null, posts: [], featured: null, watch: null, query: "", favOnly: false };
+  /* 서버가 첫 HTML 에 넣어 둔 초기 데이터(SSR 프리로드). 없으면(정적 호스팅·구버전) fetch 로만 채운다. */
+  const PRELOAD = (function () { try { return window.__CLAREDEX_PRELOAD__ || null; } catch (e) { return null; } })();
 
   /* 정적 호스팅(GitHub Pages) 대응: API 가 없으면 public/data/*.json 스냅샷으로 대체 */
   const API = { ticker: "/api/ticker", market: "/api/market", posts: "/api/posts?limit=60", calendar: "/api/calendar", stats: "/api/stats" };
@@ -1183,6 +1237,18 @@
     renderSearchStatus(list.length, q);
     renderFeedLive(list.length);
     if (!list.length) {
+      /* 국내주식: 아직 macro·us-stock·coin 만 수집한다 — 빈 목록 대신 정직하게 알리고 리드를 받는다 */
+      if (state.category === "kr-stock") {
+        feed.innerHTML = `<div class="feed-empty feed-soon">
+          <b>DART 국내주식 공시 연동 준비 중입니다.</b><br>
+          지금은 미국 공시·연준·경제지표만 공식 원문으로 확인합니다. 국내 종목은 DART 원문을 붙이는 중입니다.
+          <button class="btn btn-gold btn-sm feed-soon-cta" id="krStockWait" type="button">[출시 알림·종목 요청하기]</button>
+          <p class="feed-soon-fine">번호를 남기면 연동되는 순간 그 종목으로 알림을 보내드립니다.</p>
+        </div>`;
+        const waitBtn = $("#krStockWait");
+        if (waitBtn) waitBtn.addEventListener("click", () => openLead("inquiry", "kr_stock_request"));
+        return;
+      }
       if (q) {
         feed.innerHTML = `<div class="feed-empty">‘${esc(q)}’에 맞는 속보가 없습니다.<br>다른 종목·키워드로 찾아보세요. <button class="link-button feed-empty-reset" type="button" id="feedEmptyReset">검색 지우기</button></div>`;
         const reset = $("#feedEmptyReset");
@@ -1501,22 +1567,27 @@
   async function loadCalendar() {
     try {
       const data = await getJSON(API.calendar, SNAPSHOT.calendar);
-      events = (data.events || []).slice().sort((a, b) => new Date(a.datetime_kst) - new Date(b.datetime_kst));
-      nextEvent = events.find((e) => new Date(e.datetime_kst).getTime() > Date.now()) || events[events.length - 1];
-      if (!nextEvent) {
-        $("#cdTitle").textContent = "등록된 공식 일정이 없습니다";
-        $("#cdOrg").textContent = "일정이 등록되면 알려드립니다";
-        $("#cdClock").textContent = "";
-        $("#eventList").innerHTML = '<li class="event-empty">등록된 공식 일정이 없습니다.</li>';
-        return;
-      }
-      renderNext();
-      renderSchedule();
+      applyCalendar(data);
     } catch (e) {
       $("#cdTitle").textContent = "일정을 불러오지 못했습니다";
       $("#cdOrg").textContent = "잠시 후 새로고침해 주세요";
       $("#eventList").innerHTML = '<li class="event-empty">공식 일정을 불러오지 못했습니다.</li>';
     }
+  }
+
+  /* 첫 HTML 프리로드와 /api/calendar 가 같은 렌더를 쓰도록 분리 */
+  function applyCalendar(data) {
+    events = ((data && data.events) || []).slice().sort((a, b) => new Date(a.datetime_kst) - new Date(b.datetime_kst));
+    nextEvent = events.find((e) => new Date(e.datetime_kst).getTime() > Date.now()) || events[events.length - 1];
+    if (!nextEvent) {
+      $("#cdTitle").textContent = "등록된 공식 일정이 없습니다";
+      $("#cdOrg").textContent = "일정이 등록되면 알려드립니다";
+      $("#cdClock").textContent = "";
+      $("#eventList").innerHTML = '<li class="event-empty">등록된 공식 일정이 없습니다.</li>';
+      return;
+    }
+    renderNext();
+    renderSchedule();
   }
 
   function tickClock() {
@@ -1761,6 +1832,14 @@
 
     $("#detailSource").textContent = `${post.source_grade || "공식 원문"} · 확인 시각 ${absTime(post.verified_at)} KST — 클레어덱스는 공식 원문에서 확인한 사실만 3초 요약으로 정리합니다.`;
 
+    /* 하단 고정 CTA — 보고 있는 이 발표를 그대로 문의·가입으로 이어 준다 */
+    const detailSignup = $("#detailSignup");
+    if (detailSignup) {
+      const watchKey = watchKeyForPost(post);
+      detailSignup.href = "signup.html?cta_id=detail_signup"
+        + (watchKey ? `&watch=${encodeURIComponent(watchKey)}` : "");
+    }
+
     $("#commentList").textContent = "";
     $("#commentEmpty").hidden = false;
     $("#commentCount").textContent = "0";
@@ -1778,6 +1857,7 @@
     $("#detailModal").focus({ preventScroll: true });
     /* 어느 글을 열어 봤는지 — "어느 화면까지 확인했나"의 상세 단계 */
     track("detail_modal", { title: post.title });
+    ctaTrack("detail_modal_open", post.title);
     loadEngagement(post);
   }
 
@@ -2865,14 +2945,161 @@
       const key = tap.dataset.aha;
       const sample = AHA_SAMPLES[key];
       if (!sample) return;
-      $("#ahaLine1").textContent = sample[0];
+      $("#ahaLine1Text").textContent = sample[0];
       $("#ahaLine2").textContent = sample[1];
       $("#ahaLine3").textContent = sample[2];
       $$(".aha-tap", ahaBox).forEach((b) => b.setAttribute("aria-pressed", String(b === tap)));
       /* 1탭 체험 = 비상벨·일정 단계 도달로 남긴다 */
       track("alert_or_schedule", { title: "상단 비상벨 체험", once: true });
+      ctaTrack("alarm_preview_tap", "상단 알림 미리보기 · " + key);
     });
   }
+
+  /* ============================================================ CTA 4종 · 리드(Pro 대기/문의)
+     버튼을 다 누르면 무엇이 일어나는지 달라야 한다.
+     ① 가입(알림) → signup.html · ② 텔레그램 속보 → 채널 · ③ 1:1 문의 → 텔레그램 개인 · ④ Pro 대기 → /api/leads */
+  function ctaTrack(name, title) {
+    try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage(name, { title: title || "", once: true }); } catch (e) { /* noop */ }
+  }
+
+  /* 보고 있던 글 + 담은 종목 + 유입 경로를 한 줄로 — 문의·대기 신청 리드에 문맥을 남긴다 */
+  function leadContext() {
+    const post = DETAIL.post || (state.posts[0] || null);
+    let utm = "";
+    try { utm = new URLSearchParams(location.search).get("utm_source") || ""; } catch (e) { utm = ""; }
+    const favs = (typeof myFavKeys === "function" ? myFavKeys() : []) || [];
+    return {
+      source_post_id: post ? post.id : null,
+      source_title: post ? post.title : "",
+      utm_source: utm || (window.ClareDEXTrack && window.ClareDEXTrack.attribution ? window.ClareDEXTrack.attribution().utm_source : "") || "",
+      favs: favs
+    };
+  }
+
+  const LEAD = { kind: "pro_waitlist", cta: "hero_pro", busy: false };
+  const PRO_COPY = {
+    pro_waitlist: {
+      eyebrow: "PRO WAITLIST",
+      title: "Pro 대기 신청",
+      sub: "무지연 속보·공시 상세 해석·무제한 관심종목을 먼저 엽니다. 번호만 남기면 출시 당일 순서대로 알려드립니다.",
+      done: "출시 준비가 끝나면 이 번호로 먼저 알려드립니다."
+    },
+    inquiry: {
+      eyebrow: "RELEASE NOTICE · 1:1",
+      title: "출시 알림 · 종목 요청",
+      sub: "아직 수집하지 않는 종목·공시를 알려주세요. 연동되는 순간 그 종목으로 알림을 보내드립니다.",
+      done: "요청을 접수했습니다. 연동이 끝나면 이 번호로 알려드립니다."
+    }
+  };
+
+  function openLead(mode, ctaId) {
+    const scrim = $("#proScrim");
+    if (!scrim) return;
+    LEAD.kind = mode === "inquiry" ? "inquiry" : "pro_waitlist";
+    LEAD.cta = ctaId || (LEAD.kind === "inquiry" ? "kr_stock_request" : "hero_pro");
+    const copy = PRO_COPY[LEAD.kind];
+    $("#proEyebrow").textContent = copy.eyebrow;
+    $("#proTitle").textContent = copy.title;
+    $("#proSub").textContent = copy.sub;
+    $("#proMsg").textContent = "";
+    $("#proForm").hidden = false;
+    $("#proDone").hidden = true;
+    $("#proPhone").required = LEAD.kind === "pro_waitlist";
+    $("#proInterest").value = LEAD.kind === "inquiry" ? "국내주식(DART)" : "";
+    $("#proNote").value = "";
+    scrim.hidden = false;
+    $("#proModal").focus({ preventScroll: true });
+    const label = LEAD.kind === "inquiry" ? "국내주식 종목 요청" : "히어로 Pro 대기";
+    ctaTrack(LEAD.kind === "inquiry" ? "cta_click" : "hero_cta_click", label);
+  }
+
+  function closeLead() {
+    const scrim = $("#proScrim");
+    if (scrim) scrim.hidden = true;
+  }
+
+  async function submitLead(ev) {
+    ev.preventDefault();
+    if (LEAD.busy) return;
+    const phone = ($("#proPhone").value || "").trim();
+    const interest = ($("#proInterest").value || "").trim();
+    const note = ($("#proNote").value || "").trim();
+    const msg = $("#proMsg");
+    if (LEAD.kind === "pro_waitlist" && !phone) {
+      msg.textContent = "번호를 입력해 주세요. 출시 소식을 이 번호로 먼저 보냅니다.";
+      $("#proPhone").focus();
+      return;
+    }
+    LEAD.busy = true;
+    const btn = $("#proSubmit");
+    btn.disabled = true;
+    btn.textContent = "올리는 중…";
+    msg.textContent = "";
+    const ctx = leadContext();
+    try {
+      const res = await fetch("/api/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: LEAD.kind, phone: phone || undefined, interest: interest || undefined,
+          note: note || undefined, cta_id: LEAD.cta,
+          source_post_id: ctx.source_post_id || undefined, source_title: ctx.source_title || undefined,
+          utm_source: ctx.utm_source || undefined
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "신청을 보내지 못했습니다.");
+      $("#proForm").hidden = true;
+      $("#proDone").hidden = false;
+      $("#proDoneText").textContent = data.message || PRO_COPY[LEAD.kind].done;
+      ctaTrack(LEAD.kind === "inquiry" ? "cta_click" : "pro_waitlist_submit", LEAD.cta);
+    } catch (err) {
+      msg.textContent = err.message || "신청을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    } finally {
+      LEAD.busy = false;
+      btn.disabled = false;
+      btn.textContent = "대기명단에 올리기 →";
+    }
+  }
+
+  const heroProBtn = $("#heroPro");
+  if (heroProBtn) heroProBtn.addEventListener("click", () => openLead("pro_waitlist", "hero_pro"));
+  const proForm = $("#proForm");
+  if (proForm) proForm.addEventListener("submit", submitLead);
+  const proClose = $("#proClose");
+  if (proClose) proClose.addEventListener("click", closeLead);
+  const proAgain = $("#proAgain");
+  if (proAgain) proAgain.addEventListener("click", closeLead);
+  const proScrimEl = $("#proScrim");
+  if (proScrimEl) proScrimEl.addEventListener("click", (e) => { if (e.target === proScrimEl) closeLead(); });
+
+  /* 히어로 CTA 4종 — 가입·텔레그램·문의·Pro 대기를 따로 센다 */
+  const heroSignup = $("#heroSignup");
+  if (heroSignup) heroSignup.addEventListener("click", () => ctaTrack("hero_cta_click", "hero_signup"));
+  const heroTelegram = $("#heroTelegram");
+  if (heroTelegram) heroTelegram.addEventListener("click", () => ctaTrack("hero_cta_click", "hero_telegram"));
+  const heroInquiry = $("#heroInquiry");
+  if (heroInquiry) heroInquiry.addEventListener("click", () => {
+    const ctx = leadContext();
+    const bits = ["1:1 문의"];
+    if (ctx.source_title) bits.push("글: " + String(ctx.source_title).slice(0, 60));
+    if (ctx.favs.length) bits.push("관심: " + ctx.favs.join(","));
+    if (ctx.utm_source) bits.push("유입: " + ctx.utm_source);
+    ctaTrack("inquiry_click", bits.join(" · "));
+  });
+  /* 문의 링크를 실제로 열 때도 같은 문맥을 한 번 더 남긴다(새 탭으로 나가면 이 페이지의 이벤트만 남는다) */
+  if (heroTelegram) heroTelegram.addEventListener("auxclick", () => ctaTrack("hero_cta_click", "hero_telegram"));
+
+  /* 상세 모달 하단 고정 CTA — 해석 질문과 가입을 한 줄에 둔다 */
+  const detailInquiry = $("#detailInquiry");
+  if (detailInquiry) detailInquiry.addEventListener("click", () => {
+    const ctx = leadContext();
+    ctaTrack("inquiry_click", "상세 · " + String(ctx.source_title || "발표 해석").slice(0, 80));
+  });
+  const detailSignupLink = $("#detailSignup");
+  if (detailSignupLink) detailSignupLink.addEventListener("click", () => ctaTrack("cta_click", "detail_signup"));
+  const cdLinkEl = $("#cdLink");
+  if (cdLinkEl) cdLinkEl.addEventListener("click", () => ctaTrack("source_link_click", "공식 일정 원문"));
   /* 무료 가입 게이트 — 상단 체험 CTA · 잠금 카드 · 전환 바 */
   [["#ahaCta", "상단 내 폰으로 받기"], ["#alertBar", "상단 비상벨 바"], ["#featuredCta", "오늘의 한 장"],
    ["#convertBar", "내 종목 저장 바"], ["#flowCta", "S등급 잠금 카드"], [".pulse-cta", "시장 지표 CTA"]]
@@ -2903,8 +3130,53 @@
   const initialWatch = new URLSearchParams(location.search).get("watch");
   const initialKey = initialWatch ? (watchByKey(initialWatch) ? initialWatch : WATCH_ALIAS[initialWatch]) : null;
   if (initialKey && watchByKey(initialKey)) state.watch = initialKey;
+  /* ------------------------------------------------ 첫 HTML 프리로드 반영
+     서버가 이미 그려 보낸 값과 같지만, JS 상태(state)도 같이 맞춰 둔다 — 타자·필터·모달이 바로 쓸 수 있게. */
+  function hydrateFromPreload() {
+    if (!PRELOAD) return;
+    try {
+      if (Array.isArray(PRELOAD.posts) && PRELOAD.posts.length) {
+        state.posts = PRELOAD.posts;
+        renderAll();
+      }
+      const stats = PRELOAD.stats || {};
+      if (stats.today || stats.recent) renderCount(stats.today, stats.recent);
+      if (PRELOAD.ticker) {
+        if ((PRELOAD.ticker.items || []).length) renderTickerItems(PRELOAD.ticker);
+        renderMarketPulse(PRELOAD.ticker);
+      }
+      if (PRELOAD.calendar) applyCalendar(PRELOAD.calendar);
+      renderAhaSample();
+    } catch (e) { /* 프리로드가 깨져도 아래 fetch 가 다시 맞춘다 */ }
+  }
+
+  /* 상단 알림 미리보기 — 오늘 실제 S등급이 있으면 그 속보를, 없으면 [예시] 배지를 달고 예시를 보여준다. */
+  function renderAhaSample() {
+    const badge = $("#ahaSampleBadge");
+    const line1 = $("#ahaLine1Text");
+    if (!line1) return;
+    const todayKey = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
+    const real = state.posts.find((p) => imp(p) === "S" && kstDate(p.verified_at) === todayKey);
+    if (!real) {
+      if (badge) badge.hidden = false;
+      AHA_SAMPLES.s = ["[S등급] 삼성전자 8-K 긴급 공시 접수", "3초 결론 · 자사주 매입 10조, 수급 개선 기대", "원문 확인 21:04 KST · 내 관심종목 알림"];
+      return;
+    }
+    if (badge) badge.hidden = true;
+    const lines = cleanLines(real);
+    AHA_SAMPLES.s = [
+      `[S등급] ${real.title}`,
+      `3초 결론 · ${lines[0] || real.title}`,
+      `원문 확인 ${mdhm(real.verified_at)} KST · 내 관심종목 알림`
+    ];
+    line1.textContent = AHA_SAMPLES.s[0];
+    $("#ahaLine2").textContent = AHA_SAMPLES.s[1];
+    $("#ahaLine3").textContent = AHA_SAMPLES.s[2];
+  }
+
   loadFavs();
   renderFav();
+  hydrateFromPreload();
   loadTicker();
   loadMarket();
   loadCalendar();

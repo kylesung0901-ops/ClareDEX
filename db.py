@@ -266,6 +266,28 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 
 CREATE INDEX IF NOT EXISTS idx_push_active  ON push_subscriptions(active);
 CREATE INDEX IF NOT EXISTS idx_push_phone   ON push_subscriptions(user_phone);
+
+-- 리드 · 문의 (PR #36).
+-- 가입 전에 남기는 신호를 사실대로 모은다: Pro 대기 신청(pro_waitlist) · 1:1 문의(inquiry).
+-- 전화번호는 필수가 아니다(텔레그램·이메일 문의는 contact 만 남긴다). 상태는 운영자가 손으로 바꾼다.
+CREATE TABLE IF NOT EXISTS leads (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind           TEXT NOT NULL,
+    phone          TEXT,
+    contact        TEXT,
+    interest       TEXT,
+    source_post_id INTEGER,
+    source_title   TEXT,
+    utm_source     TEXT,
+    cta_id         TEXT,
+    status         TEXT NOT NULL DEFAULT 'waiting',
+    note           TEXT,
+    created_at     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_leads_kind    ON leads(kind, status);
+CREATE INDEX IF NOT EXISTS idx_leads_phone   ON leads(phone);
 """
 
 
@@ -1941,21 +1963,50 @@ MICRO_STAGE_RANK = {
     "signup_phone_start": 5,    # 가입 화면에서 전화번호 입력 시작
     "signup_otp_sent": 5,       # 인증번호 발송 성공
     "dwell": 1,                 # 페이지 이탈 시 체류 시간(개인정보 없음)
+    # PR #36 — CTA 4종 역할 분리 이후 '어느 버튼이 무엇을 낳았는지'만 따로 센다.
+    "hero_cta_click": 1,        # 히어로 CTA 4종 클릭 (cta_id 별)
+    "cta_click": 1,             # 그 밖의 CTA 클릭 (가입·일정·시뮬레이터)
+    "inquiry_click": 5,         # 1:1 문의 클릭 — 가입 대신 사람에게 말을 거는 의향
+    "pro_waitlist_submit": 5,   # Pro 대기 신청 제출 (번호를 남김)
+    "alarm_preview_tap": 4,     # 알림 미리보기 1탭 체험 (비상벨·일정 단계)
+    "push_permission_allow": 4, # 브라우저 푸시 권한 허용
+    "detail_modal_open": 3,     # 상세 모달 열기
+    "source_link_click": 3,     # 상세에서 공식 원문 링크 클릭
 }
 MICRO_STAGE_LABELS = {
     "s_gate_hit": "가입 게이트 클릭",
     "signup_phone_start": "전화번호 입력 시작",
     "signup_otp_sent": "인증번호 발송",
     "dwell": "체류 시간",
+    "hero_cta_click": "히어로 CTA 클릭",
+    "cta_click": "CTA 클릭",
+    "inquiry_click": "1:1 문의 클릭",
+    "pro_waitlist_submit": "Pro 대기 신청",
+    "alarm_preview_tap": "알림 미리보기 탭",
+    "push_permission_allow": "푸시 권한 허용",
+    "detail_modal_open": "상세 모달 열기",
+    "source_link_click": "원문 링크 클릭",
 }
 MICRO_STAGE_SHORT = {
     "s_gate_hit": "게이트",
     "signup_phone_start": "번호입력",
     "signup_otp_sent": "인증발송",
     "dwell": "체류",
+    "hero_cta_click": "히어로CTA",
+    "cta_click": "CTA",
+    "inquiry_click": "문의",
+    "pro_waitlist_submit": "Pro대기",
+    "alarm_preview_tap": "알림탭",
+    "push_permission_allow": "푸시허용",
+    "detail_modal_open": "상세",
+    "source_link_click": "원문",
 }
 # 여정(breadcrumb)에 한 줄로 남기는 세부 단계. 체류 시간은 여정을 어지럽히므로 남기지 않는다.
-JOURNEY_MICRO_STAGES = ("s_gate_hit", "signup_phone_start", "signup_otp_sent")
+JOURNEY_MICRO_STAGES = (
+    "s_gate_hit", "hero_cta_click", "cta_click", "inquiry_click", "pro_waitlist_submit",
+    "alarm_preview_tap", "push_permission_allow", "detail_modal_open", "source_link_click",
+    "signup_phone_start", "signup_otp_sent",
+)
 # 가입 화면 안에서 '어디서 빠지는지'를 세는 세부 단계 순서(위→아래).
 SIGNUP_MICRO_ORDER = ("signup_view", "signup_phone_start", "signup_otp_sent", "signup_complete")
 
@@ -2820,6 +2871,106 @@ def mark_push_sent(conn: sqlite3.Connection, endpoint: str, when: str | None = N
 def count_push_subscriptions(conn: sqlite3.Connection, active_only: bool = False) -> int:
     sql = "SELECT COUNT(*) FROM push_subscriptions" + (" WHERE active = 1" if active_only else "")
     return int(conn.execute(sql).fetchone()[0])
+
+
+# ---------------------------------------------------------------------------
+# 리드 · 문의 (PR #36)
+# 가입하지 않은 사람이 남기는 신호를 버리지 않고 DB 에 남긴다.
+# - pro_waitlist: Pro 대기 신청 (번호를 남긴 사람만)
+# - inquiry: 1:1 문의 · 국내주식 종목 요청 등 (번호·텔레그램·이메일 중 하나)
+# ---------------------------------------------------------------------------
+LEAD_KINDS = ("pro_waitlist", "inquiry")
+LEAD_STATUSES = ("waiting", "replied", "done")
+LEAD_LABELS = {"pro_waitlist": "Pro 대기 신청", "inquiry": "1:1 문의"}
+LEAD_PHONE_MAX = 20
+LEAD_TEXT_MAX = 120
+LEAD_NOTE_MAX = 300
+
+
+def _lead_row(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    out = dict(row)
+    out["kind_label"] = LEAD_LABELS.get(str(out.get("kind") or ""), str(out.get("kind") or ""))
+    return out
+
+
+def add_lead(
+    conn: sqlite3.Connection,
+    *,
+    kind: str,
+    phone: str | None = None,
+    contact: str | None = None,
+    interest: str | None = None,
+    source_post_id: int | None = None,
+    source_title: str | None = None,
+    utm_source: str | None = None,
+    cta_id: str | None = None,
+    note: str | None = None,
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """리드 1건 저장. 알 수 없는 kind 는 ValueError."""
+    kind_key = str(kind or "").strip()
+    if kind_key not in LEAD_KINDS:
+        raise ValueError(f"kind 는 {', '.join(LEAD_KINDS)} 중 하나여야 합니다.")
+
+    def clean(value: Any, limit: int) -> str | None:
+        text = _clean_text(value, limit)
+        return text or None
+
+    try:
+        post_id = int(source_post_id) if source_post_id not in (None, "", 0) else None
+    except (TypeError, ValueError):
+        post_id = None
+    cur = conn.execute(
+        "INSERT INTO leads (kind, phone, contact, interest, source_post_id, source_title,"
+        " utm_source, cta_id, status, note, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
+        (
+            kind_key,
+            clean(phone, LEAD_PHONE_MAX),
+            clean(contact, LEAD_TEXT_MAX),
+            clean(interest, LEAD_TEXT_MAX),
+            post_id,
+            clean(source_title, 200),
+            clean(utm_source, 60),
+            clean(cta_id, 60),
+            clean(note, LEAD_NOTE_MAX),
+            created_at or config.iso_kst(),
+        ),
+    )
+    conn.commit()
+    row = conn.execute("SELECT * FROM leads WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _lead_row(row) or {}
+
+
+def get_lead(conn: sqlite3.Connection, lead_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM leads WHERE id = ?", (int(lead_id),)).fetchone()
+    return _lead_row(row)
+
+
+def list_leads(conn: sqlite3.Connection, kind: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM leads"
+    params: list[Any] = []
+    if kind in LEAD_KINDS:
+        sql += " WHERE kind = ?"
+        params.append(kind)
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(max(1, min(int(limit), 500)))
+    rows = conn.execute(sql, params).fetchall()
+    return [_lead_row(r) or {} for r in rows]
+
+
+def count_leads(conn: sqlite3.Connection, kind: str | None = None, since_day: str | None = None) -> int:
+    sql = "SELECT COUNT(*) FROM leads WHERE 1=1"
+    params: list[Any] = []
+    if kind in LEAD_KINDS:
+        sql += " AND kind = ?"
+        params.append(kind)
+    if since_day:
+        sql += " AND substr(created_at, 1, 10) = ?"
+        params.append(str(since_day)[:10])
+    return int(conn.execute(sql, params).fetchone()[0])
 
 
 if __name__ == "__main__":
