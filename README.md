@@ -276,12 +276,12 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 
 "이 2개 사이트에서 매일매일 새로운 소식이 나와. 그 내용으로 진행해야 돼" 요구를 옮긴 수집기다.
 `collector.py` 가 **10~15분마다 도는 수집 주기 안에서** 두 소스를 확인하고, 새 글이 있으면
-그 차트 이미지와 짧은 한국어 요약을 **텔레그램 · 쓰레드**에 바로 올린다(한 실행에 최대 1건).
+그 숫자를 **우리가 직접 그린 인포그래픽 카드**와 함께 **텔레그램 · 쓰레드**에 바로 올린다(한 실행에 최대 1건).
 
 | 항목 | 값 |
 |---|---|
 | 소스 1 | `adlerinsight.substack.com` 노트 — `/api/v1/notes` JSON(+`/feed` RSS 보조) |
-| 소스 2 | `cryptoquant.com/ko/insights/quicktake` — 목록 HTML + 상세 페이지 `og:image`(차트) |
+| 소스 2 | `cryptoquant.com/ko/insights/quicktake` — 목록 HTML + 상세 페이지 본문(차트 이미지는 받지 않는다) |
 | 중복 | `data/insights_seen.json` 의 글 ID — 같은 글은 두 번 올리지 않는다 |
 | 신선도 | `INSIGHTS_FRESH_HOURS` (기본 **36시간**) — 그보다 오래된 미발행분은 조용히 건너뛴다 |
 | 한 실행 상한 | `INSIGHTS_MAX_PUBLISH_PER_RUN` (기본 **1**) — 남은 신선한 글은 다음 주기에 하나씩 |
@@ -301,10 +301,29 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 뽑아 한국어로 만든다(예: `손실 구간 물량 54.76% — 2018년 12월 이후 최고`). 어느 경로든 결과는 같은
 정리기(`_finalize_summary`)를 지나므로 출처가 남지 않는다.
 
+### 차트 카드는 우리가 그린다 (원문 차트 0장 · 저작권 0)
+
+원문 사이트의 차트 이미지는 **내려받지도, 잘라 쓰지도, 게시하지도 않는다.** 대신 `render_insight_chart()`
+가 본문의 숫자·방향만 읽어 **1080×1080 인포그래픽 카드**를 Pillow 로 직접 그린다
+(Midnight Obsidian `#0B101B` + Champagne Gold `#F5C542` + emerald/crimson).
+
+| 데이터 모양 | 그리는 그림 |
+|---|---|
+| 두 시점 비교(`-$10.96B → -$5.54B`, `-109.6억 → -55.4억`) | 막대 2개 + 변화율(`49.45% 축소`) + 시점 라벨 |
+| 0~100 비중(`54.76%`, `71%`) | 눈금 있는 가로 게이지 + 50% 기준선 |
+| 변화율(`23% 하락`) | 큰 숫자 + 계단형 꺾은선 |
+| 단일 수치(`0.3694`) + `~ 이후 최고/최저` | 점선 타임라인 + '지금' 마커 |
+| 시장 공포탐욕(숫자가 없는 글) | 반원 게이지(5구간) |
+| 지표 2~3개 | 가로 막대 비교 |
+
+제목은 한국어 한 줄, 아래에 데이터 불릿 2~3줄, 금색 테두리의 takeaway 박스, 맨 아래
+`CLAREDEX · ON-CHAIN BRIEF` 배지. 카드에 그려지는 **모든 문구**는 `strip_source_mentions` 를 지나고
+`source_leaks` 로 한 번 더 검사한다 — 남으면 그 문구는 그리지 않는다.
+
 ### 발행 모양
 
-- 차트 이미지는 `public/media/insights/{제목}-{id}.jpg` 로 저장되어
-  `https://www.claredex.com/media/insights/...` 로 공개된다(하단 워터마크 띠는 잘라낸다).
+- 카드는 `public/media/insights/{제목}-{id}.png` 로 저장되어
+  `https://www.claredex.com/media/insights/...` 로 공개된다(텔레그램·쓰레드·릴스 2컷이 같은 한 장을 쓴다).
 - **텔레그램**: 이미지가 있으면 `sendPhoto`(사진 + 짧은 캡션), 없으면 `sendMessage`.
 - **쓰레드**: 이미지가 있으면 `media_type=IMAGE` + `image_url`, 없으면 `TEXT`.
 - **인스타 릴스**: `sns_autopilot` 이 릴스를 만들 때 `data/insights_cache.json` 의 가장 신선한
@@ -400,8 +419,9 @@ python3 insights_collector.py status              # 본 글 수·마지막 확�
 
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **496/496 통과** · `python3 -m pytest` → **254 passed**
+`python3 verify.py` → **500/500 통과** · `python3 -m pytest` → **258 passed**
 - 방문자 · 유입경로(봇 제외): 봇 판별(빈 UA·크롤러 18종·`navigator.webdriver`·prefetch, CUBOT 기기명 오탐 없음), 레퍼러/UTM 분류(`l.instagram.com`·`threads.net`·`t.me`·`m.search.naver.com`·`google.com`·직접·기타), 세션 여정 진행(최고 단계 유지·중복 breadcrumb 방지·페이지뷰 정의·가입 완료 회원 표시), 분석 페이로드(요약·일별 14일·유입/UTM/레퍼러·6단계 퍼널·최근 여정·빈 DB 0), `POST /api/track` 사람 200/봇 미기록/잘못된 단계 400, `GET /api/admin/analytics` 401, 봇 페이지 GET 카운터 증가·`/api/health`·`/admin/` 제외, 계측 스크립트·관리자 탭 존재 — `tests/test_visitor_analytics.py` 38개
+- 온체인 자체 차트(PR #32): 원문 차트 이미지 내려받기·게시 경로 제거(`og:image` 미수집 · `Insight.image_url` 필드 삭제), `render_insight_chart()` 1080×1080 PNG 실파일(20KB↑), 숫자 모양에 따른 그림 선택(비교 막대·게이지·꺾은선·타임라인·반원 게이지), 카드 문구 출처 0건, 예전 `.jpg` 카드 자동 교체, 외부 이미지 요청 0회 — `tests/test_insights_collector.py` `ChartRenderTest` 5개
 - 온체인 LLM 프롬프트: `LLM_PROMPT.format()` 이 JSON 예시 중괄호(`{{"title": …}}`) 때문에 `KeyError: '"title"'` 로 죽던 문제 수정, `GEMINI_API_KEY` 를 넣은 `_llm_summary()` 호출(프롬프트 치환·응답 파싱·`llm:gemini` 엔진)·본문의 중괄호 안전·키 없음/네트워크 실패 시 템플릿 폴백 — `tests/test_insights_collector.py` `LlmPromptTest` 4개
 - S/A등급 속보 문자(PR #24): `S_only`/`S_and_A` 필터, 관심종목 10종 매칭, 야간(23:30 KST) 야간 문자를 끈 회원 미발송 + `quiet_hours` 기록, 같은 회원·같은 글 중복 차단, 숨김·초안·B등급 제외, 실패·테스트 모드 기록, 문자 1통(90바이트)·`#post-<id>` 링크, `GET /api/me/alerts` 의 `S긴급 속보`/`A주요 속보` 라벨·`post_url` — `tests/test_breaking_alerts.py` 17개
 - 개인화·공유·중복 정리(PR #23): `GET /api/me/alerts` 401(쿠키 없음)·200(최신순·10건 상한·상태 라벨·빈 상태 문구), `GET /api/admin/posts/duplicates` 401·200(최신 1건 유지 · 숨길 후보), `db.post_title_key`/`duplicate_post_groups`, OG·Twitter 메타태그와 실재하는 1200×630 `og:image`, 배지·최근 알림 마크업 — `tests/test_personalization_og.py` 15개

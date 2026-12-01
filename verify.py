@@ -2889,37 +2889,49 @@ def insights_checks() -> None:
 
         first = ic.check_and_publish(now=config.now_kst(), market={}, state_path=seen,
                                      cache_path=Path(tmp) / "cache.json", fetch=fake_fetch,
-                                     download=False,
+                                     chart=False,
                                      publishers={"telegram": fake_telegram, "threads": fake_threads})
         second = ic.check_and_publish(now=config.now_kst(), market={}, state_path=seen,
                                       cache_path=Path(tmp) / "cache.json", fetch=fake_fetch,
-                                      download=False,
+                                      chart=False,
                                       publishers={"telegram": fake_telegram, "threads": fake_threads})
         check(first["published"] and second["reason"] == "no_new_insight",
               "중복 차단 — 같은 ID 는 두 번 발행하지 않는다", second.get("summary", ""))
         check(Path(tmp, "cache.json").exists(), "릴스용 캐시 — data/insights_cache.json 에 최신 인사이트")
 
-    chart = Path(tempfile.gettempdir()) / "verify_chart.jpg"
-    try:
-        from PIL import Image, ImageDraw
+    # 자체 인포그래픽 카드 — 원문 차트 없이 1080×1080 PNG 를 우리가 그린다.
+    with tempfile.TemporaryDirectory(prefix="claredex-card-") as card_dir:
+        chart = ic.render_insight_chart(sample.as_dict(), sample.summary,
+                                        Path(card_dir) / "card.png", {"values": {"fng": 12}})
+        from PIL import Image  # noqa: E402
 
-        image = Image.new("RGB", (1200, 320), (22, 24, 30))
-        draw = ImageDraw.Draw(image)
-        for x in range(0, 1200, 9):
-            draw.line([(x, 260 - (x * 7) % 200), (x, 300)], fill=(200, 190, 80), width=2)
-        image.save(chart, "JPEG")
-    except Exception:  # noqa: BLE001
-        chart = Path("")
-    item.image_path = str(chart)
-    item.summary = sample.summary
-    script = sns_studio.build_insight_reels_script(item.as_dict(), None, {"values": {"fng": 12}})
-    labels = [label["text"] for label in script["scenes"][0]["labels"]]
-    check(len(script["scenes"]) == 3 and script["scenes"][1]["chart_path"] == str(chart)
-          and labels == ["내 계좌"] and script["scenes"][2]["labels"][0]["text"] == "나",
-          "릴스 대본 — 밈·차트·밈 3컷 + 나/내 계좌 라벨", "/".join(
-              [scene["giphy_query"] or "차트" for scene in script["scenes"]]))
-    check(ic.source_leaks(script["caption"] + script["hook"]) == [],
-          "릴스 캡션·후킹에도 출처 0건", script["template_id"])
+        with Image.open(chart) as image:
+            card_size, card_format = image.size, image.format
+        check(card_size == (1080, 1080) and card_format == "PNG" and chart.stat().st_size > 20_000,
+              "카드: 1080×1080 PNG 자체 렌더(텔레그램·쓰레드·릴스 공통)", f"{card_size[0]}×{card_size[1]}")
+        spec = ic.insight_chart_spec(sample.as_dict(), sample.summary, {"values": {"fng": 12}})
+        check(ic.source_leaks("\n".join(ic.chart_strings(spec))) == []
+              and "54.76%" in " ".join(ic.chart_strings(spec)),
+              "카드 문구: 출처 0건 · 인사이트 숫자 그대로", spec["kind"])
+        check(spec["kind"] in ("gauge", "compare", "bars", "meter", "trend", "timeline")
+              and (spec["pct"] is not None or spec["bars"] or spec["value_text"]),
+              "카드 그림: 숫자·방향을 도형으로 표현", spec["kind"])
+        module_text = (config.BASE_DIR / "insights_collector.py").read_text(encoding="utf-8")
+        check('property="og:image"' not in module_text
+              and "def download_image" not in module_text
+              and "image_url: str = " not in module_text,
+              "원문 차트: 내려받기·게시 경로 제거(저작권 0)")
+
+        item.image_path = str(chart)
+        item.summary = sample.summary
+        script = sns_studio.build_insight_reels_script(item.as_dict(), None, {"values": {"fng": 12}})
+        labels = [label["text"] for label in script["scenes"][0]["labels"]]
+        check(len(script["scenes"]) == 3 and script["scenes"][1]["chart_path"] == str(chart)
+              and labels == ["내 계좌"] and script["scenes"][2]["labels"][0]["text"] == "나",
+              "릴스 대본 — 밈·차트·밈 3컷 + 나/내 계좌 라벨(2컷은 자체 카드)", "/".join(
+                  [scene["giphy_query"] or "차트" for scene in script["scenes"]]))
+        check(ic.source_leaks(script["caption"] + script["hook"]) == [],
+              "릴스 캡션·후킹에도 출처 0건", script["template_id"])
 
     collector_text = (config.BASE_DIR / "collector.py").read_text(encoding="utf-8")
     check("insights_collector.check_and_publish" in collector_text
@@ -2963,8 +2975,21 @@ def live_source_checks() -> None:
               f"{len(quick)}건 · {(quick[0].title[:50] if quick else '-')}")
         if quick:
             detail = ic.enrich(quick[0])
-            check(bool(detail.image_url) and len(detail.body) >= len(quick[0].body),
-                  "인사이트 라이브: 상세 본문·차트 이미지", detail.image_url[-40:])
+            check(len(detail.body) >= len(quick[0].body) and not hasattr(detail, "image_url"),
+                  "인사이트 라이브: 상세 본문만 가져온다(원문 차트 미수집)",
+                  f"{len(detail.body)}자")
+            summary = ic.summarize(detail, {})
+            with tempfile.TemporaryDirectory(prefix="claredex-live-card-") as card_dir:
+                card = ic.render_insight_chart(detail.as_dict(), summary,
+                                               Path(card_dir) / "card.png", {})
+                from PIL import Image
+
+                with Image.open(card) as image:
+                    size = image.size
+                spec = ic.insight_chart_spec(detail.as_dict(), summary, {})
+            check(size == (1080, 1080) and ic.source_leaks(
+                      "\n".join(ic.chart_strings(spec))) == [],
+                  "인사이트 라이브: 자체 카드 렌더 · 출처 0건", f"{spec['kind']} · {summary['title'][:24]}")
             summary = ic.summarize(detail, {})
             check(ic.source_leaks(ic.build_threads_text(summary)) == [],
                   "인사이트 라이브: 발행 문구 출처 0건", summary["title"])

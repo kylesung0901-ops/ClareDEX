@@ -399,13 +399,13 @@ def _accepts_kwarg(func: Callable[..., Any], name: str) -> bool:
 
 
 def insight_for_reels(state: dict, *, market: dict | None = None,
-                      download: bool = True) -> dict | None:
+                      chart: bool = True) -> dict | None:
     """가장 신선한 온체인 인사이트 한 건 — 릴스 가운데 컷(차트)과 후킹 재료."""
     try:
         import insights_collector
 
         return insights_collector.freshest_for_reels(
-            recent_ids=state.get("recent_insight_ids") or [], market=market, download=download)
+            recent_ids=state.get("recent_insight_ids") or [], market=market, chart=chart)
     except Exception as exc:  # noqa: BLE001 — 인사이트가 없어도 기존 릴스는 그대로 만든다
         log(f"온체인 인사이트 재료 없음: {exc}")
         return None
@@ -801,7 +801,7 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         bundle = market_bundle(market, posts, live=False)
         content = build_content(decision.get("issue"), bundle, day)
         preview_insight = insight if insight is not None else (
-            insight_for_reels(state, market=bundle, download=False) if use_insight else None)
+            insight_for_reels(state, market=bundle, chart=False) if use_insight else None)
         script = prepare_reels_script(
             decision.get("issue"), bundle, day,
             recent_templates=state.get("recent_reel_templates"),

@@ -1,14 +1,16 @@
 """클레어덱스 온체인 인사이트 — 2개 소스 자동 수집 → 텔레그램·쓰레드 즉시 발행 + 릴스 재료.
 
 사용자 요구(2026-12-01): "이 2개 사이트에서 매일매일 새로운 소식이 나와. 그 내용으로 진행해야 돼"
-  1) `https://adlerinsight.substack.com/notes`      → `/api/v1/notes` JSON (차트 이미지 포함)
-  2) `https://cryptoquant.com/ko/insights/quicktake` → 목록 HTML + 상세 페이지(og:image = 차트)
+  1) `https://adlerinsight.substack.com/notes`      → `/api/v1/notes` JSON (본문)
+  2) `https://cryptoquant.com/ko/insights/quicktake` → 목록 HTML + 상세 페이지(본문)
 
 원칙
   - **출처는 밝히지 않는다.** 사이트·작성자·핸들·링크를 발행 문구에 절대 남기지 않는다
     (`strip_source_mentions` / `source_leaks`). 남으면 발행하지 않고 그 사실을 기록한다.
   - **짧고 핵심만.** 제목 1줄 + 데이터 2~3줄 + 시장 한 줄. ANTHROPIC_API_KEY·GEMINI_API_KEY 가
     있으면 LLM 으로 다듬고, 없으면 숫자·지표를 뽑아 한국어 템플릿으로 만든다(오프라인 동작).
+  - **차트 이미지는 우리가 그린다.** 원문 차트(og:image)는 내려받지 않는다 — 숫자·방향만 읽어
+    1080×1080 인포그래픽 카드를 Pillow 로 직접 렌더한다(`render_insight_chart`, 저작권 0).
   - **중복 금지.** `data/insights_seen.json` 의 ID 로 한 번만. 한 실행에서 최대 1건.
   - **실패해도 수집을 멈추지 않는다.** 모든 예외는 결과 dict 로 돌려준다.
 
@@ -24,7 +26,6 @@ import argparse
 import hashlib
 import html as html_lib
 import http.cookiejar
-import io
 import json
 import os
 import re
@@ -76,7 +77,6 @@ MAX_KEEP = 40                     # 캐시·중복 목록에 남기는 개수
 SEEN_KEEP = 400
 TEXT_LIMIT_THREADS = 470          # 쓰레드 500자 상한 — 여유 30자
 CAPTION_LIMIT_TELEGRAM = 1000     # sendPhoto 캡션 1024자 상한 — 여유 24자
-IMAGE_MAX_WIDTH = 1600
 
 # 출처 표기 금지 목록 — 발행 문구에 하나라도 남으면 그 글은 내보내지 않는다.
 SOURCE_BANLIST: tuple[str, ...] = (
@@ -232,14 +232,13 @@ class Insight:
     body: str
     published_at: str
     url: str = ""
-    image_url: str = ""
     image_path: str = ""
     summary: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
             "id": self.id, "source": self.source, "title": self.title, "body": self.body,
-            "published_at": self.published_at, "url": self.url, "image_url": self.image_url,
+            "published_at": self.published_at, "url": self.url,
             "image_path": self.image_path, "summary": self.summary,
         }
 
@@ -249,7 +248,7 @@ class Insight:
             id=str(raw.get("id") or ""), source=str(raw.get("source") or ""),
             title=str(raw.get("title") or ""), body=str(raw.get("body") or ""),
             published_at=str(raw.get("published_at") or ""), url=str(raw.get("url") or ""),
-            image_url=str(raw.get("image_url") or ""), image_path=str(raw.get("image_path") or ""),
+            image_path=str(raw.get("image_path") or ""),
             summary=dict(raw.get("summary") or {}),
         )
 
@@ -316,27 +315,13 @@ def _substack_notes(limit: int) -> list[Insight]:
         body = _normalize_text(str(comment.get("body") or ""))
         if len(body) < 40:
             continue
-        image = ""
-        for attachment in comment.get("attachments") or []:
-            if not isinstance(attachment, dict):
-                continue
-            if attachment.get("type") == "image" and attachment.get("imageUrl"):
-                image = str(attachment["imageUrl"])
-                break
-        if not image:
-            for attachment in comment.get("attachments") or []:
-                if isinstance(attachment, dict) and attachment.get("type") == "post":
-                    post = attachment.get("post") or {}
-                    image = str(post.get("cover_image") or "")
-                    if image:
-                        break
         raw_id = str(comment.get("id") or item.get("entity_key") or "")
         if not raw_id:
             continue
         stamp = parse_iso(str(comment.get("date") or "")) or parse_iso(
             str((item.get("context") or {}).get("timestamp") or ""))
         out.append(Insight(id=_insight_id("n", raw_id), source="notes", title=_first_sentence(body),
-                           body=body, published_at=_kst_iso(stamp), image_url=image))
+                           body=body, published_at=_kst_iso(stamp)))
     return out
 
 
@@ -359,19 +344,10 @@ def _substack_feed(limit: int = 8) -> list[Insight]:
             body = _normalize_text(_strip_tags(description))
         if not title and not body:
             continue
-        image = ""
-        enclosure = item.find("enclosure")
-        if enclosure is not None and enclosure.get("url"):
-            image = str(enclosure.get("url"))
-        if not image:
-            match = re.search(r'<img[^>]+src="([^"]+)"', content, re.I) or \
-                re.search(r'<img[^>]+src="([^"]+)"', description, re.I)
-            if match:
-                image = html_lib.unescape(match.group(1))
         stamp = parse_iso(item.findtext("pubDate") or "")
         key = link or title
         out.append(Insight(id=_insight_id("f", key), source="feed", title=title[:150],
-                           body=body, published_at=_kst_iso(stamp), image_url=image))
+                           body=body, published_at=_kst_iso(stamp)))
     return [item for item in out[:limit] if item.body or item.title]
 
 
@@ -490,28 +466,21 @@ def _detail_html(url: str) -> str:
 
 
 def enrich(insight: Insight) -> Insight:
-    """상세 페이지에서 본문 전체와 차트 이미지(og:image)를 채운다. 실패하면 원본 그대로."""
+    """상세 페이지에서 본문 전체를 채운다. 차트 이미지(og:image)는 **가져오지 않는다**.
+
+    원문 차트는 저작권이 있어 내려받지도, 잘라 쓰지도 않는다 — 카드는 우리가 직접 그린다.
+    """
     if insight.source.startswith("notes") or insight.source == "feed":
         return insight
     html = _detail_html(insight.url) if insight.url else ""
     if not html:
         return insight
-    image = ""
-    match = re.search(r'property="og:image"\s+content="([^"]+)"', html)
-    if match:
-        image = html_lib.unescape(match.group(1))
-    if not image:
-        match = re.search(r'https://img\.[^\s"\'<>]+\.(?:png|jpe?g|webp)', html)
-        if match:
-            image = match.group(0)
     article = re.search(r"<article[^>]*>(.*?)</article>", html, re.S)
     if article:
         paragraphs = re.findall(r'<p class="text-15r[^"]*"[^>]*>(.*?)</p>', article.group(1), re.S)
         text = "\n\n".join(_normalize_text(_strip_tags(p)) for p in paragraphs)
         if len(text) > len(insight.body):
             insight.body = text
-    if image:
-        insight.image_url = image
     return insight
 
 
@@ -520,49 +489,763 @@ def _slug(insight: Insight) -> str:
     return f"{base}-{insight.id}"
 
 
-def download_image(insight: Insight, *, dest_dir: Path | None = None) -> Path | None:
-    """차트 이미지를 public/media/insights 에 JPEG 로 내려받는다(공개 URL 로 그대로 쓴다)."""
-    if not insight.image_url:
-        return None
-    dest_dir = Path(dest_dir or media_dir())
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    target = dest_dir / f"{_slug(insight)}.jpg"
-    if target.is_file() and target.stat().st_size > 8_000:
-        insight.image_path = str(target)
-        return target
-    try:
-        raw = _http_get(insight.image_url, timeout=30,
-                        headers={"Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
-                                 "Referer": insight.url or QUICKTAKE_URL})
-    except Exception as exc:  # noqa: BLE001
-        log(f"차트 이미지 내려받기 실패: {exc}")
-        return None
-    try:
-        from PIL import Image
-
-        with Image.open(io.BytesIO(raw)) as image:
-            image = image.convert("RGB")
-            width, height = image.size
-            # 차트 하단에는 축 라벨·사이트 워터마크 띠가 붙는다 — 발행 이미지에서는 지운다.
-            if height > 300 and width / max(1, height) > 1.1:
-                image = image.crop((0, 0, width, int(height * 0.94)))
-            width, height = image.size
-            if width > IMAGE_MAX_WIDTH:
-                height = max(1, int(height * IMAGE_MAX_WIDTH / width))
-                image = image.resize((IMAGE_MAX_WIDTH, height), Image.LANCZOS)
-            image.save(target, "JPEG", quality=88, optimize=True)
-    except Exception as exc:  # noqa: BLE001
-        log(f"차트 이미지 처리 실패: {exc}")
-        return None
-    if target.stat().st_size < 4_000:
-        return None
-    insight.image_path = str(target)
-    return target
-
-
 def media_url(path: str | Path) -> str:
     name = Path(path).name
     return f"{config.PUBLIC_BASE_URL.rstrip('/')}{MEDIA_URL_PREFIX}/{name}"
+
+
+# --------------------------------------------------------------------------- 자체 차트 렌더
+# 원문(서드파티) 차트 이미지는 한 장도 내려받지도, 게시하지도 않는다(저작권).
+# 인사이트의 숫자·방향만 읽어 1080×1080 카드로 우리가 직접 그린다 — 텔레그램 sendPhoto,
+# 쓰레드 IMAGE, 릴스 2컷이 모두 이 한 장을 함께 쓴다.
+CHART_SIZE = 1080
+CHART_MARGIN = 72
+CHART_BG = "#0B101B"          # Midnight Obsidian
+CHART_PANEL = "#121A28"
+CHART_PANEL_EDGE = "#243149"
+CHART_TRACK = "#1B2436"
+CHART_GOLD = "#F5C542"        # Champagne Gold
+CHART_GOLD_DEEP = "#A07830"
+CHART_CREAM = "#F6F2E6"
+CHART_MUTED = "#8FA0B8"
+CHART_EMERALD = "#3DDC97"
+CHART_CRIMSON = "#FF5C6C"
+CHART_BADGE = "CLAREDEX · ON-CHAIN BRIEF"
+
+# 공포탐욕 구간 — 미터 색과 문구
+FNG_BANDS: tuple[tuple[float, str, str], ...] = (
+    (25.0, "극단적 공포", CHART_CRIMSON),
+    (45.0, "공포", "#F0913F"),
+    (55.0, "중립", CHART_GOLD),
+    (75.0, "탐욕", "#58C98B"),
+    (100.0, "극단적 탐욕", CHART_EMERALD),
+)
+
+_CHART_FONT_CANDIDATES = [
+    "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+    "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
+    "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+    "C:/Windows/Fonts/malgun.ttf",
+]
+_CHART_FONT_CACHE: dict[int, Any] = {}
+
+
+def _chart_font(size: int):
+    """한글 폰트(굵기 파일이 없으면 같은 색 테두리로 굵게 그린다)."""
+    size = max(8, int(size))
+    if size not in _CHART_FONT_CACHE:
+        from PIL import ImageFont
+
+        for path in _CHART_FONT_CANDIDATES:
+            if Path(path).exists():
+                _CHART_FONT_CACHE[size] = ImageFont.truetype(path, size)
+                break
+        else:
+            raise RuntimeError("한글 폰트를 찾지 못했습니다. _CHART_FONT_CANDIDATES 에 경로를 추가하세요.")
+    return _CHART_FONT_CACHE[size]
+
+
+def _bold_text(draw, xy, text, font, fill, weight: int = 2, anchor: str | None = None):
+    """굵은 글꼴 파일이 없어도 또렷하게 — 같은 색 테두리를 겹쳐 그린다."""
+    draw.text(xy, text, font=font, fill=fill, anchor=anchor,
+              stroke_width=weight, stroke_fill=fill)
+
+
+def _tracked(draw, xy, text: str, font, fill, tracking: int = 3) -> float:
+    """자간을 벌린 라벨(브랜드·배지용). 끝 x 를 돌려준다."""
+    x, y = xy
+    for ch in text:
+        draw.text((x, y), ch, font=font, fill=fill)
+        x += draw.textlength(ch, font=font) + tracking
+    return x - tracking
+
+
+def _wrap_chart(draw, text: str, font, max_width: int, max_lines: int) -> list[str]:
+    lines: list[str] = []
+    current = ""
+    for word in str(text).split(" "):
+        trial = f"{current} {word}".strip()
+        if draw.textlength(trial, font=font) <= max_width:
+            current = trial
+            continue
+        if current:
+            lines.append(current)
+        current = word
+        while draw.textlength(current, font=font) > max_width and len(current) > 1:
+            cut = len(current)
+            while cut > 1 and draw.textlength(current[:cut], font=font) > max_width:
+                cut -= 1
+            lines.append(current[:cut])
+            current = current[cut:]
+    if current:
+        lines.append(current)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        last = lines[-1]
+        while draw.textlength(last + "…", font=font) > max_width and len(last) > 1:
+            last = last[:-1]
+        lines[-1] = last.rstrip() + "…"
+    return lines
+
+
+def _dashed(draw, start, end, fill, width: int = 2, dash: int = 8, gap: int = 7) -> None:
+    (x0, y0), (x1, y1) = start, end
+    total = max(abs(x1 - x0), abs(y1 - y0))
+    if total <= 0:
+        return
+    step = 0
+    while step < total:
+        seg_end = min(total, step + dash)
+        a = (x0 + (x1 - x0) * step / total, y0 + (y1 - y0) * step / total)
+        b = (x0 + (x1 - x0) * seg_end / total, y0 + (y1 - y0) * seg_end / total)
+        draw.line([a, b], fill=fill, width=width)
+        step += dash + gap
+
+
+def _diamond(draw, center, radius: float, fill) -> None:
+    x, y = center
+    draw.polygon([(x, y - radius), (x + radius, y), (x, y + radius), (x - radius, y)], fill=fill)
+
+
+def _rgb(value: str) -> tuple[int, int, int]:
+    text = str(value or "").lstrip("#")
+    if len(text) == 3:
+        text = "".join(ch * 2 for ch in text)
+    try:
+        return int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16)
+    except (ValueError, IndexError):
+        return (245, 197, 66)
+
+
+def _mix(color: str, base: str, ratio: float) -> tuple[int, int, int]:
+    """색 두 개를 섞는다 — 불투명 캔버스 위의 '은은한 면'을 만들 때 쓴다."""
+    ratio = max(0.0, min(1.0, ratio))
+    a, b = _rgb(color), _rgb(base)
+    return tuple(int(a[i] + (b[i] - a[i]) * ratio) for i in range(3))
+
+
+# --------------------------------------------------------------------------- 카드용 숫자 읽기
+def _chart_numbers(text: str) -> list[dict]:
+    """본문에서 차트로 그릴 숫자만 순서대로 뽑는다(날짜·연도·단어 속 숫자는 건너뛴다)."""
+    out: list[dict] = []
+    month_re = re.compile(r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+$", re.I)
+    for match in _NUMBER_RE.finditer(text or ""):
+        raw = (match.group("num") or "").replace(",", "")
+        if not raw:
+            continue
+        before = (text or "")[max(0, match.start() - 16):match.start()]
+        after = (text or "")[match.end():match.end() + 10]
+        if month_re.search(before) or re.match(r"\s*,\s*\d{4}\b", after):
+            continue
+        if re.fullmatch(r"\d{4}", raw) and 1900 <= float(raw) <= 2100:
+            continue
+        display, kind = _format_token(match)
+        if not display:
+            continue
+        unit = (match.group("unit") or "").lower()
+        try:
+            value = float(raw) * (-1 if match.group("sign") else 1)
+        except ValueError:
+            continue
+        if unit == "k":
+            value *= 1_000
+        elif unit in ("billion", "bn", "b"):
+            value *= 1_000_000_000
+        elif unit == "million":
+            value *= 1_000_000
+        out.append({"start": match.start(), "end": match.end(), "value": value,
+                    "display": display, "kind": kind, "pct": unit in ("%", "percent")})
+    return out
+
+
+_ARROW_RE = re.compile(r"→|->|⟶|에서\s*$|에서\s")
+
+
+def _chart_pair(text: str) -> tuple[dict, dict] | None:
+    """'from A to B' / 'A → B' 처럼 두 시점의 같은 지표를 찾는다."""
+    if not text:
+        return None
+    numbers = _chart_numbers(text)
+    if len(numbers) < 2:
+        return None
+    for match in re.finditer(r"\bfrom\b(?P<a>.{0,70}?)\bto\b(?P<b>.{0,50})", text, re.I | re.S):
+        a_span = (match.start("a"), match.end("a"))
+        b_span = (match.start("b"), match.end("b"))
+        a = next((n for n in numbers if a_span[0] <= n["start"] < a_span[1]), None)
+        b = next((n for n in numbers if b_span[0] <= n["start"] < b_span[1]), None)
+        if a and b and a["kind"] == b["kind"]:
+            return a, b
+    for left, right in zip(numbers, numbers[1:]):
+        between = text[left["end"]:right["start"]]
+        if left["kind"] == right["kind"] and len(between) <= 20 and _ARROW_RE.search(between):
+            return left, right
+    return None
+
+
+_DATE_NEAR_RE = re.compile(r"\b(?P<month>[A-Z][a-z]{2,8})\.?\s+(?P<day>\d{1,2})\b")
+
+
+def _near_date(text: str, token: dict) -> str:
+    """숫자 옆의 날짜를 '11월 7일' 로 — 막대 아래 시점 라벨."""
+    window = (text or "")[max(0, token["end"] - 6):token["end"] + 48]
+    match = _DATE_NEAR_RE.search(window)
+    if match:
+        month = _MONTHS.get(match.group("month").lower())
+        if month:
+            return f"{month}월 {int(match.group('day'))}일"
+    korean = re.search(r"(\d{1,2})월\s*(\d{1,2})일", window)
+    if korean:
+        return f"{int(korean.group(1))}월 {int(korean.group(2))}일"
+    return ""
+
+
+def _pct_of(text: str) -> float | None:
+    match = re.search(r"[-−+]?\d+(?:\.\d+)?", str(text or ""))
+    if not match:
+        return None
+    try:
+        return abs(float(match.group(0).replace("−", "-")))
+    except ValueError:
+        return None
+
+
+_MOVEMENT_RE = re.compile(
+    r"(?P<word>down|fell|dropped|declined|slid|climbed|rose|gained|increased|decreased|improved|"
+    r"reduced|expanded|jumped|plunged)\s+(?:by\s+|roughly\s+|about\s+|over\s+|to\s+)?"
+    r"(?P<num>\d+(?:\.\d+)?)\s?%", re.I)
+_MOVEMENT_DOWN = ("down", "fell", "dropped", "declined", "slid", "decreased", "reduced", "plunged")
+
+
+def _movement_pcts(body: str) -> dict[float, str]:
+    """'fell 27%' 처럼 움직임 동사가 붙은 퍼센트 — 비중(%)이 아니라 변화율이다."""
+    out: dict[float, str] = {}
+    for match in _MOVEMENT_RE.finditer(body or ""):
+        korean = "하락" if match.group("word").lower() in _MOVEMENT_DOWN else "상승"
+        out[round(float(match.group("num")), 2)] = korean
+    return out
+
+
+def _direction_color(sentiment: str) -> str:
+    if sentiment in ("loss", "inflow"):
+        return CHART_CRIMSON
+    if sentiment in ("up", "outflow"):
+        return CHART_EMERALD
+    return CHART_GOLD
+
+
+def _fng_band(value: float) -> tuple[str, str]:
+    for limit, label, color in FNG_BANDS:
+        if value <= limit:
+            return label, color
+    return FNG_BANDS[-1][1], FNG_BANDS[-1][2]
+
+
+def _clean_card(value: Any, limit: int = 0) -> str:
+    """카드에 그릴 모든 문구는 여기를 통과한다 — 출처·링크가 남으면 지우고, 남으면 비운다."""
+    text = strip_source_mentions(str(value or ""))
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    if source_leaks(text):
+        return ""
+    if limit and len(text) > limit:
+        text = text[:limit].rstrip(" ,;·—") + "…"
+    return text
+
+
+def _clean_measure(value: float, display: str) -> str:
+    """숫자는 앞의 '-' 를 살려서 다듬는다('109.6억 달러' 는 '−109.6억 달러' 로)."""
+    match = re.match(r"\s*[-−+]?\s*([\d,.]+)\s*(.*)$", str(display or ""))
+    if not match:
+        return _clean_card(display, 16)
+    unit = _clean_card(match.group(2), 8)
+    sign = "-" if value < 0 else ""
+    gap = " " if unit and unit[0].isascii() else ""
+    return f"{sign}{match.group(1)}{gap}{unit}"
+
+
+def _card_date(insight: dict) -> str:
+    stamp = parse_iso(str(insight.get("published_at") or ""))
+    if stamp is None:
+        stamp = config.now_kst()
+    return stamp.strftime("%Y.%m.%d")
+
+
+def insight_chart_spec(insight: Insight | dict, summary: dict | None = None,
+                       market: dict | None = None) -> dict:
+    """인사이트 → 카드 사양(무엇을 어떤 그림으로 그릴지). 문구는 모두 출처 정리를 거친다."""
+    data = insight.as_dict() if isinstance(insight, Insight) else dict(insight or {})
+    summary = dict(summary or data.get("summary") or {})
+    body = str(data.get("body") or "")
+    raw_lines = [str(x) for x in (summary.get("lines") or []) if str(x).strip()][:3]
+    title = _clean_card(summary.get("title") or data.get("title") or "온체인 지표", 44) or "온체인 지표"
+    lines = [x for x in (_clean_card(raw, 80) for raw in raw_lines) if x]
+    takeaway = _clean_card(summary.get("takeaway") or "", 74) or "숫자보다 방향이 먼저입니다"
+    facts = extract_facts(body, limit=4) if body else []
+    numbers = _chart_numbers(body) or _chart_numbers(" ".join(lines))
+    pair = _chart_pair(body) or _chart_pair(" ".join(lines))
+    label = next((_clean_card(fact.get("label"), 20) for fact in facts if fact.get("label")), "")
+    note = next((_clean_card(fact.get("qualifier"), 26) for fact in facts if fact.get("qualifier")), "")
+    if not note:
+        # 본문·제목의 '~ 이후 최고/최저' 는 카드의 기준선이 된다.
+        for source in (data.get("title") or "", body[:600], " ".join(raw_lines)):
+            note = _clean_card(_qualifier(str(source)), 26)
+            if note:
+                break
+    sentiment = _sentiment(body)
+    values = (market or {}).get("values") if isinstance(market, dict) else None
+    values = values if isinstance(values, dict) else (market or {})
+    fng = values.get("fng") if isinstance(values, dict) else None
+    if len(lines) < 2:
+        market_line = _clean_card(_market_line(market), 40)
+        if market_line and market_line not in lines:
+            lines.append(market_line)
+
+    spec: dict = {
+        "title": title, "lines": lines[:3], "takeaway": takeaway, "date": _card_date(data),
+        "badge": CHART_BADGE,
+        "kind": "trend", "label": label or "핵심 지표", "note": note,
+        "value_text": "", "unit": "", "pct": None, "bars": [], "band": "", "scale": None,
+        "direction": "down" if sentiment in ("loss", "inflow") else "up",
+        "delta_text": "", "delta_word": "", "window": "", "color": _direction_color(sentiment),
+    }
+
+    # '27% 하락' 같은 변화율을 '27% 비중'으로 잘못 그리지 않도록 사실 분류를 바로잡는다.
+    moves = _movement_pcts(body)
+    facts = [dict(fact) for fact in facts]
+    for fact in facts:
+        pct_value = _pct_of(fact.get("value"))
+        if (fact.get("kind") == "level" and pct_value is not None
+                and round(pct_value, 2) in moves):
+            fact["kind"] = "change"
+            fact["value"] = f"{_kr_num(pct_value)}% {moves[round(pct_value, 2)]}"
+
+    level_pcts = [fact for fact in facts
+                  if fact.get("kind") == "level" and _pct_of(fact.get("value")) is not None
+                  and str(fact.get("value") or "").rstrip().endswith("%")]
+    change_pcts = [fact for fact in facts
+                   if fact.get("kind") == "change" and _pct_of(fact.get("value")) is not None]
+
+    level_number = next((number for number in numbers
+                         if number["kind"] in ("pct", "usd", "btc", "count")), None)
+
+    if pair:
+        first, second = pair
+        a_value, b_value = float(first["value"]), float(second["value"])
+        if a_value or b_value:
+            negative = a_value < 0 or b_value < 0
+            improving = abs(b_value) <= abs(a_value) if negative else b_value >= a_value
+            change = (abs(b_value) / abs(a_value) - 1.0) * 100 if a_value else 0.0
+            word = ("축소" if improving else "확대") if negative else ("증가" if improving else "감소")
+            days = re.search(r"in\s+(?:just\s+|only\s+|about\s+)?(\d{1,3})\s+days?", body, re.I)
+            window = f"{int(days.group(1))}일 만에" if days else ""
+            spec.update({
+                "kind": "compare",
+                "label": label or "핵심 수치",
+                "note": "",
+                "bars": [{"text": _clean_measure(a_value, first["display"]), "value": a_value,
+                          "date": _near_date(body, first) or "이전"},
+                         {"text": _clean_measure(b_value, second["display"]), "value": b_value,
+                          "date": _near_date(body, second) or "지금"}],
+                "delta_text": f"{_kr_num(abs(round(change, 2)))}%",
+                "delta_word": word, "window": window,
+                "color": CHART_EMERALD if improving else CHART_CRIMSON,
+            })
+    elif level_pcts:
+        fact = level_pcts[0]
+        pct = _pct_of(fact.get("value")) or 0.0
+        spec.update({"kind": "gauge", "pct": max(0.0, min(100.0, pct)),
+                     "value_text": f"{_kr_num(pct)}%",
+                     "label": _clean_card(fact.get("label"), 20) or label or "비중",
+                     "color": _direction_color(sentiment)})
+    elif len(change_pcts) >= 2 and len({_clean_card(f.get("label"), 20) for f in change_pcts if f.get("label")}) >= 2:
+        bars = []
+        for fact in change_pcts[:3]:
+            bars.append({"text": _clean_card(fact.get("label"), 16) or "지표",
+                         "value": _pct_of(fact.get("value")) or 0.0,
+                         "date": _clean_card(fact.get("value"), 16)})
+        pct_axis = all("%" in str(bar.get("date") or "") for bar in bars)
+        spec.update({"kind": "bars", "bars": bars, "label": "지표 비교", "note": "",
+                     "scale": 100.0 if pct_axis else None})
+    elif change_pcts:
+        fact = change_pcts[0]
+        pct = _pct_of(fact.get("value")) or 0.0
+        value_text = _clean_card(fact.get("value"), 18)
+        word = next((w for w in ("하락", "감소", "축소", "상승", "증가", "확대", "개선") if w in value_text), "")
+        down = word in ("하락", "감소", "축소")
+        spec.update({"kind": "trend", "value_text": f"{_kr_num(pct)}%", "unit": word or "변화",
+                     "pct": pct, "direction": "down" if down else "up",
+                     "label": _clean_card(fact.get("label"), 20) or label or "변화율",
+                     "color": CHART_CRIMSON if down else CHART_EMERALD})
+    elif level_number is not None and (label or note):
+        spec.update({"kind": "timeline",
+                     "value_text": _clean_measure(level_number["value"], level_number["display"]),
+                     "label": label or "핵심 수치", "note": note,
+                     "direction": "down" if sentiment in ("loss", "inflow") else "up"})
+    elif isinstance(fng, (int, float)):
+        band_label, band_color = _fng_band(float(fng))
+        spec.update({"kind": "meter", "value_text": f"{int(round(float(fng)))}",
+                     "pct": max(0.0, min(100.0, float(fng))), "label": "공포탐욕지수",
+                     "band": band_label, "color": band_color})
+    elif level_number is not None or numbers:
+        first = level_number or numbers[0]
+        spec.update({"kind": "timeline",
+                     "value_text": _clean_measure(first["value"], first["display"]),
+                     "label": label or "핵심 수치", "note": note})
+    return spec
+
+
+def chart_strings(spec: dict) -> list[str]:
+    """카드에 실제로 그려지는 모든 문구 — 출처 0건 검사용."""
+    out = [spec.get("badge") or "", spec.get("title") or "", spec.get("takeaway") or "",
+           spec.get("date") or "", spec.get("label") or "", spec.get("note") or "",
+           spec.get("value_text") or "", spec.get("unit") or "", spec.get("delta_text") or "",
+           spec.get("delta_word") or "", spec.get("band") or ""]
+    out += [str(x) for x in spec.get("lines") or []]
+    for bar in spec.get("bars") or []:
+        out += [str(bar.get("text") or ""), str(bar.get("date") or "")]
+    return [x for x in out if str(x).strip()]
+
+
+# --------------------------------------------------------------------------- 카드 그리기
+def _chart_backdrop():
+    """남색 바탕 + 오른쪽 위 금빛 광원 — 카드마다 같은 결."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (CHART_SIZE, CHART_SIZE), CHART_BG)
+    draw = ImageDraw.Draw(img)
+    for y in range(CHART_SIZE):
+        t = y / (CHART_SIZE - 1)
+        draw.line([(0, y), (CHART_SIZE, y)],
+                  fill=(int(11 - 4 * t), int(16 - 5 * t), int(27 - 9 * t)))
+    glow = Image.new("RGB", (CHART_SIZE, CHART_SIZE), (0, 0, 0))
+    gdraw = ImageDraw.Draw(glow)
+    for step in range(18, 0, -1):
+        radius = int(640 * step / 18)
+        amount = int(30 * (1 - step / 18))
+        gdraw.ellipse([CHART_SIZE - 120 - radius, -260 - radius,
+                       CHART_SIZE - 120 + radius, -260 + radius],
+                      fill=(amount, int(amount * 0.78), int(amount * 0.28)))
+    return Image.blend(img, glow, 0.55)
+
+
+def _draw_header(draw, spec: dict, x0: int, x1: int) -> None:
+    _diamond(draw, (x0 + 7, 71), 8, CHART_GOLD)
+    end = _tracked(draw, (x0 + 28, 57), "CLAREDEX", _chart_font(21), CHART_CREAM, tracking=4)
+    draw.text((end + 14, 62), "ON-CHAIN BRIEF", font=_chart_font(16), fill=CHART_MUTED)
+    draw.text((x1, 60), spec.get("date") or "", font=_chart_font(17), fill=CHART_MUTED, anchor="ra")
+
+
+def _draw_title(draw, spec: dict, x0: int, x1: int, top: int) -> int:
+    """제목(최대 2줄) → 금색 룰. 다음 y 를 돌려준다."""
+    width = x1 - x0
+    size = 54
+    lines: list[str] = []
+    while size >= 38:
+        font = _chart_font(size)
+        lines = _wrap_chart(draw, spec.get("title") or "", font, width, 2)
+        if len(lines) <= 2 and max((draw.textlength(line, font=font) for line in lines), default=0) <= width:
+            break
+        size -= 3
+    font = _chart_font(size)
+    y = top
+    for line in lines:
+        _bold_text(draw, (x0, y), line, font, CHART_CREAM, weight=1)
+        y += int(size * 1.24)
+    draw.rounded_rectangle([x0, y + 12, x0 + 56, y + 16], radius=2, fill=CHART_GOLD)
+    return y + 46
+
+
+def _draw_panel(draw, spec: dict, box: tuple[int, int, int, int]) -> None:
+    """가운데 패널 — 종류별 그림(gauge/compare/trend/bars/meter/timeline)."""
+    x0, y0, x1, y1 = box
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=26, fill=CHART_PANEL,
+                           outline=CHART_PANEL_EDGE, width=1)
+    px0, py0, px1, py1 = x0 + 34, y0 + 28, x1 - 34, y1 - 26
+    kind = spec.get("kind") or "trend"
+    color = spec.get("color") or CHART_GOLD
+
+    # 라벨 줄
+    draw.rounded_rectangle([px0, py0 + 3, px0 + 4, py0 + 21], radius=2, fill=CHART_GOLD)
+    draw.text((px0 + 14, py0), spec.get("label") or "", font=_chart_font(21), fill=CHART_MUTED)
+    note = spec.get("note") or ""
+    if note and kind != "timeline":
+        note_font = _chart_font(18)
+        draw.text((px1, py0 + 3), note, font=note_font, fill=_mix(CHART_CREAM, CHART_PANEL, 0.55),
+                  anchor="ra")
+
+    if kind == "gauge":
+        _draw_gauge(draw, spec, px0, py0, px1, py1, color)
+    elif kind == "compare":
+        _draw_compare(draw, spec, px0, py0, px1, py1, color)
+    elif kind == "bars":
+        _draw_bars(draw, spec, px0, py0, px1, py1, color)
+    elif kind == "meter":
+        _draw_meter(draw, spec, px0, py0, px1, py1, color)
+    elif kind == "timeline":
+        _draw_timeline(draw, spec, px0, py0, px1, py1, color)
+    else:
+        _draw_trend(draw, spec, px0, py0, px1, py1, color)
+
+
+def _draw_gauge(draw, spec: dict, px0: int, py0: int, px1: int, py1: int, color: str) -> None:
+    """0~100 비중 — 큰 숫자 + 눈금이 있는 가로 게이지(50% 기준선)."""
+    pct = max(0.0, min(100.0, float(spec.get("pct") or 0.0)))
+    top = py0 + max(26, int((py1 - py0 - 260) * 0.45))
+    _bold_text(draw, (px0, top), spec.get("value_text") or "", _chart_font(84), CHART_GOLD,
+               weight=2)
+    track_y = top + 168
+    track_h = 34
+    draw.rounded_rectangle([px0, track_y, px1, track_y + track_h], radius=track_h // 2,
+                           fill=CHART_TRACK)
+    fill_w = int((px1 - px0) * pct / 100.0)
+    if fill_w > 0:
+        draw.rounded_rectangle([px0, track_y, px0 + max(track_h, fill_w), track_y + track_h],
+                               radius=track_h // 2, fill=color)
+    for index in range(11):
+        x = px0 + int((px1 - px0) * index / 10)
+        height = 12 if index % 5 == 0 else 7
+        draw.line([(x, track_y - height - 6), (x, track_y - 6)],
+                  fill=_mix(CHART_CREAM, CHART_PANEL, 0.7), width=1)
+    mid = px0 + (px1 - px0) // 2
+    _dashed(draw, (mid, track_y - 2), (mid, track_y + track_h + 2), CHART_BG, 3, 6, 5)
+    for value, anchor in ((0, "la"), (50, "ma"), (100, "ra")):
+        tx = px0 + int((px1 - px0) * value / 100.0)
+        draw.text((tx, track_y + track_h + 14), f"{value}%", font=_chart_font(18),
+                  fill=CHART_MUTED, anchor=anchor)
+
+
+def _draw_compare(draw, spec: dict, px0: int, py0: int, px1: int, py1: int, color: str) -> None:
+    """두 시점 비교 — 왼쪽에 변화율, 오른쪽에 같은 부호를 가진 두 막대."""
+    delta_text = spec.get("delta_text") or ""
+    _bold_text(draw, (px0, py0 + 32), delta_text, _chart_font(66), CHART_GOLD, weight=2)
+    delta_w = draw.textlength(delta_text, font=_chart_font(66))
+    _bold_text(draw, (px0 + delta_w + 14, py0 + 52), spec.get("delta_word") or "",
+               _chart_font(28), spec.get("color") or CHART_GOLD, weight=1)
+    draw.text((px0, py0 + 118), spec.get("window") or "두 시점 비교", font=_chart_font(18),
+              fill=CHART_MUTED)
+
+    bars = list(spec.get("bars") or [])[:2]
+    if len(bars) < 2:
+        return
+    values = [float(bar.get("value") or 0.0) for bar in bars]
+    max_abs = max((abs(value) for value in values), default=0.0) or 1.0
+    left, right = px0 + 356, px1
+    centers = [left + 78, right - 78]
+    bar_w = 104
+    area_top = py0 + 34
+    area_bottom = py1 - 44
+    draw.line([(left, area_bottom), (right, area_bottom)], fill=CHART_PANEL_EDGE, width=2)
+    room = area_bottom - area_top - 40
+    for index, (center, value) in enumerate(zip(centers, values)):
+        height = max(12, int(room * abs(value) / max_abs))
+        fill = color if index else _mix(CHART_CREAM, CHART_PANEL, 0.8)
+        top = area_bottom - height
+        draw.rounded_rectangle([center - bar_w // 2, top, center + bar_w // 2, area_bottom],
+                               radius=12, fill=fill)
+        draw.text((center, top - 12), bars[index].get("text") or "", font=_chart_font(21),
+                  fill=CHART_CREAM, anchor="mb")
+        draw.text((center, area_bottom + 12), bars[index].get("date") or "",
+                  font=_chart_font(18), fill=CHART_MUTED, anchor="ma")
+
+
+def _draw_bars(draw, spec: dict, px0: int, py0: int, px1: int, py1: int, color: str) -> None:
+    """지표 2~3개 가로 막대 — 라벨·값과 함께."""
+    bars = list(spec.get("bars") or [])[:3]
+    if not bars:
+        return
+    values = [abs(float(bar.get("value") or 0.0)) for bar in bars]
+    max_value = float(spec.get("scale") or max(values) or 1.0)
+    label_w = 210
+    top = py0 + 40
+    row_h = int((py1 - top) / max(1, len(bars)))
+    for index, bar in enumerate(bars):
+        y = top + index * row_h
+        draw.text((px0, y), bar.get("text") or "", font=_chart_font(20), fill=CHART_CREAM)
+        draw.text((px1, y + 2), bar.get("date") or "", font=_chart_font(19), fill=CHART_GOLD,
+                  anchor="ra")
+        track_y = y + 34
+        draw.rounded_rectangle([px0 + label_w, track_y, px1, track_y + 20], radius=10,
+                               fill=CHART_TRACK)
+        width = max(14, int((px1 - px0 - label_w) * values[index] / max_value))
+        draw.rounded_rectangle([px0 + label_w, track_y, px0 + label_w + width, track_y + 20],
+                               radius=10, fill=color if index == 0 else _mix(color, CHART_PANEL, 0.5))
+
+
+def _draw_trend(draw, spec: dict, px0: int, py0: int, px1: int, py1: int, color: str) -> None:
+    """변화율 — 큰 숫자 + 계단형 꺾은선으로 방향을 보여 준다."""
+    value_text = spec.get("value_text") or ""
+    _bold_text(draw, (px0, py0 + 32), value_text, _chart_font(74), CHART_GOLD, weight=2)
+    value_w = draw.textlength(value_text, font=_chart_font(74))
+    if spec.get("unit"):
+        _bold_text(draw, (px0 + value_w + 14, py0 + 54), spec.get("unit") or "",
+                   _chart_font(28), color, weight=1)
+    down = (spec.get("direction") or "down") == "down"
+    left, right = px0 + 320, px1 - 30
+    top, bottom = py0 + 30, py1 - 52
+    span = (bottom - top) * 0.8
+    start_y = float(top) if down else float(bottom)
+    step_x = (right - left) / 5
+    step_y = (span / 5) * (1 if down else -1)
+    points = [(left, int(start_y))]
+    for step in range(1, 6):
+        x = int(left + step_x * step)
+        points.append((x, points[-1][1]))
+        points.append((x, int(start_y + step_y * step)))
+    draw.polygon(points + [(right, bottom), (left, bottom)],
+                 fill=_mix(color, CHART_PANEL, 0.86))
+    draw.line(points, fill=color, width=5, joint="curve")
+    end_x, end_y = points[-1]
+    draw.ellipse([end_x - 9, end_y - 9, end_x + 9, end_y + 9], fill=color)
+    draw.text((left, bottom + 18), "시작", font=_chart_font(17), fill=CHART_MUTED)
+    draw.text((right, bottom + 18), "지금", font=_chart_font(17), fill=CHART_GOLD, anchor="ra")
+
+
+def _draw_meter(draw, spec: dict, px0: int, py0: int, px1: int, py1: int, color: str) -> None:
+    """반원 게이지(공포탐욕·비율) — 5구간 호 + 바늘 + 큰 숫자."""
+    import math
+
+    height = py1 - py0
+    radius = max(80, min(186, height - 112))
+    cx = (px0 + px1) // 2
+    cy = py0 + (height + radius) // 2
+    lower = [0.0] + [band[0] for band in FNG_BANDS]
+    box = [cx - radius, cy - radius, cx + radius, cy + radius]
+    for index, (_limit, _label, band_color) in enumerate(FNG_BANDS):
+        draw.arc(box, start=180 + lower[index] * 1.8, end=180 + lower[index + 1] * 1.8,
+                 fill=_mix(band_color, CHART_PANEL, 0.62), width=30)
+    pct = max(0.0, min(100.0, float(spec.get("pct") or 0.0)))
+    for index, (limit, _label, band_color) in enumerate(FNG_BANDS):
+        if pct <= limit:
+            draw.arc(box, start=180 + lower[index] * 1.8, end=180 + limit * 1.8,
+                     fill=band_color, width=30)
+            break
+    angle = math.radians(180 + pct * 1.8)
+    needle = (cx + int((radius - 34) * math.cos(angle)), cy + int((radius - 34) * math.sin(angle)))
+    draw.line([(cx, cy), needle], fill=CHART_GOLD, width=8)
+    draw.ellipse([cx - 12, cy - 12, cx + 12, cy + 12], fill=CHART_GOLD)
+    draw.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=CHART_PANEL)
+    _bold_text(draw, (cx, cy - radius * 0.5), spec.get("value_text") or "", _chart_font(56),
+               CHART_GOLD, weight=2, anchor="mm")
+    draw.text((cx, cy - radius * 0.5 + 44), spec.get("band") or "", font=_chart_font(21),
+              fill=color, anchor="mm")
+    draw.text((cx - radius, cy + 24), "0", font=_chart_font(17), fill=CHART_MUTED, anchor="ma")
+    draw.text((cx + radius, cy + 24), "100", font=_chart_font(17), fill=CHART_MUTED, anchor="ma")
+
+
+def _draw_timeline(draw, spec: dict, px0: int, py0: int, px1: int, py1: int, color: str) -> None:
+    """단일 수치 — 큰 숫자 + '지금'에 꽂힌 점선 타임라인."""
+    height = py1 - py0
+    top = py0 + max(24, (height - 170)) // 2
+    _bold_text(draw, (px0, top), spec.get("value_text") or "", _chart_font(74), CHART_GOLD,
+               weight=2)
+    line_y = top + 132
+    start_x = px0 + 12
+    end_x = px1 - 18
+    _dashed(draw, (start_x, line_y), (end_x - 16, line_y), _mix(CHART_CREAM, CHART_PANEL, 0.62),
+            2, 9, 8)
+    draw.ellipse([start_x - 7, line_y - 7, start_x + 7, line_y + 7],
+                 fill=_mix(CHART_CREAM, CHART_PANEL, 0.45))
+    draw.ellipse([end_x - 13, line_y - 13, end_x + 13, line_y + 13], fill=color)
+    draw.ellipse([end_x - 5, line_y - 5, end_x + 5, line_y + 5], fill=CHART_PANEL)
+    draw.text((start_x - 4, line_y + 20), spec.get("note") or "기준 시점",
+              font=_chart_font(18), fill=CHART_MUTED)
+    draw.text((end_x, line_y + 20), "지금", font=_chart_font(18), fill=CHART_GOLD, anchor="ra")
+
+
+def _bullet_rows(draw, lines: list[str], width: int, max_rows: int = 4) -> list[str]:
+    """불릿을 그리기 전에 줄 수를 먼저 센다 — 패널 높이를 정하는 데 쓴다."""
+    rows: list[str] = []
+    for line in list(lines)[:3]:
+        if len(rows) >= max_rows:
+            break
+        wrapped = _wrap_chart(draw, line, _chart_font(26), width, 2)
+        if len(rows) + len(wrapped) > max_rows:
+            wrapped = wrapped[:max(1, max_rows - len(rows))]
+        rows.extend(wrapped)
+    return rows
+
+
+def _draw_bullets(draw, rows: list[str], x0: int, top: int) -> int:
+    y = top
+    for row in rows:
+        _diamond(draw, (x0 + 7, y + 15), 5, CHART_GOLD)
+        draw.text((x0 + 26, y), row, font=_chart_font(26), fill=CHART_CREAM)
+        y += 40
+    return y
+
+
+def _draw_takeaway(draw, text: str, x0: int, x1: int, top: int, height: int) -> None:
+    draw.rounded_rectangle([x0, top, x1, top + height], radius=22,
+                           fill=_mix(CHART_GOLD, CHART_BG, 0.94), outline=CHART_GOLD_DEEP, width=1)
+    draw.rounded_rectangle([x0, top + 14, x0 + 5, top + height - 14], radius=2, fill=CHART_GOLD)
+    font = _chart_font(27)
+    lines = _wrap_chart(draw, "“" + (text or "") + "”", font, x1 - x0 - 76, 2)
+    total = len(lines) * 34
+    y = top + (height - total) // 2 - 2
+    for line in lines:
+        draw.text((x0 + 34, y), line, font=font, fill=CHART_CREAM)
+        y += 34
+
+
+def _draw_footer(draw, spec: dict, x0: int, x1: int) -> None:
+    y = CHART_SIZE - 62
+    draw.line([(x0, y - 22), (x1, y - 22)], fill=CHART_PANEL_EDGE, width=1)
+    _tracked(draw, (x0, y), "CLAREDEX · ON-CHAIN BRIEF", _chart_font(16),
+             _mix(CHART_GOLD, CHART_BG, 0.35), tracking=3)
+    draw.text((x1, y - 1), "claredex.com", font=_chart_font(19), fill=CHART_GOLD, anchor="ra")
+
+
+def render_insight_chart(insight: Insight | dict, summary: dict | None, out_path: str | Path,
+                         market: dict | None = None) -> Path:
+    """인사이트 하나 → 1080×1080 원본 인포그래픽 PNG. 원문 이미지는 쓰지 않는다."""
+    from PIL import ImageDraw
+
+    spec = insight_chart_spec(insight, summary, market)
+    img = _chart_backdrop()
+    draw = ImageDraw.Draw(img)
+
+    x0, x1 = CHART_MARGIN, CHART_SIZE - CHART_MARGIN
+    draw.rounded_rectangle([26, 26, CHART_SIZE - 27, CHART_SIZE - 27], radius=18,
+                           outline="#1A2334", width=1)
+    _draw_header(draw, spec, x0, x1)
+
+    panel_top = _draw_title(draw, spec, x0, x1, 116)
+    takeaway_h = 100
+    takeaway_top = CHART_SIZE - 116 - takeaway_h
+
+    # 불릿 줄 수를 먼저 세고, 남는 세로 공간은 그림(패널)이 가져간다 — 빈 자리를 남기지 않는다.
+    rows = _bullet_rows(draw, spec.get("lines") or [], x1 - x0 - 34, 4)
+    rows_h = len(rows) * 40
+    spare = takeaway_top - 28 - panel_top - rows_h - 36
+    preferred = {"gauge": 420, "compare": 430, "trend": 410, "bars": 340,
+                 "meter": 410, "timeline": 380}.get(spec.get("kind"), 360)
+    panel_h = max(260, min(preferred, spare))
+    # 남는 세로 공간은 위아래로 조금씩 나눈다 — 아래만 비지 않게
+    slack = spare - panel_h
+    panel_top += max(0, min(56, slack // 3))
+    panel_bottom = panel_top + panel_h
+    gap = max(26, min(64, (takeaway_top - panel_bottom - rows_h) // 2))
+    _draw_panel(draw, spec, (x0, panel_top, x1, panel_bottom))
+    _draw_bullets(draw, rows, x0, panel_bottom + gap)
+    _draw_takeaway(draw, spec.get("takeaway") or "", x0, x1, takeaway_top, takeaway_h)
+    _draw_footer(draw, spec, x0, x1)
+
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    img.save(target, "PNG", optimize=True)
+    return target
+
+
+def chart_path(insight: Insight, *, summary: dict | None = None, market: dict | None = None,
+               dest_dir: Path | None = None) -> Path:
+    """카드를 public/media/insights/<slug>.png 로 만들고 insight.image_path 에 남긴다."""
+    folder = Path(dest_dir or media_dir())
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{_slug(insight)}.png"
+    render_insight_chart(insight, summary or insight.summary, target, market)
+    insight.image_path = str(target)
+    return target
 
 
 # --------------------------------------------------------------------------- 한국어 요약
@@ -1198,15 +1881,16 @@ def build_telegram_caption(summary: dict) -> str:
     return text
 
 
-def prepare(insight: Insight, *, market: dict | None = None, download: bool = True) -> Insight:
-    """상세 보강 → 차트 이미지 → 한국어 요약까지 한 번에."""
+def prepare(insight: Insight, *, market: dict | None = None, chart: bool = True) -> Insight:
+    """상세 보강 → 한국어 요약 → 우리가 그린 카드까지 한 번에."""
     enriched = enrich(insight)
-    if download and not enriched.image_path:
-        try:
-            download_image(enriched)
-        except Exception as exc:  # noqa: BLE001
-            log(f"차트 준비 실패: {exc}")
     enriched.summary = summarize(enriched, market)
+    # 예전에 내려받아 둔 원문 차트(.jpg)는 쓰지 않는다 — 카드(.png)가 없으면 새로 그린다.
+    if chart and not str(enriched.image_path or "").lower().endswith(".png"):
+        try:
+            chart_path(enriched, summary=enriched.summary, market=market)
+        except Exception as exc:  # noqa: BLE001
+            log(f"카드 렌더 실패: {exc}")
     return enriched
 
 
@@ -1303,7 +1987,7 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
                       publishers: dict[str, Callable[..., dict]] | None = None,
                       fetch: Callable[[], tuple[list[Insight], list[str]]] | None = None,
                       max_publish: int | None = None,
-                      download: bool = True) -> dict:
+                      chart: bool = True) -> dict:
     """새 인사이트 1건을 찾아 텔레그램·쓰레드에 바로 올린다(없으면 조용히 0건).
 
     collector.py 가 10~15분마다 부른다. 예외를 올리지 않는다.
@@ -1348,7 +2032,7 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
         limit = max_publish if max_publish is not None else max_publish_per_run()
         prepared: list[Insight] = []
         for candidate in candidates[:max(1, limit)]:
-            prepared.append(prepare(candidate, market=market, download=download))
+            prepared.append(prepare(candidate, market=market, chart=chart))
         lead = prepared[0]
         summary = lead.summary or summarize(lead, market)
         threads_text = build_threads_text(summary)
@@ -1432,7 +2116,7 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
 def freshest_for_reels(*, recent_ids: Sequence[str] | None = None,
                        cache_path: str | Path | None = None,
                        fetch: bool = False, market: dict | None = None,
-                       download: bool = True) -> dict | None:
+                       chart: bool = True) -> dict | None:
     """릴스에 쓸 가장 신선한 인사이트 — 최근 릴스에 쓴 ID 는 피한다."""
     recent = {str(x) for x in (recent_ids or [])}
     items = load_cache(cache_path)
@@ -1444,7 +2128,7 @@ def freshest_for_reels(*, recent_ids: Sequence[str] | None = None,
         if item.age_hours() > fresh_hours() * 3:   # 너무 오래된 재료는 릴스에 쓰지 않는다
             continue
         try:
-            prepared = prepare(item, market=market, download=download)
+            prepared = prepare(item, market=market, chart=chart)
         except Exception as exc:  # noqa: BLE001
             log(f"릴스 재료 준비 실패: {exc}")
             continue
@@ -1466,7 +2150,7 @@ def main(argv: list[str] | None = None) -> int:
         items, errors = fetch_all(limit=args.limit)
         payload = {"count": len(items), "errors": errors,
                    "items": [{"id": i.id, "source": i.source, "published_at": i.published_at,
-                              "title": i.title, "image": bool(i.image_url),
+                              "title": i.title, "chart": bool(i.image_path),
                               "body": i.body[:200]} for i in items[:12]]}
         print(json.dumps(payload, ensure_ascii=False, indent=2) if args.json else
               "\n".join(f"{i.published_at} [{i.source}] {i.title[:70]}" for i in items[:12]))
