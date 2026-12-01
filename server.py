@@ -1116,10 +1116,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         stage = str(body.get("stage") or "").strip()
-        if stage not in db.STAGE_RANK:
+        if not db.is_valid_stage(stage):
             self._send_json({"ok": False, "code": "invalid_stage",
                              "error": "알 수 없는 화면 단계입니다.",
-                             "allowed": list(db.STAGE_ORDER)}, 400)
+                             "allowed": list(db.STAGE_ORDER) + list(db.MICRO_STAGE_RANK)}, 400)
             return
         try:
             with db.session() as conn:
@@ -1135,6 +1135,7 @@ class Handler(BaseHTTPRequestHandler):
                     utm_medium=str(body.get("utm_medium") or ""),
                     utm_campaign=str(body.get("utm_campaign") or ""),
                     screen_w=body.get("screen_w"),
+                    dwell_ms=body.get("dwell_ms"),
                 )
         except ValueError as exc:
             self._send_json({"ok": False, "code": "invalid_track", "error": str(exc)}, 400)

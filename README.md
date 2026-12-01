@@ -37,6 +37,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | `CLAREDEX_SESSION_SECRET` | 자동 생성 | 회원 세션 쿠키 서명 키. 없으면 `data/session_secret` 에 만들어 두고 재사용합니다(볼륨에 보존). |
 
 회원은 **휴대폰 번호 + 비밀번호(4자 이상)** 로 다시 로그인합니다. 로그인에는 문자를 보내지 않아 비용이 0원이고, 성공하면 서명된 `claredex_member_session` 쿠키(`HttpOnly; SameSite=Lax`)로 **30일 동안** 로그인 상태가 유지됩니다.
+비밀번호는 **선택 사항**입니다 — 가입은 ① 관심자산 1탭 → ② 휴대폰 번호 → ③ 인증번호 6자리, 세 번이면 끝나고 이메일·성함·비밀번호는 접힌 ‘선택 입력’에 있습니다. 비워 두면 이 기기에서 30일 유지되고, 다른 기기에서는 문자 인증으로 로그인하며 나중에 비밀번호를 설정할 수 있습니다(`POST /api/login` 은 `password_not_set` 409 로 안내).
 비밀번호는 `users.password_hash` 에 **PBKDF2-HMAC-SHA256(200,000회) + salt** 로만 저장합니다.
 비밀번호를 잊었으면 로그인 창의 **비밀번호를 잊으셨나요?** → 문자 인증 1회로 재설정합니다(`POST /api/password-reset`).
 
@@ -56,7 +57,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | 탭 | 내용 |
 |---|---|
 | 대시보드 | 총 회원수 · 오늘/7일 신규 · 총 속보·공시 · 블로그 초안 · **오늘 순방문자(봇 제외)** · 수집기 상태 KPI, 14일 가입 추이 차트, 카테고리·출처 분포, 최근 가입·최근 글 |
-| 방문자 · 유입경로 | **사람 방문만**(자동 봇·크롤러 제외) 오늘 순방문자·페이지뷰·봇 차단·가입 전환율, 14일 일별 순방문자/페이지뷰 차트, 유입 경로(인스타·쓰레드·텔레그램·네이버·구글·직접)·UTM·레퍼러 분포, 화면 도달 6단계 퍼널(이탈률), 최근 30세션 여정(누가·어디서·어디로·어느 화면까지 + 화면 이동 태그) |
+| 방문자 · 유입경로 | **사람 방문만**(자동 봇·크롤러 제외) 오늘 순방문자·페이지뷰·봇 차단·가입 전환율, **🩺 자동 병목 진단 · 보완 처방**(가장 약한 구간+바로 할 일), 가입 화면 세부 이탈(화면→번호 입력→인증번호 발송→완료) · 체류/UTM 점검, 14일 일별 순방문자/페이지뷰 차트, 유입 경로(인스타·쓰레드·텔레그램·네이버·구글·직접)·UTM·레퍼러 분포, 화면 도달 6단계 누적 퍼널(이탈률), 최근 30세션 여정(누가·어디서·어디로·어느 화면까지 + 체류 시간·UTM 배지) |
 | 회원 관리 | SQLite `users` 검색(이메일·이름·관심자산)·가입경로/상태 필터·페이지네이션·CSV 내보내기 |
 | 콘텐츠 관리 | 카테고리·출처·상태 필터, 공개↔숨김 전환(숨긴 글은 메인·공개 API에서 제외), 삭제, 본문 미리보기·원문 링크 |
 | 댓글 관리 | 속보에 달린 댓글을 본문·닉네임·글 제목으로 검색, 글 제목·답글 수 확인, `삭제`(대댓글 포함 · `DELETE /api/admin/comments/<id>`), `글 보기`(사이트의 `#post-<id>` 공유 주소) |
@@ -104,7 +105,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 - **post_reactions** — 글별 반응 집계(post_id, kind=`like`/`star`/`bull`/`caution`, count, updated_at). `(post_id, kind)` 기본키 하나로 모읍니다.
 - **post_comments** — 댓글·대댓글(post_id, parent_id(대댓글일 때), author_name, body, created_at). 대댓글의 대댓글은 2단계를 넘지 않도록 최상위 댓글 밑으로 모읍니다.
 - **visitor_sessions** — 사람 방문 1건(30분 무활동이면 새 세션). `visitor_id`(익명 난수) · `date_kst` · `started_at`/`last_seen_at` · `source_channel`(인스타그램/쓰레드/텔레그램/네이버/구글/직접 접속/기타) · `referrer_url`·`referrer_host` · `utm_source/medium/campaign` · `landing_path` · `device_type`(모바일/데스크톱) · `max_stage`·`max_stage_label`(1 메인 → 6 가입 완료) · `last_path`·`last_detail_title` · `pageviews` · `journey_json`(화면 이동 순서) · `is_member`. 봇은 이 표에 들어오지 않습니다.
-- **visitor_events** — 화면 이벤트 원장(session_id, visitor_id, date_kst, stage, stage_rank, path, detail_title, created_at). 일별 집계와 퍼널은 이 표에서 계산합니다.
+- **visitor_events** — 화면 이벤트 원장(session_id, visitor_id, date_kst, stage, stage_rank, path, detail_title, created_at, dwell_ms). 일별 집계와 퍼널은 이 표에서 계산합니다.
 - **bot_hits_daily** — 봇 차단 일별 카운터(date_kst, hits, last_user_agent, last_path, updated_at). 봇 필터가 실제로 작동하는지 운영자가 숫자로 확인합니다.
 - **users.password_hash / password_updated_at** — 재방문 로그인용 비밀번호 해시(PBKDF2-HMAC-SHA256 + salt). 예전 DB는 기동 시 `ALTER TABLE` 로 컬럼만 추가하며 기존 회원은 `password_hash` 가 비어 있어, 로그인 시 `password_not_set` 으로 안내하고 문자 1회 재설정으로 넘깁니다.
 
@@ -143,7 +144,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | POST | `/api/auth/verify-sms-otp` | `{phone, code, email?}` → 휴대폰 인증 통과(번호 기준 `phone_auth_state` 기록) |
 | GET | `/api/admin/session` | 현재 운영자 세션 상태 `{authenticated, password_source}` |
 | GET | `/api/admin/overview` | KPI · 14일 가입 추이 · 카테고리/출처 분포 · 최근 가입/글 · 수집기 상태 (오늘 순방문자·페이지뷰·봇 차단 포함) |
-| GET | `/api/admin/analytics?days=14` | **방문자 · 유입경로** — 봇을 뺀 요약(오늘/7일/14일 순방문자·페이지뷰·가입 전환율·봇 차단) · 일별 시리즈 · 유입 채널/UTM/레퍼러 분포 · 화면 도달 6단계 퍼널 · 최근 30세션 여정. `days` 1~90 · 미로그인 401 |
+| GET | `/api/admin/analytics?days=14` | **방문자 · 유입경로** — 봇을 뺀 요약(오늘/7일/14일 순방문자·페이지뷰·가입 전환율·봇 차단) · 일별 시리즈 · 유입 채널/UTM/레퍼러 분포 · 화면 도달 6단계 누적 퍼널 · 가입 세부 단계(`signup_steps`) · 게이트 전환(`gate`) · UTM 태그 비중(`utm`) · 체류(`dwell`) · 자동 진단(`diagnostics`) · 최근 30세션 여정. `days` 1~90 · 미로그인 401 |
 | GET | `/api/admin/users?q=&provider=&status=&limit=&offset=` | 회원 목록 + 전체 건수 |
 | GET | `/api/admin/posts?category=&source=&status=&q=&limit=&offset=` | 글 목록(상태 포함) + 필터 옵션 + 통계 |
 | GET | `/api/admin/collector` | 수집기 실행 상태 · 최근 결과 · 로그 |
@@ -432,7 +433,22 @@ python3 insights_collector.py status              # 본 글 수·마지막 확�
 | 5 가입 화면 | `signup.html` 로드 |
 | 6 가입 완료 | 가입 성공 (`afterSignup`) |
 
-`landing`·`signup_view` 만 페이지뷰로 세고(스크롤·클릭은 페이지뷰가 아니다), 퍼널은 각 화면에 실제 도달한 세션 수를 센다.
+`landing`·`signup_view` 만 페이지뷰로 세고(스크롤·클릭은 페이지뷰가 아니다), 퍼널은 **그 화면 이상까지 간 세션(누적)** 을 센다 — 카드를 스크롤 없이 바로 눌러 상세로 가도 앞 단계가 0으로 찍혀 이탈률이 뒤집히지 않는다. 화면에는 누적(`reached`)과 그 화면에서 직접 머문 수(`exact`)를 함께 보여 준다.
+
+### 세부 단계(어디서 손을 떼는지)
+
+| 단계 | 보내는 시점 |
+|---|---|
+| `s_gate_hit` | S등급 잠금 카드·무료 가입 게이트 버튼 클릭 (상단 ‘내 폰으로 받기’·잠금 CTA·전환 바) |
+| `signup_phone_start` | 가입 화면 전화번호 입력란 포커스·입력 (1회) |
+| `signup_otp_sent` | 인증번호 발송 성공 (1회) |
+| `dwell` | 페이지 이탈(`pagehide`/`visibilitychange`) 시 체류 시간(ms)만 — 개인정보 없음 |
+
+가입 화면은 `가입 화면 → 전화번호 입력 → 인증번호 발송 → 가입 완료` 4단계로 따로 세고, 어드민 첫 화면의 **🩺 자동 병목 진단 · 보완 처방** 카드가 가장 약한 구간 1순위와 바로 할 일을 심각도(주의/보통/양호)와 함께 보여 준다(세션이 5건 미만이면 비율로 단정하지 않고 ‘표본’이라고 밝힌다).
+
+### UTM 자동 부착
+
+텔레그램·쓰레드·인스타그램·네이버 블로그로 나가는 클레어덱스 링크에는 `utm.py` 가 `?utm_source=telegram|threads|instagram|naver_blog&utm_medium=social` 을 붙인다(우리 사이트 주소만, 이미 `utm_source` 가 있으면 그대로).
 
 ### 유지 범위
 
@@ -442,7 +458,7 @@ python3 insights_collector.py status              # 본 글 수·마지막 확�
 
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **504/504 통과** · `python3 -m pytest` → **282 passed**
+`python3 verify.py` → **527/527 통과** · `python3 -m pytest` → **305 passed**
 - 하루 2건 · 중요도 선별 · GIPHY 릴스: `score_insight()` 점수(핵심 키워드/구체 수치/큰 폭 변동/극단 신호 — 단문 감점)로 후보를 추리고 최상위 1건만 발행, 기준 미달은 `seen` 에만 기록(다시 평가 안 함), `INSIGHTS_DAILY_LIMIT=2`·`INSIGHTS_COOLDOWN_HOURS=4` + `sns_autopilot` 텔레그램·쓰레드 발행분과 합산한 하루 2건, `--force` 우회, `sns_autopilot` 은 합산 상한이 차면 두 채널만 `daily_limit` 으로 건너뛰고 인스타 릴스는 별도 상한대로 발행, 인사이트 릴스에 `recent_giphy` 전달(같은 GIPHY 클립 재사용 금지) · `giphy=True` 기본(1·3컷 GIPHY, 2컷 자체 카드) — `tests/test_insights_collector.py` `ImportanceFilterTest`/`DailyLimitTest`/`ReelsTest`, `tests/test_sns_autopilot.py` `SocialQuotaTest`
 - 방문자 · 유입경로(봇 제외): 봇 판별(빈 UA·크롤러 18종·`navigator.webdriver`·prefetch, CUBOT 기기명 오탐 없음), 레퍼러/UTM 분류(`l.instagram.com`·`threads.net`·`t.me`·`m.search.naver.com`·`google.com`·직접·기타), 세션 여정 진행(최고 단계 유지·중복 breadcrumb 방지·페이지뷰 정의·가입 완료 회원 표시), 분석 페이로드(요약·일별 14일·유입/UTM/레퍼러·6단계 퍼널·최근 여정·빈 DB 0), `POST /api/track` 사람 200/봇 미기록/잘못된 단계 400, `GET /api/admin/analytics` 401, 봇 페이지 GET 카운터 증가·`/api/health`·`/admin/` 제외, 계측 스크립트·관리자 탭 존재 — `tests/test_visitor_analytics.py` 38개
 - 온체인 자체 차트(PR #32): 원문 차트 이미지 내려받기·게시 경로 제거(`og:image` 미수집 · `Insight.image_url` 필드 삭제), `render_insight_chart()` 1080×1080 PNG 실파일(20KB↑), 숫자 모양에 따른 그림 선택(비교 막대·게이지·꺾은선·타임라인·반원 게이지), 카드 문구 출처 0건, 예전 `.jpg` 카드 자동 교체, 외부 이미지 요청 0회 — `tests/test_insights_collector.py` `ChartRenderTest` 5개

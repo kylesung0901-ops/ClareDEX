@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 import config
+import utm
 
 # --------------------------------------------------------------------------- 상수
 SUBSTACK_NOTES_API = "https://adlerinsight.substack.com/api/v1/notes?limit={limit}"
@@ -1886,7 +1887,8 @@ def _body_lines(summary: dict) -> list[str]:
 
 def build_threads_text(summary: dict) -> str:
     lines = [summary["title"], ""] + _body_lines(summary)
-    tail = ["", _safe_line(summary["takeaway"]), "", "claredex.com", HASHTAGS]
+    link = utm.site_link("threads")
+    tail = ["", _safe_line(summary["takeaway"]), "", link, HASHTAGS]
     text = "\n".join([x for x in lines + tail if x is not None]).strip()
     while len(text) > TEXT_LIMIT_THREADS and lines:
         lines = lines[:-1]
@@ -1897,7 +1899,7 @@ def build_threads_text(summary: dict) -> str:
 def build_telegram_caption(summary: dict) -> str:
     body = [f"📊 {summary['title']}", ""]
     body += [f"• {line}" for line in _body_lines(summary)]
-    body += ["", _safe_line(summary["takeaway"]), "", "claredex.com"]
+    body += ["", _safe_line(summary["takeaway"]), "", utm.site_link("telegram")]
     text = "\n".join(body).strip()
     if len(text) > CAPTION_LIMIT_TELEGRAM:
         text = text[:CAPTION_LIMIT_TELEGRAM].rstrip() + "…"

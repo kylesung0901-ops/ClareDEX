@@ -426,6 +426,25 @@ class EngagementApiTest(unittest.TestCase):
         status, data = _http(self.base + "/api/login", "POST", {"phone": phone, "password": "   "})
         self.assertEqual(status, 400)
 
+    def test_signup_without_password_still_completes(self) -> None:
+        """비밀번호는 선택(PR #34) — 비워도 휴대폰 인증만으로 가입되고 30일 세션이 발급된다."""
+        phone = "010-5555-0002"
+        status, sms = _http(self.base + "/api/auth/send-sms-otp", "POST", {"phone": phone})
+        self.assertEqual(status, 200)
+        code = sms.get("preview_code")
+        if not code:
+            self.skipTest("실제 문자 발송 모드 — 인증번호를 알 수 없어 건너뜁니다")
+        _http(self.base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
+        status, data = _http(self.base + "/api/signup", "POST",
+                             {"phone": phone, "name": "비번없는회원", "password": "", "watchlist": ["BTC"]})
+        self.assertEqual(status, 201, data)
+        self.assertEqual(data["session"]["days"], 30)
+        self.assertEqual(data["member"]["assets"], ["BTC"])
+        # 비밀번호를 정하지 않았으므로 번호+비밀번호 로그인은 거절되고, 문자 인증으로만 들어간다
+        status, data = _http(self.base + "/api/login", "POST", {"phone": phone, "password": "anything"})
+        self.assertEqual(status, 409)
+        self.assertEqual(data.get("code"), "password_not_set")
+
     def test_comment_and_nested_reply(self) -> None:
         url = f"{self.base}/api/posts/{self.post_id}/comments"
         _, before = _http(f"{self.base}/api/posts/{self.post_id}/engagement")
