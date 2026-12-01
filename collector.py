@@ -1039,6 +1039,21 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         else:
             source_status["alerts"] = "skip (시세 없음)"
 
+    # 두 온체인 인사이트 소스에 새 글이 올라오면 텔레그램·쓰레드에 바로 올린다(출처 비공개·ID 중복 차단).
+    # 릴스보다 먼저 돌려 캐시를 채워 두면 바로 뒤 autopilot 이 그 인사이트를 릴스 재료로 쓴다.
+    if str(os.environ.get("SNS_INSIGHTS_ENABLED", "1")).strip().lower() not in ("0", "false", "no", "off"):
+        try:
+            import insights_collector
+
+            insight_result = insights_collector.check_and_publish(market=market_payload)
+            source_status["insights"] = (insight_result.get("summary")
+                                         or insight_result.get("reason") or "")[:160]
+            if insight_result.get("published"):
+                log(f"[insights] {insight_result.get('summary')}")
+        except Exception as exc:  # noqa: BLE001 — SNS 실패가 수집을 멈추지 않는다
+            source_status["insights"] = f"fail: {exc}"
+            log(f"[insights] 실패: {exc}")
+
     # 새 S/A급 속보·급변이 있으면 텔레그램·쓰레드·인스타 릴스를 유동 발행한다(하루 최대 2회).
     # 발행이 실패해도 수집 결과는 그대로 남긴다.
     if str(os.environ.get("SNS_AUTOPILOT_ENABLED", "1")).strip().lower() not in ("0", "false", "no", "off"):

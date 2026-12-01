@@ -1,0 +1,560 @@
+"""온체인 인사이트 파이프라인 테스트 — 2소스 수집 · 출처 비공개 · 중복 방지 · 발행 · 릴스.
+
+실행:
+    python3 tests/test_insights_collector.py
+    python3 -m unittest tests.test_insights_collector -v      (레포 루트에서)
+
+네트워크 없이 돈다(HTTP 는 고정 픽스처, GIPHY·ffmpeg 은 쓰지 않거나 짧게만).
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import config  # noqa: E402
+import insights_collector as ic  # noqa: E402
+import sns_autopilot as sa  # noqa: E402
+import sns_studio  # noqa: E402
+
+NOW = datetime(2026, 12, 1, 14, 0, tzinfo=config.KST)
+MARKET = {"values": {"btc_krw": 79_924_000.0, "kimp_pct": 4.21, "fng": 12.0, "long_pct": 71.0},
+          "items": []}
+
+# 원문에는 출처·작성자·링크가 잔뜩 들어 있다 — 발행 문구에는 하나도 남으면 안 된다.
+DIRTY_BODY = (
+    "Bitcoin Supply in Loss MA7d surging to 54.76%. Its highest level since the December 2018 "
+    "capitulation — as BTC trades near its yearly lows around $59.9k. "
+    "More in Morning Brief #311 on https://axeladlerjr.com/miner-revenue/ (Axel Adler Jr., "
+    "CryptoQuant Verified Author, @adlerinsight on Substack). 크립토퀀트 퀵테이크 원문 참고."
+)
+
+NOTES_JSON = {
+    "items": [
+        {"entity_key": "c-1", "type": "comment", "context": {"timestamp": "2026-12-01T02:00:00.000Z"},
+         "comment": {"id": 111, "date": "2026-12-01T02:00:00.000Z", "body": DIRTY_BODY,
+                     "attachments": [{"type": "image",
+                                      "imageUrl": "https://substack-post-media.s3.amazonaws.com/x.png"}]}},
+        {"entity_key": "c-2", "type": "comment", "context": {"timestamp": "2026-11-30T02:00:00.000Z"},
+         "comment": {"id": 222, "date": "2026-11-30T02:00:00.000Z", "body": "short", "attachments": []}},
+    ]
+}
+
+QUICKTAKE_HTML = """
+<ul class="bg-layer-1">
+<li class="border-border-subtle border-b p-4 last:border-b-0">
+<p class="text-12r text-text-secondary mb-1">Someone<time class="ml-2" dateTime="2026-12-01T04:11:51.085Z">2026-12-01</time></p>
+<a class="block" href="/ko/insights/quicktake/6b0e490753e00349d2219850-Binance-Stablecoin-Reserve-Contraction">
+<h2 class="text-16m text-text-primary mb-1">Binance Stablecoin Reserve Contraction Nearly Halves</h2></a>
+<p class="text-15r text-text-primary line-clamp-3">Binance&#x27;s 30-day stablecoin reserve change improved from
+-$10.96 billion on November 7 to -$5.54 billion, marking a 49.45% reduction in 23 days.…</p>
+</li>
+<li class="border-border-subtle border-b p-4 last:border-b-0">
+<p class="text-12r text-text-secondary mb-1">Other<time class="ml-2" dateTime="2026-11-30T20:59:46.832Z">2026-11-30</time></p>
+<a class="block" href="/ko/insights/quicktake/6b0de3c295404f64aada6b56-More-than-half-underwater">
+<h2 class="text-16m text-text-primary mb-1">More than half of the Bitcoin network is currently underwater</h2></a>
+<p class="text-15r text-text-primary line-clamp-3">Bitcoin Supply in Loss MA7d surging to 54.76%. This marks the third time.</p>
+</li>
+</ul>
+"""
+
+RSS_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<rss><channel><item>
+<title><![CDATA[Weekly Engine #123]]></title>
+<link>https://adlerinsight.substack.com/p/weekly-engine-123</link>
+<pubDate>Mon, 30 Nov 2026 09:39:08 GMT</pubDate>
+<description><![CDATA[<p>Hot inflation, a US bank failure and new tariffs.</p>]]></description>
+<enclosure url="https://substack-post-media.s3.amazonaws.com/cover.png" type="image/png"/>
+</item></channel></rss>"""
+
+PNG_BYTES = None
+
+
+def _png() -> bytes:
+    """차트처럼 무늬가 있는 이미지 — 압축해도 실제 크기가 나오게."""
+    global PNG_BYTES
+    if PNG_BYTES is None:
+        from PIL import Image, ImageDraw
+
+        image = Image.new("RGB", (1280, 346), (24, 26, 32))
+        draw = ImageDraw.Draw(image)
+        for i in range(0, 1280, 7):
+            height = 40 + (i * 37) % 240
+            draw.line([(i, 346 - height), (i, 340)], fill=(90 + i % 120, 200 - i % 90, 60), width=3)
+        buffer = io.BytesIO()
+        image.save(buffer, "PNG")
+        PNG_BYTES = buffer.getvalue()
+    return PNG_BYTES
+
+
+def insight(ident: str = "q-1", *, published: datetime | None = None, body: str = DIRTY_BODY,
+            title: str = "More than half of the Bitcoin network is currently underwater",
+            image: str = "") -> ic.Insight:
+    stamp = (published or NOW) - timedelta(minutes=30)
+    return ic.Insight(id=ident, source="quicktake", title=title, body=body,
+                      published_at=stamp.isoformat(timespec="seconds"), image_url=image)
+
+
+@contextlib.contextmanager
+def temp_env(**values):
+    keys = ("INSIGHTS_SEEN_FILE", "INSIGHTS_CACHE_FILE", "INSIGHTS_FRESH_HOURS",
+            "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "CLAREDEX_PUBLIC_BASE_URL")
+    saved = {key: os.environ.get(key) for key in keys}
+    try:
+        for key in keys:
+            os.environ.pop(key, None)
+        for key, value in values.items():
+            os.environ[key] = str(value)
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+class SanitizerTest(unittest.TestCase):
+    def test_detects_every_banned_source_token(self):
+        leaks = ic.source_leaks(DIRTY_BODY)
+        for token in ("adler", "axel", "substack", "cryptoquant", "크립토퀀트"):
+            self.assertTrue(any(token in leak.lower() for leak in leaks), (token, leaks))
+        self.assertTrue(any("http" in leak for leak in leaks))
+
+    def test_strips_sources_and_keeps_our_brand(self):
+        cleaned = ic.strip_source_mentions(DIRTY_BODY + " 실시간 지표는 claredex.com")
+        self.assertEqual(ic.source_leaks(cleaned), [])
+        self.assertIn("claredex.com", cleaned)
+        self.assertIn("54.76%", cleaned)
+
+    def test_every_published_text_is_clean(self):
+        summary = ic.summarize(insight(), MARKET)
+        texts = [ic.build_threads_text(summary), ic.build_telegram_caption(summary),
+                 summary["title"], " ".join(summary["hook_lines"]), " ".join(summary["lines"]),
+                 summary["takeaway"]]
+        for text in texts:
+            self.assertEqual(ic.source_leaks(text), [], text)
+
+    def test_reels_caption_and_hook_are_clean(self):
+        item = insight(image="")
+        item.summary = ic.summarize(item, MARKET)
+        script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
+        self.assertEqual(ic.source_leaks(script["caption"]), [])
+        self.assertEqual(ic.source_leaks(script["hook"]), [])
+        for scene in script["scenes"]:
+            self.assertEqual(ic.source_leaks(scene["caption"]), [])
+
+
+class FetchTest(unittest.TestCase):
+    def test_notes_api_parse(self):
+        with mock.patch.object(ic, "_http_get_text", return_value=json.dumps(NOTES_JSON)):
+            items = ic._substack_notes(10)
+        self.assertEqual(len(items), 1)                     # 짧은 본문은 버린다
+        self.assertEqual(items[0].source, "notes")
+        self.assertTrue(items[0].image_url.startswith("https://substack-post-media"))
+        self.assertEqual(items[0].published_at, "2026-12-01T11:00:00+09:00")
+
+    def test_feed_parse(self):
+        with mock.patch.object(ic, "_http_get_text", return_value=RSS_XML):
+            items = ic._substack_feed(5)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].title, "Weekly Engine #123")
+        self.assertTrue(items[0].image_url.endswith("cover.png"))
+
+    def test_quicktake_list_html_parse(self):
+        items = ic._parse_quicktake_list(QUICKTAKE_HTML)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0].source, "quicktake")
+        self.assertIn("Stablecoin", items[0].title)
+        self.assertIn("/ko/insights/quicktake/", items[0].url)
+        self.assertNotIn("…", items[1].body)
+        self.assertEqual(items[0].published_at, "2026-12-01T13:11:51+09:00")
+        self.assertEqual(len({item.id for item in items}), 2)
+
+    def test_quicktake_falls_back_to_reader_when_blocked(self):
+        def boom(*args, **kwargs):
+            raise ic.urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
+
+        reader_text = ("*   Someone 2026-12-01\n\n## [Headline](https://cryptoquant.com/ko/insights/"
+                       "quicktake/6b0e490753e00349d2219850-abc)\nReserve change improved 49.45%.\n")
+        calls = {"n": 0}
+
+        def fake_get(url, **kwargs):
+            calls["n"] += 1
+            if "r.jina.ai" in url:
+                return reader_text
+            return boom()
+
+        with mock.patch.object(ic, "_http_get_text", side_effect=fake_get):
+            items = ic.fetch_quicktake(allow_browser=False, allow_reader=True)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].title, "Headline")
+        self.assertEqual(calls["n"], 2)
+
+    def test_fetch_all_dedupes_and_sorts(self):
+        older = insight("q-old", published=NOW - timedelta(hours=3))
+        newer = insight("q-new", published=NOW - timedelta(minutes=5))
+        with mock.patch.object(ic, "fetch_substack", return_value=[older]), \
+                mock.patch.object(ic, "fetch_quicktake", return_value=[newer, older]):
+            items, errors = ic.fetch_all()
+        self.assertEqual([item.id for item in items], ["q-new", "q-old"])
+        self.assertEqual(errors, [])
+
+
+class SummaryTest(unittest.TestCase):
+    def test_extracts_numbers_into_korean_lines(self):
+        summary = ic.summarize(insight(), MARKET)
+        self.assertIn("54.76%", summary["title"])
+        self.assertIn("2018년 12월 이후 최고", " ".join(summary["lines"] + summary["hook_lines"]))
+        self.assertLessEqual(len(summary["lines"]), 3)
+        self.assertLessEqual(len(summary["hook_lines"]), 3)
+        self.assertEqual(summary["engine"], "template")
+
+    def test_money_and_period_formatting(self):
+        body = ("Stablecoin reserve change improved from -$10.96 billion on November 7 to "
+                "-$5.54 billion, marking a 49.45% reduction.")
+        summary = ic.summarize(insight(body=body, title="Stablecoin"), MARKET)
+        joined = " ".join([summary["title"]] + summary["lines"])
+        self.assertIn("억 달러", joined)
+        self.assertIn("49.45%", joined)
+
+    def test_text_without_numbers_still_makes_a_line(self):
+        summary = ic.summarize(insight(body="Hot inflation, a US bank failure and new tariffs, "
+                                            "all in one week. Bitcoin has spent 18 straight days in "
+                                            "Extreme Fear.", title="Weekly note"), MARKET)
+        self.assertTrue(summary["title"])
+        self.assertTrue(summary["lines"])
+        self.assertIn("18일째", " ".join(summary["lines"]))
+
+    def test_llm_summary_is_sanitized(self):
+        fake = {"title": "손실 구간 54.76%", "hook_lines": ["손실 구간 54.76%", "2018년 이후 최고",
+                                                          "내 계좌도 물렸습니다"],
+                "lines": ["손실 구간 54.76% — 2018년 12월 이후 최고", "BTC 5만9,900달러"],
+                "takeaway": "투매가 끝나가는 자리 — CryptoQuant"}
+        with temp_env(ANTHROPIC_API_KEY="k"), \
+                mock.patch.object(ic, "_llm_summary", return_value={**fake, "engine": "llm:anthropic"}):
+            summary = ic.summarize(insight(), MARKET)
+        self.assertEqual(summary["engine"], "llm:anthropic")
+        self.assertEqual(ic.source_leaks(json.dumps(summary, ensure_ascii=False)), [])
+
+    def test_threads_and_caption_limits(self):
+        long = insight(body=DIRTY_BODY * 6)
+        summary = ic.summarize(long, MARKET)
+        self.assertLessEqual(len(ic.build_threads_text(summary)), ic.TEXT_LIMIT_THREADS)
+        self.assertLessEqual(len(ic.build_telegram_caption(summary)), ic.CAPTION_LIMIT_TELEGRAM)
+
+
+class ImageTest(unittest.TestCase):
+    def test_download_keeps_public_path_and_removes_bottom_strip(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
+                mock.patch.object(ic, "_http_get", return_value=_png()):
+            item = insight(image="https://img.cryptoquant.com/x.png")
+            path = ic.download_image(item, dest_dir=Path(tmp))
+            self.assertIsNotNone(path)
+            self.assertTrue(path.exists())
+            from PIL import Image
+
+            with Image.open(path) as image:
+                self.assertEqual(image.size[0], 1280)
+                self.assertLess(image.size[1], 346)          # 하단 워터마크 띠 제거
+            self.assertTrue(ic.media_url(path).startswith(
+                config.PUBLIC_BASE_URL.rstrip("/") + "/media/insights/"))
+            self.assertTrue(ic.media_url(path).endswith(path.name))
+
+
+class SeenStateTest(unittest.TestCase):
+    def test_seen_roundtrip_and_cap(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            path = Path(tmp) / "seen.json"
+            state = ic.load_seen(path)
+            self.assertEqual(state["ids"], [])
+            state["ids"] = ["a", "b", "a"]
+            ic.save_seen(state, path)
+            loaded = ic.load_seen(path)
+            self.assertEqual(loaded["ids"], ["a", "b"])
+
+
+class PublishTest(unittest.TestCase):
+    def _run(self, items, tmp, *, state=None, publishers=None, max_publish=1, now=None):
+        calls = []
+
+        def fetch():
+            return list(items), []
+
+        def telegram(text, photo_url=None):
+            calls.append(("telegram", text, photo_url))
+            return {"ok": True, "status": "published", "message_id": 1}
+
+        def threads(text, image_url=None):
+            calls.append(("threads", text, image_url))
+            return {"ok": True, "status": "published", "post_id": "t-1"}
+
+        result = ic.check_and_publish(
+            market=MARKET, now=now or NOW, state_path=Path(tmp) / "seen.json",
+            cache_path=Path(tmp) / "cache.json", fetch=fetch, download=True,
+            publishers=publishers or {"telegram": telegram, "threads": threads},
+            max_publish=max_publish)
+        return result, calls
+
+    def test_publishes_newest_once_then_dedupes(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
+                mock.patch.object(ic, "_http_get", return_value=_png()):
+            first = insight("q-new", published=NOW - timedelta(minutes=10),
+                            image="https://img.cryptoquant.com/a.png")
+            second = insight("q-old", published=NOW - timedelta(hours=2),
+                             body="Open interest fell 9.7K BTC over the week to 356K BTC.")
+            result, calls = self._run([first, second], tmp)
+            self.assertTrue(result["published"], result)
+            self.assertEqual([call[0] for call in calls], ["telegram", "threads"])
+            self.assertIn("54.76%", calls[0][1])
+            self.assertTrue(calls[0][2].endswith(".jpg"))
+            self.assertEqual(calls[1][2], calls[0][2])
+
+            # 같은 ID 는 두 번 올리지 않는다. 남은 신선한 건(q-old)은 다음 실행에서 한 번.
+            again, calls2 = self._run([first, second], tmp)
+            self.assertEqual(again["insight"]["id"], "q-old")
+            self.assertEqual(len(calls2), 2)
+            third, calls3 = self._run([first, second], tmp)
+            self.assertFalse(third["published"])
+            self.assertEqual(third["reason"], "no_new_insight")
+            self.assertEqual(calls3, [])
+
+    def test_one_publish_per_run_then_next_run_takes_the_other(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            a = insight("q-a", published=NOW - timedelta(minutes=5))
+            b = insight("q-b", published=NOW - timedelta(minutes=50),
+                        body="Exchange netflow turned negative. BTC at $59,350.")
+            first, calls = self._run([a, b], tmp)
+            self.assertTrue(first["published"])
+            self.assertEqual(first["insight"]["id"], "q-a")
+            second, calls2 = self._run([a, b], tmp)
+            self.assertTrue(second["published"])
+            self.assertEqual(second["insight"]["id"], "q-b")
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls2), 2)
+
+    def test_stale_backlog_is_skipped_silently(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            old = insight("q-stale", published=NOW - timedelta(hours=ic.fresh_hours() + 5))
+            result, calls = self._run([old], tmp)
+            self.assertFalse(result["published"])
+            self.assertEqual(calls, [])
+            self.assertIn("q-stale", ic.load_seen(Path(tmp) / "seen.json")["ids"])
+
+    def test_source_leak_blocks_publishing(self):
+        """정리 단계를 통과해 출처가 남는 최악의 경우에도 그 글은 내보내지 않는다."""
+        dirty_summary = {"title": "크립토퀀트 분석", "hook_lines": ["크립토퀀트"], "lines": ["Axel"],
+                         "takeaway": "Quicktake"}
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
+                mock.patch.object(ic, "_llm_summary", return_value=dirty_summary), \
+                mock.patch.object(ic, "strip_source_mentions", side_effect=lambda text: str(text)):
+            item = insight("q-dirty", published=NOW - timedelta(minutes=5))
+            result, calls = self._run([item], tmp)
+        self.assertFalse(result["published"])
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(calls, [])
+
+    def test_channel_failure_keeps_insight_for_retry(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            item = insight("q-retry", published=NOW - timedelta(minutes=5))
+
+            def failing(text, photo_url=None):
+                return {"ok": False, "status": "error", "error": "boom"}
+
+            result, _ = self._run([item], tmp, publishers={"telegram": failing, "threads": failing})
+            self.assertFalse(result["published"])
+            self.assertEqual(result["status"], "failed")
+
+    def test_missing_credentials_keep_insight_for_later(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            item = insight("q-nocred", published=NOW - timedelta(minutes=5))
+            publishers = {
+                "telegram": lambda text, photo_url=None: {"ok": False, "status": "skipped",
+                                                          "missing": ["TELEGRAM_BOT_TOKEN"]},
+                "threads": lambda text, image_url=None: {"ok": False, "status": "skipped",
+                                                         "missing": ["THREADS_ACCESS_TOKEN"]},
+            }
+            result = ic.check_and_publish(market=MARKET, now=NOW, state_path=Path(tmp) / "seen.json",
+                                          cache_path=Path(tmp) / "cache.json",
+                                          fetch=lambda: ([item], []), download=False,
+                                          publishers=publishers)
+            self.assertEqual(result["status"], "skipped")
+            self.assertEqual(result["reason"], "no_credentials")
+            self.assertFalse((Path(tmp) / "seen.json").exists())
+            retry = ic.check_and_publish(market=MARKET, now=NOW, state_path=Path(tmp) / "seen.json",
+                                         cache_path=Path(tmp) / "cache.json",
+                                         fetch=lambda: ([item], []), download=False,
+                                         publishers=publishers)
+            self.assertEqual(retry["new"], 1)          # 자격증명이 생기면 바로 이 글이 올라간다
+
+    def test_dry_run_publishes_nothing_and_keeps_state(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            item = insight("q-dry", published=NOW - timedelta(minutes=5))
+            result = ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
+                                          state_path=Path(tmp) / "seen.json",
+                                          cache_path=Path(tmp) / "cache.json",
+                                          fetch=lambda: ([item], []), download=False)
+            self.assertEqual(result["status"], "dry_run")
+            self.assertIn("claredex.com", result["texts"]["threads"])
+            self.assertIn("📊", result["texts"]["telegram"])
+            self.assertFalse((Path(tmp) / "seen.json").exists())
+
+    def test_cache_is_written_for_reels(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            item = insight("q-cache", published=NOW - timedelta(minutes=5))
+            ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
+                                 state_path=Path(tmp) / "seen.json",
+                                 cache_path=Path(tmp) / "cache.json",
+                                 fetch=lambda: ([item], []), download=False)
+            cached = ic.load_cache(Path(tmp) / "cache.json")
+            self.assertEqual([entry.id for entry in cached], ["q-cache"])
+
+
+class ChannelPayloadTest(unittest.TestCase):
+    def test_telegram_uses_send_photo_with_caption(self):
+        calls = []
+
+        def opener(method, url, params=None, **kwargs):
+            calls.append((method, url, dict(params or {})))
+            return {"ok": True, "result": {"message_id": 9, "chat": {"username": "chan"}}}
+
+        result = sa.publish_telegram("요약", token="t", chat_id="-100",
+                                     photo_url="https://www.claredex.com/media/insights/x.jpg",
+                                     opener=opener)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["photo"])
+        self.assertIn("/sendPhoto", calls[0][1])
+        self.assertEqual(calls[0][2]["photo"], "https://www.claredex.com/media/insights/x.jpg")
+        self.assertEqual(calls[0][2]["caption"], "요약")
+
+    def test_telegram_falls_back_to_message_without_image(self):
+        calls = []
+
+        def opener(method, url, params=None, **kwargs):
+            calls.append(url)
+            return {"ok": True, "result": {"message_id": 9}}
+
+        sa.publish_telegram("요약", token="t", chat_id="-100", opener=opener)
+        self.assertIn("/sendMessage", calls[0])
+
+    def test_threads_image_media_type(self):
+        calls = []
+
+        def opener(method, url, params=None, **kwargs):
+            calls.append((url, dict(params or {})))
+            if url.endswith("/threads"):
+                return {"id": "container-1"}
+            return {"id": "post-1"}
+
+        result = sa.publish_threads("글", token="t", user_id="1",
+                                    image_url="https://www.claredex.com/media/insights/x.jpg",
+                                    opener=opener)
+        self.assertTrue(result["ok"])
+        params = calls[0][1]
+        self.assertEqual(params["media_type"], "IMAGE")
+        self.assertEqual(params["image_url"], "https://www.claredex.com/media/insights/x.jpg")
+
+    def test_threads_text_when_no_image(self):
+        calls = []
+
+        def opener(method, url, params=None, **kwargs):
+            calls.append(dict(params or {}))
+            return {"id": "post-1"}
+
+        sa.publish_threads("글", token="t", user_id="1", opener=opener)
+        self.assertEqual(calls[0]["media_type"], "TEXT")
+
+
+class ReelsTest(unittest.TestCase):
+    def _chart(self, tmp: Path) -> Path:
+        from PIL import Image
+
+        path = tmp / "chart.jpg"
+        Image.new("RGB", (1280, 346), (30, 32, 40)).save(path, "JPEG")
+        return path
+
+    def test_script_is_three_cuts_with_chart_in_the_middle(self):
+        item = insight(image="")
+        item.image_path = "/tmp/chart.jpg"
+        item.summary = ic.summarize(item, MARKET)
+        script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
+        self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
+        self.assertEqual(len(script["scenes"]), 3)
+        self.assertEqual(script["scenes"][1]["chart_path"], "/tmp/chart.jpg")
+        self.assertEqual([label["text"] for label in script["scenes"][0]["labels"]], ["내 계좌"])
+        self.assertEqual([label["text"] for label in script["scenes"][2]["labels"]], ["나"])
+        self.assertTrue(script["scenes"][0]["giphy_query"])
+        self.assertTrue(script["scenes"][2]["giphy_query"])
+        self.assertEqual(script["scenes"][1]["giphy_query"], "")
+        self.assertGreaterEqual(script["punch_at"], 5.0)
+        self.assertIn("claredex.com", script["caption"])
+        self.assertIn("claredex.com", script["hook"] + script["caption"])
+
+    def test_autopilot_prefers_insight_script(self):
+        item = insight(image="")
+        item.summary = ic.summarize(item, MARKET)
+        script = sa.prepare_reels_script(None, MARKET, date(2026, 12, 1), insight=item.as_dict())
+        self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
+        self.assertEqual(script["insight_id"], item.id)
+        self.assertEqual(len(script["hook"].split("\n")), 3)
+
+    def test_render_uses_chart_as_middle_scene(self):
+        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp:
+            chart = self._chart(Path(tmp))
+            item = insight(image="")
+            item.image_path = str(chart)
+            item.summary = ic.summarize(item, MARKET)
+            script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
+            out = Path(tmp) / "reel.mp4"
+            info = sns_studio.generate_reels_video(
+                out, script=script, market_data=MARKET, size=(270, 480), fps=10,
+                duration=3.0, giphy=False, generate_images=False,
+                thumbnail_path=Path(tmp) / "thumb.png")
+            self.assertTrue(info["ok"], info)
+            self.assertEqual(info["scene_sources"], ["fallback", "insight", "fallback"])
+            self.assertEqual(info["image_source"], "insight")
+            self.assertTrue(info["charts"])
+
+    def test_freshest_for_reels_skips_recent_ids(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            cache = Path(tmp) / "cache.json"
+            a = insight("q-a", published=NOW - timedelta(minutes=5))
+            b = insight("q-b", published=NOW - timedelta(minutes=40))
+            ic.save_cache([a, b], cache, NOW)
+            picked = ic.freshest_for_reels(recent_ids=["q-a"], cache_path=cache, download=False)
+            self.assertEqual(picked["id"], "q-b")
+            none = ic.freshest_for_reels(recent_ids=["q-a", "q-b"], cache_path=cache, download=False)
+            self.assertIsNone(none)
+
+
+class WiringTest(unittest.TestCase):
+    def test_collector_runs_insight_check_every_cycle(self):
+        source = (ROOT / "collector.py").read_text(encoding="utf-8")
+        self.assertIn("insights_collector.check_and_publish", source)
+        self.assertIn("SNS_INSIGHTS_ENABLED", source)
+        self.assertLess(source.index("insights_collector.check_and_publish"),
+                        source.index("sns_autopilot.run"))
+
+    def test_autopilot_state_keeps_recent_insight_ids(self):
+        state = sa.empty_state()
+        self.assertIn("recent_insight_ids", state)
+
+    def test_dockerfile_copies_insight_module(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("insights_collector.py", dockerfile)
+        self.assertIn("/app/public/media/insights", dockerfile)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

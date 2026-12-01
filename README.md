@@ -266,6 +266,53 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 운영자 콘솔에서는 `GET /api/admin/sns-autopilot` 로 같은 상태를 본다. `collector` 훅은
 `SNS_AUTOPILOT_ENABLED=0` 으로 끌 수 있다.
 
+## 온체인 인사이트 (`insights_collector.py`) — 매일 나오는 2개 소스를 텔레그램·쓰레드·릴스로
+
+"이 2개 사이트에서 매일매일 새로운 소식이 나와. 그 내용으로 진행해야 돼" 요구를 옮긴 수집기다.
+`collector.py` 가 **10~15분마다 도는 수집 주기 안에서** 두 소스를 확인하고, 새 글이 있으면
+그 차트 이미지와 짧은 한국어 요약을 **텔레그램 · 쓰레드**에 바로 올린다(한 실행에 최대 1건).
+
+| 항목 | 값 |
+|---|---|
+| 소스 1 | `adlerinsight.substack.com` 노트 — `/api/v1/notes` JSON(+`/feed` RSS 보조) |
+| 소스 2 | `cryptoquant.com/ko/insights/quicktake` — 목록 HTML + 상세 페이지 `og:image`(차트) |
+| 중복 | `data/insights_seen.json` 의 글 ID — 같은 글은 두 번 올리지 않는다 |
+| 신선도 | `INSIGHTS_FRESH_HOURS` (기본 **36시간**) — 그보다 오래된 미발행분은 조용히 건너뛴다 |
+| 한 실행 상한 | `INSIGHTS_MAX_PUBLISH_PER_RUN` (기본 **1**) — 남은 신선한 글은 다음 주기에 하나씩 |
+| 끄기 | `SNS_INSIGHTS_ENABLED=0` |
+
+### 출처는 밝히지 않는다
+
+발행 문구(제목·본문·캡션·릴스 후킹)에는 사이트명·작성자·핸들·원문 링크가 **한 글자도** 남지 않는다.
+`insights_collector.source_leaks()` 가 남은 토큰을 찾고, 하나라도 걸리면 그 글은 발행하지 않고
+`blocked` 로 기록한다(`strip_source_mentions` 로 먼저 지운다). `Dockerfile`·`verify.py`·테스트가
+같은 목록(`SOURCE_BANLIST`)을 함께 검사한다.
+
+### 요약 방식
+
+`ANTHROPIC_API_KEY` 또는 `GEMINI_API_KEY` 가 `.env` 에 있으면 LLM 이 JSON
+(`title`·`hook_lines`·`lines`·`takeaway`)을 만들고, 없으면 **오프라인 템플릿**이 본문의 숫자·지표를
+뽑아 한국어로 만든다(예: `손실 구간 물량 54.76% — 2018년 12월 이후 최고`). 어느 경로든 결과는 같은
+정리기(`_finalize_summary`)를 지나므로 출처가 남지 않는다.
+
+### 발행 모양
+
+- 차트 이미지는 `public/media/insights/{제목}-{id}.jpg` 로 저장되어
+  `https://www.claredex.com/media/insights/...` 로 공개된다(하단 워터마크 띠는 잘라낸다).
+- **텔레그램**: 이미지가 있으면 `sendPhoto`(사진 + 짧은 캡션), 없으면 `sendMessage`.
+- **쓰레드**: 이미지가 있으면 `media_type=IMAGE` + `image_url`, 없으면 `TEXT`.
+- **인스타 릴스**: `sns_autopilot` 이 릴스를 만들 때 `data/insights_cache.json` 의 가장 신선한
+  인사이트(최근 릴스에 안 쓴 것)를 골라 **밈 2컷 + 차트 1컷** 하이브리드로 만든다.
+  차트 컷은 어두운 배경 카드에 또렷하게 올리고 아주 천천히 줌인한다.
+
+```bash
+python3 insights_collector.py check               # 수집·중복 확인만 (발행 없음)
+python3 insights_collector.py fetch --json        # 두 소스에서 지금 보이는 글
+python3 insights_collector.py publish --dry-run   # 발행 문구 미리보기(네트워크·상태 변경 없음)
+python3 insights_collector.py publish             # 새 글 1건을 텔레그램·쓰레드로
+python3 insights_collector.py status              # 본 글 수·마지막 확인·최근 발행
+```
+
 ### Meta 토큰 준비 (인스타 릴스)
 
 1. 인스타그램 계정을 **비즈니스/크리에이터**로 전환하고 Facebook 페이지와 연결한다.
