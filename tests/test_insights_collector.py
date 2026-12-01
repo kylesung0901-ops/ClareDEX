@@ -109,7 +109,8 @@ def insight(ident: str = "q-1", *, published: datetime | None = None, body: str 
 @contextlib.contextmanager
 def temp_env(**values):
     keys = ("INSIGHTS_SEEN_FILE", "INSIGHTS_CACHE_FILE", "INSIGHTS_FRESH_HOURS",
-            "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "CLAREDEX_PUBLIC_BASE_URL")
+            "INSIGHTS_MEDIA_DIR", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
+            "CLAREDEX_PUBLIC_BASE_URL")
     saved = {key: os.environ.get(key) for key in keys}
     try:
         for key in keys:
@@ -287,6 +288,7 @@ class SeenStateTest(unittest.TestCase):
 
 class PublishTest(unittest.TestCase):
     def _run(self, items, tmp, *, state=None, publishers=None, max_publish=1, now=None):
+        os.environ["INSIGHTS_MEDIA_DIR"] = str(Path(tmp) / "media")
         calls = []
 
         def fetch():
@@ -309,7 +311,7 @@ class PublishTest(unittest.TestCase):
 
     def test_publishes_newest_once_then_dedupes(self):
         with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
-                mock.patch.object(ic, "_http_get", return_value=_png()):
+                temp_env(), mock.patch.object(ic, "_http_get", return_value=_png()):
             first = insight("q-new", published=NOW - timedelta(minutes=10),
                             image="https://img.cryptoquant.com/a.png")
             second = insight("q-old", published=NOW - timedelta(hours=2),
@@ -331,7 +333,7 @@ class PublishTest(unittest.TestCase):
             self.assertEqual(calls3, [])
 
     def test_one_publish_per_run_then_next_run_takes_the_other(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
             a = insight("q-a", published=NOW - timedelta(minutes=5))
             b = insight("q-b", published=NOW - timedelta(minutes=50),
                         body="Exchange netflow turned negative. BTC at $59,350.")
@@ -377,7 +379,7 @@ class PublishTest(unittest.TestCase):
             self.assertEqual(result["status"], "failed")
 
     def test_missing_credentials_keep_insight_for_later(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
             item = insight("q-nocred", published=NOW - timedelta(minutes=5))
             publishers = {
                 "telegram": lambda text, photo_url=None: {"ok": False, "status": "skipped",
@@ -399,7 +401,7 @@ class PublishTest(unittest.TestCase):
             self.assertEqual(retry["new"], 1)          # 자격증명이 생기면 바로 이 글이 올라간다
 
     def test_dry_run_publishes_nothing_and_keeps_state(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
             item = insight("q-dry", published=NOW - timedelta(minutes=5))
             result = ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
                                           state_path=Path(tmp) / "seen.json",
@@ -411,7 +413,7 @@ class PublishTest(unittest.TestCase):
             self.assertFalse((Path(tmp) / "seen.json").exists())
 
     def test_cache_is_written_for_reels(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
             item = insight("q-cache", published=NOW - timedelta(minutes=5))
             ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
                                  state_path=Path(tmp) / "seen.json",

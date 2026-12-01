@@ -66,6 +66,11 @@ BROWSER_HEADERS = {
 
 INSIGHTS_MEDIA_DIR = config.MEDIA_DIR / "insights"
 MEDIA_URL_PREFIX = "/media/insights"
+
+
+def media_dir() -> Path:
+    """차트 저장 위치 — 테스트·다른 볼륨에서는 INSIGHTS_MEDIA_DIR 로 바꿀 수 있다."""
+    return Path(os.environ.get("INSIGHTS_MEDIA_DIR") or INSIGHTS_MEDIA_DIR)
 FRESH_HOURS_DEFAULT = 36          # 이보다 오래된 미발행 인사이트는 조용히 건너뛴다(밀린 숙제 방지)
 MAX_KEEP = 40                     # 캐시·중복 목록에 남기는 개수
 SEEN_KEEP = 400
@@ -519,7 +524,7 @@ def download_image(insight: Insight, *, dest_dir: Path | None = None) -> Path | 
     """차트 이미지를 public/media/insights 에 JPEG 로 내려받는다(공개 URL 로 그대로 쓴다)."""
     if not insight.image_url:
         return None
-    dest_dir = Path(dest_dir or INSIGHTS_MEDIA_DIR)
+    dest_dir = Path(dest_dir or media_dir())
     dest_dir.mkdir(parents=True, exist_ok=True)
     target = dest_dir / f"{_slug(insight)}.jpg"
     if target.is_file() and target.stat().st_size > 8_000:
