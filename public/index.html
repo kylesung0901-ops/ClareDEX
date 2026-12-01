@@ -27,11 +27,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201v28">
-<script src="assets/track.js?v=20261201v28" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261201v37">
+<script src="assets/track.js?v=20261201v37" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261201v28" defer></script>
-<script src="assets/app.js?v=20261201v28" defer></script>
+<script src="assets/push.js?v=20261201v37" defer></script>
+<script src="assets/app.js?v=20261201v37" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -103,9 +103,9 @@
   <!-- 히어로 — 결핍 1+2+3 소구 · CTA 4종 역할 분리 (가입/텔레그램/문의/Pro 대기) -->
   <section class="hero" aria-labelledby="heroTitle">
     <span class="eyebrow">OFFICIAL BREAKING</span>
-    <h1 id="heroTitle">뉴스로 보면 이미 늦습니다. 공식 원문 3초 결론</h1>
+    <h1 id="heroTitle"><!--ssr:hero-main-->뉴스로 보면 이미 늦습니다. 공식 원문 3초 결론<!--/ssr:hero-main--></h1>
     <span class="hero-rule" aria-hidden="true"></span>
-    <p class="hero-sub">찌라시 빼고 기관 원문 수치와 확인 시각(KST)만, 내 종목만 골라 잠금화면 푸시로</p>
+    <p class="hero-sub"><!--ssr:hero-sub-->찌라시 빼고 기관 원문 수치와 확인 시각(KST)만, 내 종목만 골라 잠금화면 푸시로<!--/ssr:hero-sub--></p>
 
     <div class="hero-cta" id="heroCta" role="group" aria-label="시작하기">
       <a class="btn btn-gold hero-cta-main" id="heroSignup" href="signup.html?cta_id=hero_signup" data-cta="hero_signup">내 종목 S등급 푸시 받기 <span aria-hidden="true">→</span></a>
@@ -3094,7 +3094,7 @@
   const detailInquiry = $("#detailInquiry");
   if (detailInquiry) detailInquiry.addEventListener("click", () => {
     const ctx = leadContext();
-    ctaTrack("inquiry_click", "상세 · " + String(ctx.source_title || "발표 해석").slice(0, 80));
+    ctaTrack("inquiry_click", "detail_inquiry");
   });
   const detailSignupLink = $("#detailSignup");
   if (detailSignupLink) detailSignupLink.addEventListener("click", () => ctaTrack("cta_click", "detail_signup"));

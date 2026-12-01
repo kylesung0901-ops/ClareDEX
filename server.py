@@ -947,8 +947,85 @@ def _preload_posts() -> list[dict]:
     return items
 
 
+# ---------------------------------------------------------------- 운영 문구 편집기 (PR #37)
+# 히어로 카피·오늘의 한 장을 코드 수정 없이 /admin/ 에서 바꾼다.
+HERO_DEFAULT_MAIN = "뉴스로 보면 이미 늦습니다. 공식 원문 3초 결론"
+HERO_DEFAULT_SUB = ("찌라시 빼고 기관 원문 수치와 확인 시각(KST)만, 내 종목만 골라 잠금화면 푸시로")
+EDITORIAL_FIELDS = {
+    "hero_main": ("히어로 메인 카피", 120),
+    "hero_sub": ("히어로 서브 카피", 200),
+    "today_title": ("오늘의 한 장 제목", 160),
+    "today_conclusion": ("3초 결론 한 문장", 220),
+    "today_source": ("출처", 80),
+    "today_verified_at": ("확인 시각", 40),
+    "today_assets": ("영향 자산", 160),
+}
+
+
+def _editorial_settings() -> dict:
+    """저장된 운영 문구 + 기본값·추천 초안(최신 글)."""
+    with db.session() as conn:
+        stored = db.get_settings(conn)
+        latest = db.list_posts(conn, limit=1)
+    suggest = None
+    if latest:
+        post = latest[0]
+        suggest = {
+            "post_id": post["id"],
+            "title": post["title"],
+            "conclusion": (post.get("conclusion")
+                           or (post.get("summary_lines") or [""])[0]),
+            "source": post.get("source_name") or "",
+            "verified_at": (post.get("verified_at") or "")[:16].replace("T", " "),
+            "assets": " · ".join(post.get("affected_assets") or []),
+        }
+    today_enabled = str(stored.get("today_enabled") or "0").strip() in ("1", "true", "yes", "on")
+    return {
+        "hero": {
+            "main": stored.get("hero_main") or HERO_DEFAULT_MAIN,
+            "sub": stored.get("hero_sub") or HERO_DEFAULT_SUB,
+            "default_main": HERO_DEFAULT_MAIN,
+            "default_sub": HERO_DEFAULT_SUB,
+            "custom_main": bool(stored.get("hero_main")),
+            "custom_sub": bool(stored.get("hero_sub")),
+        },
+        "today": {
+            "enabled": today_enabled,
+            "title": stored.get("today_title") or "",
+            "conclusion": stored.get("today_conclusion") or "",
+            "source": stored.get("today_source") or "",
+            "verified_at": stored.get("today_verified_at") or "",
+            "assets": stored.get("today_assets") or "",
+            "updated_at": stored.get("today_updated_at") or "",
+        },
+        "suggest": suggest,
+        "stored_keys": sorted(stored.keys()),
+    }
+
+
+def _ssr_featured_editorial(today: dict) -> str:
+    """운영자가 직접 쓴 오늘의 한 장 — 첫 HTML 프리로드에 그대로 들어간다."""
+    title = _ssr_esc(today.get("title") or "")
+    bits = ['오늘의 한 장', '<span class="dot" aria-hidden="true">·</span> 운영자 직접 작성']
+    if today.get("source"):
+        bits.append('<span class="dot" aria-hidden="true">·</span> 출처 '
+                    + _ssr_esc(today["source"]))
+    if today.get("verified_at"):
+        bits.append('<span class="dot" aria-hidden="true">·</span> '
+                    + _ssr_esc(today["verified_at"]) + ' KST')
+    body_parts = [p for p in (today.get("conclusion"), today.get("assets")) if p]
+    body = " ".join(body_parts)
+    return (
+        f'<p class="featured-label" id="featuredMeta">{" ".join(bits)}</p>'
+        f'<h2 id="featuredTitle">{title}</h2>'
+        f'<p class="featured-body" id="featuredBody">{_ssr_esc(body)}</p>'
+        '<a class="btn btn-gold" id="featuredCta" href="signup.html?cta_id=hero_signup">'
+        '내 종목 S등급 푸시 받기 →</a>'
+    )
+
+
 def build_home_preload() -> dict:
-    """첫 화면이 필요로 하는 모든 초기 데이터 (글 · 통계 · 시세 · 공식 일정)."""
+    """첫 화면이 필요로 하는 모든 초기 데이터 (글 · 통계 · 시세 · 공식 일정 · 운영 문구)."""
     with db.session() as conn:
         stats = db.confirmation_stats(conn)
     try:
@@ -969,7 +1046,18 @@ def build_home_preload() -> dict:
         },
         "ticker": ticker,
         "calendar": calendar,
+        "editorial": _editorial_preload(),
     }
+
+
+def _editorial_preload() -> dict:
+    """첫 HTML 안에 실을 운영 문구(실패해도 기본값으로)."""
+    try:
+        settings = _editorial_settings()
+    except Exception:  # noqa: BLE001 — 문구 설정이 깨져도 첫 화면은 뜬다
+        return {"hero": {"main": HERO_DEFAULT_MAIN, "sub": HERO_DEFAULT_SUB},
+                "today": {"enabled": False}}
+    return {"hero": settings["hero"], "today": settings["today"]}
 
 
 def _ssr_esc(value: object) -> str:
@@ -1295,9 +1383,16 @@ def render_home_html(source: str, preload: dict) -> str:
     slides = [p for p in posts if p is not featured]
     slides = ([p for p in slides if _ssr_importance(p) == "S"] + slides)[:3]
     cal = _ssr_calendar(calendar)
+    editorial = preload.get("editorial") or {}
+    hero = editorial.get("hero") or {}
+    today = editorial.get("today") or {}
+    featured_html = (_ssr_featured_editorial(today) if today.get("enabled") and today.get("title")
+                     else _ssr_featured(featured))
     blocks = {
         "ticker": _ssr_ticker(ticker),
-        "featured": _ssr_featured(featured),
+        "hero-main": _ssr_esc(hero.get("main") or HERO_DEFAULT_MAIN),
+        "hero-sub": _ssr_esc(hero.get("sub") or HERO_DEFAULT_SUB),
+        "featured": featured_html,
         "carousel": "".join(_ssr_story_card(p, active=(i == 0)) for i, p in enumerate(slides))
                     or ('<article class="story-card"><p class="story-label">확인 중</p>'
                         '<h3>주요 속보를 이어서 불러옵니다.</h3>'
@@ -1351,6 +1446,7 @@ def build_overview() -> dict:
         comments_today = db.count_comments(conn, since_day=today)
         # 봇을 제외한 오늘의 사람 방문 — 대시보드 KPI 카드와 '방문자 · 유입경로' 탭이 같은 값을 본다.
         visitors = db.visitor_today_summary(conn, today)
+        leads = db.lead_counts(conn)
     state = collector_state()
     last = state.get("last") or {}
     categories = [
@@ -1370,6 +1466,8 @@ def build_overview() -> dict:
             "posts_total": posts["total"],
             "posts_published": posts["published"],
             "posts_hidden": posts["hidden"],
+            "posts_draft": posts.get("draft", 0),
+            "posts_low_quality": posts.get("low_quality", 0),
             "posts_today": posts_today,
             "drafts_total": drafts_total,
             "drafts_today": drafts_today,
@@ -1391,12 +1489,104 @@ def build_overview() -> dict:
         },
         "trend": users["series"],
         "visitors": visitors,
+        "leads": leads,
         "categories": categories,
         "sources": sources,
         "providers": providers,
         "recent_users": recent_users,
         "recent_posts": [_admin_post_json(p) for p in recent_posts],
         "collector": {k: v for k, v in state.items() if k != "ok"},
+    }
+
+
+# ---------------------------------------------------------------- 글 품질 · 운영 경고 (PR #37)
+def build_quality_report(days: int = 7) -> dict:
+    """운영자 화면 상단의 자동 경고 배지 — 템플릿 반복·초안 보류·국내주식 0건·수집 지연·프리로드."""
+    day = config.now_kst().date()
+    since = (day - timedelta(days=days - 1)).isoformat()
+    with db.session() as conn:
+        posts = db.list_posts(conn, limit=300, include_hidden=True)
+        stats = db.post_stats(conn)
+        confirm = db.confirmation_stats(conn)
+        kr_stock = int(conn.execute(
+            "SELECT COUNT(*) FROM posts WHERE category = 'kr-stock' "
+            "AND COALESCE(status,'published') = 'published' AND substr(verified_at,1,10) >= ?",
+            (since,)).fetchone()[0])
+    repeat_counts = content.sentence_repeat_counts(posts)
+    template_posts = []
+    drafts = []
+    flagged = []
+    for post in posts:
+        flags = list(post.get("quality_flags") or [])
+        if not flags:
+            # 예전 글은 저장된 문장으로 그때그때 다시 본다(화면이 늘 같은 기준을 보게).
+            flags = content.evaluate_quality(post, repeat_counts=repeat_counts)["flags"]
+            post["quality_flags"] = flags
+        if "template_boilerplate" in flags or "repeated_sentence" in flags:
+            template_posts.append(post)
+        if (post.get("status") or "published") == "draft":
+            drafts.append(post)
+        score = post.get("quality_score")
+        if score is None:
+            score = content.evaluate_quality(post, repeat_counts=repeat_counts)["score"]
+        if flags or int(score) < 80:
+            flagged.append({"id": post["id"], "title": post["title"],
+                            "status": post.get("status") or "published",
+                            "score": int(score), "flags": flags,
+                            "source_name": post.get("source_name"),
+                            "verified_at": post.get("verified_at")})
+
+    state = collector_state()
+    last = state.get("last") or {}
+    last_at = str(last.get("last_run_at") or "")
+    delay_hours = None
+    if last_at:
+        try:
+            delay_hours = round((config.now_kst() - config.parse_kst(last_at)).total_seconds() / 3600, 1)
+        except Exception:  # noqa: BLE001
+            delay_hours = None
+
+    published_count = len([p for p in posts if (p.get("status") or "published") == "published"])
+    preload_ok = published_count > 0 and int(confirm.get("total") or 0) > 0
+    warnings = [
+        {"key": "template", "label": "템플릿 문장 반복",
+         "count": len(template_posts), "severity": "warn" if template_posts else "ok",
+         "detail": f"최근 {len(posts)}건 중 {len(template_posts)}건에 반복 문장",
+         "target": "posts"},
+        {"key": "drafts", "label": "원문 미확인 · 초안 보류",
+         "count": len(drafts), "severity": "warn" if drafts else "ok",
+         "detail": "원문에서 사건·수치를 못 읽어 자동 발행을 멈춘 글",
+         "target": "posts"},
+        {"key": "kr_stock", "label": "국내주식 글",
+         "count": kr_stock, "severity": "bad" if kr_stock == 0 else "ok",
+         "detail": f"최근 {days}일 공개 국내주식 글 {kr_stock}건"
+                   + (" · DART 연동 대기" if kr_stock == 0 else ""),
+         "target": "posts"},
+        {"key": "collector", "label": "수집 지연",
+         "count": delay_hours if delay_hours is not None else -1,
+         "severity": ("bad" if (delay_hours is None or delay_hours > 24)
+                      else "warn" if delay_hours > 6 else "ok"),
+         "detail": (f"최근 수집 {last_at[:16].replace('T', ' ')} KST · {delay_hours}시간 전"
+                    if last_at else "수집 실행 기록이 없습니다"),
+         "target": "system"},
+        {"key": "preload", "label": "첫 화면 프리로드",
+         "count": published_count, "severity": "ok" if preload_ok else "bad",
+         "detail": (f"공개 글 {published_count}건 · 누적 확인 {confirm.get('total')}건을 첫 HTML 에 싣습니다"
+                    if preload_ok else "첫 화면에 실을 공개 글이 없습니다"),
+         "target": "posts"},
+    ]
+    flagged.sort(key=lambda item: (item["score"], item["id"]))
+    return {
+        "ok": True,
+        "generated_at": config.iso_kst(),
+        "days": days,
+        "warnings": warnings,
+        "stats": {**stats, "kr_stock": kr_stock, "preload_ok": preload_ok,
+                  "last_collect_at": last_at or None, "collect_delay_hours": delay_hours},
+        "drafts": [{"id": p["id"], "title": p["title"], "score": p.get("quality_score"),
+                    "flags": p.get("quality_flags") or [], "verified_at": p.get("verified_at")}
+                   for p in drafts[:12]],
+        "flagged": flagged[:8],
     }
 
 
@@ -1557,6 +1747,7 @@ class Handler(BaseHTTPRequestHandler):
                     utm_campaign=str(body.get("utm_campaign") or ""),
                     screen_w=body.get("screen_w"),
                     dwell_ms=body.get("dwell_ms"),
+                    cta_id=str(body.get("cta_id") or ""),
                 )
         except ValueError as exc:
             self._send_json({"ok": False, "code": "invalid_track", "error": str(exc)}, 400)
@@ -2302,6 +2493,44 @@ class Handler(BaseHTTPRequestHandler):
                 payload = db.visitor_analytics(conn, days=days)
             self._send_json({"ok": True, **payload})
             return
+        if route == "/api/admin/leads":
+            # 문의 · Pro 대기 리드 — 종류·상태·검색어로 거른 목록과 현황
+            if not self._require_admin():
+                return
+            kind = (qs.get("kind") or [""])[0].strip()
+            status = (qs.get("status") or [""])[0].strip()
+            q = (qs.get("q") or [""])[0].strip()
+            try:
+                limit = max(1, min(int((qs.get("limit") or ["100"])[0]), 500))
+            except ValueError:
+                limit = 100
+            with db.session() as conn:
+                items = db.list_leads(conn, kind=kind or None, status=status or None,
+                                      q=q or None, limit=limit)
+                counts = db.lead_counts(conn)
+            self._send_json({
+                "ok": True, "count": len(items), "items": items, "counts": counts,
+                "kinds": [{"key": k, "label": v} for k, v in db.LEAD_LABELS.items()],
+                "statuses": [{"key": k, "label": db.LEAD_STATUS_LABELS.get(k, k)}
+                             for k in db.LEAD_STATUSES],
+            })
+            return
+        if route == "/api/admin/editorial":
+            # 히어로 카피 · 오늘의 한 장 편집기 — 저장된 문구 + 최신 글에서 뽑은 초안
+            if not self._require_admin():
+                return
+            self._send_json({"ok": True, **_editorial_settings()})
+            return
+        if route == "/api/admin/quality":
+            # 글 품질 · 운영 경고 패널
+            if not self._require_admin():
+                return
+            try:
+                days = max(1, min(int((qs.get("days") or ["7"])[0]), 30))
+            except ValueError:
+                days = 7
+            self._send_json(build_quality_report(days=days))
+            return
         if route == "/api/admin/users":
             if not self._require_admin():
                 return
@@ -2445,6 +2674,15 @@ class Handler(BaseHTTPRequestHandler):
                 d["image_local"] = d.get("image_path")
                 d["telegram_url"] = config.TELEGRAM_URL
                 d["web_url"] = config.WEB_URL
+            # 복사 전 문맥 검사 — 텔레그램/인사이트 안내 누락, 이전 초안과 같은 문장
+            import naver_drafts
+            issues = naver_drafts.review_drafts(drafts)
+            for d in drafts:
+                d["context_issues"] = issues.get(int(d.get("id") or 0), [])
+                d["context_score"] = max(0, 100 - 20 * len([i for i in d["context_issues"]
+                                                           if i.get("severity") == "warn"])
+                                         - 35 * len([i for i in d["context_issues"]
+                                                     if i.get("severity") == "bad"]))
             self._send_json({"ok": True, "count": len(drafts), "drafts": drafts})
             return
         if route == "/api/calendar":
@@ -3089,12 +3327,107 @@ class Handler(BaseHTTPRequestHandler):
                          "deleted": 1 + int(removed.get("replies") or 0), "total": total})
 
     def do_PATCH(self) -> None:  # noqa: N802
-        """회원 알림 설정 변경 — PATCH /api/me/preferences"""
+        """회원 알림 설정 · 운영자 리드 상태 · 운영 문구 편집."""
         route = unquote(urlparse(self.path).path)
         if route == "/api/me/preferences":
             self._handle_preferences_patch()
             return
+
+        if route.startswith("/api/admin"):
+            if self._cross_origin():
+                self._read_json_body()
+                self._send_json({"ok": False, "error": "cross-origin 요청은 허용하지 않습니다."}, 403)
+                return
+            body = self._read_json_body()
+            if body is None:
+                self._send_json({"ok": False, "error": "JSON 본문이 필요합니다."}, 400)
+                return
+            if route == "/api/admin/editorial":
+                self._handle_editorial_patch(body)
+                return
+            match = re.fullmatch(r"/api/admin/leads/(\d+)", route)
+            if match:
+                self._handle_lead_patch(int(match.group(1)), body)
+                return
+            if not self._require_admin():
+                return
+            self._send_json({"ok": False, "error": "not found"}, 404)
+            return
+
         self._send_json({"ok": False, "error": "method not allowed"}, 405)
+
+    # ------------------------------------------------ 운영자: 리드 · 문구 편집
+    def _handle_lead_patch(self, lead_id: int, body: dict) -> None:
+        """PATCH /api/admin/leads/<id> — 상태(waiting/replied/done)·운영자 메모."""
+        if not self._require_admin():
+            return
+        status = body.get("status")
+        status = str(status).strip() if status is not None else None
+        note = body.get("note")
+        note = str(note) if note is not None else None
+        if status is None and note is None:
+            self._send_json({"ok": False, "error": "바꿀 값(status·note)이 필요합니다."}, 400)
+            return
+        try:
+            with db.session() as conn:
+                lead = db.update_lead(conn, lead_id, status=status, note=note)
+                counts = db.lead_counts(conn)
+        except ValueError as exc:
+            self._send_json({"ok": False, "code": "invalid_status", "error": str(exc)}, 400)
+            return
+        if not lead:
+            self._send_json({"ok": False, "error": "해당 리드가 없습니다."}, 404)
+            return
+        audit("lead_update", f"#{lead_id} · {lead.get('kind')} · {lead.get('status')}"
+              + (f" · 메모 {str(lead.get('note') or '')[:40]}" if note is not None else ""),
+              self._client_ip())
+        self._send_json({"ok": True, "lead": lead, "counts": counts})
+
+    def _handle_editorial_patch(self, body: dict) -> None:
+        """PATCH /api/admin/editorial — 히어로 카피·오늘의 한 장 저장(즉시 첫 HTML 반영)."""
+        if not self._require_admin():
+            return
+        values: dict[str, str] = {}
+        hero = body.get("hero") if isinstance(body.get("hero"), dict) else {}
+        today = body.get("today") if isinstance(body.get("today"), dict) else {}
+        pairs = {
+            "hero_main": body.get("hero_main", hero.get("main")),
+            "hero_sub": body.get("hero_sub", hero.get("sub")),
+            "today_title": body.get("today_title", today.get("title")),
+            "today_conclusion": body.get("today_conclusion", today.get("conclusion")),
+            "today_source": body.get("today_source", today.get("source")),
+            "today_verified_at": body.get("today_verified_at", today.get("verified_at")),
+            "today_assets": body.get("today_assets", today.get("assets")),
+        }
+        for key, value in pairs.items():
+            if value is None:
+                continue
+            text = str(value).strip()
+            limit = EDITORIAL_FIELDS[key][1]
+            if len(text) > limit:
+                self._send_json({"ok": False, "code": "too_long",
+                                 "error": f"{EDITORIAL_FIELDS[key][0]}는 {limit}자 이내로 적어 주세요."},
+                                400)
+                return
+            values[key] = text
+
+        enabled = body.get("today_enabled", today.get("enabled"))
+        if enabled is not None:
+            values["today_enabled"] = "1" if str(enabled).strip().lower() in (
+                "1", "true", "yes", "on") else "0"
+        if values.get("today_title") or values.get("today_enabled") == "1":
+            values["today_updated_at"] = config.iso_kst()
+
+        with db.session() as conn:
+            stored = db.set_settings(conn, values)
+        # '오늘의 한 장'을 켰는데 제목이 없으면 저장 후에도 화면에는 기본 카드가 나간다 — 그대로 알린다.
+        warning = None
+        if str(stored.get("today_enabled") or "0") == "1" and not stored.get("today_title"):
+            warning = "오늘의 한 장을 켰지만 제목이 비어 있어 사이트에는 자동 선정 카드가 나갑니다."
+        audit("editorial_update", " · ".join(f"{k}={str(v)[:24]}" for k, v in values.items()),
+              self._client_ip())
+        settings = _editorial_settings()
+        self._send_json({"ok": True, "warning": warning, **settings})
 
 
 def serve(port: int = 8000, host: str = "0.0.0.0") -> ThreadingHTTPServer:

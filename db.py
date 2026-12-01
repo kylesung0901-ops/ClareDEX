@@ -39,7 +39,12 @@ CREATE TABLE IF NOT EXISTS posts (
     published_at    TEXT,
     topic           TEXT,
     status          TEXT NOT NULL DEFAULT 'published',
-    importance      TEXT NOT NULL DEFAULT 'B'
+    importance      TEXT NOT NULL DEFAULT 'B',
+    conclusion      TEXT,
+    key_numbers     TEXT,
+    affected_assets TEXT,
+    quality_score   INTEGER,
+    quality_flags   TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category);
@@ -231,6 +236,7 @@ CREATE TABLE IF NOT EXISTS visitor_events (
     stage_rank   INTEGER NOT NULL,
     path         TEXT,
     detail_title TEXT,
+    cta_id       TEXT,
     created_at   TEXT NOT NULL,
     -- dwell 단계에서만 값이 들어간다(그 화면에 머문 시간, ms).
     dwell_ms     INTEGER NOT NULL DEFAULT 0
@@ -238,7 +244,6 @@ CREATE TABLE IF NOT EXISTS visitor_events (
 
 CREATE INDEX IF NOT EXISTS idx_visitor_events_date    ON visitor_events(date_kst);
 CREATE INDEX IF NOT EXISTS idx_visitor_events_session ON visitor_events(session_id, id);
-
 -- 봇 차단 일별 카운터: "봇을 실제로 걸러내고 있다"를 운영자가 숫자로 확인한다.
 CREATE TABLE IF NOT EXISTS bot_hits_daily (
     date_kst        TEXT PRIMARY KEY,
@@ -288,6 +293,16 @@ CREATE TABLE IF NOT EXISTS leads (
 CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_leads_kind    ON leads(kind, status);
 CREATE INDEX IF NOT EXISTS idx_leads_phone   ON leads(phone);
+
+-- 운영자 문구 설정 (PR #37).
+-- 히어로 카피·오늘의 한 장처럼 코드 수정 없이 바꿔야 하는 문구를 한 줄씩 key/value 로 둔다.
+-- 값이 없으면 사이트는 지금까지의 기본 문구를 그대로 쓴다(빈 설정이 화면을 비우지 않는다).
+CREATE TABLE IF NOT EXISTS site_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+);
 """
 
 
@@ -374,6 +389,23 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
         visit_event_cols = {r[1] for r in conn.execute("PRAGMA table_info(visitor_events)")}
         if "dwell_ms" not in visit_event_cols:
             conn.execute("ALTER TABLE visitor_events ADD COLUMN dwell_ms INTEGER NOT NULL DEFAULT 0")
+        # CTA 별 성과 보드(PR #37): 어느 버튼(cta_id)에서 들어온 세션인지 이벤트 원장에 남긴다.
+        if "cta_id" not in visit_event_cols:
+            conn.execute("ALTER TABLE visitor_events ADD COLUMN cta_id TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_visitor_events_cta ON visitor_events(cta_id)")
+        # 글 품질 엔진(PR #37): 결론·핵심 수치·영향 자산·품질 점수·경고 사유.
+        post_cols = {r[1] for r in conn.execute("PRAGMA table_info(posts)")}
+        for column, ddl in (
+            ("conclusion", "ALTER TABLE posts ADD COLUMN conclusion TEXT"),
+            ("key_numbers", "ALTER TABLE posts ADD COLUMN key_numbers TEXT"),
+            ("affected_assets", "ALTER TABLE posts ADD COLUMN affected_assets TEXT"),
+            ("quality_score", "ALTER TABLE posts ADD COLUMN quality_score INTEGER"),
+            ("quality_flags", "ALTER TABLE posts ADD COLUMN quality_flags TEXT"),
+        ):
+            if column not in post_cols:
+                conn.execute(ddl)
+        conn.commit()
+        _backfill_quality(conn)
         conn.commit()
         _backfill_importance(conn)
         _backfill_tags(conn)
@@ -422,6 +454,54 @@ def _make_users_email_nullable(conn: sqlite3.Connection) -> None:
     # 빈 문자열 이메일은 '이메일 없음'과 같게 본다(UNIQUE 충돌로 회원이 막히지 않도록).
     conn.execute("UPDATE users SET email = NULL WHERE TRIM(COALESCE(email, '')) = ''")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone)")
+    conn.commit()
+
+
+def _backfill_quality(conn: sqlite3.Connection) -> None:
+    """품질 점수가 비어 있는 기존 글에 품질 점수·경고 사유를 계산해 채운다.
+
+    네트워크를 다시 타지 않는다 — 저장된 제목·요약·해석 문장만으로 채점하고,
+    같은 문장이 여러 글에 반복되는지는 DB 전체 문장 빈도로 센다.
+    """
+    import content  # 순환 임포트 방지: 백필 시점에만 가져온다
+
+    rows = conn.execute(
+        "SELECT id, title, summary_lines, market_impact, published_at, key_numbers "
+        "FROM posts WHERE quality_score IS NULL"
+    ).fetchall()
+    if not rows:
+        return
+    every = conn.execute(
+        "SELECT id, title, summary_lines, market_impact, published_at, key_numbers FROM posts"
+    ).fetchall()
+    corpus = []
+    for row in every:
+        post = dict(row)
+        try:
+            post["summary_lines"] = json.loads(post.get("summary_lines") or "[]")
+        except Exception:  # noqa: BLE001
+            post["summary_lines"] = []
+        try:
+            post["key_numbers"] = json.loads(post.get("key_numbers") or "[]")
+        except Exception:  # noqa: BLE001
+            post["key_numbers"] = []
+        corpus.append(post)
+    repeat_counts = content.sentence_repeat_counts(corpus)
+    for row in rows:
+        post = dict(row)
+        try:
+            post["summary_lines"] = json.loads(post.get("summary_lines") or "[]")
+        except Exception:  # noqa: BLE001
+            post["summary_lines"] = []
+        try:
+            post["key_numbers"] = json.loads(post.get("key_numbers") or "[]")
+        except Exception:  # noqa: BLE001
+            post["key_numbers"] = []
+        report = content.evaluate_quality(post, repeat_counts=repeat_counts)
+        conn.execute(
+            "UPDATE posts SET quality_score = ?, quality_flags = ? WHERE id = ?",
+            (report["score"], json.dumps(report["flags"], ensure_ascii=False), post["id"]),
+        )
     conn.commit()
 
 
@@ -474,6 +554,25 @@ def row_to_post(row: sqlite3.Row) -> dict[str, Any]:
     post["summary_lines"] = json.loads(post["summary_lines"] or "[]")
     post["tags"] = json.loads(post["tags"] or "[]")
     post["is_member_early"] = bool(post["is_member_early"])
+    # 글 품질 엔진(PR #37) — 구조화 필드는 JSON, 없는 예전 글은 빈 값으로 둔다(지어내지 않는다).
+    for key in ("key_numbers", "affected_assets", "quality_flags"):
+        raw = post.get(key)
+        if isinstance(raw, str):
+            try:
+                post[key] = json.loads(raw or "[]")
+            except Exception:  # noqa: BLE001
+                post[key] = []
+        elif raw is None:
+            post[key] = []
+        elif not isinstance(raw, list):
+            post[key] = []
+    if post.get("quality_score") in (None, ""):
+        post["quality_score"] = None
+    else:
+        try:
+            post["quality_score"] = int(post["quality_score"])
+        except (TypeError, ValueError):
+            post["quality_score"] = None
     # importance 컬럼이 없는 이전 DB(읽기 전용 경로)에서도 화면이 깨지지 않도록 기본값을 채운다.
     if str(post.get("importance") or "").upper() not in config.IMPORTANCE_LEVELS:
         post["importance"] = config.IMPORTANCE_DEFAULT
@@ -489,8 +588,9 @@ def insert_post(conn: sqlite3.Connection, post: dict[str, Any]) -> tuple[int | N
         INSERT INTO posts
             (title, category, source_name, source_grade, source_url, source_hash,
              verified_at, summary_lines, market_impact, tags, image_path,
-             is_member_early, created_at, published_at, topic, importance)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             is_member_early, created_at, published_at, topic, importance, status,
+             conclusion, key_numbers, affected_assets, quality_score, quality_flags)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(source_hash) DO NOTHING
         """,
         (
@@ -510,6 +610,12 @@ def insert_post(conn: sqlite3.Connection, post: dict[str, Any]) -> tuple[int | N
             post.get("published_at"),
             post.get("topic"),
             str(post.get("importance") or config.IMPORTANCE_DEFAULT).upper(),
+            str(post.get("status") or "published"),
+            post.get("conclusion"),
+            json.dumps(post.get("key_numbers") or [], ensure_ascii=False),
+            json.dumps(post.get("affected_assets") or [], ensure_ascii=False),
+            post.get("quality_score"),
+            json.dumps(post.get("quality_flags") or [], ensure_ascii=False),
         ),
     )
     conn.commit()
@@ -523,7 +629,8 @@ def get_post(conn: sqlite3.Connection, post_id: int) -> dict[str, Any] | None:
     return row_to_post(row) if row else None
 
 
-POST_STATUSES = ("published", "hidden")
+POST_STATUSES = ("published", "hidden", "draft")
+# draft = 원문에서 사건·수치를 확인하지 못해 자동 발행을 보류한 글 (운영자 확인 전에는 공개되지 않는다)
 
 
 def list_posts(
@@ -670,6 +777,9 @@ def post_stats(conn: sqlite3.Connection) -> dict[str, Any]:
         """SELECT COUNT(*) AS total,
                   SUM(CASE WHEN COALESCE(status,'published') = 'published' THEN 1 ELSE 0 END) AS published,
                   SUM(CASE WHEN status = 'hidden' THEN 1 ELSE 0 END) AS hidden,
+                  SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft,
+                  SUM(CASE WHEN COALESCE(status,'published') = 'published'
+                            AND CAST(COALESCE(quality_score, 100) AS INTEGER) < 70 THEN 1 ELSE 0 END) AS low_quality,
                   MAX(COALESCE(published_at, verified_at)) AS latest
            FROM posts"""
     ).fetchone()
@@ -677,6 +787,8 @@ def post_stats(conn: sqlite3.Connection) -> dict[str, Any]:
         "total": int(row["total"] or 0),
         "published": int(row["published"] or 0),
         "hidden": int(row["hidden"] or 0),
+        "draft": int(row["draft"] or 0),
+        "low_quality": int(row["low_quality"] or 0),
         "latest": row["latest"],
     }
 
@@ -701,7 +813,7 @@ def posts_without_drafts(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
         """SELECT p.* FROM posts p
            LEFT JOIN naver_drafts d ON d.post_id = p.id
-           WHERE d.id IS NULL
+           WHERE d.id IS NULL AND COALESCE(p.status, 'published') = 'published'
            ORDER BY p.id ASC"""
     ).fetchall()
     return [row_to_post(r) for r in rows]
@@ -2010,6 +2122,49 @@ JOURNEY_MICRO_STAGES = (
 # 가입 화면 안에서 '어디서 빠지는지'를 세는 세부 단계 순서(위→아래).
 SIGNUP_MICRO_ORDER = ("signup_view", "signup_phone_start", "signup_otp_sent", "signup_complete")
 
+# CTA 성과 보드(PR #37) — 어느 버튼이 가입·인증·푸시·문의로 이어졌는지 버튼 단위로 센다.
+CTA_STAGE_KEYS = ("hero_cta_click", "cta_click", "inquiry_click", "pro_waitlist_submit")
+CTA_LABELS = {
+    "hero_signup": "히어로 · 가입(알림)",
+    "hero_telegram": "히어로 · 텔레그램",
+    "hero_inquiry": "히어로 · 1:1 문의",
+    "hero_pro": "히어로 · Pro 대기",
+    "hero_aha": "아하 카드 · 가입",
+    "detail_inquiry": "상세 · 1:1 문의",
+    "detail_signup": "상세 · 가입",
+    "pro_telegram": "Pro 모달 · 텔레그램",
+    "from": "가입 화면 직접 진입",
+    "alert": "비상벨 링크",
+    "watch": "관심종목 링크",
+    "krstock_notify": "국내주식 출시 알림",
+    "inquiry_other": "기타 문의 클릭",
+    "cta_other": "기타 CTA 클릭",
+    "pro_waitlist": "Pro 대기 제출",
+}
+_CTA_ID_RE = re.compile(r"^(?:cta:)?[a-z][a-z0-9_]{1,29}$")
+
+
+def normalize_cta_id(stage: str, raw: Any) -> str:
+    """버튼 이름을 'cta_id' 하나로 정리한다.
+
+    화면마다 버튼 이름을 detail_title 로 보내기도 하고('hero_signup'),
+    '도착:hero_signup' 처럼 붙여 보내기도 한다. 사람이 읽을 수 없는 문장은
+    단계별 기타 칸으로 모아 표가 지저분해지지 않게 한다.
+    """
+    text = str(raw or "").strip()
+    if text.startswith("도착:"):
+        text = text[3:].strip()
+    elif text.startswith("cta:"):
+        text = text[4:].strip()
+    if text and _CTA_ID_RE.match(text):
+        return text
+    return {
+        "inquiry_click": "inquiry_other",
+        "pro_waitlist_submit": "pro_waitlist",
+        "cta_click": "cta_other",
+        "hero_cta_click": "cta_other",
+    }.get(str(stage or ""), "")
+
 
 def is_valid_stage(stage: Any) -> bool:
     """기록을 받아 주는 단계 이름인가(퍼널 6단계 + 세부 단계)."""
@@ -2182,7 +2337,7 @@ def record_visitor_event(conn: sqlite3.Connection, *, visitor_id: str, session_i
                          path: str = "", detail_title: str = "", referrer: str = "",
                          utm_source: str = "", utm_medium: str = "", utm_campaign: str = "",
                          screen_w: int | None = None, when: str | None = None,
-                         dwell_ms: int | None = 0) -> dict[str, Any]:
+                         dwell_ms: int | None = 0, cta_id: str = "") -> dict[str, Any]:
     """사람 방문의 화면 이벤트 1건을 세션·이벤트 원장에 남긴다.
 
     - 세션이 없으면 지금 이 화면을 착지(landing)로 보고 유입 경로를 처음 한 번만 정한다(최초 유입 기준).
@@ -2212,6 +2367,9 @@ def record_visitor_event(conn: sqlite3.Connection, *, visitor_id: str, session_i
     utm_s = _clean_text(utm_source, 80)
     utm_m = _clean_text(utm_medium, 80)
     utm_c = _clean_text(utm_campaign, 120)
+    # CTA 별 성과 보드: 버튼 이름(cta_id)을 이벤트 원장에 남긴다.
+    # 예전 화면은 cta_id 를 보내지 않고 버튼 이름을 detail_title 로 보내므로 그 값을 그대로 쓴다.
+    cta = normalize_cta_id(stage, _clean_text(cta_id, 60) or title) if stage in CTA_STAGE_KEYS else ""
     try:
         width = int(screen_w) if screen_w not in (None, "") else 0
     except (TypeError, ValueError):
@@ -2282,9 +2440,10 @@ def record_visitor_event(conn: sqlite3.Connection, *, visitor_id: str, session_i
 
     conn.execute(
         """INSERT INTO visitor_events (session_id, visitor_id, date_kst, stage, stage_rank,
-                                       path, detail_title, created_at, dwell_ms)
-           VALUES (?,?,?,?,?,?,?,?,?)""",
-        (session_id, visitor_id, date_kst, stage, rank, path_text or None, title or None, now, dwell),
+                                       path, detail_title, cta_id, created_at, dwell_ms)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (session_id, visitor_id, date_kst, stage, rank, path_text or None, title or None,
+         cta or None, now, dwell),
     )
     conn.commit()
     return {"recorded": True, "session_id": session_id, "visitor_id": visitor_id,
@@ -2487,6 +2646,72 @@ def pct_text(value: float | int | None) -> str:
     except (TypeError, ValueError):
         number = 0.0
     return f"{number:.0f}%" if abs(number - round(number)) < 0.05 else f"{number:.1f}%"
+
+
+CTA_FUNNEL_STEPS = (
+    # (키, 라벨) — 클릭 → 가입 시작 → 인증 완료 → 푸시 허용 → 문의 클릭
+    ("signup_view", "가입 시작"),
+    ("signup_complete", "인증 완료"),
+    ("push_permission_allow", "푸시 허용"),
+    ("inquiry_click", "문의 클릭"),
+)
+
+
+def cta_funnel(conn: sqlite3.Connection, start_day: str, end_day: str) -> list[dict[str, Any]]:
+    """CTA(버튼)별 클릭 → 가입 시작 → 인증 완료 → 푸시 허용 → 문의 클릭.
+
+    각 칸은 '그 버튼을 누른 세션 중 그 단계까지 간 세션' 수다(같은 세션 안에서만 잇는다).
+    버튼 이름이 비어 있는 예전 기록은 detail_title 로 복원한다.
+    """
+    click_events: dict[str, int] = {}
+    sessions_by_cta: dict[str, set[str]] = {}
+    marks = ",".join("?" for _ in CTA_STAGE_KEYS)
+    for row in conn.execute(
+        f"""SELECT stage, cta_id, detail_title, session_id
+              FROM visitor_events
+             WHERE date_kst BETWEEN ? AND ? AND stage IN ({marks})""",
+        (start_day, end_day, *CTA_STAGE_KEYS),
+    ).fetchall():
+        cta = normalize_cta_id(str(row["stage"]), row["cta_id"] or row["detail_title"])
+        # 버튼 이름을 알 수 없는 클릭(문장 라벨)은 표에서 빼 '기타' 행이 표를 덮지 않게 한다.
+        if not cta or cta in ("inquiry_other", "cta_other", "pro_waitlist"):
+            continue
+        click_events[cta] = click_events.get(cta, 0) + 1
+        sessions_by_cta.setdefault(cta, set()).add(str(row["session_id"]))
+
+    if not sessions_by_cta:
+        return []
+
+    wanted = set().union(*sessions_by_cta.values())
+    stage_marks = ",".join("?" for _ in CTA_FUNNEL_STEPS)
+    reached: dict[str, dict[str, int]] = {}
+    sql = (f"SELECT session_id, stage FROM visitor_events WHERE date_kst BETWEEN ? AND ? "
+           f"AND stage IN ({stage_marks})")
+    rows = conn.execute(sql, (start_day, end_day, *[k for k, _ in CTA_FUNNEL_STEPS])).fetchall()
+    for row in rows:
+        sid = str(row["session_id"])
+        if sid not in wanted:
+            continue
+        reached.setdefault(sid, {})[str(row["stage"])] = 1
+
+    out: list[dict[str, Any]] = []
+    for cta, sessions in sessions_by_cta.items():
+        counts = {
+            key: sum(1 for sid in sessions if reached.get(sid, {}).get(key))
+            for key, _ in CTA_FUNNEL_STEPS
+        }
+        clicks = len(sessions)
+        out.append({
+            "cta_id": cta,
+            "label": CTA_LABELS.get(cta, cta),
+            "clicks": clicks,
+            "click_events": click_events.get(cta, clicks),
+            **counts,
+            "signup_rate": _pct(counts["signup_view"], clicks),
+            "verify_rate": _pct(counts["signup_complete"], clicks),
+        })
+    out.sort(key=lambda item: (-item["clicks"], item["cta_id"]))
+    return out
 
 
 def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: int = 30,
@@ -2755,6 +2980,7 @@ def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: i
         "range": {"start": start_day, "end": today_s},
         "generated_at": config.iso_kst(),
         "summary": summary,
+        "cta_funnel": cta_funnel(conn, start_day, today_s),
         "daily": daily,
         "sources": sources,
         "campaigns": campaigns,
@@ -2882,6 +3108,7 @@ def count_push_subscriptions(conn: sqlite3.Connection, active_only: bool = False
 LEAD_KINDS = ("pro_waitlist", "inquiry")
 LEAD_STATUSES = ("waiting", "replied", "done")
 LEAD_LABELS = {"pro_waitlist": "Pro 대기 신청", "inquiry": "1:1 문의"}
+LEAD_STATUS_LABELS = {"waiting": "대기", "replied": "답변함", "done": "완료"}
 LEAD_PHONE_MAX = 20
 LEAD_TEXT_MAX = 120
 LEAD_NOTE_MAX = 300
@@ -2949,12 +3176,22 @@ def get_lead(conn: sqlite3.Connection, lead_id: int) -> dict[str, Any] | None:
     return _lead_row(row)
 
 
-def list_leads(conn: sqlite3.Connection, kind: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
-    sql = "SELECT * FROM leads"
+def list_leads(conn: sqlite3.Connection, kind: str | None = None, limit: int = 100,
+               status: str | None = None, q: str | None = None) -> list[dict[str, Any]]:
+    """어드민 '문의 · Pro 리드' 목록 — 종류·상태·검색어로 거른다."""
+    sql = "SELECT * FROM leads WHERE 1=1"
     params: list[Any] = []
     if kind in LEAD_KINDS:
-        sql += " WHERE kind = ?"
+        sql += " AND kind = ?"
         params.append(kind)
+    if status in LEAD_STATUSES:
+        sql += " AND status = ?"
+        params.append(status)
+    if q:
+        like = f"%{q}%"
+        sql += (" AND (COALESCE(phone,'') LIKE ? OR COALESCE(contact,'') LIKE ?"
+                " OR COALESCE(interest,'') LIKE ? OR COALESCE(source_title,'') LIKE ?)")
+        params.extend([like, like, like, like])
     sql += " ORDER BY id DESC LIMIT ?"
     params.append(max(1, min(int(limit), 500)))
     rows = conn.execute(sql, params).fetchall()
@@ -2971,6 +3208,80 @@ def count_leads(conn: sqlite3.Connection, kind: str | None = None, since_day: st
         sql += " AND substr(created_at, 1, 10) = ?"
         params.append(str(since_day)[:10])
     return int(conn.execute(sql, params).fetchone()[0])
+
+
+# ---------------------------------------------------------------- 운영 문구 설정 (PR #37)
+# 히어로 카피·오늘의 한 장 — 코드를 고치지 않고 /admin/ 에서 바꾸는 값.
+SITE_SETTING_KEYS = (
+    "hero_main", "hero_sub",
+    "today_enabled", "today_title", "today_conclusion",
+    "today_source", "today_verified_at", "today_assets", "today_updated_at",
+)
+
+
+def get_settings(conn: sqlite3.Connection) -> dict[str, str]:
+    """저장된 운영 문구. 없는 키는 결과에 없으므로 화면은 기본값을 쓴다."""
+    out: dict[str, str] = {}
+    for row in conn.execute("SELECT key, value FROM site_settings").fetchall():
+        out[str(row["key"])] = str(row["value"] or "")
+    return out
+
+
+def set_settings(conn: sqlite3.Connection, values: dict[str, Any],
+                 updated_by: str | None = None) -> dict[str, str]:
+    """운영 문구를 키 단위로 저장한다(빈 문자열은 '기본값으로 되돌리기')."""
+    now = config.iso_kst()
+    for key, value in values.items():
+        if key not in SITE_SETTING_KEYS:
+            continue
+        text = _clean_text(value, 1200)
+        if not text:
+            conn.execute("DELETE FROM site_settings WHERE key = ?", (key,))
+            continue
+        conn.execute(
+            """INSERT INTO site_settings (key, value, updated_at, updated_by)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(key) DO UPDATE SET
+                   value = excluded.value,
+                   updated_at = excluded.updated_at,
+                   updated_by = excluded.updated_by""",
+            (key, text, now, updated_by),
+        )
+    conn.commit()
+    return get_settings(conn)
+
+
+def update_lead(conn: sqlite3.Connection, lead_id: int, *, status: str | None = None,
+                note: str | None = None) -> dict[str, Any] | None:
+    """리드의 상태·운영자 메모를 바꾼다. 없는 리드는 None."""
+    row = conn.execute("SELECT * FROM leads WHERE id = ?", (int(lead_id),)).fetchone()
+    if not row:
+        return None
+    sets: list[str] = []
+    params: list[Any] = []
+    if status is not None:
+        if status not in LEAD_STATUSES:
+            raise ValueError(f"status 는 {', '.join(LEAD_STATUSES)} 중 하나여야 합니다.")
+        sets.append("status = ?")
+        params.append(status)
+    if note is not None:
+        sets.append("note = ?")
+        params.append(_clean_text(note, LEAD_NOTE_MAX) or None)
+    if sets:
+        params.append(int(lead_id))
+        conn.execute(f"UPDATE leads SET {', '.join(sets)} WHERE id = ?", params)
+        conn.commit()
+    return get_lead(conn, lead_id)
+
+
+def lead_counts(conn: sqlite3.Connection) -> dict[str, Any]:
+    """리드 현황 — 종류별·상태별 건수(어드민 탭 상단)."""
+    by_kind: dict[str, int] = {}
+    by_status: dict[str, int] = {}
+    for row in conn.execute("SELECT kind, status, COUNT(*) AS n FROM leads GROUP BY kind, status").fetchall():
+        by_kind[str(row["kind"])] = by_kind.get(str(row["kind"]), 0) + int(row["n"] or 0)
+        by_status[str(row["status"])] = by_status.get(str(row["status"]), 0) + int(row["n"] or 0)
+    return {"total": sum(by_kind.values()), "by_kind": by_kind, "by_status": by_status}
 
 
 if __name__ == "__main__":

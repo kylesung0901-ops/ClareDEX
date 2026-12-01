@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import re
@@ -27,6 +28,321 @@ def _clean(text: str | None) -> str:
 def _short(text: str, limit: int) -> str:
     text = _clean(text)
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+# ---------------------------------------------------------------- 글 품질 엔진 (PR #37)
+# 원칙: 제목 · 3초 결론 1문장 · 핵심 수치 · 영향 자산 · 원문 링크 · 확인 시각(KST).
+# 원문에서 실제 사건·수치를 읽지 못했으면 자동 발행하지 않고 draft 로 보류한다.
+
+# 소스별로 굳어 있던 상용구. 요약에 다시 들어가면 감점하고, 새 글은 초안으로 보류한다.
+TEMPLATE_BOILERPLATE_PATTERNS: tuple[str, ...] = (
+    r"세부 내용(?:과 수치)?은 원문(?:에서| 링크에서)",
+    r"원문에서 확인할 항목입니다",
+    r"원문에서 확인 (?:필요|해야)",
+    r"확인이 필요합니다",
+    r"한국은행 보도자료는 기준금리",
+    r"연준 보도자료는 은행 규제·조사·지급결제·행사 등",
+    r"미 SEC 보도자료는 규제·단속·제도 변경",
+    r"BEA 발표는 GDP·개인소득",
+    r"미 노동부 발표는 고용·물가",
+    r"연준이 공개한 공식 자료로",
+)
+
+QUALITY_FLAG_LABELS = {
+    "template_boilerplate": "템플릿 상용구",
+    "no_source_numbers": "원문 수치 없음",
+    "event_unconfirmed": "사건 요약 미확인",
+    "source_unreadable": "원문 본문 미확보",
+    "missing_published_at": "발표 시각 미확인",
+    "repeated_sentence": "문장 반복",
+}
+
+# 이 경고가 하나라도 있으면 자동 발행하지 않고 초안(draft)으로 남긴다.
+QUALITY_BLOCKING_FLAGS = ("template_boilerplate", "no_source_numbers",
+                          "event_unconfirmed", "source_unreadable")
+
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。])\s+|\n+")
+
+
+def split_sentences(text: str) -> list[str]:
+    """문장 단위로 나눈다(짧은 조각은 버린다)."""
+    out: list[str] = []
+    for part in SENTENCE_SPLIT_RE.split(_clean(text)):
+        piece = part.strip()
+        if len(piece) >= 12:
+            out.append(piece)
+    return out
+
+
+def normalize_sentence(text: str) -> str:
+    """반복 비교용 정규화 — 공백·문장부호 차이를 없앤다."""
+    return re.sub(r"[\s\u00a0]+", "", str(text or "")).strip("…·-—,.")
+
+
+def post_sentences(post: dict) -> list[str]:
+    """한 글에서 반복 검사에 쓸 문장들(요약·결론·영향 해석)."""
+    parts: list[str] = []
+    for line in (post.get("summary_lines") or []):
+        parts.extend(split_sentences(str(line)))
+    if post.get("conclusion"):
+        parts.extend(split_sentences(str(post["conclusion"])))
+    if post.get("market_impact"):
+        parts.extend(split_sentences(str(post["market_impact"])))
+    return parts
+
+
+def sentence_repeat_counts(posts: list[dict]) -> dict[str, int]:
+    """문장(정규화) → 그 문장이 들어 있는 글 수. 2 이상이면 '반복 문장'이다."""
+    counts: dict[str, int] = {}
+    for post in posts:
+        seen: set[str] = set()
+        for sentence in post_sentences(post):
+            key = normalize_sentence(sentence)
+            if len(key) < 20 or key in seen:
+                continue
+            seen.add(key)
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def boilerplate_hits(text: str, limit: int = 3) -> list[str]:
+    """템플릿 상용구에 걸린 문구를 돌려준다(걸린 표현 그대로)."""
+    hits: list[str] = []
+    for pattern in TEMPLATE_BOILERPLATE_PATTERNS:
+        found = re.search(pattern, text or "")
+        if found and found.group(0) not in hits:
+            hits.append(found.group(0))
+        if len(hits) >= limit:
+            break
+    return hits
+
+
+NUM_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:%|퍼센트|bp|포인트|원|달러|건|명|개|배|조|억|만|년|월|일)?")
+
+
+def extract_numbers(text: str, limit: int = 6) -> list[str]:
+    """원문 텍스트에서 수치 표현만 뽑는다(연도·시각만 있는 표현도 수치로 본다)."""
+    found: list[str] = []
+    for match in NUM_RE.finditer(str(text or "")):
+        token = match.group(0).strip()
+        if token and token not in found:
+            found.append(token)
+        if len(found) >= limit:
+            break
+    return found
+
+
+# 실제 사건을 보여주는 수치 — 통화·퍼센트·규모 단위가 붙은 값.
+HIGH_SIGNAL_NUM_RE = re.compile(
+    r"(?:[$₩]\s?\d[\d,]*(?:\.\d+)?"
+    r"|\d[\d,]*(?:\.\d+)?\s*(?:%|퍼센트|percent|bp|포인트|billion|million|조|억|만원|원|달러))",
+    re.I,
+)
+
+
+def _window_around(text: str, start: int, end: int, room: int = 150) -> str:
+    """수치 주변 문장 조각 — 문장부호·단어 경계에서 자른다."""
+    left = max(0, start - room)
+    right = min(len(text), end + room)
+    piece = text[left:right].strip()
+    if left > 0:
+        for mark in (". ", "? ", "! ", "; "):
+            cut = piece.find(mark)
+            if 20 < cut < len(piece) - 20:
+                piece = piece[cut + len(mark):]
+                break
+        piece = "…" + piece.lstrip("… ")
+    if right < len(text):
+        for mark in (". ", "? ", "! "):
+            cut = piece.rfind(mark)
+            if cut > 40:
+                piece = piece[:cut + 1]
+                break
+        else:
+            piece = piece.rstrip(" ,·-—") + "…"
+    return _short(piece.strip(), 200)
+
+
+# 수치처럼 보이지만 사건과 무관한 값(연락처·이메일·면책 문구).
+CONTACT_JUNK_RE = re.compile(
+    r"(media inquiries|media relations|press office|@[\w.-]+\.[a-z]{2,}"
+    r"|\(\s*\d{3}\s*\)\s*[-. ]?\d{3}[-. ]\d{4}"
+    r"|\b\d{3}[-. ]\d{3}[-. ]\d{4}\b)",
+    re.I,
+)
+
+# SEC 공시 표지·서식 정보 — 사건 내용이 아니라 서류 머리말이다.
+FILING_COVER_JUNK_RE = re.compile(
+    r"(pursuant to section|commission file number|i\.r\.s\.|exact name of registrant"
+    r"|state or other jurisdiction|securities registered pursuant|title of each class"
+    r"|trading symbol|par value|former name or former address|date of report \(date of earliest"
+    r"|☐|☒|current report pursuant|table of contents"
+    r"|(?:^|\s)item\s+\d{1,2}\.\d{2}\b)",
+    re.I,
+)
+
+
+def _is_contact_junk(text: str) -> bool:
+    return bool(CONTACT_JUNK_RE.search(text or "")) or bool(FILING_COVER_JUNK_RE.search(text or ""))
+
+
+def fact_sentences(text: str, limit: int = 2) -> list[str]:
+    """원문 본문에서 '수치가 들어 있는 실제 문장'만 골라 짧게 자른다.
+
+    우선 통화·퍼센트·규모 단위가 붙은 수치를 찾고, 없으면 일반 숫자가 있는 문장을 쓴다.
+    (공시 표지의 파일번호·연락처처럼 사건과 무관한 숫자는 걷어 낸다)
+    """
+    body = _clean(text)
+    if not body:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(piece: str) -> bool:
+        key = normalize_sentence(piece)
+        if not piece or key in seen or len(key) < 35:
+            return False
+        # 같은 사실을 조금 다른 위치에서 잘라 낸 조각(수치가 두 개인 문장)은 한 번만 남긴다.
+        for prev in seen:
+            if difflib.SequenceMatcher(None, key, prev).ratio() > 0.75:
+                return False
+        if boilerplate_hits(piece) or _is_contact_junk(piece):
+            return False
+        if re.search(r"\b[A-Z]\.$", piece):  # 이름·약어에서 잘린 조각
+            return False
+        seen.add(key)
+        out.append(piece)
+        return len(out) >= limit
+
+    sentences = [s for s in split_sentences(body) if not _is_contact_junk(s)]
+    # 1) 통화·퍼센트·규모 수치가 있는 문장
+    for sentence in sentences:
+        for match in HIGH_SIGNAL_NUM_RE.finditer(sentence):
+            piece = sentence if len(sentence) <= 260 else _window_around(sentence, match.start(), match.end())
+            if _add(_short(piece, 200) if len(piece) <= 260 else piece):
+                return out[:limit]
+    # 2) 일반 숫자가 있는 문장(날짜·건수 등) — 표지 서식 문구는 이미 걸러졌다
+    for sentence in sentences:
+        if len(sentence) > 260:
+            continue
+        if not extract_numbers(sentence):
+            continue
+        if _add(_short(sentence, 190)):
+            return out[:limit]
+    return out[:limit]
+
+
+def assets_line(assets: list[str] | None) -> str:
+    items = [str(a).strip() for a in (assets or []) if str(a).strip()]
+    return "영향 자산: " + " · ".join(dict.fromkeys(items)) if items else ""
+
+
+def evaluate_quality(post: dict, repeat_counts: dict[str, int] | None = None,
+                     source_state: str | None = None) -> dict:
+    """글 1건의 품질 점수(0~100)와 경고 사유를 계산한다.
+
+    - 템플릿 상용구 반복: 감점(최대 40)
+    - 원문 수치 부재: 감점 30
+    - 사건 요약 미확인: 감점 35
+    - 원문 본문 미확보: 감점 20
+    - 발표 시각 미확인: 감점 10
+    - 같은 문장이 여러 글에 반복: 문장당 8점(최대 24)
+    """
+    lines = [str(x) for x in (post.get("summary_lines") or [])]
+    text = " ".join(lines + [str(post.get("conclusion") or ""), str(post.get("market_impact") or "")])
+    flags: list[str] = []
+    score = 100
+    details: dict[str, object] = {}
+
+    hits = boilerplate_hits(text)
+    if hits:
+        flags.append("template_boilerplate")
+        score -= min(40, 15 * len(hits))
+        details["template_hits"] = hits
+
+    numbers = [str(n) for n in (post.get("key_numbers") or []) if str(n).strip()]
+    if not numbers:
+        numbers = extract_numbers(text, limit=3)
+    if not numbers:
+        flags.append("no_source_numbers")
+        score -= 30
+
+    conclusion = str(post.get("conclusion") or "").strip()
+    if not conclusion or boilerplate_hits(conclusion):
+        flags.append("event_unconfirmed")
+        score -= 35
+
+    state = source_state if source_state is not None else post.get("source_state")
+    if state == "unreadable":
+        flags.append("source_unreadable")
+        score -= 20
+    elif state == "no_numbers":
+        if "no_source_numbers" not in flags:
+            flags.append("no_source_numbers")
+            score -= 30
+    elif state == "unconfirmed":
+        if "event_unconfirmed" not in flags:
+            flags.append("event_unconfirmed")
+            score -= 35
+
+    if not str(post.get("published_at") or "").strip():
+        flags.append("missing_published_at")
+        score -= 10
+
+    repeated = 0
+    if repeat_counts:
+        seen: set[str] = set()
+        for sentence in lines:
+            key = normalize_sentence(sentence)
+            if len(key) < 20 or key in seen:
+                continue
+            seen.add(key)
+            if int(repeat_counts.get(key, 0)) > 1:
+                repeated += 1
+        if repeated:
+            flags.append("repeated_sentence")
+            score -= min(24, 8 * repeated)
+            details["repeated_sentences"] = repeated
+
+    return {"score": max(0, min(100, int(round(score)))), "flags": flags, "details": details}
+
+
+def finalize_post(post: dict, *, conclusion: str, numbers: list[str], assets: list[str],
+                  source_state: str) -> dict:
+    """결론·핵심 수치·영향 자산으로 요약을 다시 세우고 품질 입력을 남긴다.
+
+    고정 상용구 줄은 넣지 않는다. 줄이 3개를 넘으면 수치 줄을 먼저 덜어낸다
+    (영향 자산 줄은 항상 남긴다 — 독자가 '그래서 내 자산은?'을 바로 본다).
+    """
+    clean_numbers = [str(x).strip() for x in (numbers or []) if str(x).strip()]
+    assets = [str(a).strip() for a in (assets or []) if str(a).strip()]
+    lines = [conclusion.strip()] if conclusion.strip() else []
+    lines += clean_numbers[:2]
+    line = assets_line(assets)
+    if line:
+        lines.append(line)
+    while len(lines) > 3 and len(lines) > 1:
+        # 수치 줄이 2개면 하나 줄이고, 그래도 넘치면 결론만 남긴다.
+        removable = [i for i, v in enumerate(lines) if i > 0 and not v.startswith("영향 자산:")]
+        if not removable:
+            break
+        lines.pop(removable[-1])
+
+    post["conclusion"] = conclusion.strip()
+    post["key_numbers"] = clean_numbers
+    post["affected_assets"] = assets
+    post["summary_lines"] = [v for v in lines if v]
+    post["source_state"] = source_state
+    return post
+
+
+def quality_gate(post: dict) -> str:
+    """품질 경고가 발행을 막는지 판단해 status 를 돌려준다(운영자가 초안에서 직접 공개 가능)."""
+    state = str(post.get("source_state") or "")
+    if state in ("unreadable", "no_numbers", "unconfirmed"):
+        return "draft"
+    flags = set(post.get("quality_flags") or [])
+    return "draft" if flags & set(QUALITY_BLOCKING_FLAGS) else "published"
 
 
 # ---------------------------------------------------------------- 중요도 등급
@@ -271,7 +587,23 @@ def classify_fed(title: str) -> tuple[str, str]:
     return "연준 공식 보도자료", "general-macro"
 
 
-def fed_post(item: dict, verified_at: str) -> dict:
+# 영향 자산 — 발표 유형별로 '어디에 닿는지'를 구조화해 둔다(문장 템플릿이 아니라 자산 목록).
+FED_ASSETS = {
+    "fomc-minutes": ["달러", "미 국채 10년물", "나스닥", "비트코인"],
+    "fomc-statement": ["달러", "미 국채금리", "나스닥", "비트코인"],
+    "enforcement": ["미국 은행주", "금융지주", "회사채"],
+    "survey": ["단기 자금시장(SOFR)", "미 국채", "은행주"],
+    "payments": ["은행", "핀테크", "결제대행"],
+    "regulation": ["미국 은행주", "핀테크", "회사채"],
+    "general-macro": ["달러", "미 국채금리", "위험자산"],
+    "discount-rate-minutes": ["단기 자금시장", "은행 조달 비용"],
+    "loan-thresholds": ["모기지", "카드·캐피탈"],
+    "appraisal-exemption": ["모기지", "주택담보대출"],
+}
+
+
+def fed_post(item: dict, verified_at: str, source_text: str = "") -> dict:
+    """연준 보도자료 1건 → 글. 요약은 원문 제목·발표 시각·본문 수치로만 만든다."""
     title = _clean(item.get("title"))
     gist, topic = classify_fed(title)
     published = item.get("published_kst")  # datetime
@@ -286,14 +618,20 @@ def fed_post(item: dict, verified_at: str) -> dict:
             span = m.group(2) + ("~" + m.group(3) if m.group(3) else "")
             extra = f" ({month}월 {span}일 회의, {m.group(4)})"
 
-    summary = [
-        (f"미 연방준비제도(Fed)가 {published_label} KST에 보도자료를 공개했습니다."
-         if published else
-         "미 연방준비제도(Fed)가 공식 보도자료를 공개했습니다(발표 시각은 원문에서 확인 필요)."),
-        f"원문 제목: {_short(title, 160)}",
-        FED_DETAIL.get(topic, FED_DETAIL["general-macro"]),
-    ]
-    return {
+    assets = list(FED_ASSETS.get(topic, FED_ASSETS["general-macro"]))
+    numbers = fact_sentences(source_text, 2)
+    if not source_text.strip():
+        conclusion = (f"미 연준이 「{_short(title, 110)}」 보도자료를 공개했습니다"
+                      "(발표 시각과 본문은 원문에서 확인하지 못했습니다).")
+        source_state = "unreadable"
+    elif published:
+        conclusion = f"미 연준이 {published_label} KST에 「{_short(title, 110)}」 보도자료를 공개했습니다."
+        source_state = "ok" if numbers else "no_numbers"
+    else:
+        conclusion = f"미 연준이 「{_short(title, 110)}」 보도자료를 공개했습니다(발표 시각 미확인)."
+        source_state = "ok" if numbers else "no_numbers"
+
+    post = {
         "title": f"{gist}{extra}",
         "category": "macro",
         "source_name": "미 연방준비제도(Fed)",
@@ -301,13 +639,17 @@ def fed_post(item: dict, verified_at: str) -> dict:
         "source_url": item["link"],
         "source_hash": sha256_url(item["link"]),
         "verified_at": verified_at,
-        "summary_lines": summary,
-        "market_impact": FED_IMPACT.get(topic, FED_IMPACT["general-macro"]),
+        "market_impact": (
+            f"{' · '.join(assets)}에 영향을 줄 수 있습니다. "
+            + FED_IMPACT.get(topic, FED_IMPACT["general-macro"])
+        ),
         "tags": _fed_tags(topic),
         "published_at": published_iso,
         "topic": topic,
         "importance": fed_importance(topic, item["link"], title),
     }
+    return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
+                         source_state=source_state)
 
 
 def _fed_tags(topic: str) -> list[str]:
@@ -423,7 +765,8 @@ def company_label(company: dict) -> str:
     return name_ko if name_ko.strip().upper() == ticker.upper() else f"{name_ko}({ticker})"
 
 
-def sec_post(company: dict, filing: dict, verified_at: str) -> dict:
+def sec_post(company: dict, filing: dict, verified_at: str, source_text: str = "") -> dict:
+    """SEC 공시 1건 → 글. 본문(primary document)에서 읽은 수치만 핵심 수치로 쓴다."""
     form = filing["form"]
     form_ko, form_desc = FORM_META.get(form, ("공시", "미 SEC에 제출된 공시 서류입니다."))
     items = [i.strip() for i in (filing.get("items") or "").split(",") if i.strip()]
@@ -447,15 +790,20 @@ def sec_post(company: dict, filing: dict, verified_at: str) -> dict:
     name_ko = company.get("name_ko") or company["name"]
     sector = company.get("sector") or "미국주식"
     sector_phrase = f"{sector} 업종" if sector != "미국주식" else "미국주식 종목"
+    assets = [company["ticker"], sector, "나스닥"] if sector != "미국주식" else [company["ticker"], "미국주식", "나스닥"]
 
-    summary = [
-        f"{company['name']}({company['ticker']})가 {filing_date} 미 SEC에 {form}({form_ko})를 제출했습니다.",
-        f"접수번호 {filing.get('accessionNumber')} · 회계기준일 {report_date}"
-        + (f" · 신고 항목: {', '.join(item_labels)}" if item_labels else "")
-        + f" · 접수 시각 {published_label} KST",
-        SEC_DETAIL.get(impact_key) or SEC_DETAIL.get(form) or SEC_DETAIL["8-K"],
-    ]
-    return {
+    numbers = fact_sentences(source_text, 2)
+    what = f"{form}({form_ko})" + (f" · 신고 항목 {', '.join(item_labels)}" if item_labels else "")
+    conclusion = (f"{company_label(company)}{josa_iga(company_label(company))} {filing_date} 미 SEC에 "
+                  f"{what}를 제출했습니다.")
+    if published:
+        conclusion += f" 접수 시각 {published_label} KST."
+    if not source_text.strip():
+        source_state = "unreadable"
+    else:
+        source_state = "ok" if numbers else "no_numbers"
+
+    post = {
         "title": f"{company_label(company)}, {form} {form_ko} 제출 ({filing_date})",
         "category": "us-stock",
         "source_name": "미 SEC EDGAR",
@@ -463,7 +811,6 @@ def sec_post(company: dict, filing: dict, verified_at: str) -> dict:
         "source_url": sec_index_url(company["cik"], filing["accessionNumber"]),
         "source_hash": sha256_url(sec_index_url(company["cik"], filing["accessionNumber"])),
         "verified_at": verified_at,
-        "summary_lines": summary,
         "market_impact": (
             f"{name_ko}({company['ticker']}){subject_particle(name_ko)} {sector_phrase}으로, 이 공시가 같은 업종 종목과 "
             f"나스닥 성장주 수급에 영향을 줄 수 있습니다. "
@@ -474,12 +821,15 @@ def sec_post(company: dict, filing: dict, verified_at: str) -> dict:
         "topic": "earnings" if form == "8-K" and "2.02" in items else "filing",
         "importance": sec_importance(form, items),
     }
+    return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
+                         source_state=source_state)
 
 
 # ---------------------------------------------------------------- OpenDART (키 있을 때만)
 
 
-def dart_post(row: dict, verified_at: str) -> dict:
+def dart_post(row: dict, verified_at: str, source_text: str = "") -> dict:
+    """OpenDART 공시 1건 → 글. 공시 원문(뷰어)에서 읽은 수치만 핵심 수치로 쓴다."""
     corp = _clean(row.get("corp_name"))
     report = _clean(row.get("report_nm"))
     rcept_no = _clean(row.get("rcept_no"))
@@ -490,21 +840,28 @@ def dart_post(row: dict, verified_at: str) -> dict:
         from datetime import datetime
 
         published = datetime.strptime(rcept_dt, "%Y%m%d").replace(tzinfo=config.KST)
+    published_label = config.fmt_kst(published, "%Y-%m-%d %H:%M") if published else "접수일 미확인"
+
     if "정기" in report or "사업보고서" in report or "분기보고서" in report or "반기보고서" in report:
-        detail_line = ("정기보고서는 직전 보고서 대비 매출·영업이익과 재무 상태 변화를 담습니다. "
-                       "부문별 실적과 부채비율 변화가 원문에서 확인할 항목입니다.")
-        impact_line = (f"국내 상장사 {corp}의 정기보고서로, 같은 업종 종목과 코스피 수급에 "
-                       f"영향을 줄 수 있습니다. 매출·영업이익의 직전 보고서 대비 변화가 확인 포인트입니다.")
+        impact_line = (f"{corp}의 정기보고서로, 같은 업종 종목과 코스피·코스닥 수급에 영향을 줄 수 있습니다. "
+                       f"매출·영업이익의 직전 보고서 대비 변화가 확인 포인트입니다.")
+        assets = [corp, "국내주식", "코스피·코스닥"]
     elif "주요사항" in report:
-        detail_line = ("주요사항보고서는 공시 사유와 금액·일정을 담습니다. "
-                       "거래 금액과 이사회 결의일이 원문에서 확인할 항목입니다.")
         impact_line = (f"{corp}의 주요사항보고서로, 자본·지배구조 변화가 해당 종목과 업종 수급에 "
-                       f"영향을 줄 수 있습니다. 공시 사유와 금액이 확인 포인트입니다.")
+                       f"영향을 줄 수 있습니다.")
+        assets = [corp, "국내주식", "업종 수급"]
     else:
-        detail_line = "공시 유형과 첨부 문서가 원문에서 확인할 항목입니다."
-        impact_line = (f"국내 상장사 {corp}의 공시로, 해당 종목과 업종 수급에 영향을 줄 수 있습니다. "
-                       f"공시 유형({report})에 따라 확인할 항목이 달라집니다.")
-    return {
+        impact_line = (f"{corp}의 공시로, 해당 종목과 업종 수급에 영향을 줄 수 있습니다.")
+        assets = [corp, "국내주식"]
+
+    numbers = fact_sentences(source_text, 2)
+    conclusion = f"{corp}가 {published_label} 금융감독원 전자공시(DART)에 「{report}」을 공시했습니다."
+    if not source_text.strip():
+        source_state = "unreadable"
+    else:
+        source_state = "ok" if numbers else "no_numbers"
+
+    post = {
         "title": f"{corp} {report}",
         "category": "kr-stock",
         "source_name": "금융감독원 OpenDART",
@@ -512,17 +869,14 @@ def dart_post(row: dict, verified_at: str) -> dict:
         "source_url": url,
         "source_hash": sha256_url(url),
         "verified_at": verified_at,
-        "summary_lines": [
-            f"{corp}가 금융감독원 전자공시(DART)에 「{report}」을 공시했습니다.",
-            f"접수번호 {rcept_no} · 접수일 {rcept_dt}",
-            detail_line,
-        ],
         "market_impact": impact_line,
         "tags": list(dict.fromkeys([corp, "국내주식", "공시"])),
         "published_at": config.iso_kst(published) if published else None,
         "topic": "filing",
         "importance": dart_importance(report),
     }
+    return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
+                         source_state=source_state)
 
 
 # ---------------------------------------------------------------- 공식 거시·경제 RSS
@@ -540,6 +894,7 @@ RSS_SOURCES: dict[str, dict] = {
         "prefix": "한국은행",
         "verb": "공개했습니다",
         "tags": ["경제", "한국은행", "한국금리", "원화"],
+        "assets": ["원화 환율", "국고채 금리", "코스피", "비트코인"],
         "detail": (
             "한국은행 보도자료는 기준금리·물가·금융안정에 대한 공식 판단과 통계를 담습니다. "
             "발표문의 핵심 문장과 수치, 적용 시점이 원문에서 확인할 항목입니다."
@@ -559,6 +914,7 @@ RSS_SOURCES: dict[str, dict] = {
         "prefix": "미 경제분석국(BEA)",
         "verb": "발표했습니다",
         "tags": ["경제", "미국경제", "GDP", "PCE"],
+        "assets": ["달러", "미 국채 10년물", "나스닥", "비트코인"],
         "detail": (
             "BEA 발표는 GDP·개인소득·개인소비지출(PCE) 등 미국 성장과 물가 지표를 담습니다. "
             "직전 발표 대비 수정 폭과 기준 기간이 원문에서 확인할 항목입니다."
@@ -580,6 +936,7 @@ RSS_SOURCES: dict[str, dict] = {
         "prefix": "미 노동부",
         "verb": "발표했습니다",
         "tags": ["경제", "미국경제", "고용", "물가"],
+        "assets": ["달러", "미 국채금리", "나스닥", "비트코인"],
         "detail": (
             "미 노동부 발표는 고용·물가·실업수당 청구 등 미국 노동시장 지표를 담습니다. "
             "직전 발표 대비 변화와 기준 기간이 원문에서 확인할 항목입니다."
@@ -602,6 +959,7 @@ RSS_SOURCES: dict[str, dict] = {
         "prefix": "미 SEC",
         "verb": "공개했습니다",
         "tags": ["미국주식", "규제", "SEC", "크립토"],
+        "assets": ["미국 증시", "가상자산(크립토)", "은행·핀테크"],
         "detail": (
             "미 SEC 보도자료는 규제·단속·제도 변경 발표를 담습니다. "
             "적용 대상과 시행 시점, 제안 단계인지 최종규칙인지가 원문에서 확인할 항목입니다."
@@ -683,19 +1041,28 @@ def rss_title(source_key: str, source: dict, raw_title: str) -> str:
     return f"{source['prefix']}, {_short(text, 100)}"
 
 
-def rss_post(source_key: str, item: dict, verified_at: str) -> dict:
-    """공식 보도자료 RSS 항목 1건 → 글. 제목·시각·링크는 원문 그대로 쓰고 숫자를 만들지 않는다."""
+def rss_post(source_key: str, item: dict, verified_at: str, source_text: str = "") -> dict:
+    """공식 보도자료 RSS 항목 1건 → 글. 제목·시각·링크는 원문 그대로 쓰고 수치는 본문에서만 읽는다."""
     src = RSS_SOURCES[source_key]
     raw_title = _clean(item.get("title"))
     link = (item.get("link") or "").strip()
     published = item.get("published_kst")
     published_iso = config.iso_kst(published) if published else None
-    published_label = config.fmt_kst(published, "%Y-%m-%d %H:%M") if published else "확인 불가"
+    published_label = config.fmt_kst(published, "%Y-%m-%d %H:%M") if published else None
+    assets = list(src.get("assets") or src["tags"])
+    numbers = fact_sentences(source_text, 2)
+
     if published:
-        opener = f"{src['name']}{josa_iga(src['name'])} {published_label} KST에 보도자료를 {src['verb']}."
+        conclusion = f"{src['name']}{josa_iga(src['name'])} {published_label} KST에 「{_short(raw_title, 110)}」를 {src['verb']}."
     else:
-        opener = f"{src['name']}{josa_iga(src['name'])} 공식 보도자료를 {src['verb']}(발표 시각은 원문에서 확인 필요)."
-    return {
+        conclusion = f"{src['name']}{josa_iga(src['name'])} 「{_short(raw_title, 110)}」를 {src['verb']}(발표 시각 미확인)."
+
+    if not source_text.strip():
+        source_state = "unreadable"
+    else:
+        source_state = "ok" if numbers else "no_numbers"
+
+    post = {
         "title": rss_title(source_key, src, raw_title),
         "category": src["category"],
         "source_name": src["name"],
@@ -703,13 +1070,14 @@ def rss_post(source_key: str, item: dict, verified_at: str) -> dict:
         "source_url": link,
         "source_hash": sha256_url(link),
         "verified_at": verified_at,
-        "summary_lines": [opener, f"원문 제목: {_short(raw_title, 160)}", src["detail"]],
-        "market_impact": src["impact"],
+        "market_impact": (f"{' · '.join(assets)}에 영향을 줄 수 있습니다. " + src["impact"]),
         "tags": list(dict.fromkeys(src["tags"])),
         "published_at": published_iso,
         "topic": src["topic"],
         "importance": rss_importance(source_key, raw_title),
     }
+    return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
+                         source_state=source_state)
 
 
 # ---------------------------------------------------------------- 시장 급변 속보
@@ -827,14 +1195,13 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
         symbol = rule["symbol"]
         display = item.get("display") or config.fmt_krw(float(item.get("value") or 0))
         title = f"{symbol}, 전일 종가 대비 {observed:+.2f}% {rule['move']} ({display})"
-        summary = [
-            f"업비트 {symbol}/KRW 현재 {display} · 전일 종가 대비 {observed:+.2f}% (관측 {as_of_label} KST)",
-            f"속보 기준: 전일 종가 대비 {rule['threshold']:+.1f}% {bound} · 관측값 {observed:+.2f}%",
-            ("급락은 레버리지 청산과 위험자산 회피 심리를 함께 움직입니다. 직전 24시간 거래량, 호가 잔량, "
-             "김치프리미엄 변화가 원문 시세에서 확인할 항목입니다." if rule["move"] == "급락" else
-             "급등은 숏 포지션 청산과 추격 매수 심리를 함께 움직입니다. 직전 24시간 거래량, 호가 잔량, "
-             "김치프리미엄 변화가 원문 시세에서 확인할 항목입니다."),
+        conclusion = (f"{symbol}이 전일 종가 대비 {observed:+.2f}% {rule['move']}해 {display}에 거래됐습니다"
+                      f" (관측 {as_of_label} KST).")
+        numbers = [
+            f"업비트 {symbol}/KRW 현재 {display}",
+            f"전일 종가 대비 {observed:+.2f}% · 기준 {rule['threshold']:+.1f}% {bound}",
         ]
+        assets = [f"{symbol}/KRW", "알트코인", "나스닥 성장주"]
         impact = (
             f"{symbol} {rule['move']}은 국내 크립토 시장과 나스닥 성장주 심리에 동시에 닿을 수 있습니다. "
             "알트코인 낙폭·상승 폭과 김치프리미엄 변화가 확인 포인트입니다."
@@ -854,14 +1221,13 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
         note = item.get("note") or "업비트 BTC 원화가 ÷ (BTC/USD × USD/KRW) − 1"
         title = (f"김치프리미엄 {display}" +
                  (" — 국내가가 해외보다 낮은 역프리미엄" if observed < 0 else " — 국내가 프리미엄 확대"))
-        summary = [
-            (f"{basis} 기준 김치프리미엄 {display} (관측 {as_of_label} KST)" if basis
-             else f"김치프리미엄 {display} (관측 {as_of_label} KST)"),
-            f"속보 기준: {rule['threshold']:+.1f}% {bound} · 관측값 {observed:+.2f}% · "
-            f"구성: {item.get('source') or '업비트·해외 거래소·USD/KRW'}",
-            f"김치프리미엄은 '{note}' 로 계산한 국내외 가격 차이입니다. "
-            "업비트·해외 거래소 가격과 환율이 원문에서 확인할 항목입니다.",
+        conclusion = (f"김치프리미엄이 {display}로 기준선 {rule['threshold']:+.1f}% {bound}에 들어갔습니다"
+                      f" (관측 {as_of_label} KST, {note} 기준).")
+        numbers = [
+            f"김치프리미엄 {display}" + (f" · {basis}" if basis else ""),
+            f"기준 {rule['threshold']:+.1f}% {bound} · 관측값 {observed:+.2f}%",
         ]
+        assets = ["BTC", "국내 크립토", "원화 수급"]
         impact = (
             "국내외 가격 차이가 벌어지면 원화 수급과 차익거래(역송금) 움직임이 함께 나타날 수 있습니다. "
             "업비트·해외 거래소 가격과 환율 변화가 확인 포인트입니다."
@@ -870,12 +1236,10 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
     else:  # 공포탐욕지수
         display = item.get("display") or str(int(observed))
         title = f"공포탐욕지수 {display} — {int(rule['threshold'])} {bound} 진입"
-        summary = [
-            f"Alternative.me 공포탐욕지수 {display} (관측 {as_of_label} KST)",
-            f"속보 기준: {int(rule['threshold'])} {bound} · 관측값 {int(observed)}",
-            "공포탐욕지수는 크립토 시장 심리를 0~100으로 보여주는 지표입니다. "
-            "산정 방식과 최근 추세는 원문(Alternative.me)에서 확인할 항목입니다.",
-        ]
+        conclusion = (f"Alternative.me 공포탐욕지수가 {display}로 {int(rule['threshold'])} {bound} 구간에 들어갔습니다"
+                      f" (관측 {as_of_label} KST).")
+        numbers = [f"공포탐욕지수 {display}", f"기준 {int(rule['threshold'])} {bound} · 관측값 {int(observed)}"]
+        assets = ["비트코인", "크립토 심리", "김치프리미엄"]
         impact = (
             "시장 심리가 한쪽으로 쏠리면 변동성과 수급이 함께 커질 수 있습니다. "
             "공포탐욕지수의 산정 방식과 최근 추세, 김치프리미엄 변화가 확인 포인트입니다."
@@ -890,7 +1254,7 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
     except Exception:  # noqa: BLE001
         published = None
 
-    return {
+    post = {
         "title": title,
         "category": "coin",
         "source_name": item.get("source") or "클레어덱스 시세",
@@ -898,13 +1262,15 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
         "source_url": source_url,
         "source_hash": sha256_url(source_url),
         "verified_at": verified_at,
-        "summary_lines": summary,
         "market_impact": impact,
         "tags": tags,
         "published_at": config.iso_kst(published) if published else verified_at,
         "topic": "market-shock",
         "importance": shock_importance(rule, observed),
     }
+    # 시세는 관측값 자체가 수치 근거다(원문 페이지 본문을 읽지 않아도 확인된 값).
+    return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
+                         source_state="ok" if numbers else "no_numbers")
 
 
 # ---------------------------------------------------------------- 네이버 초안용

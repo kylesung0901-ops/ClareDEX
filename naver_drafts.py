@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import re
 import sys
 
 import config
@@ -31,7 +32,7 @@ INTRO = {
     "us-macro": "{source}가 발표한 공식 자료를 원문에서 확인했습니다. 수치와 발표 시각은 원문 그대로입니다.",
     "market-shock": "{source}의 실시간 수치가 클레어덱스 기준선을 넘어 정리했습니다. 관측값과 시각을 그대로 적었습니다.",
     "earnings": "{source}에 접수된 실적 관련 공시를 확인했습니다. 수치는 원문에서 직접 확인하실 수 있습니다.",
-    "filing": "{source}에 접수된 공시를 확인했습니다. 세부 내용은 원문 링크에서 확인하실 수 있습니다.",
+    "filing": "{source}에 접수된 공시를 확인했습니다. 아래 수치와 제출 서식은 원문에서 그대로 옮겼습니다.",
 }
 
 H2 = 'style="font-size:20px;font-weight:700;margin:28px 0 10px;color:#16150f;"'
@@ -65,6 +66,113 @@ def pick_cta(post: dict, recent: list[dict]) -> tuple[str, str, float]:
     return best
 
 
+# ---------------------------------------------------------------- 문맥 검사기 (PR #37)
+# 복사·직접 발행 흐름은 그대로 두고, 붙여넣기 전에 '빠진 것·반복된 것'만 짚어 준다.
+
+ISSUE_LABELS = {
+    "image_telegram_link": "본문 이미지 안내에 텔레그램 링크 없음",
+    "mid_telegram": "본문 중간 텔레그램 속보 안내 없음",
+    "bottom_telegram": "하단 텔레그램 속보 안내 없음",
+    "insight_link": "클레어덱스 더 깊은 인사이트 안내 없음",
+    "repeated_sentence": "이전 초안과 같은 문장",
+    "cta_similar": "이전 초안과 비슷한 CTA",
+}
+
+
+def _normalize(text: str) -> str:
+    return "".join(str(text or "").split())
+
+
+def draft_sentences(draft: dict) -> list[str]:
+    """초안 본문(body_text)에서 반복 검사에 쓸 문장만 뽑는다(안내·고지 문구 제외)."""
+    skip_words = ("텔레그램", "클레어덱스", "원문 링크", "투자 판단", "디스클레이머")
+    out: list[str] = []
+    for raw in re.split(r"[\n]+", str(draft.get("body_text") or "")):
+        line = raw.strip().lstrip("-[] ").strip()
+        if len(line) < 24:
+            continue
+        if line.startswith("http") or "t.me/" in line:
+            continue
+        if "· 1차 공식 ·" in line or line.count("·") >= 2 and "확인" in line:
+            continue
+        if any(word in line for word in skip_words):
+            continue
+        out.append(line)
+    return out
+
+
+def build_sentence_index(drafts: list[dict]) -> dict[str, set[int]]:
+    """문장(정규화) → 그 문장이 들어 있는 초안 id 집합."""
+    index: dict[str, set[int]] = {}
+    for draft in drafts:
+        for sentence in draft_sentences(draft):
+            key = _normalize(sentence)
+            if len(key) < 24:
+                continue
+            index.setdefault(key, set()).add(int(draft.get("id") or 0))
+    return index
+
+
+def context_issues(draft: dict, index: dict[str, set[int]] | None = None,
+                   others: list[dict] | None = None) -> list[dict]:
+    """초안 1건의 문맥 검사 — 빠진 안내와 이전 초안과 겹치는 문장."""
+    issues: list[dict] = []
+    html = str(draft.get("body_html") or "")
+    text = str(draft.get("body_text") or "")
+    draft_id = int(draft.get("id") or 0)
+    telegram = config.TELEGRAM_URL
+
+    image_block = html.split("</a></div>", 1)[0]
+    if '<img' not in image_block or telegram not in image_block:
+        issues.append({"code": "image_telegram_link", "severity": "warn",
+                       "label": ISSUE_LABELS["image_telegram_link"]})
+    # 중간 안내: 이미지 아래 ~ 하단 CTA 앞 구간에 텔레그램 링크가 한 번 더 있어야 한다.
+    middle = html.split("</a></div>", 1)[-1]
+    if html.count(telegram) < 2 or "텔레그램 실시간 속보" not in middle:
+        issues.append({"code": "mid_telegram", "severity": "warn",
+                       "label": ISSUE_LABELS["mid_telegram"]})
+    if "텔레그램 속보 채널 열기" not in html or html.count(telegram) < 3:
+        issues.append({"code": "bottom_telegram", "severity": "warn",
+                       "label": ISSUE_LABELS["bottom_telegram"]})
+    if config.WEB_URL.rstrip("/") not in html or "더 깊이" not in html:
+        issues.append({"code": "insight_link", "severity": "warn",
+                       "label": ISSUE_LABELS["insight_link"]})
+
+    if index:
+        repeated: list[str] = []
+        for sentence in draft_sentences(draft):
+            key = _normalize(sentence)
+            owners = index.get(key) or set()
+            if any(owner and owner != draft_id for owner in owners):
+                repeated.append(sentence[:60])
+        if repeated:
+            issues.append({"code": "repeated_sentence", "severity": "bad",
+                           "label": ISSUE_LABELS["repeated_sentence"],
+                           "count": len(repeated), "samples": repeated[:3]})
+
+    if others:
+        own = f"{draft.get('telegram_cta') or ''} {draft.get('web_cta') or ''}"
+        for other in others:
+            if int(other.get("id") or 0) == draft_id:
+                continue
+            prev = f"{other.get('telegram_cta') or ''} {other.get('web_cta') or ''}"
+            if own.strip() and _similarity(own, prev) >= 0.85:
+                issues.append({"code": "cta_similar", "severity": "warn",
+                               "label": ISSUE_LABELS["cta_similar"],
+                               "detail": f"초안 #{other.get('id')}"})
+                break
+    return issues
+
+
+def review_drafts(drafts: list[dict]) -> dict[int, list[dict]]:
+    """초안 목록 전체를 한 번에 검사한다(운영자 화면·API 공용)."""
+    index = build_sentence_index(drafts)
+    out: dict[int, list[dict]] = {}
+    for draft in drafts:
+        out[int(draft.get("id") or 0)] = context_issues(draft, index=index, others=drafts)
+    return out
+
+
 def build_draft(post: dict, recent: list[dict]) -> dict:
     verified = config.parse_kst(post["verified_at"])
     published = config.parse_kst(post["published_at"]) if post.get("published_at") else None
@@ -93,8 +201,14 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
         f'<a href="{config.TELEGRAM_URL}" target="_blank" rel="noopener">'
         f'<img src="{image_abs}" alt="{alt}" style="max-width:100%;border-radius:12px;border:1px solid #e6e1d5;">'
         f"</a></div>"
-        f'<p style="font-size:13px;color:#8a877c;text-align:center;margin:0 0 24px;">'
-        f"이미지를 누르면 클레어덱스 텔레그램 채널로 이동합니다.</p>"
+        f'<p style="font-size:13px;color:#8a877c;text-align:center;margin:0 0 10px;">'
+        f'이미지를 누르면 클레어덱스 텔레그램 채널 <a href="{config.TELEGRAM_URL}" target="_blank" '
+        f'rel="noopener">t.me/Clare_PerpDEX</a> 로 이동합니다.</p>'
+        # 본문 중간에도 속보 안내를 한 번 더 둔다(이미지만 보고 나가는 독자를 잡는다).
+        f'<p style="font-size:14px;line-height:1.7;background:#f7f4ec;border:1px solid #e6e1d5;'
+        f'border-radius:10px;padding:12px 14px;margin:0 0 26px;color:#2f2d28;">'
+        f'발표 직후 3줄 요약은 텔레그램 채널에서 가장 먼저 받아보실 수 있습니다. '
+        f'<a href="{config.TELEGRAM_URL}" target="_blank" rel="noopener">텔레그램 실시간 속보 ↗</a></p>'
     )
 
     body_html = (
@@ -110,9 +224,10 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
         f"{source_html}"
         f"<h2 {H2}>이런 소식, 더 빠르게 받아보세요</h2>"
         f"<p {P}>{telegram_cta}</p>"
-        f'<p {LINK_P}><a href="{config.TELEGRAM_URL}" target="_blank" rel="noopener">텔레그램 채널 열기 ↗</a></p>'
+        f'<p {LINK_P}><a href="{config.TELEGRAM_URL}" target="_blank" rel="noopener">텔레그램 속보 채널 열기 ↗</a></p>'
+        f"<h2 {H2}>클레어덱스에서 더 깊이 보기</h2>"
         f"<p {P}>{web_cta}</p>"
-        f'<p {LINK_P}><a href="{utm.tag_url(config.WEB_URL, "naver_blog")}" target="_blank" rel="noopener">클레어덱스 웹에서 보기 ↗</a></p>'
+        f'<p {LINK_P}><a href="{utm.tag_url(config.WEB_URL, "naver_blog")}" target="_blank" rel="noopener">클레어덱스 인사이트에서 더 보기 ↗</a></p>'
         f"{content.COMPLIANCE_HTML}"
         "</div>"
     )
@@ -133,12 +248,12 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
             "",
             post["source_url"],
             "",
-            "[텔레그램]",
+            "[텔레그램 속보]",
             telegram_cta,
             "",
             config.TELEGRAM_URL,
             "",
-            "[클레어덱스]",
+            "[클레어덱스 더 깊은 인사이트]",
             web_cta,
             "",
             utm.tag_url(config.WEB_URL, "naver_blog"),
@@ -198,10 +313,34 @@ def run(rebuild: bool = False) -> dict:
     return {"created": created, "total": total, "worst_similarity": worst_sim}
 
 
+def run_check() -> dict:
+    """초안 문맥 검사만 실행 — 붙여넣기 전에 빠진 안내·중복 문장을 출력한다."""
+    db.init_db()
+    conn = db.connect()
+    drafts = db.list_drafts(conn)
+    conn.close()
+    issues = review_drafts(drafts)
+    total = 0
+    for draft in drafts:
+        found = issues.get(int(draft.get("id") or 0), [])
+        total += len(found)
+        mark = "!" if any(i.get("severity") == "bad" for i in found) else "·"
+        print(f"[{mark}] #{draft['id']} {draft['seo_title'][:48]}")
+        for issue in found:
+            extra = f" ({issue['count']}건)" if issue.get("count") else ""
+            print(f"      - {issue['label']}{extra}" + (f" · {issue['detail']}" if issue.get("detail") else ""))
+    print(f"\n초안 {len(drafts)}건 · 경고 {total}건")
+    return {"drafts": len(drafts), "issues": total}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="네이버 블로그 SEO 초안 생성기")
     parser.add_argument("--rebuild", action="store_true", help="기존 초안을 지우고 전체 재생성")
+    parser.add_argument("--check", action="store_true", help="초안 문맥 검사만(생성 없이)")
     args = parser.parse_args()
+    if args.check:
+        run_check()
+        return 0
     run(rebuild=args.rebuild)
     return 0
 
