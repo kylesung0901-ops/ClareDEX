@@ -1081,12 +1081,16 @@ def build_insight_reels_script(insight: dict, day: date | None = None,
                                market_data: dict | None = None,
                                duration: float = REELS_DURATION, *,
                                summary: dict | None = None,
-                               seed: str | None = None) -> dict:
+                               seed: str | None = None,
+                               recent_giphy: Sequence[str] | None = None) -> dict:
     """온체인 인사이트 하이브리드 릴스 대본 — 밈 2컷 + 차트 1컷.
 
     1컷(0~3초) 움직이는 밈 + 한국어 POV 후킹 + '내 계좌' 라벨
     2컷(3~6초) 인사이트 차트(어두운 배경에 또렷하게) + 핵심 데이터 한 줄
     3컷(6~9초) 두 번째 반응 밈 + 실시간 클레어덱스 펀치라인
+
+    `recent_giphy`(최근 쓴 GIPHY 클립 ID)를 넘기면 1·3컷에서 같은 클립을 다시 쓰지 않는다.
+    1·3컷은 GIPHY 움직이는 밈(지정 태그 검색), 2컷은 우리가 그린 카드만 쓴다.
     """
     import giphy_clips
 
@@ -1144,7 +1148,7 @@ def build_insight_reels_script(insight: dict, day: date | None = None,
         "scenes": scenes,
         "memes": [],
         "giphy_queries": [scene["giphy_query"] for scene in scenes],
-        "recent_giphy_ids": [],
+        "recent_giphy_ids": [str(x) for x in (recent_giphy or [])],
         "punch_data": data_line,
         "punch_line": sentence,
         "brand": "claredex.com · @claredex_kr",

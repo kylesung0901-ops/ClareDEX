@@ -48,7 +48,8 @@ ENV_KEYS = ("THREADS_ACCESS_TOKEN", "THREADS_USER_ID", "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_CHANNEL_ID", "INSTAGRAM_ACCESS_TOKEN", "IG_USER_ID",
             "SNS_AUTOPILOT_STATE_FILE", "SNS_AUTOPILOT_DAILY_LIMIT",
             "SNS_AUTOPILOT_COOLDOWN_HOURS", "SNS_AUTOPILOT_VIDEO",
-            "IG_GRAPH_BASE", "CLAREDEX_PUBLIC_BASE_URL")
+            "IG_GRAPH_BASE", "CLAREDEX_PUBLIC_BASE_URL",
+            "INSIGHTS_SEEN_FILE", "INSIGHTS_CACHE_FILE", "INSIGHTS_MEDIA_DIR")
 
 
 @contextlib.contextmanager
@@ -371,6 +372,122 @@ class RunWithFakePublishersTest(unittest.TestCase):
             self.assertEqual(result["status"], "failed")
             self.assertFalse((Path(tmp) / "state.json").exists())
             self.assertEqual(result["channels"]["threads"]["error"], "boom")
+
+
+class SocialQuotaTest(unittest.TestCase):
+    """텔레그램·쓰레드는 인사이트 발행분과 합산해 하루 2건 — 인스타 릴스는 별도 2건/4시간."""
+
+    FULL = ("THREADS_ACCESS_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHANNEL_ID",
+            "INSTAGRAM_ACCESS_TOKEN", "IG_USER_ID")
+
+    def _insights_state(self, tmp, stamps):
+        path = Path(tmp) / "insights_seen.json"
+        path.write_text(json.dumps({
+            "version": 1, "ids": [], "last_publish": stamps[-1] if stamps else None,
+            "history": [{"at": stamp, "id": f"q-{i}", "title": "t",
+                         "channels": {"telegram": "published", "threads": "published"}}
+                        for i, stamp in enumerate(stamps)]}, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def _run(self, tmp, *, now=None, **kwargs):
+        calls = {}
+
+        def fake_threads(text):
+            calls["threads"] = text
+            return {"ok": True, "status": "published", "post_id": "th-1"}
+
+        def fake_telegram(text):
+            calls["telegram"] = text
+            return {"ok": True, "status": "published", "message_id": 7}
+
+        def fake_video(issue, market, day, **kw):
+            path = Path(kw.get("out_dir") or tmp) / "reels_fake.mp4"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"0" * 4096)
+            return {"ok": True, "status": "rendered", "path": str(path), "caption": "캡션",
+                    "url": ig.public_video_url(path), "template_id": "bathroom_3sec",
+                    "giphy_ids": ["giphy-a", "giphy-b"]}
+
+        def fake_instagram(path, caption, **kw):
+            calls["instagram"] = str(path)
+            return {"ok": True, "status": "published", "media_id": "ig-1"}
+
+        result = sa.run(market=MARKET, posts=[recent_post("S", 1)], now=now or NOW,
+                        state_path=Path(tmp) / "state.json", use_lock=False, use_insight=False,
+                        publish_map={"threads": fake_threads, "telegram": fake_telegram,
+                                     "instagram": fake_instagram},
+                        render_video=fake_video, video_dir=Path(tmp) / "media", **kwargs)
+        return result, calls
+
+    def test_social_quota_counts_one_batch_once(self):
+        with env(), tempfile.TemporaryDirectory() as tmp:
+            data = state(count=1)
+            data["history"] = [{"at": config.iso_kst(NOW - timedelta(hours=1)),
+                                "channels": {"threads": "published", "telegram": "published",
+                                             "instagram": "published"}}]
+            quota = sa.social_quota(data, NOW)
+        self.assertEqual(quota, {"count": 1, "limit": 2, "left": 1, "allow": True})
+
+    def test_two_insight_posts_block_threads_and_telegram(self):
+        with env(THREADS_ACCESS_TOKEN="t", TELEGRAM_BOT_TOKEN="b", TELEGRAM_CHANNEL_ID="-100",
+                 INSTAGRAM_ACCESS_TOKEN="i", IG_USER_ID="178"), \
+                tempfile.TemporaryDirectory() as tmp:
+            os.environ["INSIGHTS_SEEN_FILE"] = str(self._insights_state(
+                tmp, [config.iso_kst(NOW - timedelta(hours=9)),
+                      config.iso_kst(NOW - timedelta(hours=5))]))
+            result, calls = self._run(tmp)
+            self.assertEqual(result["social"], {"count": 2, "limit": 2, "left": 0, "allow": False})
+            self.assertEqual(result["channels"]["threads"]["reason"], "daily_limit")
+            self.assertEqual(result["channels"]["telegram"]["reason"], "daily_limit")
+            self.assertNotIn("threads", calls)          # 텔레그램·쓰레드는 올리지 않는다
+            # 인스타 릴스는 별도 상한(2건)이므로 오늘도 올라간다
+            self.assertEqual(result["channels"]["instagram"]["status"], "published")
+            self.assertTrue(result["posted"])
+            self.assertEqual(result["count"], 1)
+
+    def test_one_insight_post_leaves_a_slot_for_us(self):
+        with env(THREADS_ACCESS_TOKEN="t", TELEGRAM_BOT_TOKEN="b", TELEGRAM_CHANNEL_ID="-100",
+                 INSTAGRAM_ACCESS_TOKEN="i", IG_USER_ID="178"), \
+                tempfile.TemporaryDirectory() as tmp:
+            os.environ["INSIGHTS_SEEN_FILE"] = str(self._insights_state(
+                tmp, [config.iso_kst(NOW - timedelta(hours=5))]))
+            result, calls = self._run(tmp)
+            self.assertEqual(result["social"]["count"], 1)
+            self.assertIn("threads", calls)
+            self.assertIn("telegram", calls)
+            self.assertEqual(result["channels"]["threads"]["status"], "published")
+
+    def test_blocked_social_without_video_reports_daily_limit(self):
+        with env(THREADS_ACCESS_TOKEN="t"), tempfile.TemporaryDirectory() as tmp:
+            os.environ["INSIGHTS_SEEN_FILE"] = str(self._insights_state(
+                tmp, [config.iso_kst(NOW - timedelta(hours=9)),
+                      config.iso_kst(NOW - timedelta(hours=5))]))
+            result, calls = self._run(tmp)
+            self.assertFalse(result["posted"])
+            self.assertEqual(result["status"], "skipped")
+            self.assertEqual(result["reason"], "daily_limit")
+            self.assertNotIn("threads", calls)
+            self.assertFalse((Path(tmp) / "state.json").exists())
+
+    def test_reel_quota_is_separate_from_the_social_two(self):
+        with env(THREADS_ACCESS_TOKEN="t", INSTAGRAM_ACCESS_TOKEN="i", IG_USER_ID="178"), \
+                tempfile.TemporaryDirectory() as tmp:
+            os.environ["INSIGHTS_SEEN_FILE"] = str(self._insights_state(
+                tmp, [config.iso_kst(NOW - timedelta(hours=9)),
+                      config.iso_kst(NOW - timedelta(hours=5))]))
+            first, _ = self._run(tmp)
+            self.assertEqual(first["count"], 1)
+            second, _ = self._run(tmp, now=NOW + timedelta(hours=5), ignore_cooldown=True)
+            self.assertEqual(second["channels"]["instagram"]["status"], "published")
+            self.assertEqual(second["count"], 2)
+            third, _ = self._run(tmp, now=NOW + timedelta(hours=10), ignore_cooldown=True)
+            self.assertEqual(third["reason"], "daily_limit")     # 릴스도 하루 2건
+
+    def test_status_shows_social_quota(self):
+        with env(), tempfile.TemporaryDirectory() as tmp:
+            info = sa.status(now=NOW, state_path=Path(tmp) / "state.json")
+        self.assertEqual(info["social"]["limit"], 2)
+        self.assertEqual(info["social"]["left"], 2)
 
 
 class GraphBaseTest(unittest.TestCase):

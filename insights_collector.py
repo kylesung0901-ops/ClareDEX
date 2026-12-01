@@ -12,13 +12,19 @@
   - **차트 이미지는 우리가 그린다.** 원문 차트(og:image)는 내려받지 않는다 — 숫자·방향만 읽어
     1080×1080 인포그래픽 카드를 Pillow 로 직접 렌더한다(`render_insight_chart`, 저작권 0).
   - **중복 금지.** `data/insights_seen.json` 의 ID 로 한 번만. 한 실행에서 최대 1건.
+  - **하루 2건 · 진짜 중요한 정보만.** `sns_autopilot` 의 텔레그램·쓰레드 발행과 합산해
+    하루 2건(INSIGHTS_DAILY_LIMIT), 최소 4시간 간격(INSIGHTS_COOLDOWN_HOURS)을 지킨다.
+    후보 중 `score_insight` 점수가 가장 높은 1건만 올리고, 기준(INSIGHTS_MIN_SCORE, 기본 3점)
+    미달인 단순 소감·잡담은 발행하지 않고 '본 것'으로만 남긴다.
   - **실패해도 수집을 멈추지 않는다.** 모든 예외는 결과 dict 로 돌려준다.
 
 CLI
     python3 insights_collector.py check            # 수집·중복 확인만 (발행 없음)
     python3 insights_collector.py fetch --json     # 두 소스에서 지금 무엇이 보이는지
     python3 insights_collector.py publish --dry-run # 발행 문구 미리보기(네트워크·상태 변경 없음)
-    python3 insights_collector.py publish          # 새 인사이트 1건 텔레그램·쓰레드 발행
+    python3 insights_collector.py publish          # 가장 중요한 새 인사이트 1건 텔레그램·쓰레드 발행
+    python3 insights_collector.py publish --force  # 하루 상한·쿨다운 무시 (수동 점검)
+    python3 insights_collector.py publish --json   # 판정 근거(점수·이유)까지 JSON 으로
 """
 from __future__ import annotations
 
@@ -34,7 +40,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -73,6 +79,10 @@ def media_dir() -> Path:
     """차트 저장 위치 — 테스트·다른 볼륨에서는 INSIGHTS_MEDIA_DIR 로 바꿀 수 있다."""
     return Path(os.environ.get("INSIGHTS_MEDIA_DIR") or INSIGHTS_MEDIA_DIR)
 FRESH_HOURS_DEFAULT = 36          # 이보다 오래된 미발행 인사이트는 조용히 건너뛴다(밀린 숙제 방지)
+INSIGHTS_MIN_SCORE_DEFAULT = 3    # 이보다 낮은 글은 '진짜 중요한 정보'가 아니므로 내보내지 않는다
+INSIGHTS_DAILY_LIMIT_DEFAULT = 2  # 텔레그램·쓰레드 합산 하루 상한(sns_autopilot 과 같은 파일로 계산)
+INSIGHTS_COOLDOWN_HOURS_DEFAULT = 4.0   # 두 건 사이 최소 간격
+MIN_BODY_CHARS = 60               # 이보다 짧은 본문은 단순 소감·잡담으로 본다
 MAX_KEEP = 40                     # 캐시·중복 목록에 남기는 개수
 SEEN_KEEP = 400
 TEXT_LIMIT_THREADS = 470          # 쓰레드 500자 상한 — 여유 30자
@@ -122,6 +132,19 @@ def fresh_hours() -> float:
 
 def max_publish_per_run() -> int:
     return max(1, _env_int("INSIGHTS_MAX_PUBLISH_PER_RUN", 1))
+
+
+def min_score() -> int:
+    """발행 최소 중요도 점수 — 기본 3점(핵심 키워드나 구체 수치가 있어야 한다)."""
+    return _env_int("INSIGHTS_MIN_SCORE", INSIGHTS_MIN_SCORE_DEFAULT)
+
+
+def daily_limit() -> int:
+    return max(1, _env_int("INSIGHTS_DAILY_LIMIT", INSIGHTS_DAILY_LIMIT_DEFAULT))
+
+
+def cooldown_hours() -> float:
+    return _env_float("INSIGHTS_COOLDOWN_HOURS", INSIGHTS_COOLDOWN_HOURS_DEFAULT)
 
 
 def log(message: str) -> None:
@@ -1894,6 +1917,137 @@ def prepare(insight: Insight, *, market: dict | None = None, chart: bool = True)
     return enriched
 
 
+# --------------------------------------------------------------------------- 중요도 선별
+# "진짜 중요한 정보만" — 시장을 움직이는 키워드·구체 수치·극단 신호가 있어야 발행한다.
+# 하나도 걸리지 않는 단순 소감·잡담은 점수가 모자라 그대로 걸러진다.
+CORE_KEYWORDS: tuple[tuple[str, str], ...] = (
+    (r"whale[s]?", "고래"),
+    (r"고래", "고래"),
+    (r"institution(?:s|al)?", "기관"),
+    (r"기관", "기관"),
+    (r"\betfs?\b", "ETF"),
+    (r"exchang(?:e|es)", "거래소"),
+    (r"거래소", "거래소"),
+    (r"stablecoin[s]?", "스테이블코인"),
+    (r"스테이블\s?코인", "스테이블코인"),
+    (r"liquidat(?:ion|ions|ed|ing|e)", "청산"),
+    (r"청산", "청산"),
+    (r"\bloss(?:es)?\b|\bunderwater\b|\bcapitulat(?:e|ed|ion)\b", "손실 구간"),
+    (r"손실", "손실 구간"),
+    (r"\bsopr\b", "SOPR"),
+    (r"\bmvrv\b", "MVRV"),
+    (r"\blth\b|\blong[\s-]?term holders?\b", "장기 보유자(LTH)"),
+    (r"\bsth\b|\bshort[\s-]?term holders?\b", "단기 보유자(STH)"),
+    (r"\bfomc\b", "FOMC"),
+    (r"\bfed\b|\bfederal reserve\b", "연준"),
+    (r"연준", "연준"),
+    (r"\b(?:rate cut|rate hike|interest rate)[s]?\b", "금리"),
+    (r"금리", "금리"),
+    (r"\bopen interest\b", "미결제약정"),
+    (r"미결제약정", "미결제약정"),
+    (r"\bfunding rates?\b", "펀딩비"),
+    (r"\bnet ?flows?\b", "순유입·순유출"),
+    (r"\breserves?\b", "보유량·준비금"),
+    (r"\bminers?\b|\bmining\b", "채굴자"),
+    (r"공포탐욕|\bfear (?:and|&) greed\b|\bextreme fear\b|\bgreed index\b", "공포탐욕"),
+    (r"\binflation\b|인플레이션|물가|\bcpi\b", "물가·인플레이션"),
+    (r"\btariffs?\b|관세", "관세"),
+    (r"\brecession\b|침체", "침체"),
+)
+
+EXTREME_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\brecord (?:high|low)\b|\ball[\s-]?time (?:high|low)\b", "역대 최고/최저"),
+    (r"최고치|최저치|사상 최고|사상 최저|역대", "최고/최저"),
+    (r"\b(?:highest|lowest) (?:level )?since\b", "이후 처음"),
+    (r"이후 (?:처음|최고|최저)", "이후 처음"),
+    (r"\bfor the first time\b", "이후 처음"),
+    (r"\bsurg(?:e|ed|es|ing)\b|\bspik(?:e|ed|es|ing)\b|\bsoar(?:e|ed|es|ing)\b", "급증"),
+    (r"\bplung(?:e|ed|es|ing)\b|\bcrash(?:ed|es|ing)?\b|\bcollaps(?:e|ed|es|ing)\b", "급감·붕괴"),
+    (r"\bbreak(?:s|ing)? (?:above|below|through)\b|\bbreache[sd]?\b", "돌파"),
+    (r"급증|급감|폭등|폭락|돌파|붕괴", "급변"),
+)
+
+_PCT_RE = re.compile(r"[-+]?\d+(?:\.\d+)?\s?%")
+_MONEY_RE = re.compile(r"\$\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|b|bn|billion|million|trillion))?", re.I)
+_QTY_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s?[kmb]?\s?(?:btc|eth)\b", re.I)
+
+
+def _insight_text(insight: Insight | dict, summary: dict | None = None) -> str:
+    title = str(getattr(insight, "title", "") or (insight.get("title") if isinstance(insight, dict) else "") or "")
+    body = str(getattr(insight, "body", "") or (insight.get("body") if isinstance(insight, dict) else "") or "")
+    text = f"{title}\n{body}"
+    if summary:
+        parts = [str(summary.get("title") or "")]
+        parts += [str(x) for x in (summary.get("lines") or [])]
+        parts += [str(x) for x in (summary.get("hook_lines") or [])]
+        text += "\n" + "\n".join(parts)
+    return text
+
+
+def score_insight(insight: Insight | dict, summary: dict | None = None) -> tuple[int, list[str]]:
+    """인사이트 한 건의 중요도 점수(0~10)와 그 근거.
+
+    가점
+      · 핵심 시장 키워드(고래·기관·ETF·거래소·스테이블코인·청산·손실·SOPR·MVRV·LTH/STH·
+        연준·금리·FOMC·미결제약정·펀딩비·순유입·보유량·채굴자): 키워드 1개 +2, 최대 +4
+      · 구체 수치(달러·BTC 수량·% 변화): 1개 +1, 2개 이상 +2 / |변동| 10% 이상이면 +2 더
+      · 극단 신호(최고/최저·이후 처음·돌파·붕괴·급증/급감): +2
+    감점
+      · 본문이 MIN_BODY_CHARS(60자) 미만인 단순 소감·잡담: -2
+    기준(min_score(), 기본 3점)에 못 미치면 발행하지 않는다.
+    """
+    text = _insight_text(insight, summary)
+    low = text.lower()
+    body = str(getattr(insight, "body", "") or (insight.get("body") if isinstance(insight, dict) else "") or "")
+    score = 0
+    reasons: list[str] = []
+
+    keywords: list[str] = []
+    for pattern, label in CORE_KEYWORDS:
+        if label not in keywords and re.search(pattern, low):
+            keywords.append(label)
+    if keywords:
+        points = min(2 * len(keywords), 4)
+        score += points
+        reasons.append(f"핵심 키워드 {len(keywords)}개({', '.join(keywords[:3])}) +{points}")
+
+    values: set[str] = set()
+    big_move = 0.0
+    for match in _PCT_RE.finditer(text):
+        values.add("pct:" + re.sub(r"\s", "", match.group(0)))
+        try:
+            big_move = max(big_move, abs(float(re.sub(r"[^\d.+-]", "", match.group(0)))))
+        except ValueError:
+            continue
+    for match in _MONEY_RE.finditer(text):
+        values.add("money:" + re.sub(r"\s", "", match.group(0).lower()))
+    for match in _QTY_RE.finditer(text):
+        values.add("qty:" + re.sub(r"\s", "", match.group(0).lower()))
+    if values:
+        points = 2 if len(values) >= 2 else 1
+        score += points
+        reasons.append(f"구체 수치 {len(values)}개 +{points}")
+    if big_move >= 10:                     # 10% 이상 큰 폭 변동은 그 자체로 뉴스다
+        score += 2
+        reasons.append(f"{big_move:.2f}% 큰 폭 변동 +2")
+
+    extremes: list[str] = []
+    for pattern, label in EXTREME_PATTERNS:
+        if label not in extremes and re.search(pattern, low):
+            extremes.append(label)
+    if extremes:
+        score += 2
+        reasons.append(f"극단 신호({', '.join(extremes[:2])}) +2")
+
+    if len(re.sub(r"\s+", " ", body).strip()) < MIN_BODY_CHARS:
+        score -= 2
+        reasons.append("본문이 너무 짧음 -2")
+    score = max(0, score)
+    if not reasons:
+        reasons.append("구체 수치·핵심 키워드 없음")
+    return score, reasons
+
+
 # --------------------------------------------------------------------------- 중복 상태
 def load_seen(path: str | Path | None = None) -> dict:
     target = Path(path) if path else seen_file()
@@ -1966,6 +2120,80 @@ def fetch_all(*, limit: int | None = None) -> tuple[list[Insight], list[str]]:
     return ordered, errors
 
 
+# --------------------------------------------------------------------------- 일일 상한·쿨다운
+def sns_state_file() -> Path:
+    """`sns_autopilot` 상태 파일 — 텔레그램·쓰레드를 합산해 세기 위해 같은 파일을 읽는다."""
+    return Path(os.environ.get("SNS_AUTOPILOT_STATE_FILE") or
+                config.DATA_DIR / "sns_autopilot_state.json")
+
+
+def _load_json(path: str | Path) -> dict:
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def own_published_today(state: dict, now: datetime) -> list[datetime]:
+    """`insights_collector` 자신이 오늘 올린 시각들."""
+    day = now.date()
+    stamps: list[datetime] = []
+    for entry in state.get("history") or []:
+        if not isinstance(entry, dict):
+            continue
+        stamp = parse_iso(entry.get("at"))
+        if stamp is not None and stamp.date() == day:
+            stamps.append(stamp)
+    return stamps
+
+
+def sns_published_today(now: datetime, state: dict | None = None) -> list[datetime]:
+    """`sns_autopilot` 이 오늘 텔레그램·쓰레드에 올린 횟수(묶음 단위) — 두 채널 동시 발행은 1건."""
+    state = _load_json(sns_state_file()) if state is None else state
+    day = now.date()
+    entries_today = 0
+    stamps: list[datetime] = []
+    for entry in state.get("history") or []:
+        if not isinstance(entry, dict):
+            continue
+        stamp = parse_iso(entry.get("at"))
+        if stamp is None or stamp.date() != day:
+            continue
+        entries_today += 1
+        channels = entry.get("channels") or {}
+        if channels.get("threads") == "published" or channels.get("telegram") == "published":
+            stamps.append(stamp)
+    if not entries_today and state.get("date") == day.isoformat():
+        count = int(state.get("count") or 0)       # history 가 잘렸을 때의 보루
+        stamp = parse_iso(state.get("last_post_at")) or now
+        stamps = [stamp] * max(0, count)
+    return stamps
+
+
+def daily_publish_count(state: dict, now: datetime) -> int:
+    """오늘 텔레그램·쓰레드에 나간 총 건수 — 인사이트 발행분 + autopilot 발행분."""
+    return len(own_published_today(state, now)) + len(sns_published_today(now))
+
+
+def last_publish_at(state: dict, now: datetime | None = None) -> datetime | None:
+    """가장 최근 텔레그램·쓰레드 발행 시각(인사이트·autopilot 중 늦은 쪽) — 날짜 경계도 넘어간다."""
+    stamps = [stamp for stamp in (parse_iso(state.get("last_publish")),
+                                  parse_iso(_load_json(sns_state_file()).get("last_post_at"))) if stamp]
+    if now is not None:
+        stamps += own_published_today(state, now) + sns_published_today(now)
+    return max(stamps) if stamps else None
+
+
+def cooldown_left(state: dict, now: datetime) -> int:
+    """마지막 발행 후 남은 쿨다운(초). 지났거나 발행 이력이 없으면 0."""
+    last = last_publish_at(state, now)
+    if last is None:
+        return 0
+    left = (last + timedelta(hours=cooldown_hours())) - now
+    return max(0, int(left.total_seconds()))
+
+
 # --------------------------------------------------------------------------- 발행
 def _publishers() -> dict[str, Callable[..., dict]]:
     def telegram(text: str, photo_url: str | None = None) -> dict:
@@ -1987,16 +2215,36 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
                       publishers: dict[str, Callable[..., dict]] | None = None,
                       fetch: Callable[[], tuple[list[Insight], list[str]]] | None = None,
                       max_publish: int | None = None,
-                      chart: bool = True) -> dict:
-    """새 인사이트 1건을 찾아 텔레그램·쓰레드에 바로 올린다(없으면 조용히 0건).
+                      chart: bool = True, force: bool = False) -> dict:
+    """새 인사이트 중 **가장 중요한 1건**을 골라 텔레그램·쓰레드에 바로 올린다.
 
     collector.py 가 10~15분마다 부른다. 예외를 올리지 않는다.
+    하루 상한(기본 2건, sns_autopilot 과 합산)과 최소 간격(4시간)을 지키고,
+    중요도 점수(min_score(), 기본 3점) 미달인 글은 발행하지 않고 '본 것'으로만 남긴다.
+    `force=True`(CLI `--force`)는 상한·쿨다운을 우회해 수동 점검에 쓴다.
     """
     now = now or config.now_kst()
     result: dict[str, Any] = {"ok": True, "checked": 0, "new": 0, "published": False,
                               "status": "idle", "reason": "", "summary": "", "dry_run": dry_run,
-                              "ids": [], "channels": {}, "errors": []}
+                              "ids": [], "channels": {}, "errors": [], "scores": []}
     try:
+        # 하루 상한·쿨다운 — 이미 찼으면 수집도 하지 않고 즉시 종료한다(네트워크·상태 변화 없음).
+        existing = load_seen(state_path)
+        result["today_count"] = daily_publish_count(existing, now)
+        result["daily_limit"] = daily_limit()
+        result["cooldown_left_s"] = cooldown_left(existing, now)
+        if not force and not dry_run:
+            if result["today_count"] >= daily_limit():
+                result.update({"status": "skipped", "reason": "daily_limit",
+                               "summary": (f"오늘 이미 {result['today_count']}건 발행"
+                                           f"(상한 {daily_limit()}건) — 더 올리지 않는다")})
+                return result
+            if result["cooldown_left_s"] > 0:
+                result.update({"status": "skipped", "reason": "cooldown",
+                               "summary": (f"쿨다운 {result['cooldown_left_s'] // 60}분 남음 "
+                                           f"(최소 {cooldown_hours():g}시간 간격)")})
+                return result
+
         items, errors = (fetch or fetch_all)()
         result["errors"] = list(errors)
         result["checked"] = len(items)
@@ -2029,11 +2277,38 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
                            "summary": f"새 인사이트 없음 ({result['checked']}건 확인)"})
             return result
 
+        # 진짜 중요한 정보만 — 모든 후보를 점수화하고 그중 최상위 1건만 발행한다.
+        threshold = min_score()
+        evaluated: list[tuple[int, list[str], Insight]] = []
+        for candidate in candidates:
+            score, reasons = score_insight(candidate)
+            evaluated.append((score, reasons, candidate))
+        result["scores"] = [{"id": item.id, "score": score, "reasons": reasons}
+                             for score, reasons, item in evaluated]
+        qualified = [row for row in evaluated if row[0] >= threshold]
+        qualified.sort(key=lambda row: (row[0], row[2].published_at or ""), reverse=True)
+        low = [item.id for score, _, item in evaluated if score < threshold]
+        result["ids"] = [item.id for _, _, item in qualified[:5]]
+        result["low_importance"] = len(low)
+        # 기준 미달 글은 '본 것'으로 기록해 매 실행마다 다시 평가·로그하지 않는다(상태 변화 없음 in dry_run).
+        if low and not dry_run:
+            state["ids"] = list(state.get("ids") or []) + low
+            state["last_check"] = _kst_iso(now)
+            save_seen(state, state_path)
+        if not qualified:
+            result.update({"status": "skipped", "reason": "low_importance",
+                           "summary": (f"중요도 기준({threshold}점) 미달 {len(low)}건"
+                                       " — 발행하지 않음")})
+            return result
+
         limit = max_publish if max_publish is not None else max_publish_per_run()
+        chosen = qualified[:max(1, limit)]
         prepared: list[Insight] = []
-        for candidate in candidates[:max(1, limit)]:
+        for _, _, candidate in chosen:
             prepared.append(prepare(candidate, market=market, chart=chart))
         lead = prepared[0]
+        result["score"] = chosen[0][0]
+        result["reasons"] = chosen[0][1]
         summary = lead.summary or summarize(lead, market)
         threads_text = build_threads_text(summary)
         telegram_text = build_telegram_caption(summary)
@@ -2045,7 +2320,8 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
                            "hook_lines": summary.get("hook_lines")}
         result["image_url"] = media_url(lead.image_path) if lead.image_path else ""
         result["insight"] = {"id": lead.id, "source": lead.source, "published_at": lead.published_at,
-                             "title": lead.title[:120]}
+                             "title": lead.title[:120], "score": chosen[0][0],
+                             "reasons": chosen[0][1]}
         if leaks:
             result.update({"ok": False, "status": "blocked", "reason": "source_leak",
                            "summary": f"출처 표기 감지로 발행 중단: {', '.join(leaks[:4])}"})
@@ -2083,7 +2359,7 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
                            "summary": "발행 채널 자격증명 없음 — " + ", ".join(missing)})
             return result
         # 어느 채널이든 올라갔으면 같은 실행에서 처리한 후보를 모두 '본 것'으로 남긴다.
-        handled = [item.id for item in candidates[:max(1, limit)]]
+        handled = [item.id for _, _, item in chosen]
         state = load_seen(state_path)
         state["ids"] = list(state.get("ids") or []) + handled
         state["last_check"] = _kst_iso(now)
@@ -2102,7 +2378,8 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
             "reason": "" if published else "channels_failed",
             "summary": (f"{summary.get('title')} · "
                         + " · ".join(f"{name} {info.get('status')}"
-                                     for name, info in result["channels"].items())),
+                                     for name, info in result["channels"].items())
+                        + f" · 중요도 {chosen[0][0]}점"),
         })
         return result
     except Exception as exc:  # noqa: BLE001 — 자동화가 수집·서버를 멈추지 않게
@@ -2143,6 +2420,8 @@ def main(argv: list[str] | None = None) -> int:
                         choices=["check", "fetch", "publish", "status"])
     parser.add_argument("--json", action="store_true", help="결과를 JSON 으로 출력")
     parser.add_argument("--dry-run", action="store_true", help="발행 문구만 만들고 네트워크 발행 없음")
+    parser.add_argument("--force", action="store_true",
+                        help="하루 상한·쿨다운을 무시하고 발행(수동 점검용)")
     parser.add_argument("--limit", type=int, default=None)
     args = parser.parse_args(argv)
 
@@ -2173,7 +2452,8 @@ def main(argv: list[str] | None = None) -> int:
         market = sns_studio.market_snapshot("live" if not args.dry_run else "cache")
     except Exception:  # noqa: BLE001
         market = {}
-    result = check_and_publish(market=market, dry_run=args.dry_run or args.action == "check")
+    result = check_and_publish(market=market, dry_run=args.dry_run or args.action == "check",
+                               force=args.force)
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     else:

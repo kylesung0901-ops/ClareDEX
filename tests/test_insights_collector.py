@@ -88,8 +88,9 @@ def insight(ident: str = "q-1", *, published: datetime | None = None, body: str 
 @contextlib.contextmanager
 def temp_env(**values):
     keys = ("INSIGHTS_SEEN_FILE", "INSIGHTS_CACHE_FILE", "INSIGHTS_FRESH_HOURS",
-            "INSIGHTS_MEDIA_DIR", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
-            "CLAREDEX_PUBLIC_BASE_URL")
+            "INSIGHTS_MEDIA_DIR", "INSIGHTS_MIN_SCORE", "INSIGHTS_DAILY_LIMIT",
+            "INSIGHTS_COOLDOWN_HOURS", "SNS_AUTOPILOT_STATE_FILE",
+            "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "CLAREDEX_PUBLIC_BASE_URL")
     saved = {key: os.environ.get(key) for key in keys}
     try:
         for key in keys:
@@ -371,9 +372,12 @@ class SeenStateTest(unittest.TestCase):
             self.assertEqual(loaded["ids"], ["a", "b"])
 
 
-class PublishTest(unittest.TestCase):
-    def _run(self, items, tmp, *, state=None, publishers=None, max_publish=1, now=None):
+class PublishHarness(unittest.TestCase):
+    """발행 테스트 공통 — 네트워크 없이 가짜 발행기를 쓰고 상태 파일은 임시 폴더에 둔다."""
+
+    def _run(self, items, tmp, *, publishers=None, max_publish=1, now=None, force=False):
         os.environ["INSIGHTS_MEDIA_DIR"] = str(Path(tmp) / "media")
+        os.environ["SNS_AUTOPILOT_STATE_FILE"] = str(Path(tmp) / "sns_state.json")
         calls = []
 
         def fetch():
@@ -391,15 +395,44 @@ class PublishTest(unittest.TestCase):
             market=MARKET, now=now or NOW, state_path=Path(tmp) / "seen.json",
             cache_path=Path(tmp) / "cache.json", fetch=fetch, chart=True,
             publishers=publishers or {"telegram": telegram, "threads": threads},
-            max_publish=max_publish)
+            max_publish=max_publish, force=force)
         return result, calls
 
-    def test_publishes_newest_once_then_dedupes(self):
+    @staticmethod
+    def _sns_state(tmp, *, today: list[str], count: int = 0, last: str | None = None) -> Path:
+        """sns_autopilot 상태 파일 — 오늘 올린 텔레그램·쓰레드 묶음을 흉내 낸다."""
+        path = Path(tmp) / "sns_state.json"
+        data = {"version": 1, "date": NOW.date().isoformat(), "count": max(count, len(today)),
+                "last_post_at": last,
+                "posted_keys": [],
+                "history": [{"at": stamp, "channels": {"threads": "published",
+                                                        "telegram": "published",
+                                                        "instagram": "published"}}
+                            for stamp in today]}
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    @staticmethod
+    def _seen_state(tmp, *, today: list[str], last: str | None = None) -> Path:
+        path = Path(tmp) / "seen.json"
+        state = ic.load_seen(path)
+        state["history"] = [{"at": stamp, "id": f"q-{i}", "title": "t",
+                             "channels": {"telegram": "published", "threads": "published"}}
+                            for i, stamp in enumerate(today)]
+        state["last_publish"] = last or (today[-1] if today else None)
+        ic.save_seen(state, path)
+        return path
+
+
+class PublishTest(PublishHarness):
+
+    def test_publishes_the_most_important_once_then_dedupes(self):
         with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
             first = insight("q-new", published=NOW - timedelta(minutes=10))
             second = insight("q-old", published=NOW - timedelta(hours=2),
-                             body="Open interest fell 9.7K BTC over the week to 356K BTC.")
-            result, calls = self._run([first, second], tmp)
+                             body=("Exchange netflow turned negative as whales moved 9.7K BTC "
+                                   "to exchanges while BTC held $59,350."))
+            result, calls = self._run([first, second], tmp, force=True)
             self.assertTrue(result["published"], result)
             self.assertEqual([call[0] for call in calls], ["telegram", "threads"])
             self.assertIn("54.76%", calls[0][1])
@@ -407,10 +440,10 @@ class PublishTest(unittest.TestCase):
             self.assertEqual(calls[1][2], calls[0][2])
 
             # 같은 ID 는 두 번 올리지 않는다. 남은 신선한 건(q-old)은 다음 실행에서 한 번.
-            again, calls2 = self._run([first, second], tmp)
+            again, calls2 = self._run([first, second], tmp, force=True)
             self.assertEqual(again["insight"]["id"], "q-old")
             self.assertEqual(len(calls2), 2)
-            third, calls3 = self._run([first, second], tmp)
+            third, calls3 = self._run([first, second], tmp, force=True)
             self.assertFalse(third["published"])
             self.assertEqual(third["reason"], "no_new_insight")
             self.assertEqual(calls3, [])
@@ -419,11 +452,12 @@ class PublishTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
             a = insight("q-a", published=NOW - timedelta(minutes=5))
             b = insight("q-b", published=NOW - timedelta(minutes=50),
-                        body="Exchange netflow turned negative. BTC at $59,350.")
-            first, calls = self._run([a, b], tmp)
+                        body=("Exchange netflow turned negative as whales moved 9.7K BTC "
+                              "to exchanges while BTC held $59,350."))
+            first, calls = self._run([a, b], tmp, force=True)
             self.assertTrue(first["published"])
             self.assertEqual(first["insight"]["id"], "q-a")
-            second, calls2 = self._run([a, b], tmp)
+            second, calls2 = self._run([a, b], tmp, force=True)
             self.assertTrue(second["published"])
             self.assertEqual(second["insight"]["id"], "q-b")
             self.assertEqual(len(calls), 2)
@@ -504,6 +538,158 @@ class PublishTest(unittest.TestCase):
                                  fetch=lambda: ([item], []), chart=False)
             cached = ic.load_cache(Path(tmp) / "cache.json")
             self.assertEqual([entry.id for entry in cached], ["q-cache"])
+
+
+class ImportanceFilterTest(PublishHarness):
+    """진짜 중요한 정보만 — 점수 미달 글은 발행하지 않고, 가장 높은 점수가 이긴다."""
+
+    QUIET = ("Quiet weekend for me. Charts look fine, nothing much to report honestly. "
+             "I will just keep watching and see what happens next week.")
+    MEDIUM = ("Exchange netflow turned negative as whales moved 9.7K BTC to exchanges "
+              "while BTC held $59,350.")
+
+    def test_score_rewards_market_keywords_numbers_and_extremes(self):
+        strong_score, strong_reasons = ic.score_insight(insight("q-strong"))
+        quiet_score, _ = ic.score_insight(insight("q-quiet", body=self.QUIET))
+        medium_score, _ = ic.score_insight(insight("q-medium", body=self.MEDIUM))
+        self.assertGreaterEqual(strong_score, ic.INSIGHTS_MIN_SCORE_DEFAULT)
+        self.assertGreaterEqual(medium_score, ic.INSIGHTS_MIN_SCORE_DEFAULT)
+        self.assertLess(quiet_score, ic.INSIGHTS_MIN_SCORE_DEFAULT)
+        self.assertGreater(strong_score, medium_score)
+        self.assertTrue(any("핵심 키워드" in reason for reason in strong_reasons))
+        self.assertTrue(any("10%" in reason or "큰 폭" in reason for reason in strong_reasons))
+
+    def test_short_chatter_gets_no_score(self):
+        score, reasons = ic.score_insight(insight("q-gm", body="gm") )
+        self.assertLess(score, ic.INSIGHTS_MIN_SCORE_DEFAULT)
+        self.assertTrue(any("짧음" in reason for reason in reasons))
+
+    def test_score_uses_summary_when_given(self):
+        item = insight("q-summary", body="Something happened today, word on the street says so anyway, "
+                                             "and people keep talking about it all afternoon long.")
+        summary = {"title": "고래 순유입 -12.4%", "lines": ["거래소 보유량 2.1M BTC"],
+                   "hook_lines": ["청산 1.2억 달러"]}
+        plain, _ = ic.score_insight(item)
+        scored, _ = ic.score_insight(item, summary)
+        self.assertGreater(scored, plain)
+
+    def test_low_importance_is_filtered_and_recorded_as_seen(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            item = insight("q-quiet", published=NOW - timedelta(minutes=5), body=self.QUIET)
+            result, calls = self._run([item], tmp)
+            self.assertFalse(result["published"])
+            self.assertEqual(result["reason"], "low_importance")
+            self.assertEqual(calls, [])
+            # 다시 평가하지 않도록 '본 것'으로 남는다 — 다음 실행은 새 글이 없다고 답한다.
+            self.assertIn("q-quiet", ic.load_seen(Path(tmp) / "seen.json")["ids"])
+            again, _ = self._run([item], tmp)
+            self.assertEqual(again["reason"], "no_new_insight")
+
+    def test_low_importance_leaves_state_untouched_on_dry_run(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            item = insight("q-quiet", published=NOW - timedelta(minutes=5), body=self.QUIET)
+            result = ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
+                                          state_path=Path(tmp) / "seen.json",
+                                          cache_path=Path(tmp) / "cache.json",
+                                          fetch=lambda: ([item], []), chart=False)
+            self.assertEqual(result["reason"], "low_importance")
+            self.assertFalse((Path(tmp) / "seen.json").exists())
+
+    def test_most_important_candidate_wins_over_the_newest(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            strong_old = insight("q-strong", published=NOW - timedelta(hours=3))
+            medium_new = insight("q-medium", published=NOW - timedelta(minutes=5), body=self.MEDIUM)
+            result, _ = self._run([medium_new, strong_old], tmp)
+            self.assertTrue(result["published"])
+            self.assertEqual(result["insight"]["id"], "q-strong")
+            self.assertGreater(result["insight"]["score"], 3)
+            self.assertEqual([row["id"] for row in result["scores"]], ["q-medium", "q-strong"])
+
+    def test_threshold_is_configurable(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
+                temp_env(INSIGHTS_MIN_SCORE="11"):
+            result, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
+            self.assertEqual(result["reason"], "low_importance")
+            self.assertEqual(calls, [])
+
+
+class DailyLimitTest(PublishHarness):
+    """하루 2건 상한 · 4시간 쿨다운 — sns_autopilot 텔레그램·쓰레드와 합산한다."""
+
+    MEDIUM = ImportanceFilterTest.MEDIUM
+
+    def test_third_post_in_a_day_is_blocked(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=9)),
+                                         config.iso_kst(NOW - timedelta(hours=5))])
+            result, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
+            self.assertFalse(result["published"])
+            self.assertEqual(result["reason"], "daily_limit")
+            self.assertEqual(result["today_count"], 2)
+            self.assertEqual(calls, [])
+
+    def test_cooldown_blocks_until_four_hours(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=1))])
+            early, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
+            self.assertEqual(early["reason"], "cooldown")
+            self.assertAlmostEqual(early["cooldown_left_s"], 3 * 3600, delta=5)
+            self.assertEqual(calls, [])
+            # 4시간이 지나면 같은 글이 그대로 올라간다(상한 2건 중 2번째).
+            later, calls2 = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))],
+                                      tmp, now=NOW + timedelta(hours=3, minutes=5))
+            self.assertTrue(later["published"], later)
+            self.assertEqual(len(calls2), 2)
+
+    def test_autopilot_telegram_post_eats_into_the_same_two(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=8))])
+            self._sns_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=5))])
+            result, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
+            self.assertEqual(result["reason"], "daily_limit")
+            self.assertEqual(result["today_count"], 2)
+            self.assertEqual(calls, [])
+
+    def test_autopilot_post_alone_still_leaves_one_slot(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            self._sns_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=5))])
+            result, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
+            self.assertTrue(result["published"], result)
+            self.assertEqual(result["today_count"], 1)
+            self.assertEqual(len(calls), 2)
+
+    def test_instagram_only_publish_does_not_use_the_telegram_quota(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            path = Path(tmp) / "sns_state.json"
+            path.write_text(json.dumps({
+                "date": NOW.date().isoformat(), "count": 1,
+                "last_post_at": config.iso_kst(NOW - timedelta(hours=5)),
+                "history": [{"at": config.iso_kst(NOW - timedelta(hours=5)),
+                             "channels": {"threads": "skipped", "telegram": "skipped",
+                                          "instagram": "published"}}]}), encoding="utf-8")
+            result, _ = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
+            self.assertEqual(result["today_count"], 0)
+            self.assertTrue(result["published"], result)
+
+    def test_force_bypasses_limit_and_cooldown(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=2)),
+                                         config.iso_kst(NOW - timedelta(minutes=30))])
+            blocked, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
+            self.assertEqual(blocked["reason"], "daily_limit")
+            self.assertEqual(calls, [])
+            forced, calls2 = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))],
+                                       tmp, force=True)
+            self.assertTrue(forced["published"], forced)
+            self.assertEqual(len(calls2), 2)
+
+    def test_limit_is_configurable_by_env(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
+                temp_env(INSIGHTS_DAILY_LIMIT="3", INSIGHTS_COOLDOWN_HOURS="0"):
+            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=9)),
+                                         config.iso_kst(NOW - timedelta(hours=5))])
+            result, _ = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
+            self.assertTrue(result["published"], result)
 
 
 class ChannelPayloadTest(unittest.TestCase):
@@ -630,6 +816,64 @@ class ReelsTest(unittest.TestCase):
             self.assertEqual(picked["id"], "q-b")
             none = ic.freshest_for_reels(recent_ids=["q-a", "q-b"], cache_path=cache, chart=False)
             self.assertIsNone(none)
+
+    def test_insight_script_keeps_recent_giphy_exclusions(self):
+        """인사이트 릴스도 이미 쓴 GIPHY 클립을 다시 쓰지 않는다(대본에 제외 목록을 실어 보낸다)."""
+        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp:
+            chart = self._chart(Path(tmp))
+            item = insight()
+            item.image_path = str(chart)
+            item.summary = ic.summarize(item, MARKET)
+            script = sns_studio.build_insight_reels_script(
+                item.as_dict(), date(2026, 12, 1), MARKET, recent_giphy=["clip-1", "clip-2"])
+        self.assertEqual(script["recent_giphy_ids"], ["clip-1", "clip-2"])
+        # 1·3컷은 GIPHY 움직이는 밈, 2컷은 우리가 그린 카드
+        self.assertTrue(script["scenes"][0]["giphy_query"])
+        self.assertTrue(script["scenes"][2]["giphy_query"])
+        self.assertEqual(script["scenes"][1]["giphy_query"], "")
+        self.assertEqual(script["scenes"][1]["chart_path"], str(chart))
+
+    def test_autopilot_passes_recent_giphy_into_insight_reels(self):
+        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp, \
+                temp_env(INSIGHTS_MEDIA_DIR=Path(tmp) / "media"):
+            item = insight()
+            item.summary = ic.summarize(item, MARKET)
+            script = sa.prepare_reels_script(None, MARKET, date(2026, 12, 1),
+                                             recent_giphy=["clip-9"], insight=item.as_dict())
+        self.assertEqual(script["recent_giphy_ids"], ["clip-9"])
+        self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
+        self.assertEqual(len(script["scenes"]), 3)
+
+    def test_reels_renderer_uses_giphy_clips_by_default(self):
+        import inspect
+
+        params = inspect.signature(sns_studio.generate_reels_video).parameters
+        self.assertIs(params["giphy"].default, True)
+        self.assertIn("GIPHY", sns_studio.generate_reels_video.__doc__ or "")
+
+    def test_giphy_clips_fill_the_meme_cuts_before_anything_else(self):
+        """GIPHY 클립이 있으면 1·3컷은 GIPHY, 2컷은 자체 카드 — AI 이미지·정지 밈이 앞서지 않는다."""
+        with tempfile.TemporaryDirectory(prefix="insight-giphy-") as tmp:
+            chart = self._chart(Path(tmp))
+            clip = self._chart(Path(tmp)).with_name("clip.png")
+            from PIL import Image
+
+            Image.new("RGB", (270, 480), (80, 20, 20)).save(clip, "PNG")
+            item = insight()
+            item.image_path = str(chart)
+            item.summary = ic.summarize(item, MARKET)
+            script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
+            fakes = [{"kind": "image", "source": "giphy", "path": str(clip), "fit": "cover",
+                      "giphy_id": "g-1"}, {"kind": "", "source": "none"},
+                     {"kind": "image", "source": "giphy", "path": str(clip), "fit": "cover",
+                      "giphy_id": "g-2"}]
+            with mock.patch.object(sns_studio, "_giphy_sources", return_value=fakes):
+                info = sns_studio.generate_reels_video(
+                    Path(tmp) / "reel.mp4", script=script, market_data=MARKET,
+                    size=(270, 480), fps=10, duration=3.0, generate_images=False,
+                    thumbnail_path=Path(tmp) / "thumb.png")
+        self.assertTrue(info["ok"], info)
+        self.assertEqual(info["scene_sources"], ["giphy", "insight", "giphy"])
 
 
 class WiringTest(unittest.TestCase):

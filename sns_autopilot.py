@@ -8,6 +8,8 @@
      BTC·ETH ±3%)을 감지하면 `run(posts=new_posts, market=market_payload)` 로 들어온다.
   2) `data/sns_autopilot_state.json` 의 오늘 발행 횟수(최대 2) · 마지막 발행 시각(쿨다운 4시간) ·
      이미 쓴 이슈 키(dedupe_key)를 보고 발행 여부를 정한다.
+     텔레그램·쓰레드는 `insights_collector` 발행분까지 합산해 하루 2건을 넘기지 않는다 —
+     이미 찼으면 두 채널만 skipped(daily_limit) 이고, 인스타 릴스는 자기 상한대로 계속 올린다.
   3) 발행 시 ① 요일 포맷 쓰레드 글 생성(+THREADS_ACCESS_TOKEN 있으면 게시)
      ② TELEGRAM_BOT_TOKEN·TELEGRAM_CHANNEL_ID 있으면 텔레그램 채널 게시
      ③ 공감형 릴스 MP4 생성(+INSTAGRAM_ACCESS_TOKEN·IG_USER_ID 있으면 인스타 릴스 업로드)
@@ -171,6 +173,44 @@ def cooldown_remaining(state: dict, now: datetime, hours: float | None = None) -
 
 def quota_left(state: dict, limit: int | None = None) -> int:
     return max(0, (daily_limit() if limit is None else limit) - int(state.get("count") or 0))
+
+
+def social_today_count(state: dict, now: datetime) -> int:
+    """오늘 텔레그램·쓰레드에 나간 합산 건수 — 우리 발행분 + insights_collector 발행분.
+
+    두 채널에 동시에 올린 묶음은 1건으로 센다(사용자 요구: "하루에 2개 정도만").
+    인사이트 쪽 상태를 못 읽어도 기존 발행을 막지 않는다(0건으로 본다).
+    """
+    own = 0
+    day = now.date()
+    entries_today = 0
+    for entry in state.get("history") or []:
+        if not isinstance(entry, dict):
+            continue
+        stamp = _parse_iso(entry.get("at"))
+        if stamp is None or stamp.date() != day:
+            continue
+        entries_today += 1
+        channels = entry.get("channels") or {}
+        if channels.get("threads") == "published" or channels.get("telegram") == "published":
+            own += 1
+    if not entries_today and state.get("date") == day.isoformat():
+        own = int(state.get("count") or 0)
+    try:
+        import insights_collector
+
+        own += len(insights_collector.own_published_today(insights_collector.load_seen(), now))
+    except Exception as exc:  # noqa: BLE001 — 인사이트 상태를 못 읽어도 발행은 계속한다
+        log(f"인사이트 발행 이력 확인 실패: {exc}")
+    return own
+
+
+def social_quota(state: dict, now: datetime) -> dict:
+    """텔레그램·쓰레드 합산 상한 현황(인사이트 발행까지 포함)."""
+    limit = daily_limit()
+    count = social_today_count(state, now)
+    return {"count": count, "limit": limit, "left": max(0, limit - count),
+            "allow": count < limit}
 
 
 def next_eligible_at(state: dict, now: datetime) -> str | None:
@@ -425,7 +465,11 @@ def prepare_reels_script(issue: dict | None, market: dict | None, day, *,
     하이브리드 대본(밈 2컷 + 차트 1컷)을 먼저 쓴다 — 매일 새 온체인 소식이 릴스에 반영된다.
     """
     if insight:
-        script = sns_studio.build_insight_reels_script(insight, day, market, seed=seed)
+        kwargs: dict[str, Any] = {"seed": seed}
+        builder = sns_studio.build_insight_reels_script
+        if _accepts_kwarg(builder, "recent_giphy"):
+            kwargs["recent_giphy"] = recent_giphy     # 이미 쓴 GIPHY 클립은 다시 쓰지 않는다
+        script = builder(insight, day, market, **kwargs)
         headline = str((issue or {}).get("headline") or "")
         if headline:
             script["caption"] = f"{headline}\n\n{script['caption']}"
@@ -790,6 +834,7 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
 
     ready = readiness()
     result["channel_readiness"] = ready
+    result["social"] = social_quota(state, now)
     if not dry_run and not any_ready(ready):
         result.update({"reason": "no_credentials", "missing": _missing_channels(),
                        "summary": "발행 채널 자격증명 없음",
@@ -861,9 +906,18 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
                                                       "telegram": publish_telegram}
         publishers.update(publish_map or {})
 
+        # 텔레그램·쓰레드는 합산 하루 2건(인사이트 발행분 포함) — 넘었으면 두 채널만 건너뛴다.
+        # 인스타 릴스는 별도 상한(2건)·쿨다운을 그대로 쓰므로 남아 있으면 오늘도 올린다.
+        social = social_quota(state, now)
+        result["social"] = social
+
         results: dict[str, dict] = {}
         # ① 쓰레드
-        if ready["threads"]["ready"]:
+        if not social["allow"] and ready["threads"]["ready"]:
+            results["threads"] = {"ok": False, "status": "skipped", "reason": "daily_limit",
+                                  "detail": (f"텔레그램·쓰레드 합산 {social['count']}/{social['limit']}건"
+                                             " — 인사이트 발행 포함")}
+        elif ready["threads"]["ready"]:
             try:
                 results["threads"] = publishers["threads"](content["threads"]["text"])
             except Exception as exc:  # noqa: BLE001
@@ -874,7 +928,11 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
                                   "missing": ready["threads"]["missing"]}
 
         # ② 텔레그램
-        if ready["telegram"]["ready"]:
+        if not social["allow"] and ready["telegram"]["ready"]:
+            results["telegram"] = {"ok": False, "status": "skipped", "reason": "daily_limit",
+                                   "detail": (f"텔레그램·쓰레드 합산 {social['count']}/{social['limit']}건"
+                                              " — 인사이트 발행 포함")}
+        elif ready["telegram"]["ready"]:
             try:
                 results["telegram"] = publishers["telegram"](content["telegram"]["text"])
             except Exception as exc:  # noqa: BLE001
@@ -985,8 +1043,15 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
             result.update({"posted": True, "status": "published", "count": state["count"],
                            "last_post_at": state["last_post_at"]})
         else:
-            result.update({"posted": False, "status": "failed",
-                           "reason": "all_channels_failed"})
+            reasons = {str((info or {}).get("reason") or "failed") for info in results.values()}
+            if not social["allow"] and reasons <= {"daily_limit", "missing_credentials",
+                                                    "video_disabled"}:
+                result.update({"posted": False, "status": "skipped", "reason": "daily_limit",
+                               "detail": (f"텔레그램·쓰레드 합산 {social['count']}/{social['limit']}건"
+                                           " — 인스타 릴스도 올라가지 못했습니다")})
+            else:
+                result.update({"posted": False, "status": "failed",
+                               "reason": "all_channels_failed"})
         result["summary"] = _summary(results)
         return result
     except Exception as exc:  # noqa: BLE001 — 자동화가 수집·서버를 멈추지 않게
@@ -1013,6 +1078,7 @@ def status(now: datetime | None = None, state_path: str | Path | None = None) ->
         "count": int(state.get("count") or 0),
         "limit": daily_limit(),
         "quota_left": quota_left(state),
+        "social": social_quota(state, now),
         "last_post_at": state.get("last_post_at"),
         "cooldown_hours": cooldown_hours(),
         "cooldown_left_s": cooldown_remaining(state, now),
@@ -1056,6 +1122,10 @@ def _insights_status() -> dict:
 def _print_status(info: dict) -> None:
     channels = info.get("channels") or {}
     print(f"오늘({info['date']}) 발행 {info['count']}/{info['limit']}건 · 남은 {info['quota_left']}건")
+    social = info.get("social") or {}
+    if social:
+        print(f"텔레그램·쓰레드 합산: {social.get('count', 0)}/{social.get('limit', 0)}건 "
+              f"(인사이트 발행 포함)")
     if info["cooldown_left_s"]:
         print(f"쿨다운 남음: {info['cooldown_left_s'] // 60}분 (최소 {info['cooldown_hours']:g}시간 간격)")
     print(f"마지막 발행: {info.get('last_post_at') or '—'}")
