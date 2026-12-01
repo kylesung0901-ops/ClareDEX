@@ -256,6 +256,60 @@ class SummaryTest(unittest.TestCase):
         self.assertLessEqual(len(ic.build_telegram_caption(summary)), ic.CAPTION_LIMIT_TELEGRAM)
 
 
+class LlmPromptTest(unittest.TestCase):
+    """LLM 프롬프트 — JSON 예시의 중괄호가 .format() 을 깨뜨리지 않아야 한다.
+
+    실제로 VPS 에서 GEMINI_API_KEY 가 있는 상태로 `publish` 가
+    KeyError: '"title"' 로 죽었다(프롬프트의 {"title": ...} 를 format 필드로 읽음).
+    """
+
+    def _gemini_response(self, payload: dict) -> dict:
+        return {"candidates": [{"content": {"parts": [{"text": json.dumps(payload, ensure_ascii=False)}]}}]}
+
+    def test_gemini_prompt_formats_and_parses(self):
+        payload = {"title": "손실 구간 54.76%", "hook_lines": ["손실 구간 54.76%", "2018년 이후 최고",
+                                                             "내 계좌도 물렸습니다"],
+                   "lines": ["손실 구간 54.76% — 2018년 12월 이후 최고", "BTC 5만9,900달러"],
+                   "takeaway": "투매가 끝나가는 자리"}
+        seen: dict = {}
+
+        def fake_post(url, body, headers, timeout=40.0):
+            seen["url"] = url
+            seen["prompt"] = body["contents"][0]["parts"][0]["text"]
+            return self._gemini_response(payload)
+
+        with temp_env(GEMINI_API_KEY="test-key"), mock.patch.object(ic, "_post_json", side_effect=fake_post):
+            summary = ic._llm_summary(insight().as_dict())
+
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary["engine"], "llm:gemini")
+        self.assertEqual(summary["lines"][0], payload["lines"][0])
+        self.assertIn("generativelanguage.googleapis.com", seen["url"])
+        # JSON 예시의 중괄호가 살아 있고, 제목·본문이 실제 값으로 치환됐다
+        self.assertIn('"hook_lines"', seen["prompt"])
+        self.assertIn("제목:", seen["prompt"])
+        self.assertIn("본문:", seen["prompt"])
+        self.assertNotIn("{title}", seen["prompt"])
+        self.assertNotIn("{body}", seen["prompt"])
+
+    def test_prompt_survives_braces_in_body(self):
+        with temp_env(GEMINI_API_KEY="test-key"):
+            prompt = ic.LLM_PROMPT.format(title="제목 {중괄호}", body="본문 {a} {b} {0}")
+        self.assertIn("본문 {a} {b} {0}", prompt)
+        self.assertIn('"takeaway"', prompt)
+
+    def test_llm_summary_without_key_is_none(self):
+        with temp_env():
+            self.assertIsNone(ic._llm_summary(insight().as_dict()))
+
+    def test_network_failure_falls_back_to_template(self):
+        with temp_env(GEMINI_API_KEY="test-key"), \
+                mock.patch.object(ic, "_post_json", side_effect=OSError("boom")):
+            self.assertIsNone(ic._llm_summary(insight().as_dict()))
+            summary = ic.summarize(insight(), MARKET)
+        self.assertEqual(summary["engine"], "template")
+
+
 class ImageTest(unittest.TestCase):
     def test_download_keeps_public_path_and_removes_bottom_strip(self):
         with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \

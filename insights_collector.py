@@ -1087,7 +1087,7 @@ LLM_PROMPT = (
     "- hook_lines: 10~16자 3줄 (첫 줄은 title, 둘째 줄은 숫자·비교, 셋째 줄은 '내 계좌' 1인칭 한 줄).\n"
     "- lines: 데이터 2~3줄. 숫자는 원문 값 그대로(%·달러·BTC).\n"
     "- takeaway: 시장 해석 한 줄(투자 권유 금지).\n"
-    'JSON 만 출력: {"title": "...", "hook_lines": ["...","...","..."], "lines": ["...","..."], "takeaway": "..."}\n\n'
+    'JSON 만 출력: {{"title": "...", "hook_lines": ["...","...","..."], "lines": ["...","..."], "takeaway": "..."}}\n\n'
     "제목: {title}\n본문:\n{body}"
 )
 

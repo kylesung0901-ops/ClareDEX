@@ -55,7 +55,8 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 
 | 탭 | 내용 |
 |---|---|
-| 대시보드 | 총 회원수 · 오늘/7일 신규 · 총 속보·공시 · 블로그 초안 · 수집기 상태 KPI, 14일 가입 추이 차트, 카테고리·출처 분포, 최근 가입·최근 글 |
+| 대시보드 | 총 회원수 · 오늘/7일 신규 · 총 속보·공시 · 블로그 초안 · **오늘 순방문자(봇 제외)** · 수집기 상태 KPI, 14일 가입 추이 차트, 카테고리·출처 분포, 최근 가입·최근 글 |
+| 방문자 · 유입경로 | **사람 방문만**(자동 봇·크롤러 제외) 오늘 순방문자·페이지뷰·봇 차단·가입 전환율, 14일 일별 순방문자/페이지뷰 차트, 유입 경로(인스타·쓰레드·텔레그램·네이버·구글·직접)·UTM·레퍼러 분포, 화면 도달 6단계 퍼널(이탈률), 최근 30세션 여정(누가·어디서·어디로·어느 화면까지 + 화면 이동 태그) |
 | 회원 관리 | SQLite `users` 검색(이메일·이름·관심자산)·가입경로/상태 필터·페이지네이션·CSV 내보내기 |
 | 콘텐츠 관리 | 카테고리·출처·상태 필터, 공개↔숨김 전환(숨긴 글은 메인·공개 API에서 제외), 삭제, 본문 미리보기·원문 링크 |
 | 댓글 관리 | 속보에 달린 댓글을 본문·닉네임·글 제목으로 검색, 글 제목·답글 수 확인, `삭제`(대댓글 포함 · `DELETE /api/admin/comments/<id>`), `글 보기`(사이트의 `#post-<id>` 공유 주소) |
@@ -102,6 +103,9 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 - **naver_publish** — 네이버 발행 이력(draft_id, post_id, status, url, message, attempted_at, published_at)
 - **post_reactions** — 글별 반응 집계(post_id, kind=`like`/`star`/`bull`/`caution`, count, updated_at). `(post_id, kind)` 기본키 하나로 모읍니다.
 - **post_comments** — 댓글·대댓글(post_id, parent_id(대댓글일 때), author_name, body, created_at). 대댓글의 대댓글은 2단계를 넘지 않도록 최상위 댓글 밑으로 모읍니다.
+- **visitor_sessions** — 사람 방문 1건(30분 무활동이면 새 세션). `visitor_id`(익명 난수) · `date_kst` · `started_at`/`last_seen_at` · `source_channel`(인스타그램/쓰레드/텔레그램/네이버/구글/직접 접속/기타) · `referrer_url`·`referrer_host` · `utm_source/medium/campaign` · `landing_path` · `device_type`(모바일/데스크톱) · `max_stage`·`max_stage_label`(1 메인 → 6 가입 완료) · `last_path`·`last_detail_title` · `pageviews` · `journey_json`(화면 이동 순서) · `is_member`. 봇은 이 표에 들어오지 않습니다.
+- **visitor_events** — 화면 이벤트 원장(session_id, visitor_id, date_kst, stage, stage_rank, path, detail_title, created_at). 일별 집계와 퍼널은 이 표에서 계산합니다.
+- **bot_hits_daily** — 봇 차단 일별 카운터(date_kst, hits, last_user_agent, last_path, updated_at). 봇 필터가 실제로 작동하는지 운영자가 숫자로 확인합니다.
 - **users.password_hash / password_updated_at** — 재방문 로그인용 비밀번호 해시(PBKDF2-HMAC-SHA256 + salt). 예전 DB는 기동 시 `ALTER TABLE` 로 컬럼만 추가하며 기존 회원은 `password_hash` 가 비어 있어, 로그인 시 `password_not_set` 으로 안내하고 문자 1회 재설정으로 넘깁니다.
 
 `published_at`·`topic` 은 brief 의 필수 컬럼에 더해 사실 보존과 초안 품질을 위해 추가한 컬럼입니다.
@@ -120,6 +124,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/api/posts/<id>/engagement` | 상세 모달용 반응 집계 + 댓글·대댓글 트리(`replies`) + `comment_count` |
 | POST | `/api/posts/<id>/reactions` | `{kind: like\|star\|bull\|caution, delta: ±1}` → 갱신된 반응 카운트(0 미만 불가). **IP 기준 60초 30회 초과 → 429** `rate_limited` |
 | POST | `/api/posts/<id>/comments` | `{author_name?, body, parent_id?}` → 댓글·대댓글 저장(익명 허용 · 500자 제한) + 갱신된 engagement. **IP 기준 60초 5건 초과 → 429** `rate_limited` + `Retry-After` |
+| POST | `/api/track` | **공개 화면 계측(익명)** — `{visitor_id, session_id, stage, path?, detail_title?, referrer?, utm_source?, utm_medium?, utm_campaign?, screen_w?, webdriver?}`. 사람이면 세션·여정을 기록하고 200, 봇(빈 UA·크롤러·`navigator.webdriver`)이면 기록하지 않고 `bot_hits_daily` 만 올린 뒤 200 `{recorded:false, reason:"bot"}`. 모르는 단계 400 `invalid_stage` · IP 60초 180건 초과 시 조용히 버림 |
 | POST | `/api/login` | `{phone, password}` → 200 + `Set-Cookie: claredex_member_session=…`(30일). **문자 발송 없음**. 틀린 비밀번호 401 `bad_password` · 없는 번호 404 `not_member` · 비밀번호 미설정 기존 계정 409 `password_not_set` |
 | POST | `/api/logout` | 회원 세션 쿠키 만료(`Max-Age=0`) |
 | POST | `/api/password-reset` | `{phone, code, new_password}` → 문자 인증 1회 확인 후 비밀번호 재설정 + 자동 로그인 |
@@ -137,7 +142,8 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | POST | `/api/auth/send-sms-otp` | `{phone, email?}` → 휴대폰 인증번호 발송 (**이메일 없이도 가능**, 이메일 인증 선행 없음) |
 | POST | `/api/auth/verify-sms-otp` | `{phone, code, email?}` → 휴대폰 인증 통과(번호 기준 `phone_auth_state` 기록) |
 | GET | `/api/admin/session` | 현재 운영자 세션 상태 `{authenticated, password_source}` |
-| GET | `/api/admin/overview` | KPI · 14일 가입 추이 · 카테고리/출처 분포 · 최근 가입/글 · 수집기 상태 |
+| GET | `/api/admin/overview` | KPI · 14일 가입 추이 · 카테고리/출처 분포 · 최근 가입/글 · 수집기 상태 (오늘 순방문자·페이지뷰·봇 차단 포함) |
+| GET | `/api/admin/analytics?days=14` | **방문자 · 유입경로** — 봇을 뺀 요약(오늘/7일/14일 순방문자·페이지뷰·가입 전환율·봇 차단) · 일별 시리즈 · 유입 채널/UTM/레퍼러 분포 · 화면 도달 6단계 퍼널 · 최근 30세션 여정. `days` 1~90 · 미로그인 401 |
 | GET | `/api/admin/users?q=&provider=&status=&limit=&offset=` | 회원 목록 + 전체 건수 |
 | GET | `/api/admin/posts?category=&source=&status=&q=&limit=&offset=` | 글 목록(상태 포함) + 필터 옵션 + 통계 |
 | GET | `/api/admin/collector` | 수집기 실행 상태 · 최근 결과 · 로그 |
@@ -358,9 +364,45 @@ python3 insights_collector.py status              # 본 글 수·마지막 확�
 
 > 초안 본문 이미지 URL은 `CLAREDEX_PUBLIC_BASE_URL`(기본 `https://www.claredex.com`) 기준입니다. `public/images/posts/*.png` 를 실제 도메인에 배포해야 네이버에서 이미지가 보입니다.
 
+## 방문자 분석 — 봇을 뺀 사람 방문과 화면 여정
+
+"누가 · 어디서 · 어디로 · 어느 화면까지 봤나"를 운영자 화면(`/admin/#visitors`)에서 바로 본다.
+
+### 봇 제외
+
+| 구분 | 처리 |
+|---|---|
+| 사람 | `public/assets/track.js` 가 첫 화면에서 `POST /api/track` (UA 가 정상 브라우저) |
+| 크롤러·스크립트 | UA 표식(`bot`·`crawler`·`googlebot`·`GPTBot`·`ClaudeBot`·`curl/`·`python-requests`…), 빈 UA, prefetch 헤더 → 기록하지 않고 `bot_hits_daily` +1 |
+| 자동화 브라우저 | `navigator.webdriver === true` 를 보내면 봇으로 처리 |
+| 운영자·모니터링 | `/api/health`·`/admin/*` 요청은 방문자·봇 카운터 어디에도 안 들어간다 |
+
+봇 필터는 카운터로 검증한다 — "오늘 봇 차단 N건"이 0에서 늘지 않으면 필터가 돌지 않는 것이다.
+
+### 6단계 화면 도달
+
+| 단계 | 보내는 시점 |
+|---|---|
+| 1 메인 도착 | 메인 페이지 로드 (레퍼러·UTM 을 sessionStorage 에 고정) |
+| 2 피드 탐색 | 40% 이상 스크롤, 필터·검색·관심종목·‘내 종목만’ 클릭 |
+| 3 상세 모달 | `더 보기` 상세 모달 열기 (`detail_title` 로 글 제목 함께) |
+| 4 비상벨·일정 | 3초 비상벨 시뮬레이터·공식 일정 알림·내 알림 설정 |
+| 5 가입 화면 | `signup.html` 로드 |
+| 6 가입 완료 | 가입 성공 (`afterSignup`) |
+
+`landing`·`signup_view` 만 페이지뷰로 세고(스크롤·클릭은 페이지뷰가 아니다), 퍼널은 각 화면에 실제 도달한 세션 수를 센다.
+
+### 유지 범위
+
+- `visitor_id` 는 이 기기의 `localStorage` 에 남는 익명 난수, `session_id` 는 탭의 `sessionStorage`(30분 무활동이면 새 세션) → 메인 → 가입 화면으로 이어져도 같은 여정으로 남는다.
+- 첫 유입 경로는 탭 저장소에 처음 한 번만 고정한다(가입 화면에서도 원래 인스타·쓰레드 유입이 유지된다). 같은 사이트 안 이동은 새 유입으로 치지 않는다.
+- 이름·번호·이메일·IP 는 보내지도 저장하지도 않는다. 관리자 화면에는 `익명 · 7F3A` 같은 태그만 보인다.
+
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **438/438 통과** · `python3 -m pytest` → **160 passed**
+`python3 verify.py` → **496/496 통과** · `python3 -m pytest` → **254 passed**
+- 방문자 · 유입경로(봇 제외): 봇 판별(빈 UA·크롤러 18종·`navigator.webdriver`·prefetch, CUBOT 기기명 오탐 없음), 레퍼러/UTM 분류(`l.instagram.com`·`threads.net`·`t.me`·`m.search.naver.com`·`google.com`·직접·기타), 세션 여정 진행(최고 단계 유지·중복 breadcrumb 방지·페이지뷰 정의·가입 완료 회원 표시), 분석 페이로드(요약·일별 14일·유입/UTM/레퍼러·6단계 퍼널·최근 여정·빈 DB 0), `POST /api/track` 사람 200/봇 미기록/잘못된 단계 400, `GET /api/admin/analytics` 401, 봇 페이지 GET 카운터 증가·`/api/health`·`/admin/` 제외, 계측 스크립트·관리자 탭 존재 — `tests/test_visitor_analytics.py` 38개
+- 온체인 LLM 프롬프트: `LLM_PROMPT.format()` 이 JSON 예시 중괄호(`{{"title": …}}`) 때문에 `KeyError: '"title"'` 로 죽던 문제 수정, `GEMINI_API_KEY` 를 넣은 `_llm_summary()` 호출(프롬프트 치환·응답 파싱·`llm:gemini` 엔진)·본문의 중괄호 안전·키 없음/네트워크 실패 시 템플릿 폴백 — `tests/test_insights_collector.py` `LlmPromptTest` 4개
 - S/A등급 속보 문자(PR #24): `S_only`/`S_and_A` 필터, 관심종목 10종 매칭, 야간(23:30 KST) 야간 문자를 끈 회원 미발송 + `quiet_hours` 기록, 같은 회원·같은 글 중복 차단, 숨김·초안·B등급 제외, 실패·테스트 모드 기록, 문자 1통(90바이트)·`#post-<id>` 링크, `GET /api/me/alerts` 의 `S긴급 속보`/`A주요 속보` 라벨·`post_url` — `tests/test_breaking_alerts.py` 17개
 - 개인화·공유·중복 정리(PR #23): `GET /api/me/alerts` 401(쿠키 없음)·200(최신순·10건 상한·상태 라벨·빈 상태 문구), `GET /api/admin/posts/duplicates` 401·200(최신 1건 유지 · 숨길 후보), `db.post_title_key`/`duplicate_post_groups`, OG·Twitter 메타태그와 실재하는 1200×630 `og:image`, 배지·최근 알림 마크업 — `tests/test_personalization_og.py` 15개
 - ★ 내 관심종목 배지 · 최근 알림 이력 · 중복 글 정리 1클릭 숨김 — Playwright 1440×900 / 390×844 실측(NVDA 카드 2장 배지, 모달 알림 3건, 운영자 숨김 후 0→1건, 콘솔 에러 0, 가로 넘침 0)
