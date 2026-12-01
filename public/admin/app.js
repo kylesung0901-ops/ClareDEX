@@ -28,6 +28,7 @@
   };
   const VIEW_META = {
     overview: { title: "대시보드", eyebrow: "Overview" },
+    visitors: { title: "방문자 · 유입경로", eyebrow: "Traffic" },
     members: { title: "회원 관리", eyebrow: "Members" },
     posts: { title: "콘텐츠 관리", eyebrow: "Content" },
     comments: { title: "댓글 관리", eyebrow: "Comments" },
@@ -110,6 +111,8 @@
     users: { limit: 50, offset: 0, q: "", provider: "all", status: "all", total: 0, items: [], loaded: false },
     posts: { limit: 25, offset: 0, q: "", category: "all", source: "", status: "all", total: 0, items: [], loaded: false },
     comments: { limit: 30, offset: 0, q: "", total: 0, items: [], loaded: false },
+    analytics: null,
+    analyticsDays: 14,
     drafts: [],
     draft: null,
     draftTab: "preview",
@@ -200,6 +203,7 @@
     setSidebar(false);
 
     if (name === "overview") loadOverview();
+    else if (name === "visitors") loadAnalytics();
     else if (name === "members") loadUsers();
     else if (name === "posts") { loadPosts(); loadDuplicates(); }
     else if (name === "comments") loadComments();
@@ -258,7 +262,9 @@
     week: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/></svg>',
     doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3.5h8l4 4v13H6z"/><path d="M9 11h6M9 14.5h6M9 18h4"/></svg>',
     pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19z"/><path d="M14.5 6l3.5 3.5"/></svg>',
-    pulse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 12.5h4l2.2-5 3.4 9 2.4-5.5h7"/></svg>'
+    pulse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 12.5h4l2.2-5 3.4 9 2.4-5.5h7"/></svg>',
+    eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>',
+    bot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4.5" y="8" width="15" height="10" rx="2.5"/><path d="M12 4.5V8M8.5 12.5v1.5M15.5 12.5v1.5M2.5 12v3M21.5 12v3"/></svg>'
   };
 
   function kpiCard(o) {
@@ -293,11 +299,15 @@
     $("#overviewStamp").textContent =
       `서버 시각 ${fmtDate(data.generated_at)} KST · 가입·수집 데이터를 한 화면에 정리했습니다.`;
     $("#navUsers").textContent = num(k.users_total);
+    $("#navVisitors").textContent = num(k.visitors_today);
     $("#navPosts").textContent = num(k.posts_total);
     if (k.comments_total != null) $("#navComments").textContent = num(k.comments_total);
     $("#navCollector").className = "dot" + (c.running ? " on" : "");
 
     $("#kpiGrid").innerHTML = [
+      kpiCard({ label: "순방문자", value: num(k.visitors_today), unit: "명",
+        sub: `페이지뷰 <b>${num(k.pageviews_today)}</b> · 봇 <b>${num(k.bots_blocked_today)}</b>`,
+        tone: "signal", icon: ICON.eye }),
       kpiCard({ label: "총 회원수", value: num(k.users_total), unit: "명",
         sub: `최근 30일 <b>+${num(k.users_30d)}</b>`, tone: "navy", icon: ICON.users }),
       kpiCard({ label: "오늘 신규 가입", value: num(k.users_today), unit: "명",
@@ -407,6 +417,184 @@
         <td><span class="badge navy">${esc(p.category_label || p.category)}</span></td>
         <td class="num">${esc(fmtDate(p.verified_at))}</td>
       </tr>`).join("");
+  }
+
+  /* ============================================================= 방문자 · 유입경로 */
+  const pct = (v) => `${(Number(v) || 0).toFixed(1)}%`;
+  const shortPath = (p) => {
+    if (!p) return "—";
+    const raw = String(p);
+    return raw.length > 26 ? raw.slice(0, 25) + "…" : raw;
+  };
+  /* 세션 시작 시각 — 오늘이면 시:분만, 아니면 월.일 시:분 */
+  const shortWhen = (iso) => {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    const k = new Date(d.toLocaleString("en-US", { timeZone: "Asia/Seoul" }));
+    const today = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Seoul" }));
+    const hm = `${pad(k.getHours())}:${pad(k.getMinutes())}`;
+    return k.toDateString() === today.toDateString() ? hm : `${pad(k.getMonth() + 1)}.${pad(k.getDate())} ${hm}`;
+  };
+
+  async function loadAnalytics() {
+    const kpis = $("#visitorKpis");
+    const rows = $("#visitorJourneyRows");
+    if (!state.analytics) {
+      kpis.innerHTML = Array.from({ length: 4 }, () => '<div class="kpi"><div class="kpi-label">불러오는 중…</div><div class="kpi-value small">—</div></div>').join("");
+      rows.innerHTML = '<tr><td colspan="6" class="loading">방문자 여정을 불러오는 중…</td></tr>';
+    }
+    let data;
+    try {
+      ({ data } = await api(`admin/analytics?days=${state.analyticsDays}`));
+    } catch (e) {
+      if (e instanceof AuthError || e instanceof StaticMode) return;
+      kpis.innerHTML = '<div class="empty-state">방문자 데이터를 불러오지 못했습니다. 새로고침해 주세요.</div>';
+      return;
+    }
+    renderAnalytics(data);
+  }
+
+  function renderAnalytics(d) {
+    state.analytics = d;
+    const s = d.summary || {};
+    const range = d.range || {};
+    const days = d.days || 14;
+
+    $("#visitorStamp").textContent =
+      `서버 시각 ${fmtDate(d.generated_at)} KST · ${range.start} ~ ${range.end} · 사람 방문만 셉니다(자동 봇·크롤러 제외).`;
+    $("#visitorRange").textContent = `최근 ${days}일`;
+    const botTotal = (d.daily || []).reduce((a, b) => a + (b.bots_blocked || 0), 0);
+    $("#visitorBotBadge").textContent = `${days}일 봇 차단 ${num(botTotal)}건`;
+    $("#navVisitors").textContent = num(s.visitors_today);
+
+    const pvPerVisitor = (Number(s.pageviews_today) || 0) / Math.max(1, Number(s.visitors_today) || 0);
+    $("#visitorKpis").innerHTML = [
+      kpiCard({ label: "오늘 순방문자", value: num(s.visitors_today), unit: "명",
+        sub: `세션 <b>${num(s.sessions_today)}</b> · 최근 7일 <b>${num(s.visitors_7d)}</b>명`,
+        tone: "signal", icon: ICON.eye }),
+      kpiCard({ label: "오늘 페이지뷰", value: num(s.pageviews_today), unit: "건",
+        sub: `방문자당 <b>${pvPerVisitor.toFixed(1)}</b>회 · 최근 14일 <b>${num(s.visitors_14d)}</b>명`,
+        tone: "navy", icon: ICON.doc }),
+      kpiCard({ label: "봇 차단 (오늘)", value: num(s.bots_blocked_today), unit: "건",
+        sub: "UA·자동화 브라우저는 방문자에서 뺍니다", tone: "warn", icon: ICON.bot }),
+      kpiCard({ label: "가입 전환율 (오늘)", value: pct(s.signup_rate_today),
+        sub: `가입 완료 <b>${num(s.signups_today)}</b>명 · 일평균 <b>${num(s.avg_daily_visitors)}</b>명`,
+        tone: "gold", icon: ICON.plus })
+    ].join("");
+
+    renderVisitorChart(d.daily || []);
+    renderDist($("#visitorSourceDist"), (d.sources || []).map((x, i) => ({
+      name: x.signups ? `${x.channel} · 가입 ${x.signups}` : x.channel, count: x.visitors,
+      color: ["#b3261e", "#1d2d4a", "#d4af5f", "#15724f", "#6b4fa8", "#9aa0a9", "#c2c8d0"][i % 7]
+    })));
+    renderDist($("#visitorCampaignDist"), (d.campaigns || []).map((x) => ({ name: x.name, count: x.visitors })));
+    renderDist($("#visitorReferrerDist"), (d.referrers || []).map((x) => ({ name: x.name, count: x.visitors })));
+    renderFunnel(d.funnel || []);
+    renderJourneys(d.journeys || []);
+
+    const pvTotal = (d.daily || []).reduce((a, b) => a + (b.pageviews || 0), 0);
+    $("#visitorChartMeta").textContent = `최근 ${days}일 · 페이지뷰 합계 ${num(pvTotal)}`;
+
+    const stat = (label, value, hint) => `<div class="chart-stat"><span>${esc(label)}</span><b>${value}</b>${hint ? `<small>${hint}</small>` : ""}</div>`;
+    $("#visitorChartStats").innerHTML = [
+      stat("기간 순방문자", `${num(s.visitors_window)}명`, `일평균 ${num(s.avg_daily_visitors)}명`),
+      stat("세션", `${num(d.total_sessions)}건`, `방문자당 ${((d.total_sessions || 0) / Math.max(1, s.visitors_window || 0)).toFixed(1)}세션`),
+      stat("페이지뷰", `${num(s.pageviews_window)}건`, `방문자당 ${((s.pageviews_window || 0) / Math.max(1, s.visitors_window || 0)).toFixed(1)}회`),
+      stat("가입 완료", `${num(s.signups_window)}명`, `전환 ${pct(s.signups_window / Math.max(1, s.visitors_window) * 100)}`)
+    ].join("");
+  }
+
+  function renderVisitorChart(series) {
+    const box = $("#visitorChart");
+    const n = series.length || 14;
+    const w = 1100, h = 300, padL = 40, padR = 14, padT = 18, padB = 32;
+    const innerW = w - padL - padR, innerH = h - padT - padB;
+    const max = Math.max(4, ...series.map((s) => Math.max(s.visitors || 0, s.pageviews || 0)));
+    const slot = innerW / n;
+    const bw = Math.min(26, slot * 0.32);
+    const parts = [];
+    for (let i = 0; i <= 4; i += 1) {
+      const y = padT + innerH - (innerH * i) / 4;
+      parts.push(`<line class="grid-line" x1="${padL}" x2="${w - padR}" y1="${y}" y2="${y}"/>`);
+      parts.push(`<text x="${padL - 8}" y="${y + 3}" text-anchor="end">${Math.round((max * i) / 4)}</text>`);
+    }
+    const points = [];
+    series.forEach((s, i) => {
+      const cx = padL + slot * (i + 0.5);
+      const visitors = s.visitors || 0;
+      const bots = s.bots_blocked || 0;
+      const bh = visitors > 0 ? Math.max(4, (innerH * visitors) / max) : 2;
+      parts.push(`<rect class="bar${visitors ? "" : " zero"}" x="${cx - bw / 2}" y="${padT + innerH - bh}" width="${bw}" height="${bh}" rx="2"><title>${esc(s.date)} (${esc(s.weekday || "")}) · 순방문자 ${visitors}명 · 봇 차단 ${bots}건</title></rect>`);
+      const pv = s.pageviews || 0;
+      const py = padT + innerH - (pv > 0 ? Math.max(2, (innerH * pv) / max) : 0);
+      points.push(`${cx.toFixed(1)},${py.toFixed(1)}`);
+      parts.push(`<circle class="pv-dot" cx="${cx.toFixed(1)}" cy="${py.toFixed(1)}" r="2.6"><title>${esc(s.date)} · 페이지뷰 ${pv}건</title></circle>`);
+      if (n <= 14 || i % 2 === 0) {
+        parts.push(`<text x="${cx.toFixed(1)}" y="${h - 10}" text-anchor="middle">${esc(String(s.date).slice(5).replace("-", "/"))}</text>`);
+      }
+      if (visitors > 0) {
+        parts.push(`<text x="${cx.toFixed(1)}" y="${(padT + innerH - bh - 5).toFixed(1)}" text-anchor="middle" style="fill:#4a5260">${visitors}</text>`);
+      }
+    });
+    if (points.length) {
+      parts.push(`<polyline class="pv-line" points="${points.join(" ")}"/>`);
+    }
+    box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="최근 ${n}일 일별 순방문자·페이지뷰·봇 차단 차트">${parts.join("")}</svg>`;
+    const total = series.reduce((a, b) => a + (b.visitors || 0), 0);
+    if (!total) {
+      box.insertAdjacentHTML("beforeend",
+        '<div class="chart-empty">아직 사람 방문 기록이 없습니다. 메인·가입 화면에 방문자가 들어오면 이 차트에 일별로 쌓입니다(봇은 빠집니다).</div>');
+    }
+  }
+
+  function renderFunnel(steps) {
+    const box = $("#visitorFunnel");
+    if (!steps.length) {
+      box.innerHTML = '<div class="empty-note">표시할 퍼널 데이터가 없습니다.</div>';
+      return;
+    }
+    const base = Math.max(1, steps[0].reached || 0);
+    box.innerHTML = steps.map((s) => {
+      const width = Math.max(2, ((s.reached || 0) / base) * 100);
+      const dropText = s.rank === 1 ? "시작" : (s.drop ? `-${num(s.drop)} (${pct(s.drop_pct)})` : "이탈 없음");
+      return `<div class="funnel-row">
+        <span class="funnel-step">${s.rank}</span>
+        <span class="funnel-label">${esc(s.label)}</span>
+        <span class="funnel-track"><i style="width:${width.toFixed(1)}%"></i></span>
+        <span class="funnel-count">${num(s.reached)}<small>세션</small></span>
+        <span class="funnel-drop${s.drop ? " has-drop" : ""}" title="직전 단계 대비 이탈">${esc(dropText)}</span>
+        <span class="funnel-ratio">${pct(s.of_landing_pct)}</span>
+      </div>`;
+    }).join("");
+  }
+
+  function renderJourneys(items) {
+    const body = $("#visitorJourneyRows");
+    if (!items.length) {
+      body.innerHTML = '<tr><td colspan="6"><div class="empty-state"><b>아직 방문자 여정이 없습니다</b><p>메인 화면을 열면 그 즉시 이곳에 나타납니다(자동 봇은 제외).</p></div></td></tr>';
+      return;
+    }
+    body.innerHTML = items.map((v) => {
+      const where = [v.source_channel];
+      if (v.referrer_host) where.push(v.referrer_host);
+      if (v.utm_campaign) where.push(`campaign:${v.utm_campaign}`);
+      if (!v.referrer_host && !v.utm_campaign) where.push("레퍼러 없음");
+      const trail = (v.journey || []).map((step, idx) => {
+        const label = step.short || step.label || step.stage || "";
+        const detail = step.title ? ` · ${step.title}` : "";
+        const when = step.at ? ` · ${fmtDate(step.at)}` : "";
+        return `${idx ? '<span class="trail-arrow" aria-hidden="true">→</span>' : ""}<span class="trail-chip" title="${esc((step.label || "") + detail + when + (step.path ? " · " + step.path : ""))}">${esc(label)}${step.title ? `<b>${esc(String(step.title).slice(0, 16))}${String(step.title).length > 16 ? "…" : ""}</b>` : ""}</span>`;
+      }).join("") || '<span class="cell-sub">기록 없음</span>';
+      return `<tr>
+        <td><span class="cell-title">${esc(v.visitor_tag)}</span><span class="cell-sub"><span class="device-tag">${esc(v.device_type)}</span>${v.is_member ? ' <span class="tag-gold">가입</span>' : ""}</span></td>
+        <td><span class="cell-title">${esc(v.source_channel)}</span><span class="cell-sub">${esc(where.slice(1).join(" · "))}</span></td>
+        <td class="mono path-cell"><span class="cell-title" title="${esc(v.landing_path || "")}">${esc(shortPath(v.landing_path))}</span><span class="cell-sub">PV ${num(v.pageviews)}</span></td>
+        <td><span class="stage-pill r${v.max_stage}">${esc(v.max_stage_label)}</span>${v.last_detail_title ? `<span class="cell-sub detail-hit" title="${esc(v.last_detail_title)}">${esc(String(v.last_detail_title).slice(0, 24))}${String(v.last_detail_title).length > 24 ? "…" : ""}</span>` : ""}</td>
+        <td><span class="trail">${trail}</span></td>
+        <td class="num"><span class="cell-title">${esc(rel(v.last_seen_at))}</span><span class="cell-sub">시작 ${esc(shortWhen(v.started_at))}</span></td>
+      </tr>`;
+    }).join("");
   }
 
   /* ============================================================= 회원 관리 */

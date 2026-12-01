@@ -1,0 +1,187 @@
+/* ClareDEX — 사람 방문 화면 추적기.
+ *
+ * 운영자 '방문자 · 유입경로' 화면에 쓰는 값만 보낸다: 익명 방문자 ID, 세션 ID,
+ * 어느 화면(단계)에 닿았는지, 상세로 열어 본 글 제목, 첫 유입 경로(레퍼러·UTM).
+ * 개인을 알아볼 수 있는 값(이름·번호·이메일·IP)은 보내지 않는다.
+ *
+ * - 방문자 ID: 이 기기의 localStorage (익명 난수, 1년 유지)
+ * - 세션 ID: 탭의 sessionStorage, 30분 조용하면 새 세션 → index → signup 으로 이어진다
+ * - 첫 유입 경로: sessionStorage 에 처음 한 번만 저장 → 가입 화면까지 원래 유입이 유지된다
+ * - 자동화 브라우저(navigator.webdriver)는 스스로 표시하고, 서버가 방문자로 세지 않는다
+ */
+(function () {
+  "use strict";
+
+  var ENDPOINT = "/api/track";
+  var VID_KEY = "claredex_visitor_id";
+  var SESS_KEY = "claredex_session";
+  var ATTR_KEY = "claredex_attribution";
+  var SESSION_TTL_MS = 30 * 60 * 1000;
+  var ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
+
+  var automated = false;
+  try { automated = navigator.webdriver === true; } catch (e) { automated = false; }
+
+  function safeStore(name) {
+    try { return window[name] || null; } catch (e) { return null; }
+  }
+  var LS = safeStore("localStorage");
+  var SS = safeStore("sessionStorage");
+
+  function read(store, key) {
+    try { return store ? store.getItem(key) : null; } catch (e) { return null; }
+  }
+  function write(store, key, value) {
+    try { if (store) store.setItem(key, value); } catch (e) { /* 저장소를 막은 브라우저는 그냥 건너뛴다 */ }
+  }
+  function randomId(prefix) {
+    var out = "";
+    try {
+      if (window.crypto && window.crypto.getRandomValues) {
+        var buf = new Uint8Array(9);
+        window.crypto.getRandomValues(buf);
+        for (var i = 0; i < buf.length; i += 1) out += (buf[i] % 36).toString(36);
+      }
+    } catch (e) { out = ""; }
+    if (!out) out = Math.random().toString(36).slice(2, 11);
+    return prefix + out;
+  }
+
+  function visitorId() {
+    var id = read(LS, VID_KEY);
+    if (!id || !ID_RE.test(id)) {
+      id = randomId("v");
+      write(LS, VID_KEY, id);
+    }
+    return id;
+  }
+
+  function sessionId() {
+    var now = Date.now();
+    var raw = read(SS, SESS_KEY);
+    if (raw) {
+      try {
+        var saved = JSON.parse(raw);
+        if (saved && ID_RE.test(String(saved.sid || "")) && now - Number(saved.at || 0) < SESSION_TTL_MS) {
+          saved.at = now;
+          write(SS, SESS_KEY, JSON.stringify(saved));
+          return saved.sid;
+        }
+      } catch (e) { /* 깨진 값은 새로 만든다 */ }
+    }
+    var sid = randomId("s");
+    write(SS, SESS_KEY, JSON.stringify({ sid: sid, at: now }));
+    return sid;
+  }
+
+  function attribution() {
+    var raw = read(SS, ATTR_KEY);
+    var saved = null;
+    try { saved = raw ? JSON.parse(raw) : null; } catch (e) { saved = null; }
+    if (saved && typeof saved === "object" && typeof saved.referrer === "string") return saved;
+    var params = null;
+    try { params = new URLSearchParams(location.search); } catch (e) { params = null; }
+    var pick = function (key) { try { return (params && params.get(key)) || ""; } catch (e) { return ""; } };
+    saved = {
+      referrer: document.referrer || "",
+      utm_source: pick("utm_source"),
+      utm_medium: pick("utm_medium"),
+      utm_campaign: pick("utm_campaign")
+    };
+    /* 가입 화면으로 넘어가도 원래 유입이 남도록 탭 저장소에 고정한다(최초 유입 기준). */
+    write(SS, ATTR_KEY, JSON.stringify(saved));
+    return saved;
+  }
+
+  var lastSent = {};
+  var sentOnce = {};
+
+  function post(payload) {
+    try {
+      if (navigator.sendBeacon) {
+        var blob = new Blob([payload], { type: "application/json" });
+        if (navigator.sendBeacon(ENDPOINT, blob)) return;
+      }
+    } catch (e) { /* sendBeacon 이 막히면 fetch 로 */ }
+    try {
+      fetch(ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        cache: "no-store",
+        keepalive: true
+      }).catch(function () { /* 계측 실패는 화면에 알리지 않는다 */ });
+    } catch (e) { /* 네트워크가 없으면 조용히 넘어간다 */ }
+  }
+
+  /* stage: landing · feed_explore · detail_modal · alert_or_schedule · signup_view · signup_complete
+     opts: {title, once} — once 면 이 페이지에서 같은 제목으로 한 번만 보낸다. */
+  function stage(name, opts) {
+    opts = opts || {};
+    if (!name) return;
+    var title = String(opts.title || "").slice(0, 200);
+    var key = name + "|" + title;
+    var now = Date.now();
+    if (lastSent[key] && now - lastSent[key] < 1500) return;  // 연달아 같은 이벤트는 한 번만
+    if (opts.once && sentOnce[key]) return;
+    lastSent[key] = now;
+    sentOnce[key] = true;
+    var attr = attribution();
+    var path = location.pathname + location.search;
+    post(JSON.stringify({
+      visitor_id: visitorId(),
+      session_id: sessionId(),
+      stage: name,
+      path: path.slice(0, 300),
+      detail_title: title,
+      referrer: attr.referrer || "",
+      utm_source: attr.utm_source || "",
+      utm_medium: attr.utm_medium || "",
+      utm_campaign: attr.utm_campaign || "",
+      screen_w: window.innerWidth || 0,
+      webdriver: automated
+    }));
+  }
+
+  /* 피드 탐색: 40% 이상 스크롤하면 한 번 */
+  function watchScroll() {
+    var sent = false;
+    var depth = function () {
+      var root = document.documentElement;
+      var max = Math.max(1, (root.scrollHeight || 0) - (root.clientHeight || 0));
+      var y = window.pageYOffset || root.scrollTop || 0;
+      return Math.min(1, Math.max(0, y / max));
+    };
+    var onScroll = function () {
+      if (sent) return;
+      if (depth() >= 0.4) {
+        sent = true;
+        stage("feed_explore", { once: true });
+        window.removeEventListener("scroll", onScroll);
+      }
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+  }
+
+  function isSignupPage() {
+    return /^\/signup(\/|\.html)?$/.test(location.pathname);
+  }
+
+  function boot() {
+    if (isSignupPage()) {
+      stage("signup_view");
+      return;
+    }
+    stage("landing");
+    watchScroll();
+  }
+
+  window.ClareDEXTrack = { stage: stage, visitorId: visitorId, sessionId: sessionId, automated: automated };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot, { once: true });
+  } else {
+    boot();
+  }
+})();

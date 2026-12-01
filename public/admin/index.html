@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261201v24">
+<link rel="stylesheet" href="admin.css?v=20261201v25">
 </head>
 <body>
 
@@ -63,6 +63,11 @@
       <a class="nav-item" href="#overview" data-nav="overview">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         대시보드
+      </a>
+      <a class="nav-item" href="#visitors" data-nav="visitors">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="M3 19V9"/><path d="M8.3 19V5"/><path d="M13.6 19v-7"/><path d="M18.9 19V8"/><path d="M3 5.5 8.3 3l5.3 3.4L18.9 4"/></svg>
+        방문자 · 유입경로
+        <span class="count" id="navVisitors">—</span>
       </a>
 
       <p class="nav-group">운영</p>
@@ -140,7 +145,7 @@
           </div>
         </div>
 
-        <div class="kpi-grid" id="kpiGrid"></div>
+        <div class="kpi-grid kpi-grid-7" id="kpiGrid"></div>
 
         <div class="grid-2">
           <div class="panel">
@@ -190,6 +195,80 @@
                 <tbody id="recentPosts"></tbody>
               </table>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ 방문자 · 유입경로 -->
+      <section class="view" id="view-visitors" hidden>
+        <div class="page-head">
+          <div>
+            <h2>방문자 · 유입경로</h2>
+            <p id="visitorStamp">사람 방문만 셉니다. 자동 봇·크롤러·모니터링은 방문자에서 빼고 따로 셉니다.</p>
+          </div>
+          <div class="page-actions">
+            <span class="badge ok" id="visitorBotBadge">봇 차단 —</span>
+            <span class="badge navy" id="visitorRange">최근 14일</span>
+          </div>
+        </div>
+
+        <div class="kpi-grid kpi-grid-4" id="visitorKpis"></div>
+
+        <div class="grid-2 visitors-top">
+          <div class="panel">
+            <div class="panel-head">
+              <h3>일별 순방문자 · 페이지뷰</h3>
+              <span class="meta" id="visitorChartMeta">최근 14일 · KST</span>
+            </div>
+            <div class="chart" id="visitorChart"></div>
+            <div class="chart-legend">
+              <span><i class="lg-bar" aria-hidden="true"></i>순방문자</span>
+              <span><i class="lg-line" aria-hidden="true"></i>페이지뷰</span>
+            </div>
+            <div class="chart-stats" id="visitorChartStats"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h3>유입 경로</h3>
+              <span class="meta">봇 제외 · 방문자</span>
+            </div>
+            <div class="dist" id="visitorSourceDist"></div>
+            <p class="hint" style="margin-top:14px">인스타그램·쓰레드·텔레그램·네이버·구글에서 온 사람만 따로 셉니다. 레퍼러가 없으면 ‘직접 접속’으로 남기고, 같은 사이트 안에서 넘어온 경우는 처음 들어온 경로를 그대로 유지합니다.</p>
+          </div>
+        </div>
+
+        <div class="grid-2-even visitors-dist">
+          <div class="panel">
+            <div class="panel-head"><h3>UTM 캠페인</h3><span class="meta">상위 8 · 방문자</span></div>
+            <div class="dist" id="visitorCampaignDist"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>레퍼러</h3><span class="meta">상위 8 · 방문자</span></div>
+            <div class="dist" id="visitorReferrerDist"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h3>화면 도달 퍼널</h3>
+            <span class="meta">세션 기준 · 그 화면에 도달한 비율</span>
+          </div>
+          <div class="funnel" id="visitorFunnel"></div>
+        </div>
+
+        <div class="panel table-panel">
+          <div class="panel-head" style="padding:16px 16px 0;margin-bottom:8px">
+            <h3>최근 방문자 여정</h3>
+            <span class="meta" id="visitorJourneyMeta">최근 30명 · 누가 · 어디서 · 어디로 · 어느 화면까지</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data wide">
+              <thead>
+                <tr><th>누가</th><th>어디서</th><th>어디로</th><th>어느 화면까지</th><th>여정</th><th>마지막 확인</th></tr>
+              </thead>
+              <tbody id="visitorJourneyRows"><tr><td colspan="6" class="loading">방문자 여정을 불러오는 중…</td></tr></tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -509,6 +588,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261201v24"></script>
+<script src="app.js?v=20261201v25"></script>
 </body>
 </html>

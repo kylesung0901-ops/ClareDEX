@@ -28,6 +28,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/style.css?v=20261201v24">
+<script src="assets/track.js?v=20261201v25" defer></script>
 </head>
 <body>
 
@@ -1082,6 +1083,8 @@
   });
 
   function afterSignup(user, payload, savedAlert) {
+    /* 가입 완료 — 퍼널의 마지막 단계(화면 이름만 남기고 번호·이름은 보내지 않는다) */
+    try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage("signup_complete", {}); } catch (e) { /* noop */ }
     const list = (user && user.watchlist && user.watchlist.length ? user.watchlist : payload.watchlist) || [];
     try {
       /* 가입 완료 표시: 메인 상세 모달이 이 값('1')으로 S등급 잠금을 풉니다. */

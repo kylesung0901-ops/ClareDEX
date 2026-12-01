@@ -28,6 +28,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/style.css?v=20261201v24">
+<script src="assets/track.js?v=20261201v25" defer></script>
 <script src="assets/app.js?v=20261201v24" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
@@ -563,6 +564,9 @@
   "use strict";
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  /* 화면 추적 — 자동 봇은 서버가 걸러 낸다. 계측 실패가 화면을 막지 않도록 조용히 넘긴다. */
+  const track = (name, opts) => { try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage(name, opts || {}); } catch (e) { /* noop */ } };
+  const trackExplore = () => track("feed_explore", { once: true });
   const state = { category: "all", importance: null, posts: [], featured: null, watch: null, query: "", favOnly: false };
 
   /* 정적 호스팅(GitHub Pages) 대응: API 가 없으면 public/data/*.json 스냅샷으로 대체 */
@@ -1076,6 +1080,7 @@
   function setWatch(key) {
     state.watch = key && watchByKey(key) ? key : null;
     state.favOnly = false;
+    if (state.watch) trackExplore();
     if (state.watch) {
       state.category = "all";
       state.importance = null;
@@ -1114,6 +1119,7 @@
 
   function toggleFav(key) {
     if (!FAVORITES.some((f) => f.key === key)) return;
+    trackExplore();
     favs = favs.includes(key) ? favs.filter((k) => k !== key) : favs.concat(key);
     saveFavs();
     renderFav();
@@ -1547,7 +1553,10 @@
   }
 
   $$("#simBell .sim-trigger").forEach((btn) => {
-    btn.addEventListener("click", () => renderSim(btn.dataset.sim));
+    btn.addEventListener("click", () => {
+      track("alert_or_schedule", { title: "타점 비상벨 시뮬레이터", once: true });
+      renderSim(btn.dataset.sim);
+    });
     btn.addEventListener("keydown", (e) => {
       if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
       e.preventDefault();
@@ -1728,6 +1737,8 @@
     document.body.classList.add("modal-open");
     $("#detailScroll").scrollTop = 0;
     $("#detailModal").focus({ preventScroll: true });
+    /* 어느 글을 열어 봤는지 — "어느 화면까지 확인했나"의 상세 단계 */
+    track("detail_modal", { title: post.title });
     loadEngagement(post);
   }
 
@@ -2416,7 +2427,10 @@
   }
 
   const prefsBtnEl = $("#prefsBtn");
-  if (prefsBtnEl) prefsBtnEl.addEventListener("click", openPrefs);
+  if (prefsBtnEl) prefsBtnEl.addEventListener("click", () => {
+    track("alert_or_schedule", { title: "내 알림 설정", once: true });
+    openPrefs();
+  });
   const prefsCloseEl = $("#prefsClose");
   if (prefsCloseEl) prefsCloseEl.addEventListener("click", closePrefs);
   const prefsScrimEl = $("#prefsScrim");
@@ -2649,7 +2663,7 @@
   /* 실시간 검색: 입력하는 대로 90ms 뒤 피드를 다시 그린다 */
   const searchInput = $("#feedSearch");
   if (searchInput) {
-    searchInput.addEventListener("input", () => setQuery(searchInput.value));
+    searchInput.addEventListener("input", () => { trackExplore(); setQuery(searchInput.value); });
     searchInput.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { e.preventDefault(); setQuery(""); renderFeed(); searchInput.blur(); }
     });
@@ -2657,6 +2671,7 @@
   const searchClear = $("#feedSearchClear");
   if (searchClear) {
     searchClear.addEventListener("click", () => {
+      trackExplore();
       setQuery("");
       if (searchInput) searchInput.focus();
     });
@@ -2676,6 +2691,7 @@
   $$(".chip").forEach((chip) => {
     if (chip.classList.contains("chip-fav")) return;
     chip.addEventListener("click", () => {
+      trackExplore();
       $$(".chip").forEach((c) => c.setAttribute("aria-pressed", "false"));
       chip.setAttribute("aria-pressed", "true");
       state.category = chip.dataset.category || "all";
@@ -2693,6 +2709,7 @@
   const favFilter = $("#favFilter");
   if (favFilter) {
     favFilter.addEventListener("click", () => {
+      trackExplore();
       state.favOnly = !state.favOnly;
       if (state.favOnly) {
         state.category = "all";
@@ -2711,6 +2728,14 @@
   }
 
   /* ------------------------------------------------ boot */
+  /* 공식 일정 알림을 누른 사람은 '비상벨·일정' 단계까지 간 것으로 본다 */
+  const cdWatchLink = $("#cdWatch");
+  if (cdWatchLink) cdWatchLink.addEventListener("click", () => track("alert_or_schedule", { title: "공식 일정 알림" }));
+  const eventListBox = $("#eventList");
+  if (eventListBox) eventListBox.addEventListener("click", (e) => {
+    const link = e.target && e.target.closest && e.target.closest(".ev-alert");
+    if (link) track("alert_or_schedule", { title: "공식 일정 알림" });
+  });
   /* 공식 일정의 watch 값(FOMC·CPI·고용보고서 …)은 관심자산 키로 바꿔 걸러본다
      (public/signup.html · config.EVENT_WATCH_ALIASES 와 같은 규칙) */
   const WATCH_ALIAS = { FOMC: "연준·금리", CPI: "연준·금리", PCE: "연준·금리", GDP: "연준·금리", "고용보고서": "연준·금리", "무역수지": "연준·금리" };

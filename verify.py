@@ -91,8 +91,36 @@ def db_checks() -> None:
     conn = db.connect()
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for t in ("posts", "users", "naver_drafts", "auth_otp", "signup_verification", "phone_auth_state",
-              "naver_publish", "alert_rules", "alert_logs"):
+              "naver_publish", "alert_rules", "alert_logs", "visitor_sessions", "visitor_events",
+              "bot_hits_daily"):
         check(t in tables, f"테이블 존재: {t}")
+
+    # 방문자 분석: 세션(사람 1방문) · 이벤트 원장 · 봇 차단 카운터
+    vs_cols = {r[1] for r in conn.execute("PRAGMA table_info(visitor_sessions)")}
+    required_vs = {"session_id", "visitor_id", "date_kst", "started_at", "last_seen_at", "source_channel",
+                   "referrer_url", "utm_source", "utm_medium", "utm_campaign", "landing_path", "device_type",
+                   "max_stage", "max_stage_label", "last_path", "last_detail_title", "journey_json", "is_member"}
+    check(required_vs <= vs_cols, "visitor_sessions 필수 컴럼 (유입·기기·최고 단계·여정·회원)",
+          ", ".join(sorted(required_vs - vs_cols)) or "모두 존재")
+    ve_cols = {r[1] for r in conn.execute("PRAGMA table_info(visitor_events)")}
+    check({"session_id", "visitor_id", "date_kst", "stage", "stage_rank", "path", "detail_title",
+           "created_at"} <= ve_cols, "visitor_events 필수 컴럼 (화면 단계·경로·상세 제목)")
+    bot_cols = {r[1] for r in conn.execute("PRAGMA table_info(bot_hits_daily)")}
+    check({"date_kst", "hits", "last_user_agent", "last_path", "updated_at"} <= bot_cols,
+          "bot_hits_daily 컴럼 (일별 차단 건수)")
+    check([db.STAGE_RANK[k] for k in db.STAGE_ORDER] == [1, 2, 3, 4, 5, 6]
+          and len(db.STAGE_LABELS) == 6,
+          "화면 단계 6개 순서 (메인 → 피드 → 상세 → 비상벨/일정 → 가입화면 → 가입완료)")
+    check(db.is_bot_request("python-urllib/3.12") and not db.is_bot_request(
+              "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/140 Mobile Safari/537.36"),
+          "봇 판별: 스크립트 UA 차단 · 사람 모바일 UA 허용")
+    check(db.classify_source("https://l.instagram.com/") == "인스타그램"
+          and db.classify_source("https://www.threads.net/@x") == "쓰레드"
+          and db.classify_source("https://t.me/Clare_PerpDEX") == "텔레그램"
+          and db.classify_source("https://m.search.naver.com/") == "네이버"
+          and db.classify_source("https://www.google.com/") == "구글"
+          and db.classify_source("") == "직접 접속",
+          "유입 경로 분류: 인스타·쓰레드·텔레그램·네이버·구글·직접")
 
     post_cols = {r[1] for r in conn.execute("PRAGMA table_info(posts)")}
     required = {"id", "title", "category", "source_name", "source_grade", "source_url", "source_hash",
@@ -691,6 +719,89 @@ def server_checks(port: int) -> None:
               "KPI 값 유효 (글·초안)", f"글 {kpis.get('posts_total')} · 초안 {kpis.get('drafts_total')}")
         check(isinstance(ov.get("recent_users"), list) and isinstance(ov.get("recent_posts"), list),
               "최근 가입·최근 글 목록 포함")
+
+        # --- 방문자 · 유입경로 (봇을 뺀 사람 방문 · 화면 도달 퍼널)
+        human_ua = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/140.0.0.0 Mobile Safari/537.36")
+        bot_ua = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+        today_key = config.now_kst().date().isoformat()
+
+        def _bot_hits() -> int:
+            with db.session() as conn:
+                found = conn.execute("SELECT hits FROM bot_hits_daily WHERE date_kst = ?", (today_key,)).fetchone()
+            return int(found[0]) if found else 0
+
+        bots_before = _bot_hits()
+        status, _, raw = http(base + "/api/track", "POST", {
+            "visitor_id": "verifyvisitor01", "session_id": "testsessverify01", "stage": "landing",
+            "path": "/?utm_source=instagram&utm_campaign=verify", "referrer": "https://l.instagram.com/",
+            "utm_source": "instagram", "utm_campaign": "verify", "screen_w": 390, "webdriver": False,
+        }, extra_headers={"User-Agent": human_ua})
+        tracked = json.loads(raw)
+        check(status == 200 and tracked.get("recorded") is True and tracked.get("max_stage") == 1,
+              "POST /api/track → 사람 이벤트 기록 (메인 도착)", f"HTTP {status} {tracked.get('reason', '')}")
+        status, _, raw = http(base + "/api/track", "POST", {
+            "visitor_id": "verifyvisitor02", "session_id": "testsessverify02", "stage": "landing", "path": "/",
+        }, extra_headers={"User-Agent": bot_ua})
+        bot_track = json.loads(raw)
+        check(status == 200 and bot_track.get("recorded") is False and bot_track.get("reason") == "bot",
+              "POST /api/track → 봇은 기록하지 않음", str(bot_track.get("reason")))
+        check(_bot_hits() >= bots_before + 1, "봇 차단 카운터 증가 (봇 필터가 실제로 작동)",
+              f"{bots_before} → {_bot_hits()}")
+        status, _, raw = http(base + "/api/track", "POST", {
+            "visitor_id": "verifyvisitor01", "session_id": "testsessverify01", "stage": "detail_modal",
+            "path": "/", "detail_title": "FOMC 성명 발표", "screen_w": 390,
+        }, extra_headers={"User-Agent": human_ua})
+        check(status == 200 and json.loads(raw).get("max_stage") == 3,
+              "세션 여정 진행: 상세 모달까지 도달 기록", f"HTTP {status}")
+        status, _, raw = http(base + "/api/track", "POST", {
+            "visitor_id": "verifyvisitor03", "session_id": "testsessverify03", "stage": "checkout",
+        }, extra_headers={"User-Agent": human_ua})
+        bad_stage = json.loads(raw)
+        check(status == 400 and bad_stage.get("code") == "invalid_stage",
+              "POST /api/track → 알 수 없는 단계는 400", f"HTTP {status}")
+
+        bots_before = _bot_hits()
+        http(base + "/", extra_headers={"User-Agent": bot_ua})
+        check(_bot_hits() >= bots_before + 1, "봇이 공개 페이지를 긁으면 차단 카운터에 남는다",
+              f"{bots_before} → {_bot_hits()}")
+        bots_before = _bot_hits()
+        http(base + "/api/health", extra_headers={"User-Agent": bot_ua})
+        http(base + "/admin/", extra_headers={"User-Agent": bot_ua})
+        check(_bot_hits() == bots_before, "/api/health · /admin/ 은 방문자·봇 카운터에서 제외")
+
+        status, _, _ = http(base + "/api/admin/analytics?days=14")
+        check(status == 401, "미로그인 GET /api/admin/analytics → 401", f"HTTP {status}")
+
+        status, _, raw = http(base + "/api/admin/analytics?days=14", cookie=admin_cookie)
+        analytics = json.loads(raw)
+        summary = analytics.get("summary") or {}
+        check(status == 200 and all(k in summary for k in (
+            "visitors_today", "pageviews_today", "visitors_7d", "visitors_14d",
+            "bots_blocked_today", "signup_rate_today")),
+              "GET /api/admin/analytics → 요약 KPI 6종", f"HTTP {status}")
+        daily = analytics.get("daily") or []
+        check(len(daily) == 14 and all(k in daily[-1] for k in ("date", "visitors", "pageviews", "signups", "bots_blocked")),
+              "일별 14일 시리즈 (방문자·페이지뷰·가입·봇 차단)", f"{len(daily)}일")
+        funnel = analytics.get("funnel") or []
+        check([f.get("stage") for f in funnel] == list(db.STAGE_ORDER) and all("reached" in f for f in funnel),
+              "화면 도달 퍼널 6단계", " → ".join(f.get("label", "") for f in funnel))
+        check(isinstance(analytics.get("sources"), list) and isinstance(analytics.get("campaigns"), list)
+              and isinstance(analytics.get("referrers"), list),
+              "유입 경로 · UTM · 레퍼러 분포 포함")
+        journeys = analytics.get("journeys") or []
+        check(isinstance(journeys, list) and any(
+            j.get("session_id") == "testsessverify01" and j.get("max_stage_label") == "상세 모달"
+            for j in journeys),
+              "최근 방문자 여정에 누가·어디서·어느 화면까지 기록", f"{len(journeys)}세션")
+        check(all("visitor_tag" in j and "source_channel" in j for j in journeys),
+              "여정 행: 익명 방문자 태그 · 유입 채널 포함")
+
+        with db.session() as conn:
+            conn.execute("DELETE FROM visitor_events WHERE session_id LIKE 'testsessverify%'")
+            conn.execute("DELETE FROM visitor_sessions WHERE session_id LIKE 'testsessverify%'")
+            conn.commit()
+
 
         # --- 회원 관리
         with db.session() as conn:
@@ -2530,6 +2641,29 @@ def static_checks() -> None:
     check("운영자 비밀번호" in admin_html and "지금 수집 실행" in admin_html
           and "비밀번호 변경" in admin_html,
           "관리자 콘솔: 로그인·수집기·비밀번호 변경 화면 포함")
+
+    # --- 방문자 · 유입경로 탭 + 공개 화면 계측
+    check('data-nav="visitors"' in admin_html and "방문자 · 유입경로" in admin_html
+          and 'id="visitorKpis"' in admin_html and 'id="visitorChart"' in admin_html
+          and 'id="visitorFunnel"' in admin_html and 'id="visitorJourneyRows"' in admin_html,
+          "관리자 콘솔: 방문자 · 유입경로 탭 (KPI·차트·퍼널·여정 표)")
+    check("admin/analytics" in admin_js and "renderVisitorChart" in admin_js
+          and "renderFunnel" in admin_js and "renderJourneys" in admin_js,
+          "관리자 콘솔: /api/admin/analytics 호출 · 렌더러")
+    check("순방문자" in admin_js and "visitors_today" in admin_js,
+          "대시보드 KPI 에 오늘 순방문자(봇 제외) 카드")
+    track_js_path = config.PUBLIC_DIR / "assets" / "track.js"
+    track_js = track_js_path.read_text(encoding="utf-8") if track_js_path.exists() else ""
+    check(track_js_path.exists() and "/api/track" in track_js and "navigator.webdriver" in track_js
+          and "sendBeacon" in track_js and "pagehide" not in track_js,
+          "track.js: 공개 화면 공통 계측 (봇 자기표시 · sendBeacon)")
+    check('src="assets/track.js' in index_html and 'src="assets/track.js' in signup_html,
+          "메인·가입 화면에 track.js 로드")
+    check('track("detail_modal", { title: post.title })' in index_html
+          and 'track("alert_or_schedule"' in index_html and "trackExplore" in index_html,
+          "메인 계측: 피드 탐색·상세 모달(글 제목)·비상벨/일정")
+    check('stage("signup_complete"' in signup_html and 'stage("signup_view"' in track_js,
+          "가입 화면 계측: 가입 화면 도달 · 가입 완료")
     check(not any((config.PUBLIC_DIR / "admin" / n).exists()
                   for n in ("admin_auth.json", "admin_audit.jsonl", "claredex.db")),
           "public/admin 에 비밀번호·DB 파일 없음")
@@ -2586,10 +2720,12 @@ def static_checks() -> None:
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
     check('style.css?v=20261201v24' in index_html and 'app.js?v=20261201v24' in index_html
+          and 'track.js?v=20261201v25' in index_html
           and 'style.css?v=20261201v24' in signup_html
-          and 'admin.css?v=20261201v24' in admin_html_cache
-          and 'app.js?v=20261201v24' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v23")
+          and 'track.js?v=20261201v25' in signup_html
+          and 'admin.css?v=20261201v25' in admin_html_cache
+          and 'app.js?v=20261201v25' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v25 (track.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")

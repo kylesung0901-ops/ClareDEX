@@ -13,7 +13,9 @@ import re
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
+from datetime import date, datetime, timedelta
 from typing import Any, Iterable
+from urllib.parse import urlparse
 
 import config
 
@@ -185,6 +187,61 @@ CREATE TABLE IF NOT EXISTS post_comments (
 
 CREATE INDEX IF NOT EXISTS idx_post_comments_post ON post_comments(post_id, id);
 CREATE INDEX IF NOT EXISTS idx_post_comments_parent ON post_comments(parent_id);
+
+-- 방문자 세션: 사람 방문 1건(30분) = 1행. 봇은 여기에 들어오지 않는다(별도 카운터로 센다).
+-- max_stage 는 계단식 순서(1 메인 → 6 가입 완료)의 최고 도달 단계다.
+CREATE TABLE IF NOT EXISTS visitor_sessions (
+    session_id       TEXT PRIMARY KEY,
+    visitor_id       TEXT NOT NULL,
+    date_kst         TEXT NOT NULL,
+    started_at       TEXT NOT NULL,
+    last_seen_at     TEXT NOT NULL,
+    source_channel   TEXT NOT NULL DEFAULT '직접 접속',
+    referrer_url     TEXT,
+    referrer_host    TEXT,
+    utm_source       TEXT,
+    utm_medium       TEXT,
+    utm_campaign     TEXT,
+    landing_path     TEXT,
+    device_type      TEXT NOT NULL DEFAULT '데스크톱',
+    max_stage        INTEGER NOT NULL DEFAULT 1,
+    max_stage_key    TEXT NOT NULL DEFAULT 'landing',
+    max_stage_label  TEXT NOT NULL DEFAULT '메인 도착',
+    last_path        TEXT,
+    last_detail_title TEXT,
+    pageviews        INTEGER NOT NULL DEFAULT 0,
+    journey_json     TEXT NOT NULL DEFAULT '[]',
+    is_member        INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_visitor_sessions_date    ON visitor_sessions(date_kst);
+CREATE INDEX IF NOT EXISTS idx_visitor_sessions_visitor ON visitor_sessions(visitor_id);
+CREATE INDEX IF NOT EXISTS idx_visitor_sessions_seen    ON visitor_sessions(last_seen_at DESC);
+
+-- 방문자 화면 이벤트: 세션 안에서 지나간 화면·행동의 원장(현장 기록).
+CREATE TABLE IF NOT EXISTS visitor_events (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id   TEXT NOT NULL,
+    visitor_id   TEXT NOT NULL,
+    date_kst     TEXT NOT NULL,
+    stage        TEXT NOT NULL,
+    stage_rank   INTEGER NOT NULL,
+    path         TEXT,
+    detail_title TEXT,
+    created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_visitor_events_date    ON visitor_events(date_kst);
+CREATE INDEX IF NOT EXISTS idx_visitor_events_session ON visitor_events(session_id, id);
+
+-- 봇 차단 일별 카운터: "봇을 실제로 걸러내고 있다"를 운영자가 숫자로 확인한다.
+CREATE TABLE IF NOT EXISTS bot_hits_daily (
+    date_kst        TEXT PRIMARY KEY,
+    hits            INTEGER NOT NULL DEFAULT 0,
+    last_user_agent TEXT,
+    last_path       TEXT,
+    updated_at      TEXT NOT NULL
+);
 """
 
 
@@ -1814,6 +1871,488 @@ def set_user_password(conn: sqlite3.Connection, phone: str | None, password: str
 
 def user_has_password(user: dict | None) -> bool:
     return bool(user and str(user.get("password_hash") or "").strip())
+
+
+# ---------------------------------------------------------------- 방문자 분석 엔진
+# 사람 방문만 남긴다. 봇·크롤러·모니터링은 세션으로 만들지 않고 bot_hits_daily 에만 센다.
+
+STAGE_ORDER = (
+    "landing",            # 1 메인 도착
+    "feed_explore",       # 2 피드 탐색 (스크롤 40% · 필터/검색/관심종목)
+    "detail_modal",       # 3 상세 모달 (더 보기)
+    "alert_or_schedule",  # 4 비상벨 시뮬레이터 · 공식 일정 · 알림 설정
+    "signup_view",        # 5 가입 화면
+    "signup_complete",    # 6 가입 완료
+)
+STAGE_RANK = {key: index + 1 for index, key in enumerate(STAGE_ORDER)}
+STAGE_LABELS = {
+    "landing": "메인 도착",
+    "feed_explore": "피드 탐색",
+    "detail_modal": "상세 모달",
+    "alert_or_schedule": "비상벨·일정",
+    "signup_view": "가입 화면",
+    "signup_complete": "가입 완료",
+}
+STAGE_SHORT = {
+    "landing": "메인",
+    "feed_explore": "피드",
+    "detail_modal": "상세",
+    "alert_or_schedule": "비상벨",
+    "signup_view": "가입화면",
+    "signup_complete": "가입완료",
+}
+# 페이지뷰로 세는 단계 — 실제로 새 문서를 받은 화면만 센다(스크롤·클릭은 페이지뷰가 아니다).
+PAGE_STAGES = ("landing", "signup_view")
+
+SOURCE_CHANNELS = ("인스타그램", "쓰레드", "텔레그램", "네이버", "구글", "직접 접속", "기타")
+SOURCE_PREFIX = "기타"
+
+# 레퍼러 호스트 → 유입 채널. 앞에서부터 먼저 맞는 규칙을 쓴다.
+SOURCE_HOST_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("인스타그램", ("instagram.com", "instagr.am", "cdninstagram.com")),
+    ("쓰레드", ("threads.net", "threads.com")),
+    ("텔레그램", ("t.me", "telegram.me", "telegram.org", "telegram.dog", "tg.dev")),
+    ("네이버", ("naver.com", "naver.me", "naver.net", "naverapp.com")),
+    ("구글", ("google.", "g.co", "googleusercontent.com")),
+)
+# UTM 소스 이름 → 유입 채널 (레퍼러가 비어 있을 때만 본다).
+SOURCE_UTM_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("인스타그램", ("instagram", "insta", "ig", "reels")),
+    ("쓰레드", ("threads", "thread")),
+    ("텔레그램", ("telegram", "tg", "telegram_channel")),
+    ("네이버", ("naver", "blog", "cafe")),
+    ("구글", ("google", "adwords", "gdn")),
+)
+
+# 봇 판별: UA 에 이 조각이 있으면 봇. "bot" 은 단어 경계로만 본다(CUBOT 같은 기기명 오탐 방지).
+BOT_UA_MARKERS: tuple[str, ...] = (
+    "crawler", "crawl", "spider", "slurp", "curl/", "wget", "python-requests",
+    "python-urllib", "python/", "httpx", "aiohttp", "httpclient", "libwww", "scrapy",
+    "headlesschrome", "headless", "playwright", "puppeteer", "selenium", "phantomjs",
+    "lighthouse", "pingdom", "uptimerobot", "uptime-kuma", "datadog", "statuscake",
+    "gptbot", "chatgpt-user", "oai-searchbot", "claudebot", "claude-web", "anthropic-ai",
+    "bytespider", "yandex", "bingpreview", "facebookexternalhit", "slackbot", "telegrambot",
+    "whatsapp", "kakaotalk-scrap", "daumoa", "yeti/", "embedly", "twitterbot", "linkedinbot",
+    "discordbot", "applebot", "petalbot", "semrushbot", "ahrefsbot", "mj12bot", "dotbot",
+    "googlebot", "bingbot", "naverbot", "adsbot", "mediapartners", "feedfetcher",
+    "archive.org_bot", "ia_archiver", "node-fetch", "axios/", "go-http-client", "okhttp",
+    "java/", "monitoring", "uptime", "preview",
+)
+_BOT_TOKEN_RE = re.compile(r"(?:^|[^a-z])bot(?:[^a-z]|$)")
+
+
+def _ua_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    return {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+
+
+def is_bot_request(user_agent: str | None, headers: dict[str, str] | None = None,
+                   webdriver: bool = False) -> bool:
+    """사람이 아닌 요청인가. UA 가 비었거나, 봇 표식이 있거나, 브라우저가 자동화면 봇으로 본다."""
+    if webdriver:
+        return True
+    ua = str(user_agent or "").strip()
+    if not ua:
+        return True
+    lowered = ua.lower()
+    if _BOT_TOKEN_RE.search(lowered):
+        return True
+    if any(marker in lowered for marker in BOT_UA_MARKERS):
+        return True
+    hdrs = _ua_headers(headers)
+    if hdrs.get("x-moz", "").lower() == "prefetch":
+        return True
+    if "prefetch" in hdrs.get("purpose", "").lower() or "prefetch" in hdrs.get("x-purpose", "").lower():
+        return True
+    return False
+
+
+def referrer_host(url: str | None) -> str:
+    """레퍼러 문자열 → 소문자 호스트. 스킴이 없는 값도 받아 준다."""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    if "//" not in raw:
+        raw = "https://" + raw
+    try:
+        return (urlparse(raw).netloc or "").lower().split("@")[-1]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def site_hosts() -> set[str]:
+    """우리 사이트 호스트 — 내부 이동은 유입 경로가 아니다."""
+    hosts = {"claredex.com", "www.claredex.com", "localhost", "127.0.0.1"}
+    host = referrer_host(config.PUBLIC_BASE_URL)
+    if host:
+        hosts.add(host)
+    return hosts
+
+
+def classify_source(referrer: str | None = None, utm_source: str | None = None,
+                    own_hosts: Iterable[str] | None = None) -> str:
+    """레퍼러·UTM → 유입 채널(인스타그램·쓰레드·텔레그램·네이버·구글·직접 접속·기타)."""
+    host = referrer_host(referrer)
+    own = {h.lower() for h in (own_hosts if own_hosts is not None else site_hosts())}
+    if host and any(host == o or host.endswith("." + o) for o in own):
+        host = ""  # 같은 사이트 안에서 넘어온 경우
+    if host:
+        for channel, patterns in SOURCE_HOST_RULES:
+            if any(p in host for p in patterns):
+                return channel
+        return SOURCE_PREFIX
+    utm = str(utm_source or "").strip().lower()
+    if utm:
+        for channel, keys in SOURCE_UTM_RULES:
+            if utm in keys or any(utm.startswith(key + "_") or utm.startswith(key + "-") for key in keys):
+                return channel
+        return SOURCE_PREFIX
+    return "직접 접속"
+
+
+def _clean_text(value: Any, limit: int = 200) -> str:
+    text = str(value if value is not None else "").replace("\x00", " ").strip()
+    text = re.sub(r"[\r\n\t]+", " ", text)
+    return text[:limit]
+
+
+_ID_RE = re.compile(r"[A-Za-z0-9_-]{4,64}")
+
+
+def valid_visitor_id(value: Any) -> bool:
+    return bool(_ID_RE.fullmatch(str(value or "")))
+
+
+def record_visitor_event(conn: sqlite3.Connection, *, visitor_id: str, session_id: str, stage: str,
+                         path: str = "", detail_title: str = "", referrer: str = "",
+                         utm_source: str = "", utm_medium: str = "", utm_campaign: str = "",
+                         screen_w: int | None = None, when: str | None = None) -> dict[str, Any]:
+    """사람 방문의 화면 이벤트 1건을 세션·이벤트 원장에 남긴다.
+
+    - 세션이 없으면 지금 이 화면을 착지(landing)로 보고 유입 경로를 처음 한 번만 정한다(최초 유입 기준).
+    - max_stage 는 되돌아가지 않는다(메인으로 돌아와도 상세 도달 기록은 남는다).
+    - 같은 화면을 연달아 다시 보낸 경우 여정(breadcrumb)에는 한 번만 남긴다.
+    """
+    stage = str(stage or "").strip()
+    if stage not in STAGE_RANK:
+        raise ValueError(f"unknown stage: {stage}")
+    if not valid_visitor_id(visitor_id) or not valid_visitor_id(session_id):
+        raise ValueError("invalid visitor_id/session_id")
+
+    now = _clean_text(when, 40) if when else config.iso_kst()
+    if not re.match(r"\d{4}-\d{2}-\d{2}T", now):
+        now = config.iso_kst()
+    date_kst = now[:10]
+    rank = STAGE_RANK[stage]
+    label = STAGE_LABELS[stage]
+    path_text = _clean_text(path, 300)
+    title = _clean_text(detail_title, 200)
+    referrer_text = _clean_text(referrer, 500)
+    utm_s = _clean_text(utm_source, 80)
+    utm_m = _clean_text(utm_medium, 80)
+    utm_c = _clean_text(utm_campaign, 120)
+    try:
+        width = int(screen_w) if screen_w not in (None, "") else 0
+    except (TypeError, ValueError):
+        width = 0
+    device = "모바일" if 0 < width <= 820 else "데스크톱"
+    pageview = 1 if stage in PAGE_STAGES else 0
+
+    row = conn.execute("SELECT * FROM visitor_sessions WHERE session_id = ?", (session_id,)).fetchone()
+    if row is None:
+        channel = classify_source(referrer_text, utm_s)
+        journey = [{"stage": stage, "label": label, "short": STAGE_SHORT[stage],
+                    "path": path_text, "title": title, "at": now}]
+        conn.execute(
+            """INSERT INTO visitor_sessions (
+                   session_id, visitor_id, date_kst, started_at, last_seen_at, source_channel,
+                   referrer_url, referrer_host, utm_source, utm_medium, utm_campaign, landing_path,
+                   device_type, max_stage, max_stage_key, max_stage_label, last_path,
+                   last_detail_title, pageviews, journey_json, is_member)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (session_id, visitor_id, date_kst, now, now, channel, referrer_text or None,
+             referrer_host(referrer_text) or None, utm_s or None, utm_m or None, utm_c or None,
+             path_text or None, device, rank, stage, label, path_text or None, title or None,
+             pageview, json.dumps(journey, ensure_ascii=False), 1 if stage == "signup_complete" else 0),
+        )
+        max_stage, max_key, max_label = rank, stage, label
+    else:
+        max_stage = int(row["max_stage"] or 0)
+        max_key = str(row["max_stage_key"] or "landing")
+        max_label = str(row["max_stage_label"] or STAGE_LABELS["landing"])
+        if rank > max_stage:
+            max_stage, max_key, max_label = rank, stage, label
+        try:
+            journey = json.loads(row["journey_json"] or "[]")
+        except Exception:  # noqa: BLE001
+            journey = []
+        if not isinstance(journey, list):
+            journey = []
+        last = journey[-1] if journey else {}
+        if not (last.get("stage") == stage and (last.get("title") or "") == title
+                and (last.get("path") or "") == path_text):
+            journey.append({"stage": stage, "label": label, "short": STAGE_SHORT[stage],
+                            "path": path_text, "title": title, "at": now})
+            journey = journey[-40:]
+        conn.execute(
+            """UPDATE visitor_sessions
+                  SET last_seen_at = ?, max_stage = ?, max_stage_key = ?, max_stage_label = ?,
+                      last_path = ?, last_detail_title = COALESCE(?, last_detail_title),
+                      pageviews = pageviews + ?, journey_json = ?,
+                      is_member = CASE WHEN ? = 1 THEN 1 ELSE is_member END
+                WHERE session_id = ?""",
+            (now, max_stage, max_key, max_label, path_text or row["last_path"], title or None,
+             pageview, json.dumps(journey, ensure_ascii=False),
+             1 if stage == "signup_complete" else 0, session_id),
+        )
+
+    conn.execute(
+        """INSERT INTO visitor_events (session_id, visitor_id, date_kst, stage, stage_rank,
+                                       path, detail_title, created_at)
+           VALUES (?,?,?,?,?,?,?,?)""",
+        (session_id, visitor_id, date_kst, stage, rank, path_text or None, title or None, now),
+    )
+    conn.commit()
+    return {"recorded": True, "session_id": session_id, "visitor_id": visitor_id,
+            "stage": stage, "rank": rank, "max_stage": max_stage,
+            "max_stage_label": max_label, "device_type": device,
+            "date_kst": date_kst}
+
+
+def record_bot_hit(conn: sqlite3.Connection, user_agent: str | None, path: str = "",
+                   when: str | None = None) -> int:
+    """차단한 봇 요청 1건을 오늘 카운터에 더한다. 오늘 누적 건수를 돌려준다."""
+    now = _clean_text(when, 40) if when else config.iso_kst()
+    if not re.match(r"\d{4}-\d{2}-\d{2}T", now):
+        now = config.iso_kst()
+    day = now[:10]
+    conn.execute(
+        """INSERT INTO bot_hits_daily (date_kst, hits, last_user_agent, last_path, updated_at)
+           VALUES (?, 1, ?, ?, ?)
+           ON CONFLICT(date_kst) DO UPDATE SET
+               hits = hits + 1,
+               last_user_agent = excluded.last_user_agent,
+               last_path = excluded.last_path,
+               updated_at = excluded.updated_at""",
+        (day, _clean_text(user_agent, 300) or None, _clean_text(path, 200) or None, now),
+    )
+    conn.commit()
+    found = conn.execute("SELECT hits FROM bot_hits_daily WHERE date_kst = ?", (day,)).fetchone()
+    return int(found[0]) if found else 1
+
+
+def _pct(part: int | float, whole: int | float) -> float:
+    if not whole:
+        return 0.0
+    return round(float(part) / float(whole) * 100, 1)
+
+
+def visitor_today_summary(conn: sqlite3.Connection, today: str | None = None) -> dict[str, Any]:
+    """오늘의 순방문자·페이지뷰·가입·봇 차단 — 대시보드 KPI 카드용."""
+    day = today or config.now_kst().date().isoformat()
+    row = conn.execute(
+        """SELECT COUNT(DISTINCT visitor_id) AS visitors,
+                  SUM(CASE WHEN stage IN ('landing','signup_view') THEN 1 ELSE 0 END) AS pageviews,
+                  COUNT(DISTINCT CASE WHEN stage = 'signup_complete' THEN visitor_id END) AS signups
+             FROM visitor_events WHERE date_kst = ?""",
+        (day,)).fetchone()
+    sessions = conn.execute(
+        "SELECT COUNT(*) FROM visitor_sessions WHERE date_kst = ?", (day,)).fetchone()[0]
+    bots = conn.execute("SELECT hits FROM bot_hits_daily WHERE date_kst = ?", (day,)).fetchone()
+    visitors = int(row["visitors"] or 0)
+    signups = int(row["signups"] or 0)
+    return {
+        "date": day,
+        "visitors": visitors,
+        "pageviews": int(row["pageviews"] or 0),
+        "sessions": int(sessions or 0),
+        "signups": signups,
+        "bots_blocked": int(bots[0]) if bots else 0,
+        "signup_rate": _pct(signups, visitors),
+    }
+
+
+def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: int = 30,
+                      today: str | None = None) -> dict[str, Any]:
+    """운영자 '방문자 · 유입경로' 화면 데이터 (봇 제외)."""
+    days = max(1, min(int(days or 14), 90))
+    today_d = date.fromisoformat(today) if today else config.now_kst().date()
+    start_day = (today_d - timedelta(days=days - 1)).isoformat()
+    today_s = today_d.isoformat()
+    week_start = (today_d - timedelta(days=6)).isoformat()
+
+    daily_rows = {
+        str(r["date_kst"]): r for r in conn.execute(
+            """SELECT date_kst,
+                      COUNT(DISTINCT visitor_id) AS visitors,
+                      SUM(CASE WHEN stage IN ('landing','signup_view') THEN 1 ELSE 0 END) AS pageviews,
+                      COUNT(DISTINCT CASE WHEN stage = 'signup_complete' THEN visitor_id END) AS signups
+                 FROM visitor_events
+                WHERE date_kst BETWEEN ? AND ?
+                GROUP BY date_kst""", (start_day, today_s)).fetchall()
+    }
+    bot_rows = {str(r["date_kst"]): int(r["hits"] or 0) for r in conn.execute(
+        "SELECT date_kst, hits FROM bot_hits_daily WHERE date_kst BETWEEN ? AND ?",
+        (start_day, today_s)).fetchall()}
+
+    daily: list[dict[str, Any]] = []
+    for offset in range(days):
+        day = (today_d - timedelta(days=days - 1 - offset)).isoformat()
+        row = daily_rows.get(day)
+        daily.append({
+            "date": day,
+            "weekday": "월화수목금토일"[date.fromisoformat(day).weekday()],
+            "visitors": int(row["visitors"] or 0) if row else 0,
+            "pageviews": int(row["pageviews"] or 0) if row else 0,
+            "signups": int(row["signups"] or 0) if row else 0,
+            "bots_blocked": bot_rows.get(day, 0),
+        })
+
+    def _distinct_visitors(since: str, until: str = today_s) -> int:
+        found = conn.execute(
+            "SELECT COUNT(DISTINCT visitor_id) FROM visitor_events WHERE date_kst BETWEEN ? AND ?",
+            (since, until)).fetchone()
+        return int(found[0] or 0)
+
+    today_row = daily[-1] if daily else {"visitors": 0, "pageviews": 0, "signups": 0, "bots_blocked": 0}
+    summary = {
+        "date": today_s,
+        "visitors_today": today_row["visitors"],
+        "pageviews_today": today_row["pageviews"],
+        "signups_today": today_row["signups"],
+        "bots_blocked_today": today_row["bots_blocked"],
+        "sessions_today": int(conn.execute(
+            "SELECT COUNT(*) FROM visitor_sessions WHERE date_kst = ?", (today_s,)).fetchone()[0] or 0),
+        "visitors_7d": _distinct_visitors(week_start),
+        "visitors_14d": _distinct_visitors(start_day),
+        "visitors_window": _distinct_visitors(start_day),
+        "signups_window": sum(d["signups"] for d in daily),
+        "pageviews_window": sum(d["pageviews"] for d in daily),
+        "bots_window": sum(d["bots_blocked"] for d in daily),
+        "signup_rate_today": _pct(today_row["signups"], today_row["visitors"]),
+        "avg_daily_visitors": round(sum(d["visitors"] for d in daily) / max(1, len(daily)), 1),
+    }
+
+    sources = []
+    for r in conn.execute(
+            """SELECT source_channel AS channel,
+                      COUNT(*) AS sessions,
+                      COUNT(DISTINCT visitor_id) AS visitors,
+                      SUM(CASE WHEN is_member = 1 THEN 1 ELSE 0 END) AS signups,
+                      SUM(pageviews) AS pageviews
+                 FROM visitor_sessions WHERE date_kst BETWEEN ? AND ?
+                GROUP BY source_channel ORDER BY visitors DESC, sessions DESC""",
+            (start_day, today_s)).fetchall():
+        sources.append({
+            "channel": str(r["channel"]),
+            "sessions": int(r["sessions"] or 0),
+            "visitors": int(r["visitors"] or 0),
+            "signups": int(r["signups"] or 0),
+            "pageviews": int(r["pageviews"] or 0),
+            "conversion": _pct(int(r["signups"] or 0), int(r["sessions"] or 0)),
+        })
+
+    campaigns = [{
+        "name": str(r["name"]),
+        "channel": str(r["channel"]),
+        "visitors": int(r["visitors"] or 0),
+        "sessions": int(r["sessions"] or 0),
+    } for r in conn.execute(
+        """SELECT TRIM(utm_campaign) AS name, source_channel AS channel,
+                  COUNT(DISTINCT visitor_id) AS visitors, COUNT(*) AS sessions
+             FROM visitor_sessions
+            WHERE date_kst BETWEEN ? AND ? AND TRIM(COALESCE(utm_campaign, '')) <> ''
+            GROUP BY TRIM(utm_campaign), source_channel
+            ORDER BY visitors DESC, sessions DESC LIMIT 8""",
+        (start_day, today_s)).fetchall()]
+
+    referrers = [{
+        "name": str(r["host"]),
+        "channel": str(r["channel"]),
+        "visitors": int(r["visitors"] or 0),
+        "sessions": int(r["sessions"] or 0),
+    } for r in conn.execute(
+        """SELECT referrer_host AS host, source_channel AS channel,
+                  COUNT(DISTINCT visitor_id) AS visitors, COUNT(*) AS sessions
+             FROM visitor_sessions
+            WHERE date_kst BETWEEN ? AND ? AND TRIM(COALESCE(referrer_host, '')) <> ''
+            GROUP BY referrer_host, source_channel
+            ORDER BY visitors DESC, sessions DESC LIMIT 8""",
+        (start_day, today_s)).fetchall()]
+
+    stage_counts = {str(r[0]): int(r[1]) for r in conn.execute(
+        """SELECT stage, COUNT(DISTINCT session_id) FROM visitor_events
+            WHERE date_kst BETWEEN ? AND ? GROUP BY stage""",
+        (start_day, today_s)).fetchall()}
+    total_sessions = int(conn.execute(
+        "SELECT COUNT(*) FROM visitor_sessions WHERE date_kst BETWEEN ? AND ?",
+        (start_day, today_s)).fetchone()[0] or 0)
+    landing_reached = stage_counts.get("landing", 0)
+    funnel = []
+    previous = None
+    for key in STAGE_ORDER:
+        # 각 단계는 '그 화면에 실제로 도달한 세션'을 센다(최고 단계로 되메우지 않는다).
+        reached = stage_counts.get(key, 0)
+        drop = 0 if previous is None else max(0, previous - reached)
+        funnel.append({
+            "stage": key,
+            "rank": STAGE_RANK[key],
+            "label": STAGE_LABELS[key],
+            "reached": reached,
+            "drop": drop,
+            "drop_pct": _pct(drop, previous) if previous else 0.0,
+            "of_landing_pct": _pct(reached, landing_reached),
+        })
+        previous = reached
+
+    journeys = []
+    for row in conn.execute(
+            "SELECT * FROM visitor_sessions ORDER BY last_seen_at DESC LIMIT ?",
+            (max(1, int(journey_limit)),)).fetchall():
+        try:
+            trail = json.loads(row["journey_json"] or "[]")
+        except Exception:  # noqa: BLE001
+            trail = []
+        if not isinstance(trail, list):
+            trail = []
+        vid = str(row["visitor_id"] or "")
+        journeys.append({
+            "session_id": str(row["session_id"]),
+            "visitor_id": vid,
+            "visitor_tag": f"익명 · {vid[:4].upper()}" if vid else "익명",
+            "device_type": str(row["device_type"] or "데스크톱"),
+            "source_channel": str(row["source_channel"] or "직접 접속"),
+            "referrer_url": row["referrer_url"],
+            "referrer_host": row["referrer_host"],
+            "utm_source": row["utm_source"],
+            "utm_medium": row["utm_medium"],
+            "utm_campaign": row["utm_campaign"],
+            "landing_path": row["landing_path"],
+            "max_stage": int(row["max_stage"] or 1),
+            "max_stage_label": str(row["max_stage_label"] or STAGE_LABELS["landing"]),
+            "last_path": row["last_path"],
+            "last_detail_title": row["last_detail_title"],
+            "pageviews": int(row["pageviews"] or 0),
+            "is_member": bool(row["is_member"]),
+            "started_at": row["started_at"],
+            "last_seen_at": row["last_seen_at"],
+            "journey": trail[-12:],
+        })
+
+    return {
+        "days": days,
+        "range": {"start": start_day, "end": today_s},
+        "generated_at": config.iso_kst(),
+        "summary": summary,
+        "daily": daily,
+        "sources": sources,
+        "campaigns": campaigns,
+        "referrers": referrers,
+        "funnel": funnel,
+        "journeys": journeys,
+        "stages": [{"stage": k, "rank": STAGE_RANK[k], "label": STAGE_LABELS[k]} for k in STAGE_ORDER],
+        "channels": list(SOURCE_CHANNELS),
+        "total_sessions": total_sessions,
+    }
 
 
 if __name__ == "__main__":

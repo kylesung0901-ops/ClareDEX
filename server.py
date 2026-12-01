@@ -110,6 +110,7 @@ _admin_login_fails: dict[str, list[float]] = {}  # client ip → 실패 시각 �
 ENGAGEMENT_RATE_LIMITS: dict[str, tuple[int, float]] = {
     "comments": (5, 60.0),    # 60초에 댓글 5개
     "reactions": (30, 60.0),  # 60초에 반응 30회
+    "track": (180, 60.0),     # 60초에 화면 이벤트 180건 (사람 1명이 낼 수 있는 양보다 넉넉하다)
 }
 ENGAGEMENT_RATE_MESSAGE = "잠시 후 다시 시도해 주세요."
 _engagement_rate_lock = threading.Lock()
@@ -927,6 +928,8 @@ def build_overview() -> dict:
         posts_today = db.count_posts_since(conn, today)
         comments_total = db.count_comments(conn)
         comments_today = db.count_comments(conn, since_day=today)
+        # 봇을 제외한 오늘의 사람 방문 — 대시보드 KPI 카드와 '방문자 · 유입경로' 탭이 같은 값을 본다.
+        visitors = db.visitor_today_summary(conn, today)
     state = collector_state()
     last = state.get("last") or {}
     categories = [
@@ -951,6 +954,10 @@ def build_overview() -> dict:
             "drafts_today": drafts_today,
             "comments_total": comments_total,
             "comments_today": comments_today,
+            "visitors_today": visitors["visitors"],
+            "pageviews_today": visitors["pageviews"],
+            "bots_blocked_today": visitors["bots_blocked"],
+            "visitor_signup_rate": visitors["signup_rate"],
             "collector": {
                 "running": bool(state.get("running")),
                 "last_run_at": last.get("last_run_at"),
@@ -962,6 +969,7 @@ def build_overview() -> dict:
             },
         },
         "trend": users["series"],
+        "visitors": visitors,
         "categories": categories,
         "sources": sources,
         "providers": providers,
@@ -1064,6 +1072,75 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Robots-Tag", "noindex, nofollow")
         self.end_headers()
+
+    def _request_headers(self) -> dict[str, str]:
+        """헤더를 소문자 키 dict 로 — 봇 판별이 대소문자에 흔들리지 않게."""
+        try:
+            return {str(k).lower(): str(v) for k, v in self.headers.items()}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _note_bot_hit(self, route: str) -> None:
+        """공개 페이지 GET 이 봇이면 오늘 차단 카운터에 남긴다(사람 요청은 아무 것도 하지 않는다)."""
+        ua = self.headers.get("User-Agent") or ""
+        if not db.is_bot_request(ua, self._request_headers()):
+            return
+        try:
+            with db.session() as conn:
+                db.record_bot_hit(conn, ua, route)
+        except Exception:  # noqa: BLE001 — 카운터 기록이 페이지 응답을 막지 않는다
+            pass
+
+    def _handle_track(self, body: dict) -> None:
+        """POST /api/track — 사람 방문의 화면 이벤트 1건.
+
+        봇은 세션으로 남기지 않고 차단 카운터만 올린다(navigator.webdriver 도 봇으로 본다).
+        한도 초과는 조용히 버린다(계측이 사용자 화면을 막지 않는다).
+        """
+        ua = self.headers.get("User-Agent") or ""
+        raw_wd = body.get("webdriver")
+        webdriver = (raw_wd is True) or str(raw_wd).strip().lower() in ("1", "true", "yes", "on")
+        if db.is_bot_request(ua, self._request_headers(), webdriver=webdriver):
+            try:
+                with db.session() as conn:
+                    db.record_bot_hit(conn, ua, str(body.get("path") or ""))
+            except Exception:  # noqa: BLE001
+                pass
+            self._send_json({"ok": True, "recorded": False, "reason": "bot"}, 200)
+            return
+
+        limited, retry_after = engagement_rate_status("track", self._client_ip())
+        if limited:
+            self._send_json({"ok": True, "recorded": False, "reason": "rate_limited",
+                             "retry_after": retry_after}, 200)
+            return
+
+        stage = str(body.get("stage") or "").strip()
+        if stage not in db.STAGE_RANK:
+            self._send_json({"ok": False, "code": "invalid_stage",
+                             "error": "알 수 없는 화면 단계입니다.",
+                             "allowed": list(db.STAGE_ORDER)}, 400)
+            return
+        try:
+            with db.session() as conn:
+                result = db.record_visitor_event(
+                    conn,
+                    visitor_id=str(body.get("visitor_id") or ""),
+                    session_id=str(body.get("session_id") or ""),
+                    stage=stage,
+                    path=str(body.get("path") or ""),
+                    detail_title=str(body.get("detail_title") or ""),
+                    referrer=str(body.get("referrer") or ""),
+                    utm_source=str(body.get("utm_source") or ""),
+                    utm_medium=str(body.get("utm_medium") or ""),
+                    utm_campaign=str(body.get("utm_campaign") or ""),
+                    screen_w=body.get("screen_w"),
+                )
+        except ValueError as exc:
+            self._send_json({"ok": False, "code": "invalid_track", "error": str(exc)}, 400)
+            return
+        engagement_rate_record("track", self._client_ip())
+        self._send_json({"ok": True, **result}, 200)
 
     def _engagement_limited(self, kind: str) -> bool:
         """한도 초과면 429 + 한국어 안내를 보내고 True."""
@@ -1477,6 +1554,10 @@ class Handler(BaseHTTPRequestHandler):
         route = unquote(parsed.path)
         qs = parse_qs(parsed.query)
 
+        # 공개 페이지를 긁어 가는 봇은 방문자로 세지 않고, 차단 카운터에만 남긴다.
+        if route in ("", "/", "/index.html", "/signup", "/signup/", "/signup.html"):
+            self._note_bot_hit(route or "/")
+
         if route == "/api/ticker":
             self._send_json(get_ticker(), 200)
             return
@@ -1594,6 +1675,19 @@ class Handler(BaseHTTPRequestHandler):
             if not self._require_admin():
                 return
             self._send_json(build_overview())
+            return
+        if route == "/api/admin/analytics":
+            # 사람 방문만 (봇 차단) — 일별 순방문자·유입경로·화면 도달 퍼널·최근 여정
+            if not self._require_admin():
+                return
+            raw_days = (qs.get("days") or ["14"])[0]
+            try:
+                days = max(1, min(int(raw_days), 90))
+            except (TypeError, ValueError):
+                days = 14
+            with db.session() as conn:
+                payload = db.visitor_analytics(conn, days=days)
+            self._send_json({"ok": True, **payload})
             return
         if route == "/api/admin/users":
             if not self._require_admin():
@@ -1831,6 +1925,11 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json_body()
         if body is None:
             self._send_json({"ok": False, "error": "JSON 본문이 필요합니다."}, 400)
+            return
+
+        # ---------------------------------------------------- 방문자 화면 추적 (공개 · 봇 제외)
+        if route == "/api/track":
+            self._handle_track(body)
             return
 
         # ---------------------------------------------------- 반응(좋아요·별표·호재·주의)
