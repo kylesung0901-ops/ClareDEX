@@ -41,6 +41,16 @@
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
   ));
   const num = (n) => (n == null || isNaN(n) ? "—" : Number(n).toLocaleString("ko-KR"));
+  /* 글 제목에 섞여 들어온 HTML 엔티티(&middot; 등)를 화면에서 바로 펼친다(서버도 디코딩한다). */
+  const ENTITIES = { middot: "·", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", hellip: "…",
+    mdash: "—", ndash: "–", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", bull: "•", times: "×", deg: "°" };
+  const decodeEntities = (s) => String(s == null ? "" : s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, body) => {
+    if (body.charAt(0) === "#") {
+      const code = body.charAt(1).toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      return isNaN(code) || code > 0x10ffff ? m : String.fromCodePoint(code);
+    }
+    return Object.prototype.hasOwnProperty.call(ENTITIES, body) ? ENTITIES[body] : m;
+  });
   const pad = (n) => String(n).padStart(2, "0");
 
   function fmtDate(iso) {
@@ -490,6 +500,9 @@
     })));
     renderDist($("#visitorCampaignDist"), (d.campaigns || []).map((x) => ({ name: x.name, count: x.visitors })));
     renderDist($("#visitorReferrerDist"), (d.referrers || []).map((x) => ({ name: x.name, count: x.visitors })));
+    renderDiagnostics(d.diagnostics || [], d);
+    renderSignupSteps(d.signup_steps || [], d.gate || {});
+    renderVisitorFacts(d);
     renderFunnel(d.funnel || []);
     renderJourneys(d.journeys || []);
 
@@ -558,15 +571,99 @@
     box.innerHTML = steps.map((s) => {
       const width = Math.max(2, ((s.reached || 0) / base) * 100);
       const dropText = s.rank === 1 ? "시작" : (s.drop ? `-${num(s.drop)} (${pct(s.drop_pct)})` : "이탈 없음");
+      const exact = Number(s.exact || 0);
+      const exactNote = exact < (s.reached || 0) ? `<small>직접 ${num(exact)}</small>` : "";
       return `<div class="funnel-row">
         <span class="funnel-step">${s.rank}</span>
         <span class="funnel-label">${esc(s.label)}</span>
         <span class="funnel-track"><i style="width:${width.toFixed(1)}%"></i></span>
-        <span class="funnel-count">${num(s.reached)}<small>세션</small></span>
+        <span class="funnel-count">${num(s.reached)}${exactNote}<small>세션</small></span>
         <span class="funnel-drop${s.drop ? " has-drop" : ""}" title="직전 단계 대비 이탈">${esc(dropText)}</span>
         <span class="funnel-ratio">${pct(s.of_landing_pct)}</span>
       </div>`;
     }).join("");
+  }
+
+  /* 🩺 자동 병목 진단 — 약한 곳 1순위부터, 바로 할 일과 함께 */
+  const DIAG_TONE = { "주의": "bad", "보통": "warn", "양호": "ok" };
+  function renderDiagnostics(items, d) {
+    const box = $("#visitorDiagList");
+    const meta = $("#visitorDiagMeta");
+    if (!box) return;
+    if (meta) {
+      const worst = items.find((x) => x.severity !== "양호");
+      meta.textContent = worst
+        ? `1순위 · ${worst.area} · 최근 ${d && d.days ? d.days : ""}일 기준`
+        : `최근 ${d && d.days ? d.days : ""}일 · 큰 병목 없음`;
+    }
+    if (!items.length) {
+      box.innerHTML = '<div class="empty-note">표시할 진단이 없습니다.</div>';
+      return;
+    }
+    box.innerHTML = items.map((item, i) => {
+      const tone = DIAG_TONE[item.severity] || "warn";
+      return `<div class="diag-row${i === 0 ? " is-top" : ""}">
+        <div class="diag-row-head">
+          <span class="diag-sev ${tone}">${esc(item.severity || "보통")}</span>
+          <span class="diag-area">${esc(item.area || "")}</span>
+          <span class="diag-metric">${esc(item.metric || "")}</span>
+        </div>
+        <p class="diag-finding">${esc(item.finding || "")}</p>
+        <p class="diag-action"><b>바로 할 일</b>${esc(item.action || "")}</p>
+      </div>`;
+    }).join("");
+  }
+
+  /* 가입 화면 안 세부 단계 — 번호 입력 전 / 인증번호 요청 전 / 입력 단계 */
+  function renderSignupSteps(steps, gate) {
+    const box = $("#visitorSignupSteps");
+    if (!box) return;
+    if (!steps.length) {
+      box.innerHTML = '<div class="empty-note">가입 화면 기록이 없습니다.</div>';
+    } else {
+      const base = Math.max(1, steps[0].reached || 0);
+      box.innerHTML = steps.map((s, idx) => {
+        const width = s.reached ? Math.max(2, (s.reached / base) * 100) : 0;
+        const dropText = idx === 0 ? "가입 화면 입장" : (s.drop ? `-${num(s.drop)} (${pct(s.drop_pct)})` : "이탈 없음");
+        return `<div class="funnel-row diag-step">
+          <span class="funnel-step">${idx + 1}</span>
+          <span class="funnel-label">${esc(s.label)}</span>
+          <span class="funnel-track"><i style="width:${width.toFixed(1)}%"></i></span>
+          <span class="funnel-count">${num(s.reached)}<small>세션</small></span>
+          <span class="funnel-drop${s.drop ? " has-drop" : ""}">${esc(dropText)}</span>
+          <span class="funnel-ratio">${pct(s.of_view_pct)}</span>
+        </div>`;
+      }).join("");
+    }
+    const note = $("#visitorGateNote");
+    if (note) {
+      const hits = Number(gate.hits || 0);
+      note.textContent = hits
+        ? `S등급 잠금·무료 가입 게이트 클릭 ${num(hits)}세션 중 ${num(gate.to_signup || 0)}세션이 가입 화면까지 옴 (${pct(gate.to_signup_pct)}).`
+        : "아직 S등급 잠금·무료 가입 게이트 클릭 기록이 없습니다.";
+    }
+  }
+
+  /* 체류 · 유입 태그 · 게이트 전환을 한눈에 */
+  function renderVisitorFacts(d) {
+    const box = $("#visitorFacts");
+    if (!box) return;
+    const dwell = d.dwell || {};
+    const utm = d.utm || {};
+    const gate = d.gate || {};
+    const rows = [
+      ["평균 체류", dwell.sessions ? `${num(dwell.avg_sec)}초` : "—",
+        dwell.sessions ? `중간값 ${num(dwell.median_sec)}초 · ${num(dwell.sessions)}세션 기록` : "체류 기록 없음"],
+      ["UTM 태그 유입", pct(utm.tagged_pct),
+        `태그 ${num(utm.tagged_sessions)}세션 · 직접 접속 ${num(utm.direct_sessions)}세션`],
+      ["게이트 → 가입 화면", gate.hits ? pct(gate.to_signup_pct) : "—",
+        gate.hits ? `클릭 ${num(gate.hits)}세션 중 ${num(gate.to_signup || 0)}세션` : "게이트 클릭 기록 없음"]
+    ];
+    box.innerHTML = rows.map(([label, value, sub]) => `<div class="diag-fact">
+      <span class="diag-fact-label">${esc(label)}</span>
+      <b class="diag-fact-value">${esc(value)}</b>
+      <span class="diag-fact-sub">${esc(sub)}</span>
+    </div>`).join("");
   }
 
   function renderJourneys(items) {
@@ -580,17 +677,23 @@
       if (v.referrer_host) where.push(v.referrer_host);
       if (v.utm_campaign) where.push(`campaign:${v.utm_campaign}`);
       if (!v.referrer_host && !v.utm_campaign) where.push("레퍼러 없음");
+      const utmBadge = v.utm_source
+        ? `<span class="utm-badge" title="UTM 유입 태그">utm:${esc(decodeEntities(v.utm_source))}</span>`
+        : '<span class="utm-badge is-off" title="UTM 태그가 없어 직접 접속으로 남았습니다">UTM 없음</span>';
+      const title = decodeEntities(v.last_detail_title || "");
       const trail = (v.journey || []).map((step, idx) => {
         const label = step.short || step.label || step.stage || "";
-        const detail = step.title ? ` · ${step.title}` : "";
+        const stepTitle = decodeEntities(step.title || "");
+        const detail = stepTitle ? ` · ${stepTitle}` : "";
         const when = step.at ? ` · ${fmtDate(step.at)}` : "";
-        return `${idx ? '<span class="trail-arrow" aria-hidden="true">→</span>' : ""}<span class="trail-chip" title="${esc((step.label || "") + detail + when + (step.path ? " · " + step.path : ""))}">${esc(label)}${step.title ? `<b>${esc(String(step.title).slice(0, 16))}${String(step.title).length > 16 ? "…" : ""}</b>` : ""}</span>`;
+        return `${idx ? '<span class="trail-arrow" aria-hidden="true">→</span>' : ""}<span class="trail-chip" title="${esc((step.label || "") + detail + when + (step.path ? " · " + step.path : ""))}">${esc(label)}${stepTitle ? `<b>${esc(stepTitle.slice(0, 16))}${stepTitle.length > 16 ? "…" : ""}</b>` : ""}</span>`;
       }).join("") || '<span class="cell-sub">기록 없음</span>';
+      const dwellText = v.dwell_sec ? `체류 ${num(v.dwell_sec)}초` : "체류 —";
       return `<tr>
         <td><span class="cell-title">${esc(v.visitor_tag)}</span><span class="cell-sub"><span class="device-tag">${esc(v.device_type)}</span>${v.is_member ? ' <span class="tag-gold">가입</span>' : ""}</span></td>
-        <td><span class="cell-title">${esc(v.source_channel)}</span><span class="cell-sub">${esc(where.slice(1).join(" · "))}</span></td>
-        <td class="mono path-cell"><span class="cell-title" title="${esc(v.landing_path || "")}">${esc(shortPath(v.landing_path))}</span><span class="cell-sub">PV ${num(v.pageviews)}</span></td>
-        <td><span class="stage-pill r${v.max_stage}">${esc(v.max_stage_label)}</span>${v.last_detail_title ? `<span class="cell-sub detail-hit" title="${esc(v.last_detail_title)}">${esc(String(v.last_detail_title).slice(0, 24))}${String(v.last_detail_title).length > 24 ? "…" : ""}</span>` : ""}</td>
+        <td><span class="cell-title">${esc(v.source_channel)}</span><span class="cell-sub">${esc(where.slice(1).join(" · "))}${utmBadge}</span></td>
+        <td class="mono path-cell"><span class="cell-title" title="${esc(v.landing_path || "")}">${esc(shortPath(v.landing_path))}</span><span class="cell-sub">PV ${num(v.pageviews)} · ${esc(dwellText)}</span></td>
+        <td><span class="stage-pill r${v.max_stage}">${esc(v.max_stage_label)}</span>${title ? `<span class="cell-sub detail-hit" title="${esc(title)}">${esc(title.slice(0, 24))}${title.length > 24 ? "…" : ""}</span>` : ""}</td>
         <td><span class="trail">${trail}</span></td>
         <td class="num"><span class="cell-title">${esc(rel(v.last_seen_at))}</span><span class="cell-sub">시작 ${esc(shortWhen(v.started_at))}</span></td>
       </tr>`;

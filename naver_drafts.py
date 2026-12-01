@@ -12,6 +12,7 @@ import difflib
 import sys
 
 import config
+import utm
 
 config.load_env()
 
@@ -111,7 +112,7 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
         f"<p {P}>{telegram_cta}</p>"
         f'<p {LINK_P}><a href="{config.TELEGRAM_URL}" target="_blank" rel="noopener">텔레그램 채널 열기 ↗</a></p>'
         f"<p {P}>{web_cta}</p>"
-        f'<p {LINK_P}><a href="{config.WEB_URL}" target="_blank" rel="noopener">클레어덱스 웹에서 보기 ↗</a></p>'
+        f'<p {LINK_P}><a href="{utm.tag_url(config.WEB_URL, "naver_blog")}" target="_blank" rel="noopener">클레어덱스 웹에서 보기 ↗</a></p>'
         f"{content.COMPLIANCE_HTML}"
         "</div>"
     )
@@ -140,7 +141,7 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
             "[클레어덱스]",
             web_cta,
             "",
-            config.WEB_URL,
+            utm.tag_url(config.WEB_URL, "naver_blog"),
             "",
             f"{config.DISCLAIMER}",
         ]

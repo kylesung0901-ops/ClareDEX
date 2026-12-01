@@ -487,11 +487,11 @@ def server_checks(port: int) -> None:
         check("<label for=\"phone\">비상벨 받을 번호</label>" in signup_html
               and 'data-default-label="번호 확인"' in signup_html
               and ">번호 확인</button>" in signup_html
-              and "내가 고른 조건으로 비상벨 켜기" in signup_html
+              and "가입 완료 · 비상벨 켜기" in signup_html
               and "휴대폰 인증을 마치면 비상벨이 켜집니다" not in signup_html
               and "광고 전화나 제3자 판매에는 쓰지 않습니다" not in signup_html
               and "앱 설치 없이 문자로만 받으며, 원할 때 언제든 바로 끌 수 있습니다." in signup_html,
-              "2단계 카피: 비상벨 받을 번호 · 번호 확인 · 내가 고른 조건으로 비상벨 켜기 (방어적 문구 제거)")
+              "2단계 카피: 비상벨 받을 번호 · 번호 확인 · 가입 완료·비상벨 켜기 (방어적 문구 제거)")
         check("커뮤니티·뉴스가 돌기 전, 내가 정한 기준선만 조용히 짚어드립니다." in signup_html
               and "잠든 사이 내 종목" in signup_html,
               "STEP 2 서브카피: 잠든 사이 · 커뮤니티·뉴스가 돌기 전 기준선")
@@ -796,6 +796,75 @@ def server_checks(port: int) -> None:
               "최근 방문자 여정에 누가·어디서·어느 화면까지 기록", f"{len(journeys)}세션")
         check(all("visitor_tag" in j and "source_channel" in j for j in journeys),
               "여정 행: 익명 방문자 태그 · 유입 채널 포함")
+
+        # ── PR #34: 세부 단계 · 체류 시간 · 누적 퍼널 · 자동 진단
+        gate = http(base + "/api/track", "POST", {
+            "visitor_id": "verifyvisitor01", "session_id": "testsessverify01", "stage": "s_gate_hit",
+            "detail_title": "상단 내 폰으로 받기",
+        }, extra_headers={"User-Agent": human_ua})
+        gate_body = json.loads(gate[2])
+        check(gate[0] == 200 and gate_body.get("recorded") is True and gate_body.get("max_stage") == 3,
+              "POST /api/track → S등급 게이트 클릭(s_gate_hit) 기록 · 퍼널 계단은 그대로",
+              f"HTTP {gate[0]} max_stage={gate_body.get('max_stage')}")
+        for stage_name in ("signup_view", "signup_phone_start", "signup_otp_sent"):
+            status, _, raw = http(base + "/api/track", "POST", {
+                "visitor_id": "verifyvisitor01", "session_id": "testsessverify01",
+                "stage": stage_name, "path": "/signup.html",
+            }, extra_headers={"User-Agent": human_ua})
+            parsed = json.loads(raw)
+            check(status == 200 and parsed.get("recorded") is True,
+                  f"POST /api/track → {stage_name} 기록 (가입 세부 이탈 측정)", f"HTTP {status}")
+        status, _, raw = http(base + "/api/track", "POST", {
+            "visitor_id": "verifyvisitor01", "session_id": "testsessverify01",
+            "stage": "dwell", "dwell_ms": 5200, "path": "/signup.html",
+        }, extra_headers={"User-Agent": human_ua})
+        dwell_body = json.loads(raw)
+        check(status == 200 and dwell_body.get("dwell_ms") == 5200,
+              "POST /api/track → 체류 시간(dwell_ms) 기록 (개인정보 없음)", f"HTTP {status}")
+
+        http(base + "/api/track", "POST", {
+            "visitor_id": "verifyvisitor01", "session_id": "testsessverify01", "stage": "detail_modal",
+            "path": "/", "detail_title": "한국&middot;일본 반도체",
+        }, extra_headers={"User-Agent": human_ua})
+        status, _, raw = http(base + "/api/admin/analytics?days=14", cookie=admin_cookie)
+        v34 = json.loads(raw)
+        steps = {s.get("stage"): s for s in (v34.get("funnel") or [])}
+        counts = [s.get("reached") for s in (v34.get("funnel") or [])]
+        check(status == 200 and counts == sorted(counts, reverse=True)
+              and all(float(s.get("drop_pct") or 0) >= 0 for s in v34.get("funnel") or []),
+              "퍼널 누적 보정: 상위 단계로 바로 가도 도달 수가 역전되지 않음",
+              " → ".join(str(c) for c in counts))
+        check(all(k in (v34.get("funnel") or [{}])[0] for k in ("reached", "exact", "drop_pct")),
+              "퍼널 단계: 누적 도달(reached) + 직접 도달(exact) 구분")
+        signup_steps = v34.get("signup_steps") or []
+        check([s.get("stage") for s in signup_steps] == list(db.SIGNUP_MICRO_ORDER)
+              and all("drop_pct" in s for s in signup_steps),
+              "가입 화면 세부 단계(화면 → 번호 입력 → 인증번호 발송 → 완료) 집계",
+              " → ".join(s.get("label", "") for s in signup_steps))
+        gate_payload = v34.get("gate") or {}
+        check(gate_payload.get("hits", 0) >= 1 and "to_signup_pct" in gate_payload,
+              "게이트 클릭 → 가입 화면 전환 집계", f"hits={gate_payload.get('hits')}")
+        utm_payload = v34.get("utm") or {}
+        check("tagged_pct" in utm_payload and "direct_sessions" in utm_payload,
+              "UTM 태그 부착 비중 집계 (직접 접속과 구분)",
+              f"태그 {utm_payload.get('tagged_pct')}%")
+        dwell_payload = v34.get("dwell") or {}
+        check("avg_sec" in dwell_payload and "median_sec" in dwell_payload,
+              "체류 시간 평균·중간값 집계", f"평균 {dwell_payload.get('avg_sec')}초")
+        diags = v34.get("diagnostics") or []
+        check(bool(diags) and all(set(d) >= {"severity", "area", "metric", "finding", "action"} for d in diags)
+              and all(d.get("severity") in ("주의", "보통", "양호") for d in diags),
+              "자동 병목 진단: 심각도·영역·지표·발견·처방 5필드",
+              (diags[0].get("area", "") if diags else "없음"))
+        check(bool(diags) and diags[0].get("severity") in ("주의", "보통", "양호")
+              and ("이탈" in (diags[0].get("area") or "") or (diags[0].get("area") == "표본")),
+              "자동 병목 진단: 1순위에 가장 약한 구간(표본 부족이면 표본이라고 명시)",
+              (diags[0].get("area", "") if diags else "없음"))
+        with db.session() as conn:
+            title_row = conn.execute(
+                "SELECT last_detail_title FROM visitor_sessions WHERE session_id = 'testsessverify01'").fetchone()
+        check(title_row is not None and title_row[0] == "한국·일본 반도체",
+              "HTML 엔티티 디코딩: &middot; 이 실제 문자로 저장됨", str(title_row[0] if title_row else ""))
 
         with db.session() as conn:
             conn.execute("DELETE FROM visitor_events WHERE session_id LIKE 'testsessverify%'")
@@ -2655,13 +2724,65 @@ def static_checks() -> None:
     track_js_path = config.PUBLIC_DIR / "assets" / "track.js"
     track_js = track_js_path.read_text(encoding="utf-8") if track_js_path.exists() else ""
     check(track_js_path.exists() and "/api/track" in track_js and "navigator.webdriver" in track_js
-          and "sendBeacon" in track_js and "pagehide" not in track_js,
-          "track.js: 공개 화면 공통 계측 (봇 자기표시 · sendBeacon)")
+          and "sendBeacon" in track_js and "pagehide" in track_js and "visibilitychange" in track_js
+          and "dwell_ms" in track_js and "s_gate_hit" in track_js,
+          "track.js: 공개 화면 공통 계측 (봇 자기표시 · sendBeacon · 체류시간 · 게이트 클릭)")
     check('src="assets/track.js' in index_html and 'src="assets/track.js' in signup_html,
           "메인·가입 화면에 track.js 로드")
     check('track("detail_modal", { title: post.title })' in index_html
           and 'track("alert_or_schedule"' in index_html and "trackExplore" in index_html,
           "메인 계측: 피드 탐색·상세 모달(글 제목)·비상벨/일정")
+
+    # ── PR #34 상단 10초 '내 이득' 체험 · 게이트 클릭 계측 · 가입창 3탭화
+    check('id="ahaPreview"' in index_html and 'id="ahaCta"' in index_html
+          and "방금 뜬 S등급, 내 폰엔 이렇게 옵니다" in index_html
+          and "내 폰으로 바로 받기" in index_html and "AHA_SAMPLES" in index_html,
+          "메인 히어로 바로 아래: '내 폰엔 이렇게 옵니다' 1탭 비상벨 체험 + 가입 버튼")
+    check("gateTrack" in index_html and "ClareDEXTrack.gate" in index_html
+          and '["#flowCta", "S등급 잠금 카드"]' in index_html
+          and '["#ahaCta", "상단 내 폰으로 받기"]' in index_html,
+          "게이트 클릭 계측: 상단 CTA · 잠금 카드 · 전환 바에서 s_gate_hit 전송")
+    check("alert_or_schedule" in index_html and "상단 비상벨 체험" in index_html,
+          "1탭 체험이 퍼널 '비상벨·일정' 단계로 기록")
+    check('id="optionalBox"' in signup_html and "<details" in signup_html
+          and "이메일 · 성함 · 비밀번호" in signup_html and "나중에 설정 · 선택" in signup_html
+          and 'id="alertPanelBox"' in signup_html,
+          "가입 화면: 이메일·성함·비밀번호를 선택 접힘으로 내려 3탭(자산·번호·인증번호) 유지")
+    check('stage("signup_phone_start"' in signup_html and 'stage("signup_otp_sent"' in signup_html,
+          "가입 화면 계측: 번호 입력 시작 · 인증번호 발송 단계 전송")
+    check("password && password.length < 4" in signup_html and "password: password || undefined" in signup_html
+          and "비워 두면 문자 인증으로 로그인" in signup_html,
+          "가입 화면: 비밀번호는 선택(비우면 문자 인증 로그인) · 빈 값은 전송하지 않음")
+    utm_path = config.BASE_DIR / "utm.py"
+    utm_src = utm_path.read_text(encoding="utf-8") if utm_path.exists() else ""
+    check(utm_path.exists() and "def tag_url" in utm_src and "def site_link" in utm_src
+          and "utm_source" in utm_src and "utm_medium" in utm_src,
+          "UTM 헬퍼: 우리 사이트 링크에 utm_source·utm_medium 부착(tag_url·site_link)")
+    autopilot_src = (config.BASE_DIR / "sns_autopilot.py").read_text(encoding="utf-8")
+    studio_src = (config.BASE_DIR / "sns_studio.py").read_text(encoding="utf-8")
+    insights_src = (config.BASE_DIR / "insights_collector.py").read_text(encoding="utf-8")
+    naver_drafts_src = (config.BASE_DIR / "naver_drafts.py").read_text(encoding="utf-8")
+    check(all("utm" in src for src in (autopilot_src, studio_src, insights_src, naver_drafts_src))
+          and 'utm.site_link("threads")' in autopilot_src and 'utm.tag_url(link, "telegram")' in autopilot_src
+          and "site_link('instagram')" in studio_src
+          and 'utm.site_link("telegram")' in insights_src
+          and 'utm.tag_url(config.WEB_URL, "naver_blog")' in naver_drafts_src,
+          "발행 경로 UTM: 텔레그램·쓰레드·인스타그램·네이버 블로그 링크에 자동 부착")
+    admin_html_v34 = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
+    check('id="visitorDiagnostics"' in admin_html_v34 and 'id="visitorSignupSteps"' in admin_html_v34
+          and 'id="visitorFacts"' in admin_html_v34 and "자동 병목 진단 · 보완 처방" in admin_html_v34,
+          "관리자 방문자 탭: 🩺 자동 병목 진단 카드 · 가입 세부 이탈 · 체류/UTM 점검")
+    check("renderDiagnostics" in admin_js and "renderSignupSteps" in admin_js
+          and "renderVisitorFacts" in admin_js and "decodeEntities" in admin_js
+          and "diag-sev" in admin_js and "utm-badge" in admin_js,
+          "관리자 렌더러: 진단 카드 · 세부 단계 · 엔티티 디코딩 · UTM 배지")
+    admin_css_src = (config.PUBLIC_DIR / "admin" / "admin.css").read_text(encoding="utf-8")
+    check(".diag-row" in admin_css_src and ".diag-sev" in admin_css_src
+          and ".utm-badge" in admin_css_src and ".diag-fact" in admin_css_src,
+          "관리자 스타일: 심각도 배지 · 진단 카드 · UTM 배지")
+    style_src = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
+    check(".aha" in style_src and ".opt-box" in style_src,
+          "스타일: 상단 체험 카드(.aha) · 가입창 접힘 선택입력(.opt-box)")
     check('stage("signup_complete"' in signup_html and 'stage("signup_view"' in track_js,
           "가입 화면 계측: 가입 화면 도달 · 가입 완료")
     check(not any((config.PUBLIC_DIR / "admin" / n).exists()
@@ -2719,13 +2840,13 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
-    check('style.css?v=20261201v24' in index_html and 'app.js?v=20261201v24' in index_html
-          and 'track.js?v=20261201v25' in index_html
-          and 'style.css?v=20261201v24' in signup_html
-          and 'track.js?v=20261201v25' in signup_html
-          and 'admin.css?v=20261201v25' in admin_html_cache
-          and 'app.js?v=20261201v25' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v25 (track.js 포함)")
+    check('style.css?v=20261201v26' in index_html and 'app.js?v=20261201v26' in index_html
+          and 'track.js?v=20261201v26' in index_html
+          and 'style.css?v=20261201v26' in signup_html
+          and 'track.js?v=20261201v26' in signup_html
+          and 'admin.css?v=20261201v26' in admin_html_cache
+          and 'app.js?v=20261201v26' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v26 (track.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")

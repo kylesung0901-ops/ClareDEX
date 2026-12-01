@@ -37,6 +37,7 @@ from typing import Any, Callable, Sequence
 import config
 import ig_reels_publish
 import sns_studio
+import utm
 
 THREADS_GRAPH = "https://graph.threads.net/v1.0"
 TELEGRAM_API = "https://api.telegram.org"
@@ -385,6 +386,11 @@ def decide(state: dict, *, now: datetime | None = None, force: bool = False,
 
 
 # ------------------------------------------------------------------ 텍스트 생성
+def _with_site_link(lines: Sequence[str], link: str) -> str:
+    """본문 줄 + 빈 줄 + 클레어덱스 UTM 링크(Threads 본문 상한을 재는 데 같이 쓴다)."""
+    return "\n".join(list(lines) + ["", link]).strip()
+
+
 def build_content(issue: dict | None, market: dict | None, day) -> dict:
     """쓰레드 글·텔레그램 글·릴스 캡션을 한 번에 만든다(네트워크 없음)."""
     base = sns_studio.generate_threads_post(day, market)
@@ -393,13 +399,19 @@ def build_content(issue: dict | None, market: dict | None, day) -> dict:
     lead = [f"속보 · {headline}", ""] if headline else []
 
     threads_lines = lead + body_lines
-    while len("\n".join(threads_lines).strip()) > THREADS_TEXT_LIMIT and len(threads_lines) > 2:
+    threads_link = utm.site_link("threads")
+    # 우리 주소 한 줄은 반드시 남긴다(유입 채널을 어드민 에서 구분하려면 utm_source 가 필요하다).
+    while len(_with_site_link(threads_lines, threads_link)) > THREADS_TEXT_LIMIT and len(threads_lines) > 2:
         threads_lines = threads_lines[:-1]
-    threads_text = "\n".join(threads_lines).strip()
+    threads_text = _with_site_link(threads_lines, threads_link)
 
     link = (issue or {}).get("url") or config.WEB_URL
+    telegram_link = utm.tag_url(link, "telegram")
     telegram_lines = ([f"🔴 {headline}"] if headline else []) + [""] + body_lines + \
-                     ["", f"전문 → {link}"]
+                     ["", f"전문 → {telegram_link}"]
+    if not utm.is_site_url(link):
+        # 원문 출처 링크는 그대로 두고, 클레어덱스 유입 링크를 한 줄 더 붙인다.
+        telegram_lines.append(f"3초 정리 → {utm.site_link('telegram')}")
     telegram_text = "\n".join(telegram_lines).strip()
 
     return {

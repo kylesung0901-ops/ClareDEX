@@ -315,16 +315,26 @@ class AnalyticsPayloadTest(unittest.TestCase):
         self.assertEqual(payload["campaigns"][0]["name"], "brand")
         self.assertIn("l.instagram.com", [r["name"] for r in payload["referrers"]])
 
-    def test_funnel_counts_sessions_per_stage(self) -> None:
+    def test_funnel_is_cumulative_and_never_inverts(self) -> None:
+        """스크롤 없이 상세로 바로 가도 앞 단계가 0으로 찍혀 이탈률이 -100%로 뒤집히지 않는다."""
         with db.session() as conn:
             payload = db.visitor_analytics(conn, days=14)
         reached = {step["stage"]: step["reached"] for step in payload["funnel"]}
+        exact = {step["stage"]: step["exact"] for step in payload["funnel"]}
         self.assertEqual([s["stage"] for s in payload["funnel"]], list(db.STAGE_ORDER))
         self.assertEqual(reached["landing"], 3)
-        self.assertEqual(reached["feed_explore"], 0)
-        self.assertEqual(reached["detail_modal"], 1)
+        # 인스타 세션 2개가 상세·가입으로 바로 가서 피드를 스크롤하지 않았지만 누적 도달은 2.
+        self.assertEqual(reached["feed_explore"], 2)
+        self.assertEqual(exact["feed_explore"], 0)
+        self.assertEqual(reached["detail_modal"], 2)
+        self.assertEqual(exact["detail_modal"], 1)
         self.assertEqual(reached["signup_view"], 1)
         self.assertEqual(reached["signup_complete"], 1)
+        counts = [step["reached"] for step in payload["funnel"]]
+        self.assertEqual(counts, sorted(counts, reverse=True), f"퍼널이 역전되었습니다: {counts}")
+        for step in payload["funnel"]:
+            self.assertGreaterEqual(step["drop"], 0)
+            self.assertGreaterEqual(step["drop_pct"], 0.0)
         landing = payload["funnel"][0]
         self.assertAlmostEqual(landing["of_landing_pct"], 100.0, places=1)
 
@@ -361,6 +371,152 @@ class AnalyticsPayloadTest(unittest.TestCase):
         self.assertEqual(len(payload["daily"]), 7)
         self.assertEqual(payload["journeys"], [])
         self.assertEqual(payload["funnel"][0]["reached"], 0)
+
+
+class FunnelDiagnosticsTest(unittest.TestCase):
+    """누적 퍼널 · 가입 세부 단계 · HTML 엔티티 · 자동 진단 카드(PR #34)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="claredex-diag-")
+        self._patch = mock.patch.object(config, "DB_PATH", Path(self._tmp.name) / "diag.db")
+        self._patch.start()
+        db.init_db()
+        self.today = config.now_kst().date().isoformat()
+        with db.session() as conn:
+            # 정상 가입 4명: 메인 → 게이트/상세 → 가입 화면 → 번호 → 발송 → 완료 (인스타·텔레그램 유입)
+            for i in range(4):
+                sid = f"s_ok{i}"
+                vid = f"v_ok{i}"
+                db.record_visitor_event(conn, visitor_id=vid, session_id=sid, stage="landing",
+                                        path="/?utm_source=telegram", utm_source="telegram",
+                                        referrer="https://t.me/Clare_PerpDEX", screen_w=390,
+                                        when=f"{self.today}T09:0{i}:00+09:00")
+                if i < 2:
+                    db.record_visitor_event(conn, visitor_id=vid, session_id=sid, stage="s_gate_hit",
+                                            detail_title="상단 내 폰으로 받기",
+                                            when=f"{self.today}T09:0{i}:05+09:00")
+                db.record_visitor_event(
+                    conn, visitor_id=vid, session_id=sid, stage="detail_modal",
+                    detail_title="한국&middot;일본 반도체 수출 규제 완화",
+                    when=f"{self.today}T09:0{i}:20+09:00")
+                db.record_visitor_event(conn, visitor_id=vid, session_id=sid, stage="signup_view",
+                                        path="/signup.html", when=f"{self.today}T09:0{i}:30+09:00")
+                db.record_visitor_event(conn, visitor_id=vid, session_id=sid, stage="signup_phone_start",
+                                        path="/signup.html", when=f"{self.today}T09:0{i}:40+09:00")
+                db.record_visitor_event(conn, visitor_id=vid, session_id=sid, stage="signup_otp_sent",
+                                        path="/signup.html", when=f"{self.today}T09:0{i}:45+09:00")
+                db.record_visitor_event(conn, visitor_id=vid, session_id=sid, stage="signup_complete",
+                                        path="/signup.html", when=f"{self.today}T09:0{i}:55+09:00")
+            # 스크롤도 클릭도 없이 바로 나간 6명 (텔레그램 유입 4명 · 레퍼러 없음 2명)
+            for i in range(6):
+                utm_src = "telegram" if i < 4 else ""
+                db.record_visitor_event(
+                    conn, visitor_id=f"v_drop{i}", session_id=f"s_drop{i}", stage="landing",
+                    path="/?utm_source=telegram" if utm_src else "/", utm_source=utm_src,
+                    when=f"{self.today}T10:0{i}:00+09:00")
+            # 체류 시간(개인정보 없음) — 한 세션에서 두 번 나뉘어 오면 합산한다
+            db.record_visitor_event(conn, visitor_id="v_ok0", session_id="s_ok0", stage="dwell",
+                                    dwell_ms=4200, when=f"{self.today}T09:06:00+09:00")
+            db.record_visitor_event(conn, visitor_id="v_ok0", session_id="s_ok0", stage="dwell",
+                                    dwell_ms=1800, when=f"{self.today}T09:07:00+09:00")
+            db.record_visitor_event(conn, visitor_id="v_drop0", session_id="s_drop0", stage="dwell",
+                                    dwell_ms=3000, when=f"{self.today}T10:01:00+09:00")
+
+    def tearDown(self) -> None:
+        self._patch.stop()
+        self._tmp.cleanup()
+
+    def _payload(self) -> dict:
+        with db.session() as conn:
+            return db.visitor_analytics(conn, days=14)
+
+    def test_funnel_is_monotonic_and_has_exact_counts(self) -> None:
+        payload = self._payload()
+        steps = {s["stage"]: s for s in payload["funnel"]}
+        self.assertEqual(steps["landing"]["reached"], 10)
+        self.assertEqual(steps["feed_explore"]["reached"], 4)
+        self.assertEqual(steps["feed_explore"]["exact"], 0)  # 아무도 40% 스크롤하지 않았다
+        self.assertEqual(steps["feed_explore"]["drop"], 6)
+        self.assertGreater(steps["feed_explore"]["drop_pct"], 0)
+        self.assertEqual(steps["signup_complete"]["reached"], 4)
+        counts = [s["reached"] for s in payload["funnel"]]
+        self.assertEqual(counts, sorted(counts, reverse=True))
+
+    def test_html_entities_in_detail_title_are_decoded(self) -> None:
+        payload = self._payload()
+        titles = {j["last_detail_title"] for j in payload["journeys"]}
+        self.assertIn("한국·일본 반도체 수출 규제 완화", titles)
+        self.assertFalse(any("&middot;" in (t or "") for t in titles))
+        journey_titles = [step.get("title") for j in payload["journeys"] for step in j["journey"]]
+        self.assertIn("한국·일본 반도체 수출 규제 완화", journey_titles)
+
+    def test_signup_steps_and_gate_conversion(self) -> None:
+        payload = self._payload()
+        steps = {s["stage"]: s for s in payload["signup_steps"]}
+        self.assertEqual([s["stage"] for s in payload["signup_steps"]], list(db.SIGNUP_MICRO_ORDER))
+        self.assertEqual(steps["signup_view"]["reached"], 4)
+        self.assertEqual(steps["signup_phone_start"]["reached"], 4)
+        self.assertEqual(steps["signup_otp_sent"]["reached"], 4)
+        self.assertEqual(steps["signup_complete"]["reached"], 4)
+        counts = [s["reached"] for s in payload["signup_steps"]]
+        self.assertEqual(counts, sorted(counts, reverse=True))
+        self.assertEqual(payload["gate"]["hits"], 2)
+        self.assertEqual(payload["gate"]["to_signup"], 2)
+        self.assertAlmostEqual(payload["gate"]["to_signup_pct"], 100.0, places=1)
+
+    def test_utm_and_dwell_totals(self) -> None:
+        payload = self._payload()
+        self.assertEqual(payload["utm"]["tagged_sessions"], 8)
+        self.assertEqual(payload["utm"]["direct_sessions"], 2)
+        self.assertAlmostEqual(payload["utm"]["tagged_pct"], 80.0, places=1)
+        self.assertEqual(payload["dwell"]["sessions"], 2)
+        self.assertAlmostEqual(payload["dwell"]["avg_sec"], 4.5, places=1)  # (6.0 + 3.0) / 2
+        ok0 = next(j for j in payload["journeys"] if j["session_id"] == "s_ok0")
+        self.assertEqual(ok0["dwell_ms"], 6000)
+        self.assertAlmostEqual(ok0["dwell_sec"], 6.0, places=1)
+
+    def test_diagnostics_put_first_screen_drop_on_top(self) -> None:
+        payload = self._payload()
+        diags = payload["diagnostics"]
+        self.assertTrue(diags)
+        top = diags[0]
+        self.assertEqual(top["severity"], "주의")
+        self.assertIn("첫 화면", top["area"])
+        self.assertIn("10세션", top["finding"] + top["metric"])
+        self.assertTrue(top["action"], "보완 처방이 있어야 한다")
+        for item in diags:
+            self.assertEqual(set(item) >= {"severity", "area", "metric", "finding", "action"}, True)
+            self.assertIn(item["severity"], ("주의", "보통", "양호"))
+        self.assertEqual([d["severity"] for d in diags], sorted(
+            [d["severity"] for d in diags], key=lambda s: db.DIAG_SEVERITY_ORDER[s]))
+
+    def test_small_sample_is_reported_honestly(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="claredex-small-") as tmp:
+            with mock.patch.object(config, "DB_PATH", Path(tmp) / "small.db"):
+                db.init_db()
+                with db.session() as conn:
+                    db.record_visitor_event(conn, visitor_id="v_only1", session_id="s_only1",
+                                            stage="landing", path="/")
+                    payload = db.visitor_analytics(conn, days=7)
+        self.assertEqual(len(payload["diagnostics"]), 1)
+        self.assertEqual(payload["diagnostics"][0]["area"], "표본")
+        self.assertEqual(payload["diagnostics"][0]["severity"], "양호")
+
+    def test_gate_hit_does_not_advance_funnel_stage(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="claredex-gate-") as tmp:
+            with mock.patch.object(config, "DB_PATH", Path(tmp) / "gate.db"):
+                db.init_db()
+                with db.session() as conn:
+                    db.record_visitor_event(conn, visitor_id="v_gate1", session_id="s_gate1",
+                                            stage="landing", path="/")
+                    result = db.record_visitor_event(conn, visitor_id="v_gate1", session_id="s_gate1",
+                                                     stage="s_gate_hit", detail_title="S등급 잠금 카드")
+                    self.assertEqual(result["max_stage"], 1)
+                    self.assertEqual(result["max_stage_label"], "메인 도착")
+                    row = conn.execute("SELECT * FROM visitor_sessions WHERE session_id = 's_gate1'").fetchone()
+                    trail = json.loads(row["journey_json"])
+        self.assertEqual([s["stage"] for s in trail], ["landing", "s_gate_hit"])
+        self.assertEqual(trail[-1]["short"], "게이트")
 
 
 class VisitorHttpTest(unittest.TestCase):
@@ -461,6 +617,41 @@ class VisitorHttpTest(unittest.TestCase):
         })
         self.assertEqual(status, 400)
         self.assertEqual(data.get("code"), "invalid_track")
+
+    def test_track_accepts_gate_and_signup_detail_stages(self) -> None:
+        """S등급 게이트 · 전화번호 입력 시작 · 인증번호 발송은 200 으로 받아 준다(가입 세부 이탈 측정)."""
+        status, data = _request(self.base + "/api/track", "POST", {
+            "visitor_id": "testvisitor05", "session_id": "testsess06", "stage": "landing", "path": "/",
+        })
+        self.assertEqual(status, 200)
+        status, data = _request(self.base + "/api/track", "POST", {
+            "visitor_id": "testvisitor05", "session_id": "testsess06", "stage": "s_gate_hit",
+            "detail_title": "상단 내 폰으로 받기",
+        })
+        self.assertEqual(status, 200)
+        self.assertTrue(data.get("recorded"))
+        self.assertEqual(data.get("max_stage"), 1)  # 게이트 클릭은 퍼널 계단을 올리지 않는다
+        for stage in ("signup_view", "signup_phone_start", "signup_otp_sent"):
+            status, data = _request(self.base + "/api/track", "POST", {
+                "visitor_id": "testvisitor05", "session_id": "testsess06", "stage": stage,
+                "path": "/signup.html",
+            })
+            self.assertEqual(status, 200, stage)
+            self.assertTrue(data.get("recorded"), stage)
+
+    def test_track_records_dwell_ms(self) -> None:
+        _request(self.base + "/api/track", "POST", {
+            "visitor_id": "testvisitor06", "session_id": "testsess07", "stage": "landing", "path": "/",
+        })
+        status, data = _request(self.base + "/api/track", "POST", {
+            "visitor_id": "testvisitor06", "session_id": "testsess07", "stage": "dwell", "dwell_ms": 7400,
+            "path": "/",
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(data.get("dwell_ms"), 7400)
+        with db.session() as conn:
+            row = conn.execute("SELECT dwell_ms FROM visitor_sessions WHERE session_id = 'testsess07'").fetchone()
+        self.assertEqual(int(row["dwell_ms"]), 7400)
 
     def test_bot_page_view_increments_blocked_counter(self) -> None:
         before = self._bot_hits()

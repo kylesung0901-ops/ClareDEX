@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261201v25">
+<link rel="stylesheet" href="admin.css?v=20261201v26">
 </head>
 <body>
 
@@ -214,6 +214,35 @@
 
         <div class="kpi-grid kpi-grid-4" id="visitorKpis"></div>
 
+        <!-- 🩺 자동 병목 진단 · 보완 처방: 숫자를 해석하지 않아도 약한 곳과 할 일이 먼저 보인다 -->
+        <div class="panel diag-panel" id="visitorDiagnostics">
+          <div class="panel-head">
+            <h3>🩺 자동 병목 진단 · 보완 처방</h3>
+            <span class="meta" id="visitorDiagMeta">퍼널·유입·이탈 지점 자동 분석</span>
+          </div>
+          <div class="diag-list" id="visitorDiagList">
+            <div class="empty-note">진단을 계산하는 중입니다…</div>
+          </div>
+        </div>
+
+        <div class="grid-2-even visitors-dist">
+          <div class="panel">
+            <div class="panel-head">
+              <h3>가입 화면 세부 이탈</h3>
+              <span class="meta" id="visitorSignupMeta">가입 화면 → 번호 → 발송 → 완료</span>
+            </div>
+            <div class="funnel diag-funnel" id="visitorSignupSteps"></div>
+            <p class="hint" style="margin-top:12px" id="visitorGateNote">게이트 클릭 —</p>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h3>체류 · 유입 태그 점검</h3>
+              <span class="meta">사람 세션 기준</span>
+            </div>
+            <div class="diag-facts" id="visitorFacts"></div>
+          </div>
+        </div>
+
         <div class="grid-2 visitors-top">
           <div class="panel">
             <div class="panel-head">
@@ -252,9 +281,10 @@
         <div class="panel">
           <div class="panel-head">
             <h3>화면 도달 퍼널</h3>
-            <span class="meta">세션 기준 · 그 화면에 도달한 비율</span>
+            <span class="meta">세션 기준 · 그 화면 이상까지 간 비율(누적)</span>
           </div>
           <div class="funnel" id="visitorFunnel"></div>
+          <p class="hint" style="margin-top:12px">카드를 스크롤 없이 바로 눌러도 앞 단계가 0으로 찍혀 이탈률이 뒤집히지 않습니다. 숫자는 ‘그 화면 이상까지 간 세션’이고, 괄호 안은 그 화면에서 직접 머문 세션입니다.</p>
         </div>
 
         <div class="panel table-panel">
@@ -588,6 +618,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261201v25"></script>
+<script src="app.js?v=20261201v26"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -211,7 +212,9 @@ CREATE TABLE IF NOT EXISTS visitor_sessions (
     last_detail_title TEXT,
     pageviews        INTEGER NOT NULL DEFAULT 0,
     journey_json     TEXT NOT NULL DEFAULT '[]',
-    is_member        INTEGER NOT NULL DEFAULT 0
+    is_member        INTEGER NOT NULL DEFAULT 0,
+    -- 페이지 이탈 때 브라우저가 알려 준 체류 시간 합(ms). 개인정보는 담지 않는다.
+    dwell_ms         INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_visitor_sessions_date    ON visitor_sessions(date_kst);
@@ -228,7 +231,9 @@ CREATE TABLE IF NOT EXISTS visitor_events (
     stage_rank   INTEGER NOT NULL,
     path         TEXT,
     detail_title TEXT,
-    created_at   TEXT NOT NULL
+    created_at   TEXT NOT NULL,
+    -- dwell 단계에서만 값이 들어간다(그 화면에 머문 시간, ms).
+    dwell_ms     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_visitor_events_date    ON visitor_events(date_kst);
@@ -320,6 +325,14 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_alert_logs_post ON alert_logs(post_id, phone)"
         )
+        # 방문자 화면(PR #34): 이탈 지점·체류 시간·세부 가입 단계를 남기기 위한 컬럼.
+        # 기존 세션·이벤트 행은 0 으로 두고(지어내지 않는다), 새 요청부터 채운다.
+        visit_session_cols = {r[1] for r in conn.execute("PRAGMA table_info(visitor_sessions)")}
+        if "dwell_ms" not in visit_session_cols:
+            conn.execute("ALTER TABLE visitor_sessions ADD COLUMN dwell_ms INTEGER NOT NULL DEFAULT 0")
+        visit_event_cols = {r[1] for r in conn.execute("PRAGMA table_info(visitor_events)")}
+        if "dwell_ms" not in visit_event_cols:
+            conn.execute("ALTER TABLE visitor_events ADD COLUMN dwell_ms INTEGER NOT NULL DEFAULT 0")
         conn.commit()
         _backfill_importance(conn)
         _backfill_tags(conn)
@@ -1901,6 +1914,54 @@ STAGE_SHORT = {
     "signup_view": "가입화면",
     "signup_complete": "가입완료",
 }
+# 세부(마이크로) 단계 — 6단계 퍼널 계단은 그대로 두고, '어디서 손을 떼는지'만 따로 센다.
+# rank: 세션의 최고 단계(max_stage)에 반영할 계단 위치. 게이트 클릭은 메인에서 일어나므로
+#       계단을 올리지 않고(1), 가입 화면 안의 두 단계는 '가입 화면 도달(5)'로 본다.
+MICRO_STAGE_RANK = {
+    "s_gate_hit": 1,            # S등급 잠금 카드 · 무료 가입 게이트 클릭 (메인 안에서의 행동)
+    "signup_phone_start": 5,    # 가입 화면에서 전화번호 입력 시작
+    "signup_otp_sent": 5,       # 인증번호 발송 성공
+    "dwell": 1,                 # 페이지 이탈 시 체류 시간(개인정보 없음)
+}
+MICRO_STAGE_LABELS = {
+    "s_gate_hit": "가입 게이트 클릭",
+    "signup_phone_start": "전화번호 입력 시작",
+    "signup_otp_sent": "인증번호 발송",
+    "dwell": "체류 시간",
+}
+MICRO_STAGE_SHORT = {
+    "s_gate_hit": "게이트",
+    "signup_phone_start": "번호입력",
+    "signup_otp_sent": "인증발송",
+    "dwell": "체류",
+}
+# 여정(breadcrumb)에 한 줄로 남기는 세부 단계. 체류 시간은 여정을 어지럽히므로 남기지 않는다.
+JOURNEY_MICRO_STAGES = ("s_gate_hit", "signup_phone_start", "signup_otp_sent")
+# 가입 화면 안에서 '어디서 빠지는지'를 세는 세부 단계 순서(위→아래).
+SIGNUP_MICRO_ORDER = ("signup_view", "signup_phone_start", "signup_otp_sent", "signup_complete")
+
+
+def is_valid_stage(stage: Any) -> bool:
+    """기록을 받아 주는 단계 이름인가(퍼널 6단계 + 세부 단계)."""
+    key = str(stage or "").strip()
+    return key in STAGE_RANK or key in MICRO_STAGE_RANK
+
+
+def stage_rank(stage: str) -> int:
+    key = str(stage or "").strip()
+    return STAGE_RANK[key] if key in STAGE_RANK else MICRO_STAGE_RANK[key]
+
+
+def stage_label(stage: str) -> str:
+    key = str(stage or "").strip()
+    return STAGE_LABELS[key] if key in STAGE_LABELS else MICRO_STAGE_LABELS[key]
+
+
+def stage_short(stage: str) -> str:
+    key = str(stage or "").strip()
+    return STAGE_SHORT[key] if key in STAGE_SHORT else MICRO_STAGE_SHORT[key]
+
+
 # 페이지뷰로 세는 단계 — 실제로 새 문서를 받은 화면만 센다(스크롤·클릭은 페이지뷰가 아니다).
 PAGE_STAGES = ("landing", "signup_view")
 
@@ -2015,6 +2076,31 @@ def _clean_text(value: Any, limit: int = 200) -> str:
     return text[:limit]
 
 
+def decode_entities(value: Any) -> str:
+    """기사 제목에 섞여 들어온 HTML 엔티티를 실제 글자로 되돌린다(`&middot;` → `·`).
+
+    수집기·피드가 넘겨준 제목을 저장할 때와 집계할 때 모두 거친다(예전 행도 화면에서 깨지지 않게).
+    """
+    text = str(value if value is not None else "")
+    if not text or "&" not in text:
+        return text
+    return html.unescape(text)
+
+
+def _clean_title(value: Any, limit: int = 200) -> str:
+    """제목: 공백·줄바꿈 정리 → HTML 엔티티 디코딩 → 길이 제한."""
+    return decode_entities(_clean_text(value, limit))[:limit]
+
+
+def _clean_dwell(value: Any) -> int:
+    """체류 시간(ms) — 0 ~ 1시간으로 자른다. 숫자가 아니면 0."""
+    try:
+        ms = int(float(value))
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(ms, 3_600_000))
+
+
 _ID_RE = re.compile(r"[A-Za-z0-9_-]{4,64}")
 
 
@@ -2025,15 +2111,18 @@ def valid_visitor_id(value: Any) -> bool:
 def record_visitor_event(conn: sqlite3.Connection, *, visitor_id: str, session_id: str, stage: str,
                          path: str = "", detail_title: str = "", referrer: str = "",
                          utm_source: str = "", utm_medium: str = "", utm_campaign: str = "",
-                         screen_w: int | None = None, when: str | None = None) -> dict[str, Any]:
+                         screen_w: int | None = None, when: str | None = None,
+                         dwell_ms: int | None = 0) -> dict[str, Any]:
     """사람 방문의 화면 이벤트 1건을 세션·이벤트 원장에 남긴다.
 
     - 세션이 없으면 지금 이 화면을 착지(landing)로 보고 유입 경로를 처음 한 번만 정한다(최초 유입 기준).
     - max_stage 는 되돌아가지 않는다(메인으로 돌아와도 상세 도달 기록은 남는다).
     - 같은 화면을 연달아 다시 보낸 경우 여정(breadcrumb)에는 한 번만 남긴다.
+    - 세부 단계(s_gate_hit · signup_phone_start · signup_otp_sent · dwell)는 이벤트·여정에만 남기고
+      퍼널 계단(max_stage)은 해당 위치까지만 올린다(게이트 클릭은 계단을 올리지 않는다).
     """
     stage = str(stage or "").strip()
-    if stage not in STAGE_RANK:
+    if not is_valid_stage(stage):
         raise ValueError(f"unknown stage: {stage}")
     if not valid_visitor_id(visitor_id) or not valid_visitor_id(session_id):
         raise ValueError("invalid visitor_id/session_id")
@@ -2042,10 +2131,13 @@ def record_visitor_event(conn: sqlite3.Connection, *, visitor_id: str, session_i
     if not re.match(r"\d{4}-\d{2}-\d{2}T", now):
         now = config.iso_kst()
     date_kst = now[:10]
-    rank = STAGE_RANK[stage]
-    label = STAGE_LABELS[stage]
+    micro = stage not in STAGE_RANK
+    rank = stage_rank(stage)
+    label = stage_label(stage)
+    short = stage_short(stage)
     path_text = _clean_text(path, 300)
-    title = _clean_text(detail_title, 200)
+    title = _clean_title(detail_title, 200)
+    dwell = _clean_dwell(dwell_ms)
     referrer_text = _clean_text(referrer, 500)
     utm_s = _clean_text(utm_source, 80)
     utm_m = _clean_text(utm_medium, 80)
@@ -2056,25 +2148,37 @@ def record_visitor_event(conn: sqlite3.Connection, *, visitor_id: str, session_i
         width = 0
     device = "모바일" if 0 < width <= 820 else "데스크톱"
     pageview = 1 if stage in PAGE_STAGES else 0
+    journey_ok = (not micro) or stage in JOURNEY_MICRO_STAGES
+
+    def _entry() -> dict[str, Any]:
+        entry = {"stage": stage, "label": label, "short": short,
+                 "path": path_text, "title": title, "at": now}
+        if dwell:
+            entry["dwell_ms"] = dwell
+        return entry
 
     row = conn.execute("SELECT * FROM visitor_sessions WHERE session_id = ?", (session_id,)).fetchone()
     if row is None:
         channel = classify_source(referrer_text, utm_s)
-        journey = [{"stage": stage, "label": label, "short": STAGE_SHORT[stage],
-                    "path": path_text, "title": title, "at": now}]
+        journey = [_entry()] if journey_ok else []
+        # 첫 이벤트가 세부 단계여도 세션의 계단은 그 단계 위치(보통 1 메인)로 시작한다.
+        base_rank = rank if not micro else min(rank, 1)
+        base_key = stage if base_rank == rank and not micro else "landing"
+        base_label = label if base_rank == rank and not micro else STAGE_LABELS["landing"]
         conn.execute(
             """INSERT INTO visitor_sessions (
                    session_id, visitor_id, date_kst, started_at, last_seen_at, source_channel,
                    referrer_url, referrer_host, utm_source, utm_medium, utm_campaign, landing_path,
                    device_type, max_stage, max_stage_key, max_stage_label, last_path,
-                   last_detail_title, pageviews, journey_json, is_member)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   last_detail_title, pageviews, journey_json, is_member, dwell_ms)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (session_id, visitor_id, date_kst, now, now, channel, referrer_text or None,
              referrer_host(referrer_text) or None, utm_s or None, utm_m or None, utm_c or None,
-             path_text or None, device, rank, stage, label, path_text or None, title or None,
-             pageview, json.dumps(journey, ensure_ascii=False), 1 if stage == "signup_complete" else 0),
+             path_text or None, device, base_rank, base_key, base_label, path_text or None,
+             title or None, pageview, json.dumps(journey, ensure_ascii=False),
+             1 if stage == "signup_complete" else 0, dwell),
         )
-        max_stage, max_key, max_label = rank, stage, label
+        max_stage, max_key, max_label = base_rank, base_key, base_label
     else:
         max_stage = int(row["max_stage"] or 0)
         max_key = str(row["max_stage_key"] or "landing")
@@ -2087,35 +2191,36 @@ def record_visitor_event(conn: sqlite3.Connection, *, visitor_id: str, session_i
             journey = []
         if not isinstance(journey, list):
             journey = []
-        last = journey[-1] if journey else {}
-        if not (last.get("stage") == stage and (last.get("title") or "") == title
-                and (last.get("path") or "") == path_text):
-            journey.append({"stage": stage, "label": label, "short": STAGE_SHORT[stage],
-                            "path": path_text, "title": title, "at": now})
-            journey = journey[-40:]
+        if journey_ok:
+            last = journey[-1] if journey else {}
+            if not (last.get("stage") == stage and (last.get("title") or "") == title
+                    and (last.get("path") or "") == path_text):
+                journey.append(_entry())
+                journey = journey[-40:]
+        total_dwell = int(row["dwell_ms"] or 0) + dwell
         conn.execute(
             """UPDATE visitor_sessions
                   SET last_seen_at = ?, max_stage = ?, max_stage_key = ?, max_stage_label = ?,
                       last_path = ?, last_detail_title = COALESCE(?, last_detail_title),
-                      pageviews = pageviews + ?, journey_json = ?,
+                      pageviews = pageviews + ?, journey_json = ?, dwell_ms = ?,
                       is_member = CASE WHEN ? = 1 THEN 1 ELSE is_member END
                 WHERE session_id = ?""",
             (now, max_stage, max_key, max_label, path_text or row["last_path"], title or None,
-             pageview, json.dumps(journey, ensure_ascii=False),
+             pageview, json.dumps(journey, ensure_ascii=False), total_dwell,
              1 if stage == "signup_complete" else 0, session_id),
         )
 
     conn.execute(
         """INSERT INTO visitor_events (session_id, visitor_id, date_kst, stage, stage_rank,
-                                       path, detail_title, created_at)
-           VALUES (?,?,?,?,?,?,?,?)""",
-        (session_id, visitor_id, date_kst, stage, rank, path_text or None, title or None, now),
+                                       path, detail_title, created_at, dwell_ms)
+           VALUES (?,?,?,?,?,?,?,?,?)""",
+        (session_id, visitor_id, date_kst, stage, rank, path_text or None, title or None, now, dwell),
     )
     conn.commit()
     return {"recorded": True, "session_id": session_id, "visitor_id": visitor_id,
             "stage": stage, "rank": rank, "max_stage": max_stage,
             "max_stage_label": max_label, "device_type": device,
-            "date_kst": date_kst}
+            "date_kst": date_kst, "dwell_ms": dwell}
 
 
 def record_bot_hit(conn: sqlite3.Connection, user_agent: str | None, path: str = "",
@@ -2169,6 +2274,149 @@ def visitor_today_summary(conn: sqlite3.Connection, today: str | None = None) ->
         "bots_blocked": int(bots[0]) if bots else 0,
         "signup_rate": _pct(signups, visitors),
     }
+
+
+def _diag(severity: str, area: str, metric: str, finding: str, action: str,
+          weight: float = 0.0) -> dict[str, Any]:
+    return {"severity": severity, "area": area, "metric": metric,
+            "finding": finding, "action": action, "weight": round(float(weight), 1)}
+
+
+def _funnel_step(funnel: Sequence[dict[str, Any]], key: str) -> dict[str, Any]:
+    for step in funnel or ():
+        if step.get("stage") == key:
+            return step
+    return {"stage": key, "reached": 0, "drop": 0, "drop_pct": 0.0, "of_landing_pct": 0.0}
+
+
+def _signup_step(signup_steps: Sequence[dict[str, Any]], key: str) -> dict[str, Any]:
+    for step in signup_steps or ():
+        if step.get("stage") == key:
+            return step
+    return {"stage": key, "reached": 0, "drop": 0, "drop_pct": 0.0, "of_view_pct": 0.0}
+
+
+# 병목 판정 최소 표본 — 세션이 이보다 적으면 비율로 단정하지 않는다.
+DIAG_MIN_SESSIONS = 5
+DIAG_SEVERITY_ORDER = {"주의": 0, "보통": 1, "양호": 2}
+
+
+def build_diagnostics(*, funnel: Sequence[dict[str, Any]], signup_steps: Sequence[dict[str, Any]],
+                      gate: dict[str, Any], utm: dict[str, Any], total_sessions: int,
+                      sources: Sequence[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """현재 기간의 퍼널·유입·이탈 지점에서 '가장 약한 곳'과 바로 할 일을 뽑는다.
+
+    운영자가 숫자를 해석하지 않아도 되도록, 이탈이 큰 구간을 위에서부터 보여 주고
+    각 항목에 실행 가능한 보완 처방을 함께 붙인다(심각도: 주의 > 보통 > 양호).
+    """
+    found: list[dict[str, Any]] = []
+    gate = gate or {}
+    utm = utm or {}
+
+    if total_sessions < DIAG_MIN_SESSIONS:
+        return [_diag(
+            "양호", "표본", f"세션 {total_sessions}건",
+            "아직 사람 방문이 적어 어디서 빠지는지 비율로 단정하지 않았습니다.",
+            "방문이 5세션 이상 쌓이면 이 카드가 자동으로 가장 약한 구간을 짚어 줍니다.",
+            total_sessions)]
+
+    # 1) 첫 화면에서 바로 빠지는가 — 피드 탐색 전 이탈
+    first = _funnel_step(funnel, "feed_explore")
+    if first["drop"] >= 3 and first["drop_pct"] >= 45:
+        found.append(_diag(
+            "주의", "첫 화면 · 이탈 1순위", f"메인 → 피드 탐색 {pct_text(first['drop_pct'])}",
+            f"메인에 들어온 {first['reached'] + first['drop']}세션 중 {first['drop']}세션이 "
+            "피드를 훑기 전에 나갔습니다(첫 10초 안에 이득을 못 봤다는 신호).",
+            "히어로 바로 아래에 ‘방금 뜬 S등급 속보’ 3줄 카드와 ‘내 폰으로 바로 받기’ 버튼을 붙여, "
+            "스크롤 전에 무엇을 받는지 보이게 하세요.",
+            first["drop_pct"]))
+
+    # 2) 잠금(게이트)까지 왔는데 가입 화면으로 안 넘어가는가
+    if int(gate.get("hits") or 0) >= 3 and float(gate.get("to_signup_pct") or 0) < 40:
+        found.append(_diag(
+            "주의", "S등급 게이트 → 가입 전환", f"게이트 클릭 {gate['hits']}세션 중 가입 화면 {gate['to_signup']}세션",
+            "잠금 카드·무료 가입 버튼을 누른 사람의 절반 이상이 가입 화면에 도달하기 전에 나갔습니다.",
+            "게이트 버튼을 누르면 가입 화면의 번호 입력란으로 바로 포커스가 가게 하고, "
+            "‘인증번호 6자리면 끝’ 문구를 버튼 위에 두세요.",
+            100 - float(gate.get("to_signup_pct") or 0)))
+
+    # 3) 가입 화면 안 세부 이탈 — 번호 입력 / 인증번호 요청 / 인증번호 입력
+    phone = _signup_step(signup_steps, "signup_phone_start")
+    otp = _signup_step(signup_steps, "signup_otp_sent")
+    done = _signup_step(signup_steps, "signup_complete")
+    if phone["drop"] >= 3 and phone["drop_pct"] >= 45:
+        found.append(_diag(
+            "주의", "가입창 · 번호 입력 전 이탈", f"가입 화면 → 번호 입력 {pct_text(phone['drop_pct'])}",
+            f"가입 화면까지 온 {phone['reached'] + phone['drop']}세션 중 {phone['drop']}세션이 "
+            "전화번호를 넣기 전에 나갔습니다.",
+            "이메일·성함·비밀번호를 ‘선택 입력’으로 접어 두고, 번호 입력란 자동 포커스 + "
+            "버튼 하나로 인증번호를 보내세요.",
+            phone["drop_pct"]))
+    if otp["drop"] >= 2 and otp["drop_pct"] >= 30:
+        found.append(_diag(
+            "보통", "가입창 · 인증번호 요청 전 이탈", f"번호 입력 → 인증번호 발송 {pct_text(otp['drop_pct'])}",
+            f"번호를 넣기 시작한 {otp['reached'] + otp['drop']}세션 중 {otp['drop']}세션이 "
+            "인증번호를 받지 못했습니다(버튼을 못 찾았거나 발송이 늦었습니다).",
+            "번호 11자리를 다 넣으면 자동으로 발송하고, 버튼에 남은 시간을 표시하세요.",
+            otp["drop_pct"]))
+    if done["drop"] >= 2 and done["drop_pct"] >= 30:
+        found.append(_diag(
+            "주의", "가입창 · 인증번호 입력 단계 이탈", f"인증번호 발송 → 가입 완료 {pct_text(done['drop_pct'])}",
+            f"인증번호를 받은 {done['reached'] + done['drop']}세션 중 {done['drop']}세션이 "
+            "6자리를 넣기 전에 나갔습니다(문자를 열어 보지 않았거나 입력이 번거로웠습니다).",
+            "6자리를 붙여넣으면 바로 확인하고, ‘문자가 안 왔어요’ 재발송 안내를 입력란 아래에 두세요.",
+            done["drop_pct"]))
+
+    # 4) 유입 태그가 없어 채널을 못 가르는가
+    tagged_pct = float(utm.get("tagged_pct") or 0)
+    if total_sessions >= DIAG_MIN_SESSIONS and tagged_pct < 60:
+        severity = "주의" if tagged_pct < 30 else "보통"
+        found.append(_diag(
+            severity, f"유입 추적 · UTM 미부착 {pct_text(100 - tagged_pct)}",
+            f"UTM 태그 세션 {utm.get('tagged_sessions', 0)}/{total_sessions}세션",
+            f"{utm.get('direct_sessions', 0)}세션이 ‘직접 접속’으로 남아 어느 채널이 사람을 데려오는지 "
+            "가려지지 않습니다.",
+            "SNS·블로그 발행 링크에 utm_source(telegram·threads·instagram·naver_blog)를 자동으로 붙이고, "
+            "채널별 전환을 이 화면에서 비교하세요.",
+            100 - tagged_pct))
+
+    # 5) 상세까지 보는데 잠금 게이트가 기록되지 않는가
+    detail = _funnel_step(funnel, "detail_modal")
+    if detail["reached"] >= 3 and int(gate.get("hits") or 0) == 0:
+        found.append(_diag(
+            "보통", "S등급 게이트 노출", f"상세 {detail['reached']}세션 · 게이트 클릭 0세션",
+            "상세 모달까지 왔지만 S등급 잠금 카드를 누른 기록이 없습니다(잠금이 눈에 띄지 않거나 S등급 노출이 적습니다).",
+            "상세 모달 상단에 ‘S등급 전체 보기’ 잠금 카드를 고정하고, 첫 피드 카드에 S등급을 1건 이상 노출하세요.",
+            20.0))
+
+    if not found:
+        best = max(funnel or [{"stage": "landing", "drop_pct": 0.0}],
+                   key=lambda s: float(s.get("drop_pct") or 0))
+        worst = min((s for s in (funnel or []) if s.get("rank", 0) > 1),
+                    key=lambda s: float(s.get("drop_pct") or 0), default=None)
+        if worst and float(worst.get("drop_pct") or 0) <= 20:
+            found.append(_diag(
+                "양호", "퍼널 전체", f"가장 큰 이탈 {pct_text(best.get('drop_pct'))}",
+                "구간별 이탈이 모두 20% 아래로, 흐름이 끊기는 곳이 없습니다.",
+                "지금 구조를 유지하면서 방문 수를 늘리는 쪽(채널·발행 빈도)에 힘을 쓰세요.", 0.0))
+        else:
+            found.append(_diag(
+                "보통", "퍼널 전체", f"가장 큰 이탈 {pct_text(best.get('drop_pct'))}",
+                f"‘{best.get('label') or best.get('stage')}’ 구간이 상대적으로 약합니다.",
+                "해당 구간의 문구·버튼 위치를 먼저 손보고, 다음 기간에 이 숫자로 효과를 확인하세요.",
+                float(best.get("drop_pct") or 0)))
+
+    found.sort(key=lambda d: (DIAG_SEVERITY_ORDER.get(d["severity"], 9), -float(d["weight"])))
+    return found[:4]
+
+
+def pct_text(value: float | int | None) -> str:
+    """진단 문구용 백분율 표기(정수면 정수로)."""
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        number = 0.0
+    return f"{number:.0f}%" if abs(number - round(number)) < 0.05 else f"{number:.1f}%"
 
 
 def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: int = 30,
@@ -2286,23 +2534,109 @@ def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: i
     total_sessions = int(conn.execute(
         "SELECT COUNT(*) FROM visitor_sessions WHERE date_kst BETWEEN ? AND ?",
         (start_day, today_s)).fetchone()[0] or 0)
-    landing_reached = stage_counts.get("landing", 0)
+
+    # 세션이 실제로 닿은 '가장 깊은 계단' — 상위 단계에 닿았으면 그 아래 계단도 지나온 것으로 본다.
+    max_rank_rows = conn.execute(
+        """SELECT max_stage AS rank, COUNT(*) AS n FROM visitor_sessions
+            WHERE date_kst BETWEEN ? AND ? GROUP BY max_stage""",
+        (start_day, today_s)).fetchall()
+
+    def _reached_at_least(rank: int) -> int:
+        """그 계단 이상에 닿은 세션 수(누적).
+
+        세션이 스크롤 없이 카드를 눌러 상세로 바로 가도 '피드 탐색'이 0으로 찍혀
+        이탈률이 -100%로 뒤집히는 착시를 없앤다.
+        """
+        return sum(int(r["n"] or 0) for r in max_rank_rows if int(r["rank"] or 0) >= rank)
+
     funnel = []
     previous = None
+    top = total_sessions
     for key in STAGE_ORDER:
-        # 각 단계는 '그 화면에 실제로 도달한 세션'을 센다(최고 단계로 되메우지 않는다).
-        reached = stage_counts.get(key, 0)
+        rank = STAGE_RANK[key]
+        reached = _reached_at_least(rank)
+        exact = stage_counts.get(key, 0)
         drop = 0 if previous is None else max(0, previous - reached)
         funnel.append({
             "stage": key,
-            "rank": STAGE_RANK[key],
+            "rank": rank,
             "label": STAGE_LABELS[key],
+            "reached": reached,
+            "exact": exact,
+            "cumulative": True,
+            "drop": drop,
+            "drop_pct": _pct(drop, previous) if previous else 0.0,
+            "of_landing_pct": _pct(reached, top),
+        })
+        previous = reached
+
+    def _sessions_with(stages: tuple[str, ...]) -> int:
+        """그 행동 중 하나라도 한 세션 수(세부 단계 집계)."""
+        marks = ",".join("?" for _ in stages)
+        found = conn.execute(
+            f"""SELECT COUNT(DISTINCT session_id) FROM visitor_events
+                 WHERE date_kst BETWEEN ? AND ? AND stage IN ({marks})""",
+            (start_day, today_s, *stages)).fetchone()
+        return int(found[0] or 0)
+
+    # 가입 화면 안에서 어디서 빠지는지 — 뒤 단계에 닿은 세션은 앞 단계도 지나온 것으로 센다.
+    signup_steps = []
+    signup_done = _sessions_with(("signup_complete",))
+    signup_otp = _sessions_with(("signup_otp_sent", "signup_complete"))
+    signup_phone = _sessions_with(("signup_phone_start", "signup_otp_sent", "signup_complete"))
+    signup_view = max(_reached_at_least(STAGE_RANK["signup_view"]), signup_phone)
+    previous = None
+    for key, label, reached in (
+        ("signup_view", "가입 화면 도달", signup_view),
+        ("signup_phone_start", MICRO_STAGE_LABELS["signup_phone_start"], signup_phone),
+        ("signup_otp_sent", MICRO_STAGE_LABELS["signup_otp_sent"], signup_otp),
+        ("signup_complete", STAGE_LABELS["signup_complete"], signup_done),
+    ):
+        drop = 0 if previous is None else max(0, previous - reached)
+        signup_steps.append({
+            "stage": key,
+            "label": label,
             "reached": reached,
             "drop": drop,
             "drop_pct": _pct(drop, previous) if previous else 0.0,
-            "of_landing_pct": _pct(reached, landing_reached),
+            "of_view_pct": _pct(reached, signup_view),
         })
         previous = reached
+
+    gate_hits = _sessions_with(("s_gate_hit",))
+    gate_to_signup = int(conn.execute(
+        """SELECT COUNT(DISTINCT e.session_id) FROM visitor_events e
+             WHERE e.date_kst BETWEEN ? AND ? AND e.stage = 's_gate_hit'
+               AND EXISTS (SELECT 1 FROM visitor_events v
+                            WHERE v.session_id = e.session_id AND v.stage = 'signup_view')""",
+        (start_day, today_s)).fetchone()[0] or 0)
+    gate = {"hits": gate_hits, "to_signup": gate_to_signup,
+            "to_signup_pct": _pct(gate_to_signup, gate_hits)}
+
+    tagged_sessions = int(conn.execute(
+        """SELECT COUNT(*) FROM visitor_sessions WHERE date_kst BETWEEN ? AND ?
+              AND TRIM(COALESCE(utm_source, '')) <> ''""",
+        (start_day, today_s)).fetchone()[0] or 0)
+    direct_sessions = int(conn.execute(
+        """SELECT COUNT(*) FROM visitor_sessions WHERE date_kst BETWEEN ? AND ?
+              AND source_channel = '직접 접속'""",
+        (start_day, today_s)).fetchone()[0] or 0)
+    utm = {"tagged_sessions": tagged_sessions, "direct_sessions": direct_sessions,
+           "total_sessions": total_sessions,
+           "tagged_pct": _pct(tagged_sessions, total_sessions),
+           "direct_pct": _pct(direct_sessions, total_sessions)}
+
+    dwell_rows = sorted(int(r[0] or 0) for r in conn.execute(
+        """SELECT dwell_ms FROM visitor_sessions WHERE date_kst BETWEEN ? AND ?
+              AND dwell_ms > 0""", (start_day, today_s)).fetchall())
+    dwell = {
+        "sessions": len(dwell_rows),
+        "avg_sec": round(sum(dwell_rows) / len(dwell_rows) / 1000, 1) if dwell_rows else 0.0,
+        "median_sec": round(dwell_rows[len(dwell_rows) // 2] / 1000, 1) if dwell_rows else 0.0,
+    }
+
+    diagnostics = build_diagnostics(funnel=funnel, signup_steps=signup_steps, gate=gate,
+                                    utm=utm, total_sessions=total_sessions, sources=sources)
 
     journeys = []
     for row in conn.execute(
@@ -2314,7 +2648,11 @@ def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: i
             trail = []
         if not isinstance(trail, list):
             trail = []
+        for step in trail:
+            if isinstance(step, dict) and step.get("title"):
+                step["title"] = decode_entities(str(step["title"]))
         vid = str(row["visitor_id"] or "")
+        total_dwell = int(row["dwell_ms"] or 0)
         journeys.append({
             "session_id": str(row["session_id"]),
             "visitor_id": vid,
@@ -2326,12 +2664,16 @@ def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: i
             "utm_source": row["utm_source"],
             "utm_medium": row["utm_medium"],
             "utm_campaign": row["utm_campaign"],
+            "utm_tagged": bool(str(row["utm_source"] or "").strip()),
             "landing_path": row["landing_path"],
             "max_stage": int(row["max_stage"] or 1),
+            "max_stage_key": str(row["max_stage_key"] or "landing"),
             "max_stage_label": str(row["max_stage_label"] or STAGE_LABELS["landing"]),
             "last_path": row["last_path"],
-            "last_detail_title": row["last_detail_title"],
+            "last_detail_title": decode_entities(str(row["last_detail_title"] or "")) or None,
             "pageviews": int(row["pageviews"] or 0),
+            "dwell_ms": total_dwell,
+            "dwell_sec": round(total_dwell / 1000, 1) if total_dwell else 0.0,
             "is_member": bool(row["is_member"]),
             "started_at": row["started_at"],
             "last_seen_at": row["last_seen_at"],
@@ -2348,6 +2690,12 @@ def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: i
         "campaigns": campaigns,
         "referrers": referrers,
         "funnel": funnel,
+        "signup_steps": signup_steps,
+        "bottlenecks": signup_steps,   # 같은 목록의 별칭(가입 화면 안 이탈 지점 순서)
+        "gate": gate,
+        "utm": utm,
+        "dwell": dwell,
+        "diagnostics": diagnostics,
         "journeys": journeys,
         "stages": [{"stage": k, "rank": STAGE_RANK[k], "label": STAGE_LABELS[k]} for k in STAGE_ORDER],
         "channels": list(SOURCE_CHANNELS),

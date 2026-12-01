@@ -789,3 +789,46 @@ body { word-break: keep-all; overflow-wrap: break-word; }
 @media (max-width: 620px) {
   .chart-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ==========================================================================
+   PR #34 — 🩺 자동 병목 진단 · 가입 세부 이탈 · 체류/UTM 점검
+   ========================================================================== */
+.diag-panel { border-color: #e3d9c2; margin-bottom: 16px; }
+.diag-list { display: flex; flex-direction: column; gap: 10px; }
+.diag-row {
+  border: 1px solid var(--line, #e9e3d7); border-left: 3px solid var(--warn);
+  border-radius: 10px; padding: 11px 13px 12px; background: #fffdf8;
+}
+.diag-row.is-top { border-left-color: var(--signal); background: #fff9f7; box-shadow: 0 1px 0 rgba(179, 38, 30, 0.06); }
+.diag-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 5px; }
+.diag-sev {
+  flex: none; font-size: 10.5px; font-weight: 800; letter-spacing: 0.02em;
+  padding: 2px 8px; border-radius: 999px; border: 1px solid transparent;
+}
+.diag-sev.bad { color: #8f1d18; background: var(--signal-soft); border-color: #efcdc7; }
+.diag-sev.warn { color: var(--warn); background: var(--warn-soft); border-color: #ecdcbd; }
+.diag-sev.ok { color: var(--ok); background: var(--ok-soft); border-color: #c9e6d7; }
+.diag-area { font-size: 12.5px; font-weight: 700; color: var(--navy, #0b1120); letter-spacing: -0.01em; }
+.diag-metric { margin-left: auto; font-family: var(--mono, monospace); font-size: 11px; color: var(--muted, #64748b); }
+.diag-finding { margin: 0 0 6px; font-size: 12px; line-height: 1.6; color: var(--ink-2, #1e293b); }
+.diag-action {
+  margin: 0; padding: 7px 10px; border-radius: 8px; background: rgba(242, 201, 76, 0.14);
+  font-size: 11.5px; line-height: 1.6; color: #4a3b12;
+}
+.diag-action b { display: inline-block; margin-right: 7px; font-size: 10.5px; color: #7a5f16; letter-spacing: 0.02em; }
+.diag-funnel .diag-step .funnel-track i { background: linear-gradient(90deg, #d4af5f, #e8c97a); }
+.diag-facts { display: flex; flex-direction: column; gap: 9px; }
+.diag-fact {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px;
+  padding: 10px 12px; border: 1px solid var(--line, #e9e3d7); border-radius: 10px; background: #fcfbf7;
+}
+.diag-fact-label { font-size: 11.5px; color: var(--muted, #64748b); }
+.diag-fact-value { font-family: var(--mono, monospace); font-size: 16px; font-weight: 700; color: var(--navy, #0b1120); text-align: right; }
+.diag-fact-sub { grid-column: 1 / -1; font-size: 10.5px; color: var(--faint, #94a3b8); }
+.utm-badge {
+  display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px;
+  font-family: var(--mono, monospace); font-size: 9.5px; letter-spacing: 0.01em;
+  color: var(--ok); background: var(--ok-soft); border: 1px solid #c9e6d7;
+}
+.utm-badge.is-off { color: var(--faint, #94a3b8); background: #f4f4f2; border-color: #e5e5e0; }
+.funnel-count small + small { margin-left: 4px; color: var(--faint, #94a3b8); }

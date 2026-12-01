@@ -2336,3 +2336,113 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
   .new-pill.is-pop { animation: none; }
   .feed-item.is-new { box-shadow: 0 0 0 2px rgba(242, 201, 76, .6); }
 }
+
+/* ==========================================================================
+   PR #34 — 메인 상단 '내 폰엔 이렇게 옵니다' 1탭 체험 (첫 10초 이득)
+   + 가입창 접힘 선택입력(이메일·성함·비밀번호) · 타점 비상벨 접힘
+   ========================================================================== */
+.aha {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 228px;
+  grid-template-areas:
+    "head  phone"
+    "taps  phone"
+    "cta   phone"
+    "fine  phone";
+  gap: 6px 18px;
+  margin: 16px 0 6px;
+  padding: 16px 18px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(242, 201, 76, 0.16), rgba(242, 201, 76, 0) 60%),
+    linear-gradient(170deg, #ffffff, var(--paper-2) 88%);
+  box-shadow: var(--shadow);
+}
+.aha-head { grid-area: head; min-width: 0; }
+.aha-eyebrow {
+  margin: 0 0 3px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--gold-deep);
+}
+.aha-head h2 {
+  margin: 0 0 9px; font-family: var(--serif); font-size: 19px; line-height: 1.4;
+  letter-spacing: -0.01em; color: var(--ink);
+}
+.aha-taps { grid-area: taps; display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.aha-tap {
+  appearance: none; cursor: pointer; padding: 6px 11px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: #fff; color: var(--ink-2);
+  font-family: inherit; font-size: 12px; font-weight: 600; letter-spacing: -0.01em;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.aha-tap:hover { border-color: var(--gold-champagne); }
+.aha-tap[aria-pressed="true"] {
+  border-color: var(--gold-champagne); background: rgba(242, 201, 76, 0.2); color: var(--ink);
+}
+.aha-tap:focus-visible { outline: 2px solid rgba(212, 175, 95, 0.75); outline-offset: 2px; }
+.aha-cta { grid-area: cta; margin-top: 2px; }
+.aha-fine { grid-area: fine; margin: 8px 0 0; font-size: 11px; color: var(--faint); }
+.aha-phone {
+  grid-area: phone; align-self: center; justify-self: end;
+  width: 100%; max-width: 228px; padding: 7px; border-radius: 22px;
+  background: linear-gradient(180deg, #20293a, #0d1421);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 40px -28px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 0, 0, 0.45) inset;
+}
+.aha-phone-bar { display: flex; align-items: center; justify-content: center; gap: 6px; height: 13px; }
+.aha-cam { width: 26px; height: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.18); }
+.aha-now {
+  font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.04em;
+  color: rgba(226, 232, 240, 0.42);
+}
+.aha-sms {
+  border-radius: 15px; padding: 10px 11px 9px; background: #f8fafc;
+  box-shadow: 0 14px 26px -20px rgba(0, 0, 0, 0.9);
+}
+.aha-sms-head {
+  margin: 0 0 6px; font-size: 9px; font-weight: 800; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--gold-deep);
+}
+.aha-sms-head span { font-weight: 600; color: #94a3b8; letter-spacing: 0; text-transform: none; }
+.aha-sms-line {
+  margin: 0 0 5px; font-size: 11.5px; line-height: 1.55; font-weight: 700;
+  letter-spacing: -0.01em; color: #0b1120;
+}
+.aha-sms-line + .aha-sms-line { font-weight: 600; color: #38445a; }
+.aha-sms-meta { margin: 6px 0 0; padding-top: 5px; border-top: 1px solid rgba(15, 23, 42, 0.08); font-size: 9.5px !important; font-weight: 500 !important; color: #7c8798 !important; }
+
+@media (max-width: 720px) {
+  .aha {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "head" "phone" "taps" "cta" "fine";
+    padding: 16px 14px 14px;
+  }
+  .aha-head h2 { font-size: 17px; }
+  .aha-phone { justify-self: center; max-width: 250px; margin: 4px 0 10px; }
+  .aha-cta { width: 100%; justify-content: center; }
+}
+
+/* 가입창 — 선택 입력·타점 비상벨은 접어 두고 3탭(자산·번호·인증번호)만 남긴다 */
+.opt-box {
+  margin: 12px 0;
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.62);
+}
+.opt-box > summary {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 13px; cursor: pointer; list-style: none;
+}
+.opt-box > summary::-webkit-details-marker { display: none; }
+.opt-box > summary:focus-visible { outline: 2px solid rgba(212, 175, 95, 0.7); outline-offset: 2px; border-radius: 10px; }
+.opt-box[open] > summary { border-bottom: 1px dashed var(--line-2); }
+.opt-box-title { font-size: 13px; font-weight: 700; color: var(--ink-2); letter-spacing: -0.01em; }
+.opt-box-title em {
+  font-style: normal; margin-left: 6px; padding: 1px 7px; border-radius: 999px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.03em;
+  color: var(--gold-deep); background: rgba(242, 201, 76, 0.22);
+}
+.opt-box-note { font-size: 11.5px; color: var(--faint); }
+.opt-box-body { padding: 12px 13px 1px; }
+.opt-box-body .field:last-child { margin-bottom: 4px; }
+.opt-box-alert .alt-panel { margin: 10px 11px 11px; }

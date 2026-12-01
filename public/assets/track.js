@@ -115,7 +115,8 @@
   }
 
   /* stage: landing · feed_explore · detail_modal · alert_or_schedule · signup_view · signup_complete
-     opts: {title, once} — once 면 이 페이지에서 같은 제목으로 한 번만 보낸다. */
+     세부: s_gate_hit · signup_phone_start · signup_otp_sent · dwell
+     opts: {title, once, dwell_ms} — once 면 이 페이지에서 같은 제목으로 한 번만 보낸다. */
   function stage(name, opts) {
     opts = opts || {};
     if (!name) return;
@@ -128,7 +129,7 @@
     sentOnce[key] = true;
     var attr = attribution();
     var path = location.pathname + location.search;
-    post(JSON.stringify({
+    var payload = {
       visitor_id: visitorId(),
       session_id: sessionId(),
       stage: name,
@@ -140,7 +141,30 @@
       utm_campaign: attr.utm_campaign || "",
       screen_w: window.innerWidth || 0,
       webdriver: automated
-    }));
+    };
+    if (opts.dwell_ms) payload.dwell_ms = Math.max(0, Math.min(3600000, Math.round(opts.dwell_ms)));
+    post(JSON.stringify(payload));
+  }
+
+  /* S등급 잠금 카드·무료 가입 게이트 버튼을 눌렀다 — '게이트까지 왔는데 가입으로 안 넘어감'을 잡는다. */
+  function gate(title) {
+    stage("s_gate_hit", { title: title || "무료 가입 게이트", once: true });
+  }
+
+  /* 체류 시간: 페이지를 벗어날 때 한 번만, ms 만 보낸다(개인정보 없음). */
+  function watchDwell() {
+    var startedAt = Date.now();
+    var sent = false;
+    var flush = function () {
+      if (sent) return;
+      sent = true;
+      var ms = Date.now() - startedAt;
+      if (ms >= 1000) stage("dwell", { dwell_ms: ms });
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") flush();
+    });
   }
 
   /* 피드 탐색: 40% 이상 스크롤하면 한 번 */
@@ -171,13 +195,16 @@
   function boot() {
     if (isSignupPage()) {
       stage("signup_view");
+      watchDwell();
       return;
     }
     stage("landing");
     watchScroll();
+    watchDwell();
   }
 
-  window.ClareDEXTrack = { stage: stage, visitorId: visitorId, sessionId: sessionId, automated: automated };
+  window.ClareDEXTrack = { stage: stage, gate: gate, visitorId: visitorId, sessionId: sessionId,
+                           automated: automated };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot, { once: true });

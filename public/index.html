@@ -27,9 +27,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201v24">
-<script src="assets/track.js?v=20261201v25" defer></script>
-<script src="assets/app.js?v=20261201v24" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261201v26">
+<script src="assets/track.js?v=20261201v26" defer></script>
+<script src="assets/app.js?v=20261201v26" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -106,6 +106,33 @@
     <h1 id="heroTitle">공식 원문으로 읽는 오늘의 시장</h1>
     <span class="hero-rule" aria-hidden="true"></span>
     <p class="hero-sub">오늘의 시장, 공식 원문 3초 결론</p>
+  </section>
+
+  <!-- 10초 안에 '내 이득' 보여주기: 방금 뜬 S등급이 내 폰에 오는 모습을 1탭으로 체험 -->
+  <section class="aha" id="ahaPreview" aria-labelledby="ahaTitle">
+    <div class="aha-head">
+      <p class="aha-eyebrow">방금 뜬 S등급, 내 폰엔 이렇게 옵니다</p>
+      <h2 id="ahaTitle">잠든 사이에도 3초 결론부터</h2>
+    </div>
+
+    <div class="aha-phone" aria-hidden="true">
+      <div class="aha-phone-bar"><span class="aha-cam"></span><span class="aha-now">지금</span></div>
+      <div class="aha-sms" id="ahaSms">
+        <p class="aha-sms-head">클레어덱스 <span>문자</span></p>
+        <p class="aha-sms-line" id="ahaLine1">[S등급] 삼성전자 8-K 긴급 공시 접수</p>
+        <p class="aha-sms-line" id="ahaLine2">3초 결론 · 자사주 매입 10조, 수급 개선 기대</p>
+        <p class="aha-sms-line aha-sms-meta" id="ahaLine3">원문 확인 21:04 KST · 내 관심종목 알림</p>
+      </div>
+    </div>
+
+    <div class="aha-taps" role="group" aria-label="내 폰에 올 알림 1탭 미리보기">
+      <button class="aha-tap" type="button" data-aha="s" aria-pressed="true">S등급 공시</button>
+      <button class="aha-tap" type="button" data-aha="kimp" aria-pressed="false">김프 +3%</button>
+      <button class="aha-tap" type="button" data-aha="fng" aria-pressed="false">공포탐욕 10</button>
+    </div>
+
+    <a class="btn btn-gold btn-block aha-cta" id="ahaCta" href="signup.html?from=hero-aha">내 폰으로 바로 받기 →</a>
+    <p class="aha-fine">휴대폰 인증 한 번 · 광고 전화 없음 · 언제든 해지</p>
   </section>
 
   <!-- 타점 비상벨: 김프·공포탐욕·롱숏이 선을 넘는 순간 1초 문자 -->
@@ -566,6 +593,8 @@
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
   /* 화면 추적 — 자동 봇은 서버가 걸러 낸다. 계측 실패가 화면을 막지 않도록 조용히 넘긴다. */
   const track = (name, opts) => { try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage(name, opts || {}); } catch (e) { /* noop */ } };
+  /* 무료 가입 게이트 클릭 — "게이트까지 왔는데 가입으로 안 넘어감"을 어드민에서 잡는다 */
+  const gateTrack = (label) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.gate) window.ClareDEXTrack.gate(label); } catch (e) { /* noop */ } };
   const trackExplore = () => track("feed_explore", { once: true });
   const state = { category: "all", importance: null, posts: [], featured: null, watch: null, query: "", favOnly: false };
 
@@ -2728,6 +2757,44 @@
   }
 
   /* ------------------------------------------------ boot */
+  /* 상단 '내 폰엔 이렇게 옵니다' 1탭 체험 — 누르는 순간 비상벨 체험으로 기록 */
+  const AHA_SAMPLES = {
+    s: ["[S등급] 삼성전자 8-K 긴급 공시 접수", "3초 결론 · 자사주 매입 10조, 수급 개선 기대", "원문 확인 21:04 KST · 내 관심종목 알림"],
+    kimp: ["[타점] 김치프리미엄 +3.5% 돌파", "3초 결론 · 업비트·바이낸스 괴리 확대, 단기 차익거래 유입", "내가 정한 선 3.0% → 지금 도달"],
+    fng: ["[타점] 공포탐욕지수 10 진입", "3초 결론 · 극단적 공포 구간, 역지 투자자 관찰 구간", "내가 정한 선 10 이하 → 지금 도달"]
+  };
+  const ahaBox = $("#ahaPreview");
+  if (ahaBox) {
+    ahaBox.addEventListener("click", (e) => {
+      const tap = e.target.closest && e.target.closest(".aha-tap");
+      if (!tap) return;
+      const key = tap.dataset.aha;
+      const sample = AHA_SAMPLES[key];
+      if (!sample) return;
+      $("#ahaLine1").textContent = sample[0];
+      $("#ahaLine2").textContent = sample[1];
+      $("#ahaLine3").textContent = sample[2];
+      $$(".aha-tap", ahaBox).forEach((b) => b.setAttribute("aria-pressed", String(b === tap)));
+      /* 1탭 체험 = 비상벨·일정 단계 도달로 남긴다 */
+      track("alert_or_schedule", { title: "상단 비상벨 체험", once: true });
+    });
+  }
+  /* 무료 가입 게이트 — 상단 체험 CTA · 잠금 카드 · 전환 바 */
+  [["#ahaCta", "상단 내 폰으로 받기"], ["#alertBar", "상단 비상벨 바"], ["#featuredCta", "오늘의 한 장"],
+   ["#convertBar", "내 종목 저장 바"], ["#flowCta", "S등급 잠금 카드"], [".pulse-cta", "시장 지표 CTA"]]
+    .forEach(([sel, label]) => {
+      const el = $(sel);
+      if (!el) return;
+      el.addEventListener("click", () => {
+        gateTrack(label);
+        /* 고른 관심자산을 가입 화면까지 들고 간다(있을 때만) */
+        if (sel === "#ahaCta" && state.watch) {
+          const url = "signup.html?from=hero-aha&watch=" + encodeURIComponent(state.watch);
+          el.setAttribute("href", url);
+        }
+      });
+    });
+
   /* 공식 일정 알림을 누른 사람은 '비상벨·일정' 단계까지 간 것으로 본다 */
   const cdWatchLink = $("#cdWatch");
   if (cdWatchLink) cdWatchLink.addEventListener("click", () => track("alert_or_schedule", { title: "공식 일정 알림" }));

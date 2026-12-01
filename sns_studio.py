@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 import config
+import utm
 
 # --------------------------------------------------------------------------- 상수
 # 쓰레드 글에 절대 다시 넣지 않는 말투 (사용자가 지적한 단조로운 AI 상투어)
@@ -491,6 +492,9 @@ def generate_threads_post(day: date | None = None, market_data: dict | None = No
         "next_week": lambda: _post_next_week(m, day),
     }[fmt["id"]]
     lines = builder()
+    # 유입 채널을 어드민에서 구분할 수 있게 우리 주소에 utm_source 를 붙여 남긴다.
+    if not any(utm.is_site_url(str(x)) for x in lines):
+        lines = lines + ["", utm.site_link("threads")]
     text = "\n".join(lines).strip()
     post = {
         "date": day.isoformat(),
@@ -1052,7 +1056,7 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
         if m.get("long_pct") is not None else data_line,
         sentence,
         "",
-        "실시간 지표는 claredex.com",
+        f"실시간 지표는 {utm.site_link('instagram')}",
         "#클레어덱스 #비트코인 #코인 #공포탐욕지수 #김치프리미엄 #릴스 #reels",
     ]
     return {
@@ -1136,7 +1140,7 @@ def build_insight_reels_script(insight: dict, day: date | None = None,
     punch_at = min(REELS_PUNCH_AT, max(0.0, duration - REELS_PUNCH_TAIL))
     caption_lines = [str(summary.get("title") or ""), ""]
     caption_lines += [f"· {line}" for line in (summary.get("lines") or [])[:3]]
-    caption_lines += ["", str(summary.get("takeaway") or ""), "", "실시간 지표는 claredex.com",
+    caption_lines += ["", str(summary.get("takeaway") or ""), "", f"실시간 지표는 {utm.site_link('instagram')}",
                       "#클레어덱스 #비트코인 #온체인 #코인 #릴스 #reels"]
     return {
         "date": day.isoformat(),
