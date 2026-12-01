@@ -78,32 +78,11 @@ RSS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <enclosure url="https://substack-post-media.s3.amazonaws.com/cover.png" type="image/png"/>
 </item></channel></rss>"""
 
-PNG_BYTES = None
-
-
-def _png() -> bytes:
-    """차트처럼 무늬가 있는 이미지 — 압축해도 실제 크기가 나오게."""
-    global PNG_BYTES
-    if PNG_BYTES is None:
-        from PIL import Image, ImageDraw
-
-        image = Image.new("RGB", (1280, 346), (24, 26, 32))
-        draw = ImageDraw.Draw(image)
-        for i in range(0, 1280, 7):
-            height = 40 + (i * 37) % 240
-            draw.line([(i, 346 - height), (i, 340)], fill=(90 + i % 120, 200 - i % 90, 60), width=3)
-        buffer = io.BytesIO()
-        image.save(buffer, "PNG")
-        PNG_BYTES = buffer.getvalue()
-    return PNG_BYTES
-
-
 def insight(ident: str = "q-1", *, published: datetime | None = None, body: str = DIRTY_BODY,
-            title: str = "More than half of the Bitcoin network is currently underwater",
-            image: str = "") -> ic.Insight:
+            title: str = "More than half of the Bitcoin network is currently underwater") -> ic.Insight:
     stamp = (published or NOW) - timedelta(minutes=30)
     return ic.Insight(id=ident, source="quicktake", title=title, body=body,
-                      published_at=stamp.isoformat(timespec="seconds"), image_url=image)
+                      published_at=stamp.isoformat(timespec="seconds"))
 
 
 @contextlib.contextmanager
@@ -148,7 +127,7 @@ class SanitizerTest(unittest.TestCase):
             self.assertEqual(ic.source_leaks(text), [], text)
 
     def test_reels_caption_and_hook_are_clean(self):
-        item = insight(image="")
+        item = insight()
         item.summary = ic.summarize(item, MARKET)
         script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
         self.assertEqual(ic.source_leaks(script["caption"]), [])
@@ -163,7 +142,7 @@ class FetchTest(unittest.TestCase):
             items = ic._substack_notes(10)
         self.assertEqual(len(items), 1)                     # 짧은 본문은 버린다
         self.assertEqual(items[0].source, "notes")
-        self.assertTrue(items[0].image_url.startswith("https://substack-post-media"))
+        self.assertFalse(hasattr(items[0], "image_url"))     # 원문 차트 URL 은 아예 담지 않는다
         self.assertEqual(items[0].published_at, "2026-12-01T11:00:00+09:00")
 
     def test_feed_parse(self):
@@ -171,7 +150,7 @@ class FetchTest(unittest.TestCase):
             items = ic._substack_feed(5)
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].title, "Weekly Engine #123")
-        self.assertTrue(items[0].image_url.endswith("cover.png"))
+        self.assertFalse(hasattr(items[0], "image_url"))
 
     def test_quicktake_list_html_parse(self):
         items = ic._parse_quicktake_list(QUICKTAKE_HTML)
@@ -310,22 +289,74 @@ class LlmPromptTest(unittest.TestCase):
         self.assertEqual(summary["engine"], "template")
 
 
-class ImageTest(unittest.TestCase):
-    def test_download_keeps_public_path_and_removes_bottom_strip(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
-                mock.patch.object(ic, "_http_get", return_value=_png()):
-            item = insight(image="https://img.cryptoquant.com/x.png")
-            path = ic.download_image(item, dest_dir=Path(tmp))
-            self.assertIsNotNone(path)
+class ChartRenderTest(unittest.TestCase):
+    """카드(1080×1080) — 원문 차트를 쓰지 않고 우리가 직접 그린다."""
+
+    def test_renders_1080_square_png(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            item = insight()
+            summary = ic.summarize(item, MARKET)
+            path = ic.render_insight_chart(item.as_dict(), summary,
+                                           Path(tmp) / "card.png", MARKET)
             self.assertTrue(path.exists())
+            self.assertGreater(path.stat().st_size, 20_000)
             from PIL import Image
 
             with Image.open(path) as image:
-                self.assertEqual(image.size[0], 1280)
-                self.assertLess(image.size[1], 346)          # 하단 워터마크 띠 제거
-            self.assertTrue(ic.media_url(path).startswith(
+                self.assertEqual(image.format, "PNG")
+                self.assertEqual(image.size, (1080, 1080))
+
+    def test_card_texts_have_zero_source_leaks(self):
+        item = insight()
+        summary = ic.summarize(item, MARKET)
+        spec = ic.insight_chart_spec(item.as_dict(), summary, MARKET)
+        joined = "\n".join(ic.chart_strings(spec))
+        self.assertEqual(ic.source_leaks(joined), [], joined)
+        self.assertIn("54.76%", joined)
+        self.assertNotIn("http", joined)
+
+    def test_chart_kind_follows_the_numbers(self):
+        pair_body = ("Stablecoin reserve change improved from -$10.96 billion on November 7 to "
+                     "-$5.54 billion on November 30, marking a 49.45% reduction in 23 days.")
+        pair = ic.insight_chart_spec(insight(title="Reserve", body=pair_body).as_dict(),
+                                     ic.summarize(insight(title="Reserve", body=pair_body), MARKET),
+                                     MARKET)
+        self.assertEqual(pair["kind"], "compare")
+        self.assertEqual([bar["text"] for bar in pair["bars"]], ["-109.6억 달러", "-55.4억 달러"])
+        self.assertEqual(pair["delta_word"], "축소")
+
+        single = insight()
+        gauge = ic.insight_chart_spec(single.as_dict(), ic.summarize(single, MARKET), MARKET)
+        self.assertEqual(gauge["kind"], "gauge")
+        self.assertAlmostEqual(gauge["pct"], 54.76, places=2)
+
+    def test_no_external_chart_is_downloaded_or_written(self):
+        html = ('<article><p class="text-15r">Bitcoin Supply in Loss MA7d surging to 54.76%.</p>'
+                '</article><meta property="og:image" content="https://img.cryptoquant.com/x.png">')
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            media = Path(tmp) / "media"
+            with mock.patch.object(ic, "_detail_html", return_value=html), \
+                    mock.patch.object(ic, "_http_get",
+                                      side_effect=AssertionError("외부 이미지를 내려받으면 안 됩니다")), \
+                    temp_env(INSIGHTS_MEDIA_DIR=media):
+                item = insight()
+                item.url = "https://cryptoquant.com/ko/insights/quicktake/x"
+                prepared = ic.prepare(item, market=MARKET)
+            files = sorted(path.name for path in media.iterdir())
+            self.assertEqual(files, [f"{ic._slug(item)}.png"], files)
+            self.assertTrue(prepared.image_path.endswith(".png"))
+            self.assertTrue(ic.media_url(prepared.image_path).startswith(
                 config.PUBLIC_BASE_URL.rstrip("/") + "/media/insights/"))
-            self.assertTrue(ic.media_url(path).endswith(path.name))
+
+    def test_prepare_replaces_legacy_jpg_with_our_card(self):
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
+            legacy = Path(tmp) / "old.jpg"
+            legacy.write_bytes(b"external chart")
+            item = insight()
+            item.image_path = str(legacy)
+            with temp_env(INSIGHTS_MEDIA_DIR=Path(tmp) / "media"):
+                prepared = ic.prepare(item, market=MARKET)
+            self.assertTrue(prepared.image_path.endswith(".png"), prepared.image_path)
 
 
 class SeenStateTest(unittest.TestCase):
@@ -358,23 +389,21 @@ class PublishTest(unittest.TestCase):
 
         result = ic.check_and_publish(
             market=MARKET, now=now or NOW, state_path=Path(tmp) / "seen.json",
-            cache_path=Path(tmp) / "cache.json", fetch=fetch, download=True,
+            cache_path=Path(tmp) / "cache.json", fetch=fetch, chart=True,
             publishers=publishers or {"telegram": telegram, "threads": threads},
             max_publish=max_publish)
         return result, calls
 
     def test_publishes_newest_once_then_dedupes(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
-                temp_env(), mock.patch.object(ic, "_http_get", return_value=_png()):
-            first = insight("q-new", published=NOW - timedelta(minutes=10),
-                            image="https://img.cryptoquant.com/a.png")
+        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
+            first = insight("q-new", published=NOW - timedelta(minutes=10))
             second = insight("q-old", published=NOW - timedelta(hours=2),
                              body="Open interest fell 9.7K BTC over the week to 356K BTC.")
             result, calls = self._run([first, second], tmp)
             self.assertTrue(result["published"], result)
             self.assertEqual([call[0] for call in calls], ["telegram", "threads"])
             self.assertIn("54.76%", calls[0][1])
-            self.assertTrue(calls[0][2].endswith(".jpg"))
+            self.assertTrue(calls[0][2].endswith(".png"))
             self.assertEqual(calls[1][2], calls[0][2])
 
             # 같은 ID 는 두 번 올리지 않는다. 남은 신선한 건(q-old)은 다음 실행에서 한 번.
@@ -443,14 +472,14 @@ class PublishTest(unittest.TestCase):
             }
             result = ic.check_and_publish(market=MARKET, now=NOW, state_path=Path(tmp) / "seen.json",
                                           cache_path=Path(tmp) / "cache.json",
-                                          fetch=lambda: ([item], []), download=False,
+                                          fetch=lambda: ([item], []), chart=False,
                                           publishers=publishers)
             self.assertEqual(result["status"], "skipped")
             self.assertEqual(result["reason"], "no_credentials")
             self.assertFalse((Path(tmp) / "seen.json").exists())
             retry = ic.check_and_publish(market=MARKET, now=NOW, state_path=Path(tmp) / "seen.json",
                                          cache_path=Path(tmp) / "cache.json",
-                                         fetch=lambda: ([item], []), download=False,
+                                         fetch=lambda: ([item], []), chart=False,
                                          publishers=publishers)
             self.assertEqual(retry["new"], 1)          # 자격증명이 생기면 바로 이 글이 올라간다
 
@@ -460,7 +489,7 @@ class PublishTest(unittest.TestCase):
             result = ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
                                           state_path=Path(tmp) / "seen.json",
                                           cache_path=Path(tmp) / "cache.json",
-                                          fetch=lambda: ([item], []), download=False)
+                                          fetch=lambda: ([item], []), chart=False)
             self.assertEqual(result["status"], "dry_run")
             self.assertIn("claredex.com", result["texts"]["threads"])
             self.assertIn("📊", result["texts"]["telegram"])
@@ -472,7 +501,7 @@ class PublishTest(unittest.TestCase):
             ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
                                  state_path=Path(tmp) / "seen.json",
                                  cache_path=Path(tmp) / "cache.json",
-                                 fetch=lambda: ([item], []), download=False)
+                                 fetch=lambda: ([item], []), chart=False)
             cached = ic.load_cache(Path(tmp) / "cache.json")
             self.assertEqual([entry.id for entry in cached], ["q-cache"])
 
@@ -536,18 +565,20 @@ class ReelsTest(unittest.TestCase):
     def _chart(self, tmp: Path) -> Path:
         from PIL import Image
 
-        path = tmp / "chart.jpg"
-        Image.new("RGB", (1280, 346), (30, 32, 40)).save(path, "JPEG")
+        path = tmp / "chart.png"
+        Image.new("RGB", (1080, 1080), (30, 32, 40)).save(path, "PNG")
         return path
 
     def test_script_is_three_cuts_with_chart_in_the_middle(self):
-        item = insight(image="")
-        item.image_path = "/tmp/chart.jpg"
-        item.summary = ic.summarize(item, MARKET)
-        script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
+        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp:
+            chart = self._chart(Path(tmp))
+            item = insight()
+            item.image_path = str(chart)
+            item.summary = ic.summarize(item, MARKET)
+            script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
         self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
         self.assertEqual(len(script["scenes"]), 3)
-        self.assertEqual(script["scenes"][1]["chart_path"], "/tmp/chart.jpg")
+        self.assertEqual(script["scenes"][1]["chart_path"], str(chart))
         self.assertEqual([label["text"] for label in script["scenes"][0]["labels"]], ["내 계좌"])
         self.assertEqual([label["text"] for label in script["scenes"][2]["labels"]], ["나"])
         self.assertTrue(script["scenes"][0]["giphy_query"])
@@ -558,9 +589,16 @@ class ReelsTest(unittest.TestCase):
         self.assertIn("claredex.com", script["hook"] + script["caption"])
 
     def test_autopilot_prefers_insight_script(self):
-        item = insight(image="")
-        item.summary = ic.summarize(item, MARKET)
-        script = sa.prepare_reels_script(None, MARKET, date(2026, 12, 1), insight=item.as_dict())
+        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp, \
+                temp_env(INSIGHTS_MEDIA_DIR=Path(tmp) / "media"):
+            item = insight()
+            item.summary = ic.summarize(item, MARKET)
+            script = sa.prepare_reels_script(None, MARKET, date(2026, 12, 1),
+                                             insight=item.as_dict())
+            # 카드가 없으면 릴스가 직접 우리 카드를 그린다(원문 차트 금지)
+            card = Path(script["scenes"][1]["chart_path"])
+            self.assertTrue(card.is_file(), script["scenes"][1]["chart_path"])
+            self.assertTrue(card.name.endswith(".png"))
         self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
         self.assertEqual(script["insight_id"], item.id)
         self.assertEqual(len(script["hook"].split("\n")), 3)
@@ -568,7 +606,7 @@ class ReelsTest(unittest.TestCase):
     def test_render_uses_chart_as_middle_scene(self):
         with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp:
             chart = self._chart(Path(tmp))
-            item = insight(image="")
+            item = insight()
             item.image_path = str(chart)
             item.summary = ic.summarize(item, MARKET)
             script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
@@ -588,9 +626,9 @@ class ReelsTest(unittest.TestCase):
             a = insight("q-a", published=NOW - timedelta(minutes=5))
             b = insight("q-b", published=NOW - timedelta(minutes=40))
             ic.save_cache([a, b], cache, NOW)
-            picked = ic.freshest_for_reels(recent_ids=["q-a"], cache_path=cache, download=False)
+            picked = ic.freshest_for_reels(recent_ids=["q-a"], cache_path=cache, chart=False)
             self.assertEqual(picked["id"], "q-b")
-            none = ic.freshest_for_reels(recent_ids=["q-a", "q-b"], cache_path=cache, download=False)
+            none = ic.freshest_for_reels(recent_ids=["q-a", "q-b"], cache_path=cache, chart=False)
             self.assertIsNone(none)
 
 

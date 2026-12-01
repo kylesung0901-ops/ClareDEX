@@ -1102,7 +1102,17 @@ def build_insight_reels_script(insight: dict, day: date | None = None,
     if not hook_lines:
         hook_lines = [str(summary.get("title") or "온체인 지표")]
     hook = "\n".join(hook_lines)
+    # 2컷은 우리가 그린 카드만 쓴다 — 원문(서드파티) 차트 파일은 절대 쓰지 않는다.
     chart_path = str(insight.get("image_path") or "")
+    if not chart_path.lower().endswith(".png") or not Path(chart_path).is_file():
+        try:
+            import insights_collector as ic
+
+            chart_path = str(ic.chart_path(ic.Insight.from_dict(dict(insight)),
+                                           summary=summary, market=m))
+        except Exception as exc:  # noqa: BLE001 — 카드가 없어도 릴스는 만든다
+            print(f"[sns_studio] 인사이트 카드 렌더 실패: {exc}", file=sys.stderr)
+            chart_path = ""
     data_line, sentence = _punch_lines(m)
     core = str((summary.get("lines") or [""])[0] or summary.get("title") or "")[:24]
     sentiment = _insight_mood(insight)
