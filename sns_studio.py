@@ -1776,18 +1776,21 @@ _LABEL_MARGIN = 0.06
 
 def _label_xy(pos: str, rect: tuple[int, int, int, int], box: tuple[int, int],
               margin: float = _LABEL_MARGIN) -> tuple[int, int]:
-    """라벨 상자 좌상단 좌표 — 씬 사각형 안의 9개 지점."""
+    """라벨 상자 좌상단 좌표 — 씬 사각형 안의 9개 지점.
+
+"""
     left, top, right, bottom = rect
     bw, bh = box
     mw = int((right - left) * margin)
     mh = int((bottom - top) * margin)
+    top_inset = 0
     x = {
         "tl": left + mw, "tc": (left + right) // 2 - bw // 2, "tr": right - mw - bw,
         "ml": left + mw, "mc": (left + right) // 2 - bw // 2, "mr": right - mw - bw,
         "bl": left + mw, "bc": (left + right) // 2 - bw // 2, "br": right - mw - bw,
     }.get(pos, left + mw)
     y = {
-        "tl": top + mh, "tc": top + mh, "tr": top + mh,
+        "tl": top + mh + top_inset, "tc": top + mh + top_inset, "tr": top + mh + top_inset,
         "ml": (top + bottom) // 2 - bh // 2, "mc": (top + bottom) // 2 - bh // 2,
         "mr": (top + bottom) // 2 - bh // 2,
         "bl": bottom - mh - bh, "bc": bottom - mh - bh, "br": bottom - mh - bh,
@@ -1895,7 +1898,7 @@ def _render_frame(t: float, script: dict, sources: Sequence[_MediaSource], durat
 
     # ---- 하단 데이터 펀치라인 (세이프존 안)
     punch_top = layout["punch_top"]
-    available = layout["punch_bottom_limit"] - punch_top - max(6, int(h * 0.004))
+    available = layout["punch_bottom_limit"] - punch_top - max(2, int(h * 0.0015))
     block = _punch_block(script, w, available, draw)
     if t >= punch_at:
         punch_alpha = min(1.0, (t - punch_at) / 0.25)
@@ -1917,15 +1920,9 @@ def _render_frame(t: float, script: dict, sources: Sequence[_MediaSource], durat
             draw.text((w // 2, y3), block["brand"], font=block["brand_font"],
                       fill=(150, 150, 150, int(235 * punch_alpha)), anchor="mt")
 
-    # ---- 브랜드 워터마크 (씬 우상단, 인스타 UI 와 겹치지 않는 자리)
-    brand_font = _font(int(w * 0.021))
-    label = str(script.get("brand") or "claredex.com")
-    tw = draw.textlength(label, font=brand_font)
-    px, py = int(w * 0.020), int(w * 0.022)
-    draw.rounded_rectangle([w - tw - px - 18, top_h + py, w - px, top_h + py + brand_font.size + 12],
-                           radius=8, fill=(0, 0, 0, 120))
-    draw.text((w - px - 9, top_h + py + 4), label, font=brand_font,
-              fill=(235, 235, 235, 205), anchor="rt")
+    # 브랜드는 화면에 덧그리지 않는다 — 인스타 헤더에 계정명이 이미 뜨고,
+    # 씬 위 워터마크는 밈 라벨과 겹쳐 지저분해진다. 브랜드는 하단 펀치라인 블록이
+    # 자리가 남을 때만 함께 그린다(_punch_block 의 include_brand).
     return frame.convert("RGB")
 
 
