@@ -1024,6 +1024,27 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
             source_status["breaking"] = f"fail: {exc}"
             log(f"[속보 문자] 발송 실패: {exc}")
 
+        # 같은 S/A등급 속보를 이 사이트의 웹 푸시 구독자에게도 보낸다(PR #35).
+        # 푸시 쪽 예외가 전체 수집을 멈추지 않게 따로 감싸고, 결과는 수집 상태에 남긴다.
+        try:
+            import push_service
+
+            push_total = {"sent": 0, "failed": 0, "expired": 0, "skipped_preference": 0, "quiet_hours": 0}
+            for item in new_posts:
+                outcome = push_service.broadcast_breaking_post(conn, item)
+                for key in push_total:
+                    push_total[key] += int(outcome.get(key) or 0)
+            source_status["push"] = (
+                f"sent {push_total['sent']} · fail {push_total['failed']} "
+                f"· expired {push_total['expired']} · pref {push_total['skipped_preference']} "
+                f"· quiet {push_total['quiet_hours']}"
+            )
+            if push_total["sent"]:
+                log(f"[웹 푸시] 발송 {push_total['sent']}건 · 만료 {push_total['expired']}건")
+        except Exception as exc:  # noqa: BLE001
+            source_status["push"] = f"fail: {exc}"
+            log(f"[웹 푸시] 발송 실패: {exc}")
+
     if collect_market_too:
         # 시세 수집 직후 타점 비상벨 판정. 알림 쪽 예외가 전체 수집을 멈추지 않게 따로 감싼다.
         if market_payload:

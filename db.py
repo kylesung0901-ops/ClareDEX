@@ -247,6 +247,25 @@ CREATE TABLE IF NOT EXISTS bot_hits_daily (
     last_path       TEXT,
     updated_at      TEXT NOT NULL
 );
+
+-- 웹 푸시 구독 (Service Worker + PushManager · PR #35).
+-- endpoint 는 기기·브라우저 1개당 1개(UNIQUE)이고, 같은 기기에서 다시 켜면 키만 갱신한다.
+-- user_phone 은 로그인한 회원의 번호 — 가입 전에 켠 구독은 NULL 로 두고, 가입 후 다시 연결한다.
+-- 만료(404/410) 구독은 지우지 않고 active=0 으로 내려 발송 이력을 사실대로 남긴다.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    endpoint     TEXT NOT NULL UNIQUE,
+    p256dh       TEXT NOT NULL,
+    auth         TEXT NOT NULL,
+    user_phone   TEXT,
+    user_agent   TEXT,
+    active       INTEGER NOT NULL DEFAULT 1,
+    created_at   TEXT NOT NULL,
+    last_sent_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_active  ON push_subscriptions(active);
+CREATE INDEX IF NOT EXISTS idx_push_phone   ON push_subscriptions(user_phone);
 """
 
 
@@ -2701,6 +2720,106 @@ def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: i
         "channels": list(SOURCE_CHANNELS),
         "total_sessions": total_sessions,
     }
+
+
+# ------------------------------------------------------------ 웹 푸시 구독
+def _push_row(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    item = dict(row)
+    item["active"] = bool(int(item.get("active") or 0))
+    return item
+
+
+def save_push_subscription(
+    conn: sqlite3.Connection,
+    endpoint: str,
+    p256dh: str,
+    auth: str,
+    user_phone: str | None = None,
+    user_agent: str | None = None,
+    when: str | None = None,
+) -> dict[str, Any]:
+    """웹 푸시 구독을 저장한다 — 같은 endpoint 는 키·번호만 갱신하고 다시 활성화한다."""
+    endpoint = str(endpoint or "").strip()
+    p256dh = str(p256dh or "").strip()
+    auth = str(auth or "").strip()
+    if not endpoint or not p256dh or not auth:
+        raise ValueError("구독 정보(endpoint·p256dh·auth)가 필요합니다.")
+    phone = str(user_phone or "").strip() or None
+    ua = str(user_agent or "").strip()[:200] or None
+    conn.execute(
+        """INSERT INTO push_subscriptions
+               (endpoint, p256dh, auth, user_phone, user_agent, active, created_at)
+           VALUES (?, ?, ?, ?, ?, 1, ?)
+           ON CONFLICT(endpoint) DO UPDATE SET
+               p256dh      = excluded.p256dh,
+               auth        = excluded.auth,
+               user_phone  = COALESCE(NULLIF(excluded.user_phone, ''), push_subscriptions.user_phone),
+               user_agent  = COALESCE(excluded.user_agent, push_subscriptions.user_agent),
+               active      = 1""",
+        (endpoint, p256dh, auth, phone, ua, when or config.iso_kst()),
+    )
+    conn.commit()
+    saved = get_push_subscription(conn, endpoint)
+    if saved is None:  # pragma: no cover — 방금 넣었으므로 정상적으로는 나오지 않는다
+        raise ValueError("구독을 저장하지 못했습니다.")
+    return saved
+
+
+def get_push_subscription(conn: sqlite3.Connection, endpoint: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM push_subscriptions WHERE endpoint = ?", (str(endpoint or "").strip(),)
+    ).fetchone()
+    return _push_row(row)
+
+
+def list_push_subscriptions(conn: sqlite3.Connection, active_only: bool = True,
+                            phone: str | None = None) -> list[dict[str, Any]]:
+    """구독 목록 — 최근에 켠 기기부터. phone 을 주면 그 회원의 구독만."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if active_only:
+        clauses.append("active = 1")
+    if phone:
+        clauses.append("user_phone = ?")
+        params.append(str(phone).strip())
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = conn.execute(
+        f"SELECT * FROM push_subscriptions {where} ORDER BY id DESC", params
+    ).fetchall()
+    return [_push_row(r) for r in rows if r is not None]  # type: ignore[misc]
+
+
+def deactivate_push_subscription(conn: sqlite3.Connection, endpoint: str) -> int:
+    """만료된 구독을 active=0 으로 내린다(기록은 남긴다). 바뀐 행 수를 돌려준다."""
+    cur = conn.execute(
+        "UPDATE push_subscriptions SET active = 0 WHERE endpoint = ? AND active = 1",
+        (str(endpoint or "").strip(),),
+    )
+    conn.commit()
+    return int(cur.rowcount or 0)
+
+
+def delete_push_subscription(conn: sqlite3.Connection, endpoint: str) -> bool:
+    cur = conn.execute(
+        "DELETE FROM push_subscriptions WHERE endpoint = ?", (str(endpoint or "").strip(),)
+    )
+    conn.commit()
+    return bool(cur.rowcount)
+
+
+def mark_push_sent(conn: sqlite3.Connection, endpoint: str, when: str | None = None) -> None:
+    conn.execute(
+        "UPDATE push_subscriptions SET last_sent_at = ? WHERE endpoint = ?",
+        (when or config.iso_kst(), str(endpoint or "").strip()),
+    )
+    conn.commit()
+
+
+def count_push_subscriptions(conn: sqlite3.Connection, active_only: bool = False) -> int:
+    sql = "SELECT COUNT(*) FROM push_subscriptions" + (" WHERE active = 1" if active_only else "")
+    return int(conn.execute(sql).fetchone()[0])
 
 
 if __name__ == "__main__":
