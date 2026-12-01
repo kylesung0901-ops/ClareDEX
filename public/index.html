@@ -27,9 +27,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201v26">
-<script src="assets/track.js?v=20261201v26" defer></script>
-<script src="assets/app.js?v=20261201v26" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261201v27">
+<script src="assets/track.js?v=20261201v27" defer></script>
+<script src="assets/push.js?v=20261201v27" defer></script>
+<script src="assets/app.js?v=20261201v27" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -118,7 +119,7 @@
     <div class="aha-phone" aria-hidden="true">
       <div class="aha-phone-bar"><span class="aha-cam"></span><span class="aha-now">지금</span></div>
       <div class="aha-sms" id="ahaSms">
-        <p class="aha-sms-head">클레어덱스 <span>문자</span></p>
+        <p class="aha-sms-head">클레어덱스 <span>실시간 푸시</span></p>
         <p class="aha-sms-line" id="ahaLine1">[S등급] 삼성전자 8-K 긴급 공시 접수</p>
         <p class="aha-sms-line" id="ahaLine2">3초 결론 · 자사주 매입 10조, 수급 개선 기대</p>
         <p class="aha-sms-line aha-sms-meta" id="ahaLine3">원문 확인 21:04 KST · 내 관심종목 알림</p>
@@ -132,10 +133,10 @@
     </div>
 
     <a class="btn btn-gold btn-block aha-cta" id="ahaCta" href="signup.html?from=hero-aha">내 폰으로 바로 받기 →</a>
-    <p class="aha-fine">휴대폰 인증 한 번 · 광고 전화 없음 · 언제든 해지</p>
+    <p class="aha-fine">휴대폰 인증 한 번 · 잠금화면 푸시 · 광고 전화 없음 · 언제든 해지</p>
   </section>
 
-  <!-- 타점 비상벨: 김프·공포탐욕·롱숏이 선을 넘는 순간 1초 문자 -->
+  <!-- 타점 비상벨: 김프·공포탐욕·롱숏이 선을 넘는 순간 1초 푸시 -->
   <a class="alert-bar" id="alertBar" href="signup.html?alert=kimp_high">
     <span class="alert-bar-main">⚡ 김프·공포탐욕·롱숏 1초 비상벨 설정 →</span>
     <span class="alert-bar-sub" id="alertBarNow">김프 · 공포탐욕 · 롱 비율 현재 수치</span>
@@ -176,7 +177,7 @@
       <p class="ratio-note" id="ratioNote">롱/숏 계정 비율 · 불러오는 중</p>
     </div>
 
-    <a class="pulse-cta" href="signup.html?alert=fng_low">이 선 넘으면 문자로 <span aria-hidden="true">→</span></a>
+    <a class="pulse-cta" href="signup.html?alert=fng_low">이 선 넘으면 푸시로 <span aria-hidden="true">→</span></a>
   </section>
 
   <!-- 오늘의 한 장 (다크 카드 1장) -->
@@ -236,7 +237,7 @@
     </div>
 
     <a class="convert-bar" id="convertBar" href="signup.html" hidden>
-      <span class="convert-main" id="convertText">고른 자산 S등급 급변 시 문자로 바로 받기 →</span>
+      <span class="convert-main" id="convertText">고른 자산 S등급 급변 시 푸시로 바로 받기 →</span>
       <span class="convert-count" id="convertCount"></span>
     </a>
 
@@ -325,12 +326,12 @@
       </div>
     </div>
 
-    <!-- 3초 비상벨 시뮬레이터: 트리거를 누르면 실제 도착하는 문자를 그대로 보여 준다 -->
+    <!-- 3초 비상벨 시뮬레이터: 트리거를 누르면 실제 도착하는 잠금화면 푸시를 그대로 보여 준다 -->
     <div class="sim" id="simBell" aria-labelledby="simTitle">
       <div class="sim-head">
         <p class="sim-eyebrow">3-SECOND ALERT SIMULATOR</p>
         <h3 id="simTitle">3초 비상벨, 실제로 이렇게 옵니다</h3>
-        <p class="sim-sub">트리거를 눌러 지금 받게 될 문자를 미리 확인하세요. 조건 판정에서 발송까지 3초.</p>
+        <p class="sim-sub">트리거를 눌러 지금 받게 될 잠금화면 푸시를 미리 확인하세요. 조건 판정에서 발송까지 3초.</p>
       </div>
 
       <div class="sim-body">
@@ -365,7 +366,7 @@
               <p class="sim-noti-body" id="simNotiBody">BTC 김프 +3.50% · 업비트 1억 4,285만원 / 해외 환산 1억 3,801만원. 지금 확인하세요.</p>
               <p class="sim-noti-foot" id="simNotiFoot">업비트·바이낸스 공식 시세 · 3초 판정</p>
             </div>
-            <p class="sim-caption"><span class="sim-caption-dot" aria-hidden="true"></span>설정한 조건을 넘은 순간, 이 문자 한 통이 도착합니다.</p>
+            <p class="sim-caption"><span class="sim-caption-dot" aria-hidden="true"></span>설정한 조건을 넘은 순간, 이 푸시 알림 한 건이 도착합니다.</p>
           </div>
         </div>
       </div>
@@ -472,11 +473,11 @@
   <div class="login-modal" id="loginModal" role="dialog" aria-modal="true" aria-labelledby="loginTitle" tabindex="-1">
     <button class="detail-close login-close" id="loginClose" type="button" aria-label="로그인 창 닫기">×</button>
 
-    <!-- 로그인: 번호 + 비밀번호 (문자 발송 없음 · 0원) -->
+    <!-- 로그인: 번호 + 비밀번호 (인증번호 발송 없음 · 0원) -->
     <div id="loginPane">
       <p class="login-eyebrow">MEMBER LOGIN</p>
       <h2 class="login-title" id="loginTitle">휴대폰 번호로 로그인</h2>
-      <p class="login-sub">가입할 때 정한 번호와 비밀번호만 입력하면 됩니다. 문자 인증 없이 바로 들어오고, 이 기기에서는 30일 동안 유지됩니다.</p>
+      <p class="login-sub">가입할 때 정한 번호와 비밀번호만 입력하면 됩니다. 인증번호 없이 바로 들어오고, 이 기기에서는 30일 동안 유지됩니다.</p>
       <form class="login-form" id="loginForm" autocomplete="on">
         <label class="login-label" for="loginPhone">휴대폰 번호</label>
         <input class="login-input" id="loginPhone" type="tel" inputmode="numeric" placeholder="010-1234-5678" autocomplete="tel" aria-label="휴대폰 번호">
@@ -493,7 +494,7 @@
       <p class="login-foot">아직 회원이 아니신가요? <a href="signup.html">30초 무료 가입 →</a></p>
     </div>
 
-    <!-- 비밀번호 재설정: 문자 인증 1회 -->
+    <!-- 비밀번호 재설정: 인증번호 확인 1회 -->
     <div id="resetPane" hidden>
       <p class="login-eyebrow">PASSWORD RESET</p>
       <h2 class="login-title">비밀번호 재설정</h2>
@@ -517,7 +518,7 @@
   </div>
 </div>
 
-<!-- 내 알림 설정: 로그인한 회원이 관심종목 · 알림 등급 · 야간 문자를 직접 고친다 -->
+<!-- 내 알림 설정: 로그인한 회원이 관심종목 · 알림 등급 · 야간 푸시를 직접 고친다 -->
 <div class="prefs-scrim" id="prefsScrim" hidden>
   <div class="prefs-modal" id="prefsModal" role="dialog" aria-modal="true" aria-labelledby="prefsTitle" tabindex="-1">
     <button class="prefs-close" id="prefsClose" type="button" aria-label="내 알림 설정 닫기">×</button>
@@ -525,7 +526,7 @@
     <div class="prefs-head">
       <p class="prefs-eyebrow">MY ALERTS</p>
       <h2 class="prefs-title" id="prefsTitle">내 알림 설정</h2>
-      <p class="prefs-sub" id="prefsSub">관심종목과 등급을 정하면 그 조건의 공식 원문만 문자로 먼저 받습니다.</p>
+      <p class="prefs-sub" id="prefsSub">관심종목과 등급을 정하면 그 조건의 공식 원문만 푸시로 먼저 받습니다.</p>
     </div>
 
     <div class="prefs-body" id="prefsBody">
@@ -555,10 +556,19 @@
           <input class="prefs-toggle-input" id="prefsSms" type="checkbox" checked>
           <span class="prefs-switch" aria-hidden="true"><span class="prefs-switch-dot"></span></span>
           <span class="prefs-toggle-text">
-            <b>야간 SMS 수신</b>
-            <em>22:00–07:00 KST에도 문자로 받습니다. 끄면 그 시간에는 다음 날 아침에 보냅니다.</em>
+            <b>야간 알림 수신</b>
+            <em>22:00–07:00 KST에도 푸시·SMS로 받습니다. 끄면 그 시간에는 다음 날 아침에 보냅니다.</em>
           </span>
         </label>
+      </div>
+
+      <div class="prefs-block prefs-push-block">
+        <p class="prefs-label">이 기기 푸시 알림</p>
+        <p class="prefs-hint" id="prefsPushState">잠금화면·브라우저 알림으로 S등급 속보를 받습니다.</p>
+        <div class="prefs-push-actions">
+          <button class="btn btn-ghost btn-sm" id="pushEnableBtn" type="button">🔔 이 기기 푸시 알림 켜기</button>
+          <button class="btn btn-ghost btn-sm" id="pushTestBtn" type="button" hidden>테스트 푸시 보내기</button>
+        </div>
       </div>
 
       <div class="prefs-block prefs-nick-block">
@@ -936,7 +946,7 @@
       ? `signup.html?from=featured&watch=${encodeURIComponent(watchKey)}`
       : "signup.html?from=featured";
     cta.textContent = "내 종목 야간 S등급 비상벨 켜기 →";
-    cta.title = watchKey ? `${watchKey} S등급 급변을 문자로 받습니다` : "휴대폰 인증 한 단계로 무료 가입";
+    cta.title = watchKey ? `${watchKey} S등급 급변을 푸시로 받습니다` : "휴대폰 인증 한 단계로 무료 가입";
     $("#featured").classList.toggle("is-s", imp(p) === "S");
   }
 
@@ -1093,7 +1103,7 @@
     const n = watchCount(state.watch);
     bar.hidden = false;
     bar.href = `signup.html?watch=${encodeURIComponent(state.watch)}`;
-    $("#convertText").innerHTML = `고른 자산 <b>${esc(state.watch)}</b> S등급 급변 시 문자로 바로 받기 <span class="convert-arrow" aria-hidden="true">→</span>`;
+    $("#convertText").innerHTML = `고른 자산 <b>${esc(state.watch)}</b> S등급 급변 시 푸시로 바로 받기 <span class="convert-arrow" aria-hidden="true">→</span>`;
     $("#convertCount").textContent = n ? `공식 원문 ${n}건` : "발표 대기";
   }
 
@@ -1546,7 +1556,7 @@
     fng: {
       tab: "simTabFng",
       title: "공포·탐욕 지수 10 이하",
-      body: "공포탐욕지수 9 (극단적 공포). 설정한 10 이하에 닿은 순간, 3초 안에 문자로 알려드립니다.",
+      body: "공포탐욕지수 9 (극단적 공포). 설정한 10 이하에 닿은 순간, 3초 안에 푸시로 알려드립니다.",
       foot: "Alternative.me 공식 지수 · 03:12 KST",
       cta: "signup.html?from=sim&alert=fng_low"
     }
@@ -2377,6 +2387,7 @@
     try { $("#prefsModal").focus({ preventScroll: true }); } catch (e) { /* 구형 브라우저 */ }
     await loadPrefs();
     loadMyAlerts();
+    syncPushUi();
   }
 
   function closePrefs() {
@@ -2481,6 +2492,89 @@
     }
   });
 
+  /* ---------------------------------------------- 이 기기 웹 푸시 (PR #35) */
+  const pushApi = () => window.ClareDEXPush || null;
+
+  function renderPushState(text, ok) {
+    const el = $("#prefsPushState");
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle("is-on", !!ok);
+  }
+
+  function syncPushUi() {
+    const enableBtn = $("#pushEnableBtn");
+    const testBtn = $("#pushTestBtn");
+    const api = pushApi();
+    const st = api ? api.status() : { supported: false, permission: "unsupported", endpoint: "" };
+    if (!st.supported) {
+      if (enableBtn) { enableBtn.disabled = true; enableBtn.textContent = "이 브라우저는 푸시 미지원"; }
+      if (testBtn) testBtn.hidden = true;
+      renderPushState("이 브라우저에서는 웹 푸시를 켤 수 없습니다. 크롬·엣지·삼성 인터넷에서 켜 주세요.", false);
+      return;
+    }
+    if (st.permission === "denied") {
+      if (enableBtn) { enableBtn.disabled = false; enableBtn.textContent = "🔔 알림 권한 다시 허용하기"; }
+      if (testBtn) testBtn.hidden = true;
+      renderPushState("브라우저에서 알림이 차단되어 있습니다. 주소창 옆 자물쇠에서 알림을 허용해 주세요.", false);
+      return;
+    }
+    const on = st.permission === "granted" && !!st.endpoint;
+    if (enableBtn) {
+      enableBtn.disabled = false;
+      enableBtn.textContent = on ? "🔔 푸시 알림 다시 연결" : "🔔 이 기기 푸시 알림 켜기";
+    }
+    if (testBtn) testBtn.hidden = !on;
+    renderPushState(on
+      ? "이 기기 푸시가 켜져 있습니다. 잠금화면에 S등급 속보가 도착합니다."
+      : "잠금화면·브라우저 알림으로 S등급 속보를 받습니다. 이 기기에서 한 번만 켜면 됩니다.", on);
+  }
+
+  async function enablePush() {
+    const api = pushApi();
+    if (!api) { showToast("푸시 모듈을 불러오지 못했습니다. 페이지를 새로고침해 주세요."); return; }
+    const btn = $("#pushEnableBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "연결 중…"; }
+    try {
+      await api.enable();
+      renderPushState("이 기기 푸시가 켜졌습니다. 테스트 푸시로 확인해 보세요.", true);
+      showToast("이 기기 푸시 알림을 켰습니다. 테스트 푸시로 확인해 보세요.");
+    } catch (err) {
+      renderPushState(err && err.message ? err.message : "푸시 알림을 켜지 못했습니다.", false);
+      showToast(err && err.message ? err.message : "푸시 알림을 켜지 못했습니다.");
+    } finally {
+      if (btn) btn.disabled = false;
+      syncPushUi();
+    }
+  }
+
+  async function sendPushTest() {
+    const api = pushApi();
+    if (!api) return;
+    const btn = $("#pushTestBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "보내는 중…"; }
+    try {
+      await api.test();
+      renderPushState("테스트 푸시를 보냈습니다. 잠금화면·브라우저 알림을 확인해 주세요.", true);
+      showToast("테스트 푸시를 보냈습니다.");
+    } catch (err) {
+      renderPushState(err && err.message ? err.message : "테스트 푸시를 보내지 못했습니다.", false);
+      showToast(err && err.message ? err.message : "테스트 푸시를 보내지 못했습니다.");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "테스트 푸시 보내기"; }
+    }
+  }
+
+  const pushEnableEl = $("#pushEnableBtn");
+  if (pushEnableEl) pushEnableEl.addEventListener("click", enablePush);
+  const pushTestEl = $("#pushTestBtn");
+  if (pushTestEl) pushTestEl.addEventListener("click", sendPushTest);
+  window.addEventListener("load", () => {
+    syncPushUi();
+    const api = pushApi();
+    if (api) api.currentSubscription().then(syncPushUi).catch(() => {});
+  });
+
   function showLoginPane(mode) {
     const reset = mode === "reset";
     $("#loginPane").hidden = reset;
@@ -2544,7 +2638,7 @@
     $("#loginPwToggle").setAttribute("aria-label", showing ? "비밀번호 보기" : "비밀번호 숨기기");
   });
 
-  /* 로그인: 문자 발송 없이 번호 + 비밀번호 */
+  /* 로그인: 인증번호 발송 없이 번호 + 비밀번호 */
   $("#loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const phone = $("#loginPhone").value.trim();
@@ -2577,7 +2671,7 @@
     }
   });
 
-  /* 비밀번호 재설정: 문자 인증 1회 */
+  /* 비밀번호 재설정: 인증번호 확인 1회 */
   $("#resetSend").addEventListener("click", async () => {
     const phone = $("#resetPhone").value.trim();
     if (!phone) { loginMsg("휴대폰 번호를 입력해 주세요.", false, "#resetMsg"); return; }
@@ -2613,7 +2707,7 @@
     const code = $("#resetCode").value.trim();
     const password = $("#resetPassword").value;
     if (!phone) { loginMsg("휴대폰 번호를 입력해 주세요.", false, "#resetMsg"); return; }
-    if (!code) { loginMsg("문자로 받은 인증번호 6자리를 입력해 주세요.", false, "#resetMsg"); $("#resetCode").focus(); return; }
+    if (!code) { loginMsg("휴대폰으로 받은 인증번호 6자리를 입력해 주세요.", false, "#resetMsg"); $("#resetCode").focus(); return; }
     if (password.length < 4) { loginMsg("새 비밀번호는 4자 이상으로 정해 주세요.", false, "#resetMsg"); $("#resetPassword").focus(); return; }
     const btn = $("#resetSubmit");
     btn.disabled = true;

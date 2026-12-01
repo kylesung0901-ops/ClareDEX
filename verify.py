@@ -92,7 +92,7 @@ def db_checks() -> None:
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for t in ("posts", "users", "naver_drafts", "auth_otp", "signup_verification", "phone_auth_state",
               "naver_publish", "alert_rules", "alert_logs", "visitor_sessions", "visitor_events",
-              "bot_hits_daily"):
+              "bot_hits_daily", "push_subscriptions"):
         check(t in tables, f"테이블 존재: {t}")
 
     # 방문자 분석: 세션(사람 1방문) · 이벤트 원장 · 봇 차단 카운터
@@ -122,6 +122,12 @@ def db_checks() -> None:
           and db.classify_source("") == "직접 접속",
           "유입 경로 분류: 인스타·쓰레드·텔레그램·네이버·구글·직접")
 
+    push_cols = {r[1] for r in conn.execute("PRAGMA table_info(push_subscriptions)")}
+    check({"id", "endpoint", "p256dh", "auth", "user_phone", "user_agent", "active",
+           "created_at", "last_sent_at"} <= push_cols,
+          "push_subscriptions 컴럼 (endpoint UNIQUE · 키 · 회원번호 · active · 발송시각)",
+          ", ".join(sorted({"id", "endpoint", "p256dh", "auth", "user_phone", "user_agent",
+                            "active", "created_at", "last_sent_at"} - push_cols)) or "모두 존재")
     post_cols = {r[1] for r in conn.execute("PRAGMA table_info(posts)")}
     required = {"id", "title", "category", "source_name", "source_grade", "source_url", "source_hash",
                 "verified_at", "summary_lines", "market_impact", "tags", "image_path",
@@ -439,16 +445,17 @@ def server_checks(port: int) -> None:
         check("S 긴급" in html and 'imp(p) === "S"' in html,
               "긴급(S) 속보 우선 노출 (오늘의 한 장 선택 기준)")
         check("내 종목 야간 S등급 비상벨 켜기" in html
-              and "고른 자산 S등급 급변 시 문자로 바로 받기" in html
+              and "고른 자산 S등급 급변 시 푸시로 바로 받기" in html
               and "광고 전화 0건" not in html
               and "30초 만에 무료 비상벨 켜기" in html,
               "메인 CTA 카피: 야간 비상벨 톤 (Featured·전환바·Free 카드)")
 
         status, headers, raw = http(base + "/signup.html")
         signup_html = raw.decode("utf-8", "replace")
-        check(status == 200 and "비상벨 받을 번호" in signup_html
+        check(status == 200 and "내 알림 계정 연동" in signup_html
+              and "(1인 1계정 본인 확인)" in signup_html
               and "id=\"smsCode\"" in signup_html and "인증번호 6자리" in signup_html,
-              "GET /signup.html → 200 · 비상벨 받을 번호 + 인증번호 6자리 한 단계", f"HTTP {status}")
+              "GET /signup.html → 200 · 내 알림 계정 연동 + 인증번호 6자리 한 단계", f"HTTP {status}")
         check("data-social" not in signup_html and "준비 중" not in signup_html
               and "카카오로 시작하기" not in signup_html and "Google로 시작하기" not in signup_html,
               "가입 화면: 카카오·구글 (준비 중) 버튼 제거")
@@ -484,41 +491,44 @@ def server_checks(port: int) -> None:
               "2단계: 야간 기습 공시 비상벨 카피 (스팸 보증 배지 제거)")
 
         # --- 2단계 카피: 방어적 변명 제거 → '받는 곳' 중심
-        check("<label for=\"phone\">비상벨 받을 번호</label>" in signup_html
+        check("<label for=\"phone\">내 알림 계정 연동" in signup_html
+              and "(1인 1계정 본인 확인)" in signup_html
+              and "브라우저·기기를 바꿔도 내 관심종목과 푸시 알림 설정이 사라지지 않게 번호로 1회 연동합니다." in signup_html
+              and "(광고·스팸 발송 없음)" in signup_html
               and 'data-default-label="번호 확인"' in signup_html
               and ">번호 확인</button>" in signup_html
               and "가입 완료 · 비상벨 켜기" in signup_html
               and "휴대폰 인증을 마치면 비상벨이 켜집니다" not in signup_html
               and "광고 전화나 제3자 판매에는 쓰지 않습니다" not in signup_html
-              and "앱 설치 없이 문자로만 받으며, 원할 때 언제든 바로 끌 수 있습니다." in signup_html,
+              and "앱 설치 없이 웹 푸시로 받으며, 원할 때 언제든 바로 끌 수 있습니다." in signup_html,
               "2단계 카피: 비상벨 받을 번호 · 번호 확인 · 가입 완료·비상벨 켜기 (방어적 문구 제거)")
         check("커뮤니티·뉴스가 돌기 전, 내가 정한 기준선만 조용히 짚어드립니다." in signup_html
               and "잠든 사이 내 종목" in signup_html,
               "STEP 2 서브카피: 잠든 사이 · 커뮤니티·뉴스가 돌기 전 기준선")
 
-        # --- 내 폰에 도착할 문자 미리보기 (관심자산 + 타점 조건 실시간 반영)
+        # --- 내 폰 잠금화면에 도착할 푸시 미리보기 (관심자산 + 타점 조건 실시간 반영)
         form_at = signup_html.find('id="bellForm"')
         preview_at = signup_html.find('id="smsPreview"')
         phone_at = signup_html.find('id="phone"')
         check(0 < form_at < preview_at < phone_at,
-              "문자 미리보기 카드가 번호 입력란 바로 위 (가입 폼 안)",
+              "푸시 미리보기 카드가 번호 입력란 바로 위 (가입 폼 안)",
               f"form={form_at} preview={preview_at} phone={phone_at}")
-        check("📩 내 폰에 도착할 비상벨 예시" in signup_html and "방금 전" in signup_html
-              and "[클레어덱스]" in signup_html
+        check("🔔 잠금화면 푸시 미리보기" in signup_html and "방금 전" in signup_html
+              and "클레어덱스 <span>실시간 푸시</span>" in signup_html
               and "앱 설치도, 텔레그램 무음에 묻힐 걱정도 없이" in signup_html,
-              "문자 미리보기: 제목 · 최근 시각 · [클레어덱스] 본문 · 부연 한 줄")
+              "푸시 미리보기: 제목 · 최근 시각 · 클레어덱스 실시간 푸시 본문 · 부연 한 줄")
         check("function renderSmsPreview" in signup_html and "function smsAssetLabel" in signup_html
               and signup_html.count("renderSmsPreview()") >= 3
               and "SMS_VALUE_PLACEHOLDER" in signup_html
               and "alertRule.metric" in signup_html and "Array.from(selected)" in signup_html,
-              "문자 미리보기: 관심자산·타점 조건을 바꾸면 바로 갱신되는 JS",
+              "푸시 미리보기: 관심자산·타점 조건을 바꾸면 바로 갱신되는 JS",
               f"renderSmsPreview 호출 {signup_html.count('renderSmsPreview()')}곳")
         check("smsLine1" in signup_html and "smsLine2" in signup_html
               and "도착 보장" not in signup_html and "몇 분 전 도착" not in signup_html,
-              "문자 미리보기: 도착 보장·과장 수치 없이 예시로 표기")
+              "푸시 미리보기: 도착 보장·과장 수치 없이 예시로 표기")
         check(".sms-preview" in css and ".sms-bubble" in css
               and "border-radius: 14px 14px 14px 4px" in css,
-              "문자 미리보기: 문자 말풍선 카드 스타일 (공용 CSS)")
+              "푸시 미리보기: 잠금화면 말풍선 카드 스타일 (공용 CSS)")
         check("12월 S등급 일정" in signup_html and "고용보고서" in signup_html
               and "FOMC 회의 결과 발표" in signup_html and "소비자물가지수(CPI)" in signup_html,
               "가입 완료 화면: 내 관심자산 + 12월 S등급 일정(고용보고서·FOMC·CPI) 카드")
@@ -1077,6 +1087,40 @@ def server_checks(port: int) -> None:
         check(status == 200 and "email" in ch and "sms" in ch and isinstance(ch.get("sandbox"), bool),
               "GET /api/auth/channels → 발송 채널 상태",
               f"email={((ch.get('email') or {}).get('mode'))} sms={((ch.get('sms') or {}).get('mode'))}")
+
+        # ------------------------------------------------ 웹 푸시 (PR #35)
+        status, _, raw = http(base + "/api/push/public-key")
+        push_key = json.loads(raw) if status == 200 else {}
+        check(status == 200 and push_key.get("ok") and len(push_key.get("public_key") or "") >= 80
+              and push_key.get("subject"),
+              "GET /api/push/public-key → VAPID 공개키", f"HTTP {status}")
+        push_endpoint = f"https://push.example.test/verify-{int(time.time())}"
+        with db.session() as conn:
+            conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (push_endpoint,))
+            conn.commit()
+        status, _, raw = http(base + "/api/push/subscribe", "POST",
+                              {"endpoint": push_endpoint,
+                               "keys": {"p256dh": "p" * 64, "auth": "a" * 22}})
+        subscribed = json.loads(raw) if status == 200 else {}
+        check(status == 200 and subscribed.get("ok") and subscribed.get("subscribed"),
+              "POST /api/push/subscribe → 이 기기 구독 저장", f"HTTP {status}")
+        with db.session() as conn:
+            push_row = conn.execute("SELECT p256dh, active FROM push_subscriptions WHERE endpoint = ?",
+                                    (push_endpoint,)).fetchone()
+        check(push_row is not None and push_row["p256dh"] == "p" * 64 and int(push_row["active"]) == 1,
+              "push_subscriptions: 키 저장 · active=1")
+        status, _, raw = http(base + "/api/push/test", "POST", {"endpoint": push_endpoint})
+        # 검증용 endpoint 는 실제 푸시 서비스가 아니므로 발송 실패(502)가 정상이다.
+        check(status in (200, 502), "POST /api/push/test → 구독 조회 후 실제 발송 시도",
+              f"HTTP {status}")
+        status, sw_headers, sw_raw = http(base + "/sw.js")
+        check(status == 200 and "javascript" in (sw_headers.get("Content-Type") or "")
+              and b"showNotification" in sw_raw and b"notificationclick" in sw_raw,
+              "GET /sw.js → Service Worker (showNotification · notificationclick)",
+              f"HTTP {status}")
+        with db.session() as conn:
+            conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (push_endpoint,))
+            conn.commit()
 
         # 실행마다 새 번호·이메일을 쓴다(이전 실행의 인증 기록과 섞이지 않게).
         stamp = int(time.time())
@@ -2751,8 +2795,8 @@ def static_checks() -> None:
     check('stage("signup_phone_start"' in signup_html and 'stage("signup_otp_sent"' in signup_html,
           "가입 화면 계측: 번호 입력 시작 · 인증번호 발송 단계 전송")
     check("password && password.length < 4" in signup_html and "password: password || undefined" in signup_html
-          and "비워 두면 문자 인증으로 로그인" in signup_html,
-          "가입 화면: 비밀번호는 선택(비우면 문자 인증 로그인) · 빈 값은 전송하지 않음")
+          and "비워 두면 인증번호로 로그인" in signup_html,
+          "가입 화면: 비밀번호는 선택(비우면 인증번호 로그인) · 빈 값은 전송하지 않음")
     utm_path = config.BASE_DIR / "utm.py"
     utm_src = utm_path.read_text(encoding="utf-8") if utm_path.exists() else ""
     check(utm_path.exists() and "def tag_url" in utm_src and "def site_link" in utm_src
@@ -2840,13 +2884,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
-    check('style.css?v=20261201v26' in index_html and 'app.js?v=20261201v26' in index_html
-          and 'track.js?v=20261201v26' in index_html
-          and 'style.css?v=20261201v26' in signup_html
-          and 'track.js?v=20261201v26' in signup_html
-          and 'admin.css?v=20261201v26' in admin_html_cache
-          and 'app.js?v=20261201v26' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v26 (track.js 포함)")
+    check('style.css?v=20261201v27' in index_html and 'app.js?v=20261201v27' in index_html
+          and 'track.js?v=20261201v27' in index_html
+          and 'push.js?v=20261201v27' in index_html
+          and 'style.css?v=20261201v27' in signup_html
+          and 'track.js?v=20261201v27' in signup_html
+          and 'push.js?v=20261201v27' in signup_html
+          and 'admin.css?v=20261201v27' in admin_html_cache
+          and 'app.js?v=20261201v27' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v27 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")

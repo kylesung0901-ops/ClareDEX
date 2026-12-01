@@ -2,3 +2,5 @@ Pillow>=10.4,<12
 playwright>=1.44,<2
 # 릴스 MP4 생성기(sns_studio.py)가 쓰는 정적 ffmpeg 바이너리 (시스템 ffmpeg 가 있으면 없어도 됨)
 imageio-ffmpeg>=0.5,<0.7
+# 웹 푸시(Service Worker + PushManager + VAPID) 발송 — push_service.py
+pywebpush>=2.0,<3

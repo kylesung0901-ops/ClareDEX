@@ -16,6 +16,9 @@ public/ 정적 파일 + JSON API.
   POST /api/auth/verify-email-otp {email, code}      이메일 인증번호 확인
   POST /api/auth/send-sms-otp     {phone, email?}    휴대폰 인증번호 발송 (이메일 없이도 가능)
   POST /api/auth/verify-sms-otp   {phone, code, email?}  휴대폰 인증번호 확인
+  GET  /api/push/public-key  웹 푸시 VAPID 공개키 (Service Worker + PushManager)
+  POST /api/push/subscribe   {endpoint, keys:{p256dh, auth}}  이 기기 푸시 구독 저장 · 로그인 번호 연결
+  POST /api/push/test        {endpoint?}  이 기기로 테스트 푸시 1건 즉시 발송
   POST /api/signup           {phone, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
   POST /api/watchlist        {email|phone, watchlist}
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
@@ -85,6 +88,7 @@ import authflow  # noqa: E402
 import collector  # noqa: E402
 import content  # noqa: E402
 import db  # noqa: E402
+import push_service  # noqa: E402
 import sns_studio  # noqa: E402
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
@@ -111,6 +115,8 @@ ENGAGEMENT_RATE_LIMITS: dict[str, tuple[int, float]] = {
     "comments": (5, 60.0),    # 60초에 댓글 5개
     "reactions": (30, 60.0),  # 60초에 반응 30회
     "track": (180, 60.0),     # 60초에 화면 이벤트 180건 (사람 1명이 낼 수 있는 양보다 넉넉하다)
+    "push_subscribe": (20, 60.0),  # 60초에 푸시 구독 20회 (한 기기 재연결을 넉넉히 덮는다)
+    "push_test": (5, 60.0),        # 60초에 테스트 푸시 5회 — 같은 기기를 반복해서 찌르지 않게
 }
 ENGAGEMENT_RATE_MESSAGE = "잠시 후 다시 시도해 주세요."
 _engagement_rate_lock = threading.Lock()
@@ -1440,6 +1446,98 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return user
 
+    # ------------------------------------------------------------ 웹 푸시 (PR #35)
+    def _handle_push_public_key(self) -> None:
+        """브라우저 pushManager.subscribe 에 넘길 VAPID 공개키."""
+        try:
+            keys = push_service.load_keys()
+        except Exception as exc:  # noqa: BLE001 — 키 생성 실패를 화면이 이해할 수 있게 알린다
+            self._send_json({"ok": False, "code": "push_unavailable",
+                             "error": f"푸시 키를 준비하지 못했습니다: {exc}"}, 503)
+            return
+        self._send_json({
+            "ok": True,
+            "public_key": keys["public_key"],
+            "subject": keys["subject"],
+            "key_source": keys["source"],
+        }, 200)
+
+    def _handle_push_subscribe(self, body: dict) -> None:
+        """이 기기의 웹 푸시 구독을 저장하고, 로그인한 회원 번호를 연결한다."""
+        if self._cross_origin():
+            self._send_json({"ok": False, "code": "cross_origin",
+                             "error": "cross-origin 요청은 허용하지 않습니다."}, 403)
+            return
+        endpoint = str(body.get("endpoint") or "").strip()
+        keys = body.get("keys") if isinstance(body.get("keys"), dict) else {}
+        p256dh = str((keys or {}).get("p256dh") or "").strip()
+        auth = str((keys or {}).get("auth") or "").strip()
+        if not endpoint.startswith("https://") or len(endpoint) > push_service.MAX_ENDPOINT_LENGTH:
+            self._send_json({"ok": False, "code": "invalid_endpoint",
+                             "error": "푸시 구독 주소가 올바르지 않습니다."}, 400)
+            return
+        if self._engagement_limited("push_subscribe"):
+            return
+        if not (32 <= len(p256dh) <= 300 and 8 <= len(auth) <= 100):
+            self._send_json({"ok": False, "code": "invalid_keys",
+                             "error": "푸시 구독 키가 올바르지 않습니다."}, 400)
+            return
+        user_agent = (self.headers.get("User-Agent") or "")[:200]
+        with db.session() as conn:
+            user = self._member_user(conn)
+            phone = str((user or {}).get("phone") or "").strip() or None
+            try:
+                saved = db.save_push_subscription(
+                    conn, endpoint, p256dh, auth, user_phone=phone, user_agent=user_agent,
+                )
+            except ValueError as exc:
+                self._send_json({"ok": False, "code": "invalid_subscription",
+                                 "error": str(exc)}, 400)
+                return
+            active_count = db.count_push_subscriptions(conn, active_only=True)
+        engagement_rate_record("push_subscribe", self._client_ip())
+        self._send_json({
+            "ok": True,
+            "subscribed": True,
+            "endpoint_tail": endpoint[-12:],
+            "phone_linked": bool(saved.get("user_phone")),
+            "created_at": saved.get("created_at"),
+            "active_subscriptions": active_count,
+            "message": "이 기기의 푸시 알림을 켰습니다.",
+        }, 200)
+
+    def _handle_push_test(self, body: dict) -> None:
+        """이 기기 구독으로 테스트 푸시 1건을 즉시 보낸다."""
+        if self._cross_origin():
+            self._send_json({"ok": False, "code": "cross_origin",
+                             "error": "cross-origin 요청은 허용하지 않습니다."}, 403)
+            return
+        endpoint = str(body.get("endpoint") or "").strip()
+        if self._engagement_limited("push_test"):
+            return
+        with db.session() as conn:
+            user = self._member_user(conn)
+            phone = str((user or {}).get("phone") or "").strip() or None
+            if not endpoint and not phone:
+                self._send_json({"ok": False, "code": "endpoint_required",
+                                 "error": "이 기기의 푸시 구독 주소가 필요합니다."}, 400)
+                return
+            if endpoint:
+                row = db.get_push_subscription(conn, endpoint)
+                if not row:
+                    self._send_json({"ok": False, "code": "not_subscribed",
+                                     "error": "이 기기의 푸시 구독을 찾지 못했습니다. 푸시 알림을 먼저 켜 주세요."}, 404)
+                    return
+                owner = str(row.get("user_phone") or "").strip()
+                if owner and phone and owner != phone:
+                    self._send_json({"ok": False, "code": "not_owner",
+                                     "error": "내 계정으로 연결된 구독이 아닙니다."}, 403)
+                    return
+            result = push_service.send_test_push(conn, endpoint=endpoint or None, phone=phone)
+        engagement_rate_record("push_test", self._client_ip())
+        status = 200 if result.get("ok") else 404 if result.get("code") == "not_subscribed" else 502
+        self._send_json(result, status)
+
     def _handle_preferences_get(self) -> None:
         with db.session() as conn:
             user = self._prefs_member(conn)
@@ -1841,6 +1939,10 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/auth/channels":
             self._send_json({"ok": True, **authflow.delivery_status()})
             return
+        if route == "/api/push/public-key":
+            # 웹 푸시(Service Worker + PushManager) — 브라우저가 구독할 때 쓰는 VAPID 공개키
+            self._handle_push_public_key()
+            return
         if route == "/api/health":
             with db.session() as conn:
                 self._send_json({"ok": True, "posts": db.count_posts(conn),
@@ -1898,6 +2000,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == "/favicon.ico":
             self._send_json({"ok": False, "error": "not found"}, 404)
+            return
+        if route == "/sw.js":
+            # 웹 푸시 Service Worker — 오래된 워커가 캐시에 남지 않도록 매번 재검증시킨다.
+            self._send_file(config.PUBLIC_DIR / "sw.js", no_store=True)
             return
 
         target = (config.PUBLIC_DIR / route.lstrip("/")).resolve()
@@ -2198,6 +2304,15 @@ class Handler(BaseHTTPRequestHandler):
         if route in ("/api/auth/send-email-otp", "/api/auth/verify-email-otp",
                      "/api/auth/send-sms-otp", "/api/auth/verify-sms-otp"):
             self._handle_auth_otp(route, body)
+            return
+
+        if route == "/api/push/subscribe":
+            # 이 기기 푸시 구독 저장 (가입 전엔 번호 없이, 가입 후 다시 부르면 번호가 연결된다)
+            self._handle_push_subscribe(body)
+            return
+        if route == "/api/push/test":
+            # 이 기기로 테스트 푸시 1건 — 구독이 실제로 살아 있는지 확인
+            self._handle_push_test(body)
             return
 
         if route == "/api/signup":
