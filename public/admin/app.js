@@ -32,6 +32,8 @@
     members: { title: "회원 관리", eyebrow: "Members" },
     posts: { title: "콘텐츠 관리", eyebrow: "Content" },
     comments: { title: "댓글 관리", eyebrow: "Comments" },
+    leads: { title: "문의 · Pro 리드", eyebrow: "Leads" },
+    editorial: { title: "카피 · 오늘의 한 장", eyebrow: "Editorial" },
     system: { title: "수집기 · 시스템", eyebrow: "Collector" },
     blog: { title: "네이버 블로그 초안", eyebrow: "Blog desk" },
     security: { title: "보안 · 설정", eyebrow: "Security" }
@@ -105,6 +107,11 @@
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body || {})
   });
+  const patchJSON = (body) => ({
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {})
+  });
 
   function toast(message, kind) {
     const el = $("#toast");
@@ -123,6 +130,9 @@
     comments: { limit: 30, offset: 0, q: "", total: 0, items: [], loaded: false },
     analytics: null,
     analyticsDays: 14,
+    quality: null,
+    leads: { items: [], kind: "", status: "", q: "", counts: {}, loaded: false },
+    editorial: null,
     drafts: [],
     draft: null,
     draftTab: "preview",
@@ -168,11 +178,13 @@
     document.title = VIEW_META[name].title + " · 관리자 콘솔 · 클레어덱스";
     setSidebar(false);
 
-    if (name === "overview") loadOverview();
+    if (name === "overview") { loadOverview(); loadQuality(); }
     else if (name === "visitors") loadAnalytics();
     else if (name === "members") loadUsers();
-    else if (name === "posts") { loadPosts(); loadDuplicates(); }
+    else if (name === "posts") { loadPosts(); loadDuplicates(); loadQuality(); }
     else if (name === "comments") loadComments();
+    else if (name === "leads") loadLeads();
+    else if (name === "editorial") loadEditorial();
     else if (name === "system") loadSystem();
     else if (name === "blog") loadDrafts();
     else if (name === "security") loadSecurity();
@@ -267,6 +279,7 @@
     $("#navUsers").textContent = num(k.users_total);
     $("#navVisitors").textContent = num(k.visitors_today);
     $("#navPosts").textContent = num(k.posts_total);
+    if (data.leads && data.leads.total != null) $("#navLeads").textContent = num(data.leads.total);
     if (k.comments_total != null) $("#navComments").textContent = num(k.comments_total);
     $("#navCollector").className = "dot" + (c.running ? " on" : "");
 
@@ -460,6 +473,7 @@
     renderSignupSteps(d.signup_steps || [], d.gate || {});
     renderVisitorFacts(d);
     renderFunnel(d.funnel || []);
+    renderCtaFunnel(d.cta_funnel || []);
     renderJourneys(d.journeys || []);
 
     const pvTotal = (d.daily || []).reduce((a, b) => a + (b.pageviews || 0), 0);
@@ -472,6 +486,27 @@
       stat("페이지뷰", `${num(s.pageviews_window)}건`, `방문자당 ${((s.pageviews_window || 0) / Math.max(1, s.visitors_window || 0)).toFixed(1)}회`),
       stat("가입 완료", `${num(s.signups_window)}명`, `전환 ${pct(s.signups_window / Math.max(1, s.visitors_window) * 100)}`)
     ].join("");
+  }
+
+  function renderCtaFunnel(rows) {
+    const box = $("#ctaFunnelRows");
+    if (!box) return;
+    if (!rows.length) {
+      box.innerHTML = '<tr><td colspan="8" class="loading">이 기간에 기록된 CTA 클릭이 없습니다. 히어로·상세·가입 화면 버튼을 누르면 여기에 쌓입니다.</td></tr>';
+      return;
+    }
+    const cell = (n, of) => `${num(n)}${of ? `<small style="color:var(--faint)"> ${pct((100 * n) / Math.max(1, of))}</small>` : ""}`;
+    box.innerHTML = rows.map((r) => `
+      <tr>
+        <td><b>${esc(r.label || r.cta_id)}</b><br><small style="color:var(--faint)">${esc(r.cta_id)}</small></td>
+        <td><b>${num(r.clicks)}</b></td>
+        <td>${cell(r.signup_view || 0, r.clicks)}</td>
+        <td>${cell(r.signup_complete || 0, r.clicks)}</td>
+        <td>${cell(r.push_permission_allow || 0, r.clicks)}</td>
+        <td>${cell(r.inquiry_click || 0, r.clicks)}</td>
+        <td>${pct(r.signup_rate)}</td>
+        <td>${pct(r.verify_rate)}</td>
+      </tr>`).join("");
   }
 
   function renderVisitorChart(series) {
@@ -836,7 +871,7 @@
     renderPostFilterOptions(data);
     $("#postResult").textContent = `${num(p.total)}건`;
     const st = data.stats || {};
-    $("#postStatsBadge").textContent = `전체 ${num(st.total)} · 공개 ${num(st.published)} · 숨김 ${num(st.hidden)}`;
+    $("#postStatsBadge").textContent = `전체 ${num(st.total)} · 공개 ${num(st.published)} · 초안 ${num(st.draft || 0)} · 숨김 ${num(st.hidden)}`;
     $("#navPosts").textContent = num(st.total);
 
     const rows = $("#postRows");
@@ -851,11 +886,11 @@
           </td>
           <td><span class="badge navy">${esc(post.category_label || post.category)}</span></td>
           <td><span class="cell-sub" style="font-size:11px;color:#5d6470">${esc(post.source_name)}</span><br><span class="cell-sub">${esc(post.source_grade)}</span></td>
-          <td><span class="badge ${post.status === "hidden" ? "muted" : "ok"}"><span class="pip"></span>${post.status === "hidden" ? "숨김" : "공개"}</span></td>
+          <td><span class="badge ${post.status === "hidden" ? "muted" : post.status === "draft" ? "warn" : "ok"}"><span class="pip"></span>${post.status === "hidden" ? "숨김" : post.status === "draft" ? "초안 보류" : "공개"}</span></td>
           <td class="num">${esc(fmtDate(post.verified_at))}</td>
           <td style="text-align:right;white-space:nowrap">
             <button class="btn btn-sm" type="button" data-act="view" data-id="${post.id}">보기</button>
-            <button class="btn btn-sm" type="button" data-act="toggle" data-id="${post.id}" data-status="${post.status === "hidden" ? "published" : "hidden"}">${post.status === "hidden" ? "공개" : "숨김"}</button>
+            <button class="btn btn-sm" type="button" data-act="toggle" data-id="${post.id}" data-status="${post.status === "published" ? "hidden" : "published"}">${post.status === "published" ? "숨김" : post.status === "draft" ? "초안 공개" : "공개"}</button>
             <button class="btn btn-sm btn-danger" type="button" data-act="delete" data-id="${post.id}">삭제</button>
           </td>
         </tr>`).join("");
@@ -883,7 +918,8 @@
           <dt>카테고리</dt><dd>${esc(post.category_label || post.category)}</dd>
           <dt>출처</dt><dd>${esc(post.source_name)} · ${esc(post.source_grade)}</dd>
           <dt>확인 시각</dt><dd>${esc(fmtDate(post.verified_at))} KST</dd>
-          <dt>상태</dt><dd>${post.status === "hidden" ? "숨김" : "공개"}</dd>
+          <dt>상태</dt><dd>${post.status === "hidden" ? "숨김" : post.status === "draft" ? "초안 보류 (자동 발행 안 됨)" : "공개"}</dd>
+          <dt>품질</dt><dd>${post.quality_score == null ? "—" : `${num(post.quality_score)}점`} ${(post.quality_flags || []).map((f) => `<span class="badge warn" style="margin-left:4px">${esc(QUALITY_FLAG_LABEL[f] || f)}</span>`).join("")}</dd>
           <dt>태그</dt><dd>${(post.tags || []).map((t) => esc("#" + t)).join(" ") || "—"}</dd>
         </dl>
         <p style="font-weight:600;margin-bottom:6px">3줄 요약</p>
@@ -903,7 +939,9 @@
         toast(data.error || "상태를 바꾸지 못했습니다.", "err");
         return;
       }
-      toast(nextStatus === "hidden" ? "글을 숨김 처리했습니다. 메인·공개 API에서 제외됩니다." : "글을 다시 공개했습니다.", "ok");
+      toast(nextStatus === "hidden" ? "글을 숨김 처리했습니다. 메인·공개 API에서 제외됩니다."
+        : post.status === "draft" ? "초안을 공개했습니다. 메인·공개 API에 반영됩니다."
+        : "글을 다시 공개했습니다.", "ok");
       await loadPosts();
       if (state.overview) loadOverview();
     } catch (e) {
@@ -1291,6 +1329,306 @@
     restoreCollectButton();
   });
 
+  /* ============================================================= 글 품질 · 운영 경고 */
+  const QUALITY_FLAG_LABEL = {
+    template_boilerplate: "템플릿 상용구",
+    no_source_numbers: "원문 수치 없음",
+    event_unconfirmed: "사건 미확인",
+    source_unreadable: "원문 미확보",
+    missing_published_at: "발표 시각 없음",
+    repeated_sentence: "문장 반복"
+  };
+  const STATUS_LABEL = { published: "공개", hidden: "숨김", draft: "초안 보류" };
+
+  async function loadQuality() {
+    const badges = $("#qualityBadges");
+    if (badges && !state.quality) badges.innerHTML = '<span class="badge muted">불러오는 중…</span>';
+    let data;
+    try { ({ data } = await api("admin/quality?days=7")); }
+    catch (e) {
+      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (badges) badges.innerHTML = '<span class="badge bad">품질 점검을 불러오지 못했습니다</span>';
+      return;
+    }
+    state.quality = data;
+    renderQuality(data);
+  }
+
+  function renderQuality(d) {
+    const warnings = d.warnings || [];
+    const tone = (s) => (s === "bad" ? "bad" : s === "warn" ? "warn" : "ok");
+    const counts = d.stats || {};
+
+    const badges = $("#qualityBadges");
+    if (badges) {
+      badges.innerHTML = warnings.map((w) => {
+        const value = w.key === "collector"
+          ? (w.count >= 0 ? `${w.count}h` : "기록 없음")
+          : num(w.count);
+        return `<button class="quality-badge tone-${tone(w.severity)}" type="button"
+                 data-go="${esc(w.target || "posts")}" title="${esc(w.detail)}">
+          <span class="qb-dot" aria-hidden="true"></span>
+          <b>${esc(w.label)}</b><span class="qb-value">${value}</span>
+        </button>`;
+      }).join("");
+      $$(".quality-badge", badges).forEach((el) => el.addEventListener("click", () => {
+        location.hash = "#" + (el.dataset.go || "posts");
+      }));
+    }
+    const meta = $("#qualityMeta");
+    if (meta) {
+      meta.textContent = `최근 7일 · 공개 ${num(counts.published)} · 초안 ${num(counts.draft)} · 생성 ${fmtDate(d.generated_at)}`;
+    }
+
+    const flagged = d.flagged || [];
+    const list = $("#qualityFlagged");
+    if (list) {
+      if (!flagged.length) {
+        list.innerHTML = '<p class="empty-note">경고가 걸린 글이 없습니다. 모든 글이 원문 수치와 사건 요약을 갖췄습니다.</p>';
+      } else {
+        list.innerHTML = `<p class="flagged-head">손볼 글 <b>${flagged.length}</b>건</p>` + flagged.map((p) => `
+          <div class="flagged-row">
+            <span class="score score-${p.score >= 80 ? "ok" : p.score >= 60 ? "warn" : "bad"}">${num(p.score)}</span>
+            <div class="flagged-main">
+              <b>${esc(decodeEntities(p.title))}</b>
+              <small>${esc(STATUS_LABEL[p.status] || p.status)} · ${esc(p.source_name || "")} · ${esc(fmtDate(p.verified_at))}</small>
+              <div class="flag-tags">${(p.flags || []).map((f) => `<span>${esc(QUALITY_FLAG_LABEL[f] || f)}</span>`).join("")}</div>
+            </div>
+          </div>`).join("");
+      }
+    }
+
+    const strip = $("#postQualityStrip");
+    if (strip) {
+      const bad = warnings.filter((w) => w.severity !== "ok");
+      strip.hidden = !bad.length;
+      strip.innerHTML = bad.length
+        ? `<b>⚠ 운영 경고</b>` + bad.map((w) => {
+          const value = w.key === "collector"
+            ? (w.count >= 0 ? `${w.count}시간 전` : "기록 없음")
+            : `${num(w.count)}건`;
+          return `<span class="strip-item" title="${esc(w.detail)}">${esc(w.label)} <b>${value}</b></span>`;
+        }).join("")
+        : "";
+    }
+  }
+
+  /* ============================================================= 문의 · Pro 리드 */
+  const LEAD_KIND_LABEL = { pro_waitlist: "Pro 대기", inquiry: "1:1 문의" };
+  const LEAD_STATUS_LABEL = { waiting: "대기", replied: "답변함", done: "완료" };
+
+  async function loadLeads() {
+    const box = $("#leadRows");
+    if (!state.leads.loaded) box.innerHTML = '<tr><td colspan="8" class="loading">리드를 불러오는 중…</td></tr>';
+    const L = state.leads;
+    const qs = new URLSearchParams({ limit: "200" });
+    if (L.kind) qs.set("kind", L.kind);
+    if (L.status) qs.set("status", L.status);
+    if (L.q) qs.set("q", L.q);
+    let data;
+    try { ({ data } = await api("admin/leads?" + qs.toString())); }
+    catch (e) {
+      if (e instanceof AuthError || e instanceof StaticMode) return;
+      box.innerHTML = '<tr><td colspan="8" class="loading" style="color:var(--signal)">리드를 불러오지 못했습니다.</td></tr>';
+      return;
+    }
+    state.leads.loaded = true;
+    state.leads.items = data.items || [];
+    state.leads.counts = data.counts || {};
+    renderLeads(data);
+  }
+
+  function renderLeads(d) {
+    const items = d.items || [];
+    const counts = d.counts || {};
+    const byKind = counts.by_kind || {};
+    const byStatus = counts.by_status || {};
+    $("#leadTotal").textContent = `전체 ${num(counts.total || 0)}건`;
+    $("#leadWaiting").textContent = `대기 ${num(byStatus.waiting || 0)}`;
+    $("#navLeads").textContent = num(counts.total || 0);
+    $("#leadResult").innerHTML = `Pro 대기 <b>${num(byKind.pro_waitlist || 0)}</b> · 문의 <b>${num(byKind.inquiry || 0)}</b> · 표시 <b>${num(items.length)}</b>`;
+    const box = $("#leadRows");
+    if (!items.length) {
+      box.innerHTML = '<tr><td colspan="8" class="loading">조건에 맞는 리드가 없습니다. Pro 대기 신청·1:1 문의가 들어오면 여기에 쌓입니다.</td></tr>';
+      return;
+    }
+    box.innerHTML = items.map((l) => {
+      const contact = [l.phone, l.contact].filter(Boolean).join(" · ") || "—";
+      const src = [l.utm_source, l.cta_id].filter(Boolean).join(" / ") || "직접";
+      return `<tr data-lead="${l.id}">
+        <td class="nowrap">${esc(fmtDate(l.created_at))}<br><small class="lead-src">${esc(src)}</small></td>
+        <td><span class="chip ${l.kind === "pro_waitlist" ? "gold" : "navy"}">${esc(LEAD_KIND_LABEL[l.kind] || l.kind)}</span></td>
+        <td><b>${esc(contact)}</b></td>
+        <td class="lead-interest">${esc(l.interest || "—")}</td>
+        <td class="cell-title">${l.source_title ? esc(decodeEntities(l.source_title)) : "—"}</td>
+        <td><select class="select select-sm" data-role="status">${Object.keys(LEAD_STATUS_LABEL).map((k) => `<option value="${k}"${(l.status === k ? " selected" : "")}>${LEAD_STATUS_LABEL[k]}</option>`).join("")}</select></td>
+        <td><input class="input input-sm" data-role="note" value="${esc(l.note || "")}" placeholder="운영자 메모" maxlength="500"></td>
+        <td style="text-align:right"><button class="btn btn-sm" type="button" data-role="save">저장</button></td>
+      </tr>`;
+    }).join("");
+    $$("tr[data-lead]", box).forEach((row) => {
+      const btn = $("button[data-role=save]", row);
+      btn.addEventListener("click", async () => {
+        const id = row.dataset.lead;
+        const status = $("select[data-role=status]", row).value;
+        const note = $("input[data-role=note]", row).value;
+        btn.disabled = true;
+        try {
+          const { data } = await api(`admin/leads/${id}`, patchJSON({ status, note }));
+          if (data.ok) {
+            toast(`리드 #${id} 저장했습니다.`);
+            state.leads.counts = data.counts || state.leads.counts;
+            renderLeads({ items: state.leads.items.map((x) => (String(x.id) === String(id) ? data.lead : x)),
+              counts: state.leads.counts });
+          } else {
+            toast(data.error || "저장하지 못했습니다.", "bad");
+          }
+        } catch (e) {
+          if (!(e instanceof AuthError || e instanceof StaticMode)) toast("저장하지 못했습니다.", "bad");
+        } finally { btn.disabled = false; }
+      });
+    });
+  }
+
+  let leadTimer = null;
+  function bindLeadFilters() {
+    const reload = () => { state.leads.loaded = false; loadLeads(); };
+    ["#leadKind", "#leadStatus"].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.addEventListener("change", () => {
+        state.leads.kind = $("#leadKind").value;
+        state.leads.status = $("#leadStatus").value;
+        reload();
+      });
+    });
+    const search = $("#leadSearch");
+    if (search) search.addEventListener("input", () => {
+      state.leads.q = search.value.trim();
+      clearTimeout(leadTimer);
+      leadTimer = setTimeout(reload, 220);
+    });
+  }
+
+  /* ============================================================= 카피 · 오늘의 한 장 */
+  async function loadEditorial() {
+    let data;
+    try { ({ data } = await api("admin/editorial")); }
+    catch (e) {
+      if (e instanceof AuthError || e instanceof StaticMode) return;
+      toast("편집기 데이터를 불러오지 못했습니다.", "bad");
+      return;
+    }
+    state.editorial = data;
+    renderEditorial(data);
+  }
+
+  function renderEditorial(d) {
+    const hero = d.hero || {};
+    const today = d.today || {};
+    $("#heroMainInput").value = hero.main || "";
+    $("#heroSubInput").value = hero.sub || "";
+    $("#heroCustomMeta").textContent = hero.custom_main || hero.custom_sub ? "운영자 수정본" : "기본 문구";
+    $("#todayEnabled").checked = !!today.enabled;
+    $("#todayTitleInput").value = today.title || "";
+    $("#todayConclusionInput").value = today.conclusion || "";
+    $("#todaySourceInput").value = today.source || "";
+    $("#todayVerifiedInput").value = today.verified_at || "";
+    $("#todayAssetsInput").value = today.assets || "";
+    $("#todayMeta").textContent = today.enabled ? "운영자 고정 카드" : "자동 선정";
+    $("#editorialStamp").textContent = today.updated_at ? `저장 ${fmtDate(today.updated_at)}` : "저장된 문구";
+
+    const preview = $("#editorialPreview");
+    const cardTitle = today.enabled && today.title ? today.title : (d.suggest && d.suggest.title) || "오늘 확인된 공식 원문";
+    const cardBody = today.enabled && (today.conclusion || today.assets)
+      ? [today.conclusion, today.assets].filter(Boolean).join(" ")
+      : (d.suggest && d.suggest.conclusion) || "원문에서 확인한 3초 결론이 들어갑니다.";
+    const meta = today.enabled
+      ? `오늘의 한 장 · 운영자 직접 작성${today.source ? " · 출처 " + today.source : ""}${today.verified_at ? " · " + today.verified_at + " KST" : ""}`
+      : "오늘의 한 장 · 자동 선정(최신 S등급)";
+    preview.innerHTML = `
+      <div class="preview-hero">
+        <span class="preview-eyebrow">OFFICIAL BREAKING</span>
+        <h3>${esc(hero.main || "")}</h3>
+        <p>${esc(hero.sub || "")}</p>
+        <span class="preview-cta">내 종목 S등급 푸시 받기 →</span>
+      </div>
+      <div class="preview-card">
+        <small>${esc(meta)}</small>
+        <b>${esc(cardTitle)}</b>
+        <p>${esc(cardBody)}</p>
+      </div>`;
+  }
+
+  function editorialPayload() {
+    return {
+      hero: { main: $("#heroMainInput").value.trim(), sub: $("#heroSubInput").value.trim() },
+      today: {
+        enabled: $("#todayEnabled").checked,
+        title: $("#todayTitleInput").value.trim(),
+        conclusion: $("#todayConclusionInput").value.trim(),
+        source: $("#todaySourceInput").value.trim(),
+        verified_at: $("#todayVerifiedInput").value.trim(),
+        assets: $("#todayAssetsInput").value.trim()
+      }
+    };
+  }
+
+  async function saveEditorial(part) {
+    const body = editorialPayload();
+    if (part === "hero") { delete body.today; }
+    else { delete body.hero; }
+    try {
+      const { data } = await api("admin/editorial", patchJSON(body));
+      if (!data.ok) { toast(data.error || "저장하지 못했습니다.", "bad"); return; }
+      state.editorial = data;
+      renderEditorial(data);
+      toast(part === "hero" ? "히어로 카피를 저장했습니다. 새로고침 없이 첫 화면에 반영됩니다."
+        : "오늘의 한 장을 저장했습니다. 첫 HTML 부터 이 카드가 나갑니다.");
+      if (data.warning) toast(data.warning, "warn");
+    } catch (e) {
+      if (!(e instanceof AuthError || e instanceof StaticMode)) toast("저장하지 못했습니다.", "bad");
+    }
+  }
+
+  function bindEditorial() {
+    const heroSave = $("#heroSave");
+    if (heroSave) heroSave.addEventListener("click", () => saveEditorial("hero"));
+    const todaySave = $("#todaySave");
+    if (todaySave) todaySave.addEventListener("click", () => saveEditorial("today"));
+    const heroReset = $("#heroReset");
+    if (heroReset) heroReset.addEventListener("click", () => {
+      $("#heroMainInput").value = "";
+      $("#heroSubInput").value = "";
+      saveEditorial("hero");
+    });
+    const todayReset = $("#todayReset");
+    if (todayReset) todayReset.addEventListener("click", () => {
+      $("#todayEnabled").checked = false;
+      ["#todayTitleInput", "#todayConclusionInput", "#todaySourceInput", "#todayVerifiedInput", "#todayAssetsInput"]
+        .forEach((sel) => { $(sel).value = ""; });
+      saveEditorial("today");
+    });
+    const suggest = $("#todaySuggest");
+    if (suggest) suggest.addEventListener("click", () => {
+      const s = (state.editorial && state.editorial.suggest) || null;
+      if (!s) { toast("최신 글을 찾지 못했습니다.", "bad"); return; }
+      $("#todayTitleInput").value = s.title || "";
+      $("#todayConclusionInput").value = s.conclusion || "";
+      $("#todaySourceInput").value = s.source || "";
+      $("#todayVerifiedInput").value = s.verified_at || "";
+      $("#todayAssetsInput").value = s.assets || "";
+      $("#todayEnabled").checked = true;
+      renderEditorial(Object.assign({}, state.editorial, {
+        today: { enabled: true, title: $("#todayTitleInput").value, conclusion: $("#todayConclusionInput").value,
+          source: $("#todaySourceInput").value, verified_at: $("#todayVerifiedInput").value,
+          assets: $("#todayAssetsInput").value }
+      }));
+      toast("최신 글에서 초안을 채웠습니다. 고쳐서 저장하세요.");
+    });
+    bindLeadFilters();
+  }
+  bindEditorial();
+
   /* ============================================================= 블로그 초안 */
   const blog = { tab: "preview" };
 
@@ -1315,6 +1653,7 @@
       <button class="draft-item" type="button" data-idx="${i}" aria-current="${state.draft && state.draft.id === d.id}">
         <b>${esc(d.seo_title)}</b>
         <span>${esc(d.category)} · ${esc(fmtDate(d.created_at))}</span>
+        ${(d.context_issues || []).length ? `<span class="draft-warn">⚠ ${(d.context_issues || []).length}</span>` : ""}
       </button>`).join("");
     $$(".draft-item", box).forEach((el) => {
       el.addEventListener("click", () => selectDraft(Number(el.dataset.idx)));
@@ -1331,6 +1670,7 @@
     $("#draftTitle").textContent = d.seo_title;
     $("#draftSourceMeta").innerHTML = `<span>${esc(d.source_name)} · ${esc(d.source_grade)}</span><span>확인 ${esc(fmtDate(d.verified_at))} KST</span>`;
     $("#draftKeywords").innerHTML = (d.keywords || []).map((k) => `<span>#${esc(k)}</span>`).join("");
+    renderDraftIssues(d);
     $("#previewPane").innerHTML = d.body_html_preview || d.body_html || "";
     $("#htmlPane").textContent = d.body_html || "";
     $("#textPane").textContent = d.body_text || "";
@@ -1338,6 +1678,21 @@
     link.href = d.image_url || "#";
     link.style.display = d.image_url ? "" : "none";
     setDraftTab(blog.tab);
+  }
+
+  function renderDraftIssues(d) {
+    const box = $("#draftIssues");
+    if (!box) return;
+    const issues = d.context_issues || [];
+    if (!issues.length) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = `<b>붙여넣기 전 확인 ${issues.length}건</b>` + issues.map((i) => `
+      <span class="issue ${i.severity === "bad" ? "bad" : "warn"}">${esc(i.label)}${i.count ? " " + i.count + "건" : ""}${i.detail ? " · " + esc(i.detail) : ""}</span>`).join("")
+      + (issues.some((i) => i.samples) ? `<ul>${issues.filter((i) => i.samples).flatMap((i) => i.samples).map((s) => `<li>${esc(s)}…</li>`).join("")}</ul>` : "");
   }
 
   function setDraftTab(next) {

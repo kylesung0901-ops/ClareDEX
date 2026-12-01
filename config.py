@@ -20,7 +20,9 @@ MEDIA_DIR = PUBLIC_DIR / "media"
 REELS_MEDIA_DIR = MEDIA_DIR / "reels"
 # 밈 템플릿 자산 (저장소에 커밋) — 파일을 넣으면 릴스가 자동으로 골라 돌려 쓴다
 MEMES_DIR = BASE_DIR / "assets" / "memes"
-DB_PATH = DATA_DIR / "claredex.db"
+# 운영·검증 도구가 같은 코드로 다른 DB 를 가리킬 수 있게 환경변수를 허용한다
+# (컨테이너 안에서는 기본 경로 그대로 — 볼륨 경로를 바꾸지 않는다).
+DB_PATH = Path(os.environ.get("CLAREDEX_DB_PATH") or (DATA_DIR / "claredex.db"))
 MARKET_CACHE_PATH = DATA_DIR / "market_cache.json"
 # 공식 일정은 저장소에 커밋해 버전 관리한다(공식 원문에서 확인한 일정만).
 # 예전 배포본이 쓰던 data/calendar.json 은 읽기 폴백으로만 사용한다(운영 DB·볼륨 보존).

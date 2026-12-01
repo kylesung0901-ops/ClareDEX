@@ -37,7 +37,9 @@ os.environ["ADMIN_PASSWORD"] = VERIFY_ADMIN_PASSWORD
 os.environ["CLAREDEX_ADMIN_AUTH_FILE"] = str(VERIFY_TMP / "admin_auth.json")
 os.environ["CLAREDEX_ADMIN_AUDIT_FILE"] = str(VERIFY_TMP / "admin_audit.jsonl")
 
+import content  # noqa: E402
 import db  # noqa: E402
+import naver_drafts  # noqa: E402
 import server  # noqa: E402  (운영자 비밀번호·세션 규칙을 한 곳에서 가져온다)
 
 # 수집기 실행 테스트는 실제 네트워크 대신 스텁 단계로 검사한다 (작업 파일도 임시 경로)
@@ -1920,6 +1922,198 @@ def engagement_checks(base: str) -> None:
                 os.environ[key] = value
 
 
+def quality_editorial_checks(port: int) -> None:
+    """PR #37 — 글 품질 엔진 · CTA 성과 보드 · 리드 API · 카피 편집기 · 네이버 문맥 검사."""
+    print("\n── PR #37. 글 품질 · 리드 · 카피 편집기 ──────────────────")
+
+    # 1) 글 품질 엔진: 템플릿 상용구 금지 · 원문 미확인 초안 보류 (순수 함수, 네트워크 없음)
+    bok_item = {"source": "bok", "title": "통화정책방향(2026.12.01)",
+                "link": "https://www.bok.or.kr/portal/bbs/P0000559/view.do?nttId=11069999",
+                "published_kst": config.parse_kst("2026-12-01T10:00:00+09:00")}
+    held = content.rss_post("bok", bok_item, config.iso_kst(),
+                            source_text="*자세한 내용은 붙임파일을 참고하시기 바랍니다.")
+    check(held["source_state"] == "no_numbers" and content.quality_gate(held) == "draft"
+          and "no_source_numbers" in content.evaluate_quality(held)["flags"]
+          and not content.boilerplate_hits(" ".join(held["summary_lines"])),
+          "글 품질: 원문 수치 미확인 → 자동 발행 대신 초안(draft) 보류",
+          f"{held['summary_lines'][0][:40]} · {content.evaluate_quality(held)['flags']}")
+    confirmed = content.rss_post(
+        "bok", bok_item, config.iso_kst(),
+        source_text="한국은행은 2026년 12월 1일 기준금리를 연 2.50%로 동결했다고 밝혔습니다.")
+    check(content.quality_gate(confirmed) == "published" and confirmed["key_numbers"]
+          and confirmed["affected_assets"]
+          and any(line.startswith("영향 자산:") for line in confirmed["summary_lines"]),
+          "글 품질: 원문 수치·영향 자산이 있으면 공개 · 3초 결론 구조",
+          f"{content.evaluate_quality(confirmed)['score']}점")
+    clean = {"summary_lines": ["기준 금액을 34,200달러에서 35,500달러로 올렸습니다.", "영향 자산: 모기지"],
+             "conclusion": "기준 금액을 34,200달러에서 35,500달러로 올렸습니다.",
+             "key_numbers": ["34,200달러 → 35,500달러"], "published_at": config.iso_kst()}
+    templated = dict(clean, summary_lines=[
+        "한국은행 보도자료는 기준금리·물가·금융안정에 대한 공식 판단과 통계를 담습니다."])
+    check(content.evaluate_quality(clean)["score"] == 100
+          and content.evaluate_quality(templated)["score"] < 100
+          and "template_boilerplate" in content.evaluate_quality(templated)["flags"],
+          "글 품질 점수: 템플릿 상용구·반복 문장 감점 (0~100)")
+
+    # 5) 네이버 초안 문맥 검사 — 텔레그램/인사이트 안내 누락 · 이전 초안과 같은 문장
+    sentence = "미 연방준비제도가 2026-12-01 09:00 KST에 공식 보도자료를 공개했습니다."
+    old_style = {"id": 901, "body_html": "<p>본문</p>", "body_text": sentence,
+                 "telegram_cta": "a", "web_cta": "b"}
+    duplicate = {"id": 902, "body_html": "<p>본문</p>", "body_text": sentence,
+                 "telegram_cta": "c", "web_cta": "d"}
+    issues = naver_drafts.review_drafts([old_style, duplicate])
+    codes = {i["code"] for i in issues[901]}
+    check({"image_telegram_link", "mid_telegram", "insight_link"} <= codes
+          and "repeated_sentence" in codes,
+          "네이버 초안: 텔레그램 링크·인사이트 안내 누락 · 이전 초안 문장 반복 경고",
+          ", ".join(sorted(codes)))
+    fresh_post = content.rss_post("bok", bok_item, config.iso_kst(),
+                                  source_text="한국은행은 기준금리를 연 2.50%로 동결했습니다.")
+    fresh = naver_drafts.build_draft(dict(fresh_post, id=903), [])
+    fresh["id"] = 903
+    fresh_codes = {i["code"] for i in naver_drafts.context_issues(
+        fresh, index=naver_drafts.build_sentence_index([fresh]), others=[])}
+    check(not fresh_codes, "네이버 초안: 새로 만든 초안은 문맥 경고 0건",
+          ", ".join(sorted(fresh_codes)) or "clean")
+
+    # 4) CTA 성과 보드 — 임시 DB 에 세션을 심어 버튼별 퍼널을 확인(개발 DB 보존)
+    saved_path = config.DB_PATH
+    tmp_db = VERIFY_TMP / "cta_funnel_v37.db"
+    config.DB_PATH = tmp_db
+    try:
+        db.init_db()
+        day = config.now_kst().date().isoformat()
+        with db.session() as conn:
+            for sid in ("vfyA", "vfyB"):
+                db.record_visitor_event(conn, visitor_id="v" + sid.lower(), session_id=sid,
+                                        stage="hero_cta_click", detail_title="hero_signup",
+                                        when=f"{day}T09:00:00+09:00")
+                db.record_visitor_event(conn, visitor_id="v" + sid.lower(), session_id=sid,
+                                        stage="signup_view", when=f"{day}T09:01:00+09:00")
+            db.record_visitor_event(conn, visitor_id="vfya", session_id="vfyA",
+                                    stage="signup_complete", when=f"{day}T09:02:00+09:00")
+            funnel = db.visitor_analytics(conn, days=7, today=day)["cta_funnel"]
+        row = next((r for r in funnel if r["cta_id"] == "hero_signup"), {})
+        check(row.get("clicks") == 2 and row.get("signup_view") == 2
+              and row.get("signup_complete") == 1 and row.get("verify_rate") == 50.0,
+              "CTA 성과 보드: 버튼별 클릭 → 가입 시작 → 인증 완료 퍼널",
+              str({k: row.get(k) for k in ("clicks", "signup_view", "signup_complete")}))
+    finally:
+        config.DB_PATH = saved_path
+        try:
+            tmp_db.unlink()
+        except OSError:
+            pass
+
+    # 2~3) HTTP — 편집기 저장이 첫 HTML 에 반영되는지 · 리드 상태 변경
+    base = f"http://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--host", "127.0.0.1"],
+        cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        ready = False
+        for _ in range(60):
+            if proc.poll() is not None:
+                break
+            try:
+                if http(base + "/api/health", timeout=2)[0] == 200:
+                    ready = True
+                    break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.25)
+        if not check(ready, "PR #37 검증용 서버 기동"):
+            return
+
+        # 앞선 검사가 비밀번호를 바꿔 두었을 수 있으므로 두 값 모두 시도한다.
+        cookie = ""
+        status = 0
+        for password in (VERIFY_ADMIN_PASSWORD, VERIFY_NEW_PASSWORD):
+            status, headers, raw = http(base + "/api/admin/login", "POST", {"password": password})
+            if status == 200:
+                cookie = headers.get("Set-Cookie", "").split(";", 1)[0]
+                break
+        check(status == 200 and cookie.startswith(server.ADMIN_COOKIE + "="),
+              "PR #37: 운영자 로그인(품질·리드·편집기 검사용)", f"HTTP {status}")
+        if not cookie:
+            return
+
+        status, _, _ = http(base + "/api/admin/quality")
+        check(status == 401, "미로그인 GET /api/admin/quality → 401", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/quality", cookie=cookie)
+        quality = json.loads(raw) if status == 200 else {}
+        keys = {w.get("key") for w in quality.get("warnings") or []}
+        check(status == 200 and {"template", "drafts", "kr_stock", "collector", "preload"} <= keys,
+              "GET /api/admin/quality → 글 품질·운영 경고 5종",
+              ", ".join(sorted(k for k in keys if k)))
+
+        status, _, raw = http(base + "/api/admin/editorial", cookie=cookie)
+        editorial = json.loads(raw) if status == 200 else {}
+        check(status == 200 and editorial.get("hero", {}).get("default_main")
+              and "suggest" in editorial,
+              "GET /api/admin/editorial → 기본 카피·최신 글 초안", f"HTTP {status}")
+
+        with db.session() as conn:
+            original = db.get_settings(conn)
+        probe = {"hero": {"main": "검증용 히어로 카피", "sub": "검증용 서브 카피"},
+                 "today": {"enabled": True, "title": "검증용 오늘의 한 장",
+                           "conclusion": "검증용 3초 결론입니다.", "source": "검증 출처",
+                           "verified_at": "12.01 20:00", "assets": "검증 자산"}}
+        status, _, raw = http(base + "/api/admin/editorial", "PATCH", probe, cookie=cookie)
+        saved = json.loads(raw) if status == 200 else {}
+        status_home, _, home_raw = http(base + "/")
+        home_html = home_raw.decode("utf-8", "replace")
+        check(status == 200 and saved.get("hero", {}).get("main") == "검증용 히어로 카피"
+              and status_home == 200 and "검증용 히어로 카피" in home_html
+              and "검증용 3초 결론입니다." in home_html,
+              "PATCH /api/admin/editorial → 히어로 카피·오늘의 한 장이 첫 HTML 에 반영",
+              f"PATCH {status} · HOME {status_home}")
+
+        # 되돌리기: 원래 저장값(없으면 기본값)으로 복구
+        restore = {key: original.get(key, "") for key in db.SITE_SETTING_KEYS}
+        http(base + "/api/admin/editorial", "PATCH",
+             {"hero": {"main": restore.get("hero_main", ""), "sub": restore.get("hero_sub", "")},
+              "today": {"enabled": restore.get("today_enabled") == "1",
+                        "title": restore.get("today_title", ""),
+                        "conclusion": restore.get("today_conclusion", ""),
+                        "source": restore.get("today_source", ""),
+                        "verified_at": restore.get("today_verified_at", ""),
+                        "assets": restore.get("today_assets", "")}}, cookie=cookie)
+        _, _, home_raw = http(base + "/")
+        check(server.HERO_DEFAULT_MAIN in home_raw.decode("utf-8", "replace")
+              or bool(original.get("hero_main")),
+              "편집기 검증 뒤 원래 문구로 복구")
+
+        status, _, raw = http(base + "/api/leads", "POST",
+                              {"kind": "inquiry", "contact": "@verify_v37", "interest": "국내주식",
+                               "source_title": "검증용 글", "utm_source": "verify"})
+        lead = (json.loads(raw).get("lead") or {}) if status == 201 else {}
+        status, _, raw = http(base + "/api/admin/leads", cookie=cookie)
+        listed = json.loads(raw) if status == 200 else {}
+        found = [item for item in listed.get("items") or [] if item.get("contact") == "@verify_v37"]
+        check(status == 200 and lead.get("id") and found,
+              "GET /api/admin/leads → 새 문의 리드가 목록에 표시", f"HTTP {status}")
+        if lead.get("id"):
+            status, _, raw = http(base + f"/api/admin/leads/{lead['id']}", "PATCH",
+                                  {"status": "replied", "note": "검증"}, cookie=cookie)
+            updated = (json.loads(raw).get("lead") or {}) if status == 200 else {}
+            check(status == 200 and updated.get("status") == "replied" and updated.get("note") == "검증",
+                  "PATCH /api/admin/leads/<id> → 상태(waiting→replied)·메모 저장", f"HTTP {status}")
+            status, _, _ = http(base + f"/api/admin/leads/{lead['id']}", "PATCH",
+                                {"status": "unknown-status"}, cookie=cookie)
+            check(status == 400, "PATCH /api/admin/leads/<id> 알 수 없는 상태 → 400", f"HTTP {status}")
+            # 검증이 남긴 리드는 지운다(개발 DB 에 테스트 문의를 남기지 않는다)
+            with db.session() as conn:
+                conn.execute("DELETE FROM leads WHERE id = ?", (int(lead["id"]),))
+                conn.commit()
+    finally:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def collector_job_checks() -> None:
     print("\n── 4. 수집기 백그라운드 작업 (stub) ────────────────────────")
     server.COLLECT_STEPS = (("stub-collector",
@@ -2409,10 +2603,15 @@ def realtime_source_checks() -> None:
           and bok_post["importance"] == "S",
           "RSS 글: 원문 해시·제목·발표 시각·S등급(통화정책방향)",
           f"{bok_post['title']} / {bok_post['importance']}")
-    check(len(bok_post["summary_lines"]) == 3 and "한국은행이" in bok_post["summary_lines"][0]
-          and bok_post["summary_lines"][1].startswith("원문 제목:")
+    check(len(bok_post["summary_lines"]) >= 2 and "한국은행" in bok_post["summary_lines"][0]
+          and "통화정책방향" in bok_post["summary_lines"][0]
+          and any(line.startswith("영향 자산:") for line in bok_post["summary_lines"])
+          and bok_post["affected_assets"] and bok_post["conclusion"]
           and bok_post["topic"] == "kr-macro" and bok_post["tags"],
-          "RSS 글: 3줄 요약(기관·원문 제목·확인 포인트)·토픽", )
+          "RSS 글: 3초 결론·영향 자산 구조(제목·수치·자산)·토픽")
+    check(not content.boilerplate_hits(" ".join(bok_post["summary_lines"]))
+          and bok_post["source_state"] == "unreadable",
+          "RSS 글: 요약에 소스별 템플릿 상용구 없음 · 본문 미확보 상태 기록")
     bea_item = {"title": "GDP, (Second Estimate) and Corporate Profits, 3rd Quarter 2026",
                 "link": "https://www.bea.gov/news/2026/verify-gdp", "published_kst": published}
     bea_post = content.rss_post("bea", bea_item, config.iso_kst())
@@ -2991,15 +3190,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261201v28' in index_html and 'app.js?v=20261201v28' in index_html
-          and 'track.js?v=20261201v28' in index_html
-          and 'push.js?v=20261201v28' in index_html
-          and 'style.css?v=20261201v28' in signup_html
-          and 'track.js?v=20261201v28' in signup_html
-          and 'push.js?v=20261201v28' in signup_html
-          and 'admin.css?v=20261201v28' in admin_html_cache
-          and 'app.js?v=20261201v28' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v28 (push.js 포함)")
+    check('style.css?v=20261201v37' in index_html and 'app.js?v=20261201v37' in index_html
+          and 'track.js?v=20261201v37' in index_html
+          and 'push.js?v=20261201v37' in index_html
+          and 'style.css?v=20261201v37' in signup_html
+          and 'track.js?v=20261201v37' in signup_html
+          and 'push.js?v=20261201v37' in signup_html
+          and 'admin.css?v=20261201v37' in admin_html_cache
+          and 'app.js?v=20261201v37' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v37 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
@@ -3389,6 +3588,7 @@ def main() -> int:
     db_checks()
     port = args.port or free_port()
     server_checks(port)
+    quality_editorial_checks(port)
     collector_job_checks()
     alert_engine_checks()
     breaking_news_checks()

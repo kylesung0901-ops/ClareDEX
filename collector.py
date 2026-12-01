@@ -88,6 +88,152 @@ def http_json(url: str, headers: dict[str, str] | None = None, timeout: int = co
     return json.loads(raw.decode("utf-8-sig"))
 
 
+# ------------------------------------------------------------------ 원문 본문 읽기
+# 제목만으로 요약을 만들면 소스별 상용구밖에 남지 않는다(2026-12-01 사용자 지적).
+# 발행 전에 원문 페이지에서 실제 문장·수치를 읽고, 못 읽으면 글을 자동 발행하지 않는다.
+
+ARTICLE_TEXT_LIMIT = 4000
+ARTICLE_FETCH_ENABLED = str(os.environ.get("CLAREDEX_FETCH_ARTICLE", "1")).strip().lower() not in (
+    "0", "false", "no", "off")
+_ARTICLE_CACHE: dict[str, str] = {}
+_ARTICLE_FETCHED = {"count": 0}
+
+
+def _strip_tags(fragment: str) -> str:
+    import html as _html
+    import re as _re
+
+    text = _re.sub(r"(?is)<(script|style|noscript|svg|form)[^>]*>.*?</\1>", " ", fragment)
+    text = _re.sub(r"(?is)<br\s*/?>|</p>|</div>|</li>", " ", text)
+    text = _re.sub(r"(?is)<[^>]+>", " ", text)
+    text = _html.unescape(text)
+    return _re.sub(r"[ \t\u00a0]+", " ", text).strip()
+
+
+JUNK_PATTERNS = (
+    r"<!--.*?-->",
+    r"-->",
+    r"Skip to main content",
+    r"An official website of the United States Government",
+    r"Official websites use \.gov .*?secure websites\.",
+    r"Here's how you know .*?safely connected to an official website\.",
+    r"For release at \d{1,2}:\d{2}\s*[ap]\.m\.\s*(?:EST|EDT|CST|CDT|MST|MDT|PST|PDT)",
+    r"\bShare\b",
+    r"\bToggle Dropdown Menu\b",
+    r"\bSkip to\b",
+    r"\bBack to Home\b",
+)
+
+
+def _clean_article_junk(text: str, title: str = "") -> str:
+    """본문이 아닌 화면 조각(메뉴·공유 버튼·발표 시각 배지)을 걷어 낸다."""
+    import re as _re
+
+    cleaned = text or ""
+    for pattern in JUNK_PATTERNS:
+        cleaned = _re.sub(pattern, " ", cleaned, flags=_re.I | _re.S)
+    cleaned = _re.sub(r"\s+", " ", cleaned).strip()
+    # 앞머리의 날짜(예: November 25, 2026)와 제목이 본문 앞에 한 번 더 붙는 경우를 덜어 낸다.
+    cleaned = _re.sub(r"^(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s*\d{4}\s*", "", cleaned)
+    if title:
+        head = _re.sub(r"\s+", " ", title).strip()
+        if head and cleaned.lower().startswith(head.lower()[:60]):
+            cleaned = cleaned[len(head):].strip()
+    # 기관명 나열이 제목 뒤에 길게 붙으면 본문 판단을 흐린다(3개 기관까지 줄인다).
+    return cleaned.strip()
+
+
+def extract_article_text(html_text: str, title: str = "") -> str:
+    """원문 HTML 에서 본문만 남긴다(사이트별 본문 컨테이너 → 없으면 문단 → 메타 설명).
+
+    네비게이션·푸터가 섞이면 수치 추출이 엉뚱한 값을 집으므로, 본문 컨테이너를 먼저 찾는다.
+    """
+    import re as _re
+
+    text = html_text or ""
+    containers = (
+        r'<div[^>]+class="[^"]*dbdata[^"]*"[^>]*>(.*?)</div>',   # 한국은행 보도자료 본문
+        r'<div[^>]+id="article"[^>]*>(.*)',                      # 연준 보도자료
+        r'<article[^>]*>(.*?)</article>',
+        r'<main[^>]*>(.*?)</main>',
+    )
+    body = ""
+    for pattern in containers:
+        found = _re.search(pattern, text, _re.I | _re.S)
+        if found:
+            body = found.group(1)
+            break
+    if not body:
+        paragraphs = _re.findall(r"(?is)<p[^>]*>(.*?)</p>", text)
+        kept = [p for p in paragraphs if len(_strip_tags(p)) >= 60]
+        body = " ".join(kept)
+    if not body:
+        # SEC 공시(XBRL XHTML)처럼 <p>/<article> 없이 div·span 만 쓰는 문서.
+        # 화면에 숨긴 XBRL 헤더(맥락·단위)는 본문이 아니므로 먼저 걷어 낸다.
+        without_hidden = _re.sub(r'(?is)<div[^>]+style="[^"]*display:\s*none[^"]*"[^>]*>.*?</div>', " ", text)
+        without_hidden = _re.sub(r"(?is)<ix:header>.*?</ix:header>", " ", without_hidden)
+        inside = _re.search(r"(?is)<body[^>]*>(.*)</body>", without_hidden)
+        body = inside.group(1) if inside else ""
+    if not body:
+        meta = _re.search(r'<meta[^>]+name="description"[^>]+content="([^"]*)"', text, _re.I)
+        body = meta.group(1) if meta else ""
+
+    # 기사 끝 꼬리표(연락처·최종 수정·저작권)는 본문이 아니다.
+    cleaned = _strip_tags(body)
+    for cut in ("Media Contacts:", "Last Update:", "Last update:", "저작권자", "무단전재",
+                "본 저작물은", "이 보도자료는"):
+        position = cleaned.find(cut)
+        if position > 80:
+            cleaned = cleaned[:position]
+    cleaned = _clean_article_junk(_re.sub(r"\s+", " ", cleaned).strip(), title)
+    return cleaned[:ARTICLE_TEXT_LIMIT]
+
+
+def fetch_article_text(url: str, refresh: bool = False, title: str = "") -> str:
+    """원문 URL 본문 텍스트. 실패하면 빈 문자열(발행 보류 사유가 된다)."""
+    url = str(url or "").strip()
+    if not url or not ARTICLE_FETCH_ENABLED:
+        return ""
+    cache_key = f"{url}|{title[:40]}"
+    if not refresh and cache_key in _ARTICLE_CACHE:
+        return _ARTICLE_CACHE[cache_key]
+    text = ""
+    try:
+        try:
+            raw = http_get(url, timeout=max(10, config.HTTP_TIMEOUT - 5))
+        except FetchError:
+            # RSS 링크가 http 로만 적힌 사이트(미 노동부 등)는 https 로 다시 시도한다.
+            if url.startswith("http://"):
+                raw = http_get("https://" + url[len("http://"):], timeout=max(10, config.HTTP_TIMEOUT - 5))
+            else:
+                raise
+        if raw and raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        text = extract_article_text(raw.decode("utf-8", "replace"), title=title)
+    except Exception as exc:  # noqa: BLE001 — 본문을 못 읽어도 수집은 계속한다
+        log(f"[원문] 본문 읽기 실패 {url[:80]}: {exc}")
+        text = ""
+    _ARTICLE_CACHE[cache_key] = text
+    _ARTICLE_FETCHED["count"] += 1
+    time.sleep(0.15)  # 원문 서버에 부담을 주지 않는다
+    return text
+
+
+def sec_document_url(company: dict, filing: dict) -> str:
+    """SEC 공시의 실제 본문 문서(primary document) 주소."""
+    doc = str(filing.get("primaryDocument") or "").strip()
+    if not doc:
+        return ""
+    try:
+        cik_int = str(int(str(company.get("cik") or "0")))
+    except ValueError:
+        return ""
+    nodash = str(filing.get("accessionNumber") or "").replace("-", "")
+    if not nodash:
+        return ""
+    return f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{nodash}/{doc}"
+
+
 # ------------------------------------------------------------------ 연준
 
 
@@ -857,8 +1003,30 @@ def _is_fresh(published_iso: str | None, verified_iso: str) -> bool:
         return False
 
 
+def apply_quality_gate(conn, posts: list[dict]) -> dict[str, int]:
+    """글마다 품질 점수·경고를 계산해 발행/초안을 정한다.
+
+    같은 문장이 여러 글에 반복되는지는 DB 전체 글 + 이번에 들어온 글을 함께 세서 판단한다.
+    """
+    existing = db.list_posts(conn, limit=240, include_hidden=True)
+    repeat_counts = content.sentence_repeat_counts(existing + posts)
+    summary = {"published": 0, "draft": 0}
+    for post in posts:
+        report = content.evaluate_quality(post, repeat_counts=repeat_counts)
+        post["quality_score"] = report["score"]
+        post["quality_flags"] = report["flags"]
+        post["status"] = content.quality_gate(post)
+        summary[post["status"]] = summary.get(post["status"], 0) + 1
+        if post["status"] == "draft":
+            log(f"  · 초안 보류 [{post['quality_score']}점] {post['title'][:52]} "
+                f"— {', '.join(content.QUALITY_FLAG_LABELS.get(f, f) for f in report['flags'])}")
+    return summary
+
+
 def store_posts(conn, posts: list[dict], max_new: int | None = None) -> tuple[list[dict], int, int]:
     """새 글을 저장한다. max_new 가 있으면 그 수만큼만 저장하고 나머지는 다음 실행으로 미룬다."""
+    quality = apply_quality_gate(conn, posts)
+    log(f"[품질] 발행 {quality.get('published', 0)}건 · 초안 보류 {quality.get('draft', 0)}건")
     new_posts: list[dict] = []
     duplicates = 0
     deferred = 0
@@ -878,7 +1046,8 @@ def store_posts(conn, posts: list[dict], max_new: int | None = None) -> tuple[li
         conn.execute("UPDATE posts SET image_path = ? WHERE id = ?", (rel, post_id))
         conn.commit()
         new_posts.append(dict(row, image_path=rel))
-        log(f"  + [{post_id}] {post['source_grade']} | {post['title'][:60]} → {image_path.name}")
+        state = "초안" if post.get("status") == "draft" else "공개"
+        log(f"  + [{post_id}] {post['source_grade']} · {state} | {post['title'][:60]} → {image_path.name}")
     return new_posts, duplicates, deferred
 
 
@@ -927,7 +1096,8 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     try:
         fed_items = fetch_fed(limit=fed_limit)
         for item in fed_items:
-            posts.append(content.fed_post(item, verified_at))
+            body = fetch_article_text(item["link"], title=item.get("title") or "")
+            posts.append(content.fed_post(item, verified_at, source_text=body))
         source_status["fed"] = f"ok ({len(fed_items)})"
     except Exception as exc:  # noqa: BLE001
         source_status["fed"] = f"fail: {exc}"
@@ -936,7 +1106,8 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     try:
         sec_items = fetch_sec(limit_per_company=sec_limit)
         for company, filing in sec_items:
-            posts.append(content.sec_post(company, filing, verified_at))
+            body = fetch_article_text(sec_document_url(company, filing))
+            posts.append(content.sec_post(company, filing, verified_at, source_text=body))
         source_status["sec"] = f"ok ({len(sec_items)})"
     except Exception as exc:  # noqa: BLE001
         source_status["sec"] = f"fail: {exc}"
@@ -945,7 +1116,8 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     try:
         dart_rows = fetch_dart(limit=3)
         for row in dart_rows:
-            posts.append(content.dart_post(row, verified_at))
+            body = fetch_article_text(f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={row.get('rcept_no')}")
+            posts.append(content.dart_post(row, verified_at, source_text=body))
         source_status["dart"] = f"ok ({len(dart_rows)})" if dart_rows else "no-key"
     except Exception as exc:  # noqa: BLE001
         source_status["dart"] = f"fail: {exc}"
@@ -962,7 +1134,8 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         try:
             rss_items = fetch_rss(source_key, limit=rss_limit)
             for item in rss_items:
-                posts.append(content.rss_post(source_key, item, verified_at))
+                body = fetch_article_text(item["link"], title=item.get("title") or "")
+                posts.append(content.rss_post(source_key, item, verified_at, source_text=body))
             source_status[status_key] = f"ok ({len(rss_items)})"
         except Exception as exc:  # noqa: BLE001
             source_status[status_key] = f"fail: {exc}"
@@ -1009,11 +1182,16 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         posts = list(reversed(posts))
     new_posts, duplicates, deferred = store_posts(conn, posts, max_new=max_new)
 
+    # 초안(draft)으로 보류한 글은 문자·푸시·SNS 로 내보내지 않는다 — 공개된 글만 나간다.
+    published_posts = [p for p in new_posts if p.get("status") != "draft"]
+    if len(published_posts) != len(new_posts):
+        log(f"[품질] 초안 {len(new_posts) - len(published_posts)}건은 알림·SNS 발행에서 제외")
+
     # 새로 발행된 S/A등급 속보를 회원 관심종목·알림 등급에 맞춰 문자로 보낸다.
     # 문자 쪽 예외가 전체 수집을 멈추지 않게 따로 감싼다.
-    if new_posts:
+    if published_posts:
         try:
-            breaking = dispatch_breaking_news_alerts(conn, new_posts)
+            breaking = dispatch_breaking_news_alerts(conn, published_posts)
             source_status["breaking"] = (
                 f"posts {breaking['posts']} · matched {breaking['matched']} "
                 f"· sent {breaking['sent']} · test {breaking['test_mode']} "
@@ -1030,7 +1208,7 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
             import push_service
 
             push_total = {"sent": 0, "failed": 0, "expired": 0, "skipped_preference": 0, "quiet_hours": 0}
-            for item in new_posts:
+            for item in published_posts:
                 outcome = push_service.broadcast_breaking_post(conn, item)
                 for key in push_total:
                     push_total[key] += int(outcome.get(key) or 0)
@@ -1081,7 +1259,7 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         try:
             import sns_autopilot
 
-            auto = sns_autopilot.run(posts=new_posts, market=market_payload)
+            auto = sns_autopilot.run(posts=published_posts, market=market_payload)
             source_status["autopilot"] = (auto.get("summary") or auto.get("reason") or "")[:160]
             if auto.get("posted"):
                 log(f"[autopilot] {auto.get('summary')}")
@@ -1092,7 +1270,8 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     total = db.count_posts(conn)
     log("")
     log("=" * 72)
-    log(f"수집 완료 · 신규 {len(new_posts)}건 · 중복/기존 {duplicates}건 · DB 전체 {total}건"
+    draft_count = sum(1 for p in new_posts if p.get("status") == "draft")
+    log(f"수집 완료 · 신규 {len(new_posts)}건(초안 {draft_count}건) · 중복/기존 {duplicates}건 · DB 전체 {total}건"
         + (f" · 다음 실행으로 {deferred}건 미룸" if deferred else ""))
     for key, status in source_status.items():
         log(f"  - {key:<12} {status}")
@@ -1100,6 +1279,8 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     conn.close()
     return {
         "new": len(new_posts),
+        "drafts": draft_count,
+        "published": len(published_posts),
         "duplicates": duplicates,
         "deferred": deferred,
         "max_new": max_new,

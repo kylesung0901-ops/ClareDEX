@@ -456,9 +456,36 @@ python3 insights_collector.py status              # 본 글 수·마지막 확�
 - 첫 유입 경로는 탭 저장소에 처음 한 번만 고정한다(가입 화면에서도 원래 인스타·쓰레드 유입이 유지된다). 같은 사이트 안 이동은 새 유입으로 치지 않는다.
 - 이름·번호·이메일·IP 는 보내지도 저장하지도 않는다. 관리자 화면에는 `익명 · 7F3A` 같은 태그만 보인다.
 
+## 글 품질 엔진 · 운영 보드 (PR #37)
+
+수집한 글을 제목만으로 요약하지 않습니다. **원문 본문을 읽어 확인한 사실로만** 쓰고, 확인이 안 되면 자동 발행하지 않습니다.
+
+- **글 구조**: 제목 · 3초 결론 1문장(`conclusion`) · 핵심 수치(`key_numbers`) · 영향 자산(`affected_assets`) · 원문 링크 · 확인 시각(KST)
+- **원문 본문 읽기**: `collector.fetch_article_text()` 가 연준·한국은행·SEC(8-K/10-Q)·BEA 등 원문 페이지에서 본문만 추출합니다. `CLAREDEX_FETCH_ARTICLE=0` 으로 끌 수 있습니다.
+- **초안 보류(draft)**: 본문을 못 읽었거나(`source_unreadable`) 수치를 못 찾으면(`no_numbers`) `posts.status='draft'` 로만 저장합니다. 초안은 공개 API·첫 화면·문자·푸시·SNS 어디에도 나가지 않고, 운영자가 콘텐츠 관리에서 확인합니다.
+- **품질 점수**: `content.evaluate_quality(post)` → 0~100점 + 경고 사유(`quality_flags`: 템플릿 상용구 · 원문 수치 없음 · 사건 미확인 · 원문 미확보 · 발표 시각 미확인 · 문장 반복). 옛 글은 `db.init_db()` 가 저장된 문장만으로 다시 계산합니다(네트워크 없음).
+- **상용구 금지**: `content.TEMPLATE_BOILERPLATE_PATTERNS` 에 걸리는 문장은 요약에서 빼고, 남아 있으면 감점·초안 보류합니다.
+
+어드민(`/admin/`) 새 화면:
+
+| 화면 | 내용 | API |
+|---|---|---|
+| 대시보드 · 콘텐츠 상단 | 품질·운영 경고 배지 5종(템플릿 반복 · 초안 보류 · 국내주식 0건 · 수집 지연 · 첫 화면 프리로드), 손볼 글 목록 | `GET /api/admin/quality` |
+| 방문자 · 유입경로 | **CTA 성과 보드** — `cta_id` 별 클릭 → 가입 시작 → 인증 완료 → 푸시 허용 → 문의 클릭(같은 세션 기준) | `GET /api/admin/analytics` 의 `cta_funnel` |
+| 문의 · Pro 리드 | 채널·유입·보고 있던 글·연락처·상태·운영자 메모, 상태/메모 저장 | `GET /api/admin/leads`, `PATCH /api/admin/leads/<id>` |
+| 카피 · 오늘의 한 장 | 히어로 메인/서브 카피와 오늘의 한 장(제목·3초 결론·출처·확인 시각·영향 자산)을 저장하면 `/` 첫 HTML(SSR)에 즉시 반영. `site_settings` 테이블 사용 | `GET/PATCH /api/admin/editorial` |
+| 네이버 블로그 초안 | 초안마다 문맥 경고: 본문 이미지의 텔레그램 링크 · 중간/하단 텔레그램 안내 · 클레어덱스 인사이트 안내 · 이전 초안과 같은 문장 | `GET /api/naver-drafts` 의 `context_issues` |
+
+```bash
+python3 naver_drafts.py --check   # 초안 문맥 검사만(생성 없이)
+```
+
+- 새 환경변수 `CLAREDEX_DB_PATH` — 검증·도구가 다른 DB 파일을 가리킬 때만 씁니다(운영 기본값은 그대로 `data/claredex.db`).
+
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **527/527 통과** · `python3 -m pytest` → **305 passed**
+`python3 verify.py` → **577/577 통과** · `python3 -m pytest` → **376 passed**
+- 글 품질 엔진(PR #37): 템플릿 상용구 없는 3초 결론·핵심 수치·영향 자산 구조, 원문 수치 미확인 → `draft` 보류(문자·푸시·SNS 제외), 품질 점수 감점(상용구·수치 부재·사건 미확인·문장 반복), CTA 성과 보드(버튼별 클릭→가입→인증), 리드 상태/메모 PATCH, 히어로·오늘의 한 장 편집기 → 첫 HTML 반영, 네이버 초안 문맥 경고 — `tests/test_quality_editorial_leads.py` 20개
 - 하루 2건 · 중요도 선별 · GIPHY 릴스: `score_insight()` 점수(핵심 키워드/구체 수치/큰 폭 변동/극단 신호 — 단문 감점)로 후보를 추리고 최상위 1건만 발행, 기준 미달은 `seen` 에만 기록(다시 평가 안 함), `INSIGHTS_DAILY_LIMIT=2`·`INSIGHTS_COOLDOWN_HOURS=4` + `sns_autopilot` 텔레그램·쓰레드 발행분과 합산한 하루 2건, `--force` 우회, `sns_autopilot` 은 합산 상한이 차면 두 채널만 `daily_limit` 으로 건너뛰고 인스타 릴스는 별도 상한대로 발행, 인사이트 릴스에 `recent_giphy` 전달(같은 GIPHY 클립 재사용 금지) · `giphy=True` 기본(1·3컷 GIPHY, 2컷 자체 카드) — `tests/test_insights_collector.py` `ImportanceFilterTest`/`DailyLimitTest`/`ReelsTest`, `tests/test_sns_autopilot.py` `SocialQuotaTest`
 - 방문자 · 유입경로(봇 제외): 봇 판별(빈 UA·크롤러 18종·`navigator.webdriver`·prefetch, CUBOT 기기명 오탐 없음), 레퍼러/UTM 분류(`l.instagram.com`·`threads.net`·`t.me`·`m.search.naver.com`·`google.com`·직접·기타), 세션 여정 진행(최고 단계 유지·중복 breadcrumb 방지·페이지뷰 정의·가입 완료 회원 표시), 분석 페이로드(요약·일별 14일·유입/UTM/레퍼러·6단계 퍼널·최근 여정·빈 DB 0), `POST /api/track` 사람 200/봇 미기록/잘못된 단계 400, `GET /api/admin/analytics` 401, 봇 페이지 GET 카운터 증가·`/api/health`·`/admin/` 제외, 계측 스크립트·관리자 탭 존재 — `tests/test_visitor_analytics.py` 38개
 - 온체인 자체 차트(PR #32): 원문 차트 이미지 내려받기·게시 경로 제거(`og:image` 미수집 · `Insight.image_url` 필드 삭제), `render_insight_chart()` 1080×1080 PNG 실파일(20KB↑), 숫자 모양에 따른 그림 선택(비교 막대·게이지·꺾은선·타임라인·반원 게이지), 카드 문구 출처 0건, 예전 `.jpg` 카드 자동 교체, 외부 이미지 요청 0회 — `tests/test_insights_collector.py` `ChartRenderTest` 5개
