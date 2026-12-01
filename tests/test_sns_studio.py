@@ -164,12 +164,28 @@ class ReelsScriptTest(unittest.TestCase):
 
     def test_structure(self):
         self.assertIn("\n", self.script["hook"])
-        self.assertTrue(self.script["hook"].startswith("월요일"))
         self.assertEqual(len(self.script["scenes"]), 3)
+        self.assertTrue(self.script["template_id"])
         for scene in self.script["scenes"]:
-            self.assertGreater(len(scene["prompt"]), 40)
             self.assertIn("no text", scene["prompt"])
             self.assertLessEqual(len(scene["caption"]), 24)
+            for label in scene["labels"]:
+                self.assertTrue(label["text"])
+                self.assertIn(label["pos"], ("tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"))
+
+    def test_template_pool_is_rich(self):
+        ids = [t["id"] for t in sns_studio.REELS_TEMPLATES]
+        self.assertGreaterEqual(len(ids), 12)
+        self.assertEqual(len(ids), len(set(ids)))
+        hooks = {t["hook"] for t in sns_studio.REELS_TEMPLATES}
+        self.assertEqual(len(hooks), len(ids), "템플릿마다 후킹이 달라야 합니다")
+        for tpl in sns_studio.REELS_TEMPLATES:
+            self.assertLessEqual(len(tpl["hook"]), 2, tpl["id"])
+            self.assertEqual(len(tpl["scenes"]), 3, tpl["id"])
+            for scene in tpl["scenes"]:
+                self.assertTrue(scene["meme_ids"], tpl["id"])
+                self.assertTrue(scene["caption"])
+                self.assertLessEqual(len(scene["caption"]), 24)
 
     def test_punchline_uses_live_data(self):
         self.assertIn("공포탐욕 19", self.script["punch_data"])
@@ -179,14 +195,100 @@ class ReelsScriptTest(unittest.TestCase):
         self.assertIn("claredex.com", self.script["caption"])
         self.assertIn("#클레어덱스", self.script["caption"])
 
-    def test_weekday_themes_differ(self):
-        hooks = {sns_studio.build_reels_script(MONDAY + timedelta(days=i), SAMPLE_MARKET)["hook"]
-                 for i in range(7)}
-        self.assertEqual(len(hooks), 7)
+    def test_same_day_runs_never_repeat_a_template(self):
+        """같은 날 세 번 돌려도 템플릿이 겹치지 않는다 (사용자 지적: 똑같은 영상 3개)."""
+        recent: list[str] = []
+        seen: list[str] = []
+        for run in range(6):
+            script = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET,
+                                                   recent_templates=recent, seed=f"run{run}")
+            self.assertNotIn(script["template_id"], recent, "최근 템플릿이 다시 나왔습니다")
+            recent.append(script["template_id"])
+            seen.append(script["template_id"])
+        self.assertEqual(len(seen), len(set(seen)))
+
+    def test_rotation_wraps_after_whole_pool(self):
+        ids = sns_studio.template_ids()
+        script = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET, recent_templates=ids)
+        self.assertIn(script["template_id"], ids)
+        self.assertTrue(script["hook"])
+
+    def test_market_context_prefers_fear_template(self):
+        fear_market = json.loads(json.dumps(SAMPLE_MARKET))
+        fear_market["values"]["fng"] = 9.0
+        fear_market["values"]["long_pct"] = 71.0
+        picked = {sns_studio.build_reels_script(MONDAY + timedelta(days=i), fear_market,
+                                                recent_templates=[])["template_id"]
+                  for i in range(4)}
+        self.assertTrue(picked & {"fear_buy", "account_night", "loss_cut_30min"}, picked)
+
+    def test_meme_ids_come_from_library_and_rotate(self):
+        import meme_library
+
+        library = meme_library.load_assets()
+        self.assertGreaterEqual(len(library), 8, "밈 자산이 없습니다 — tools/fetch_memes.py")
+        script = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET)
+        used = [s["meme_id"] for s in script["scenes"] if s["meme_id"]]
+        self.assertEqual(len(used), 3)
+        self.assertEqual(len(set(used)), 3, "한 릴스 안에서 같은 밈을 두 번 쓰지 않는다")
+        known = {a.id for a in library}
+        self.assertTrue(set(used) <= known, used)
+        again = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET,
+                                              recent_templates=[script["template_id"]],
+                                              recent_memes=used)
+        self.assertNotEqual(again["template_id"], script["template_id"])
 
     def test_no_banned_phrases(self):
-        blob = json.dumps(self.script, ensure_ascii=False)
+        blob = json.dumps(self.script, ensure_ascii=False, default=str)
         self.assertEqual(sns_studio.check_threads_text(blob), [])
+
+    def test_giphy_query_per_scene(self):
+        import giphy_clips
+
+        self.assertEqual(giphy_clips.query_for_tags(["panic"]), "panic")
+        self.assertEqual(giphy_clips.query_for_tags(["fear", "fng"]), "scared")
+        self.assertTrue(all(s["giphy_query"] for s in self.script["scenes"]))
+
+
+class ReelsLayoutTest(unittest.TestCase):
+    def test_safe_zones(self):
+        for size in ((1080, 1920), (540, 960)):
+            w, h = size
+            layout = sns_studio.reels_layout(size)
+            self.assertGreaterEqual(layout["hook_top"], int(h * 0.135))
+            self.assertLessEqual(layout["hook_bottom"], layout["top_h"])
+            self.assertLessEqual(layout["punch_bottom_limit"], h - int(h * 0.10))
+            self.assertEqual(layout["scene_h"], w)
+            self.assertGreater(layout["punch_bottom_limit"] - layout["punch_top"], 40)
+
+    def test_hook_never_overflows_band(self):
+        from PIL import Image, ImageDraw
+
+        for size in ((1080, 1920), (540, 960)):
+            w, h = size
+            layout = sns_studio.reels_layout(size)
+            band = layout["hook_bottom"] - layout["hook_top"]
+            canvas = Image.new("RGB", size)
+            draw = ImageDraw.Draw(canvas)
+            for script in ({"hook": "한 줄"}, {"hook": "아주 긴 후킹 문장을\n두 줄로 나눠도\n세 줄이 되어도"},
+                           {"hook": "\n".join(["아주 긴 문장 " * 3] * 3)}):
+                lines, font, total = sns_studio._hook_block(script, w, band, draw)
+                self.assertTrue(lines)
+                self.assertLessEqual(total, band, script["hook"])
+                self.assertLessEqual(len(lines), 5)
+
+    def test_punch_block_fits_above_bottom_bar(self):
+        from PIL import Image, ImageDraw
+
+        w, h = 1080, 1920
+        layout = sns_studio.reels_layout((w, h))
+        draw = ImageDraw.Draw(Image.new("RGB", (w, h)))
+        available = layout["punch_bottom_limit"] - layout["punch_top"] - 8
+        script = {"punch_data": "공포탐욕 12 · 롱 76% · 김프 +1.33%",
+                  "punch_line": "무서운데 아직 아무도 안 팔았습니다",
+                  "brand": "claredex.com · @claredex_kr"}
+        block = sns_studio._punch_block(script, w, available, draw)
+        self.assertLessEqual(block["total"], available)
 
 
 class ReelsRenderTest(unittest.TestCase):
@@ -199,7 +301,7 @@ class ReelsRenderTest(unittest.TestCase):
             thumb = Path(tmp) / "clip_thumb.png"
             info = sns_studio.generate_reels_video(
                 out, market_data=SAMPLE_MARKET, date=MONDAY,
-                size=(270, 480), fps=10, duration=1.6,
+                size=(270, 480), fps=10, duration=1.6, giphy=False,
                 generate_images=False, thumbnail_path=thumb,
             )
             self.assertTrue(out.exists())
@@ -213,6 +315,21 @@ class ReelsRenderTest(unittest.TestCase):
             frame = sns_studio.extract_frame(out, 0.5, Path(tmp) / "frame.png")
             self.assertTrue(frame.exists())
 
+    def test_audio_is_not_silent(self):
+        """인스타에서 🔇 로 보이는 '무음 릴스' 방지 — 실제 음량을 숫자로 확인한다."""
+        with tempfile.TemporaryDirectory(prefix="sns-test-") as tmp:
+            out = Path(tmp) / "clip.mp4"
+            info = sns_studio.generate_reels_video(
+                out, market_data=SAMPLE_MARKET, date=MONDAY,
+                size=(270, 480), fps=10, duration=2.0, giphy=False,
+                generate_images=False, thumbnail_path=Path(tmp) / "t.png",
+            )
+            levels = info.get("audio_levels") or {}
+            self.assertEqual(info["audio_codec"], "aac")
+            self.assertTrue(info.get("audio_ok"), levels)
+            self.assertGreater(levels.get("max_db", -99), -6)
+            self.assertGreater(levels.get("mean_db", -99), -30)
+
     def test_thumbnail_has_punchline(self):
         """썸네일은 펀치라인이 올라온 뒤 프레임이어야 한다 (하단 영역이 비어 있지 않음)."""
         from PIL import Image
@@ -221,8 +338,8 @@ class ReelsRenderTest(unittest.TestCase):
             out = Path(tmp) / "clip.mp4"
             info = sns_studio.generate_reels_video(
                 out, market_data=SAMPLE_MARKET, date=MONDAY,
-                size=(270, 480), fps=10, duration=3.0, generate_images=False,
-                thumbnail_path=Path(tmp) / "thumb.png",
+                size=(270, 480), fps=10, duration=3.0, giphy=False,
+                generate_images=False, thumbnail_path=Path(tmp) / "thumb.png",
             )
             img = Image.open(info["thumbnail"]).convert("RGB")
             w, h = img.size
@@ -230,6 +347,98 @@ class ReelsRenderTest(unittest.TestCase):
             colors = bottom.getcolors(maxcolors=100000) or []
             bright = sum(count for count, color in colors if sum(color) > 300)
             self.assertGreater(bright, 200, "하단 펀치라인 영역이 비어 있습니다")
+
+    def test_hook_pixels_live_below_instagram_header(self):
+        """상단 후킹이 y>=0.135h 아래에서 시작하고, 그 위(헤더 자리)에는 글자가 없다."""
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory(prefix="sns-test-") as tmp:
+            out = Path(tmp) / "clip.mp4"
+            info = sns_studio.generate_reels_video(
+                out, market_data=SAMPLE_MARKET, date=MONDAY,
+                size=(270, 480), fps=10, duration=1.6, giphy=False,
+                generate_images=False, thumbnail_path=Path(tmp) / "thumb.png",
+            )
+            frame = sns_studio.extract_frame(out, 0.2, Path(tmp) / "first.png")
+            img = Image.open(frame).convert("RGB")
+            w, h = img.size
+            header = img.crop((0, 0, w, int(h * 0.135)))
+            bright = sum(count for count, color in (header.getcolors(maxcolors=100000) or [])
+                         if sum(color) > 330)
+            self.assertLess(bright, 60, "인스타 헤더 자리에 후킹이 올라가 있습니다")
+            band = img.crop((0, int(h * 0.135), w, int(h * 0.27)))
+            bright_band = sum(count for count, color in (band.getcolors(maxcolors=100000) or [])
+                              if sum(color) > 330)
+            self.assertGreater(bright_band, 100, "후킹이 세이프존 안에 보이지 않습니다")
+
+
+class MemeLibraryTest(unittest.TestCase):
+    def test_library_is_populated(self):
+        import meme_library
+
+        assets = meme_library.load_assets()
+        self.assertGreaterEqual(len(assets), 8)
+        self.assertEqual(len({a.id for a in assets}), len(assets))
+        for asset in assets[:5]:
+            self.assertTrue(asset.path.is_file())
+            self.assertIn(asset.kind, ("image", "video"))
+            self.assertIn(asset.fit, ("cover", "contain"))
+
+    def test_pick_avoids_recent(self):
+        import meme_library
+
+        assets = meme_library.load_assets()
+        first = meme_library.pick(assets, seed="a")
+        self.assertIsNotNone(first)
+        second = meme_library.pick(assets, seed="a", exclude=[first.id])
+        self.assertNotEqual(first.id, second.id)
+
+    def test_fallback_cards_render(self):
+        import tempfile as tf
+
+        import meme_library
+
+        with tf.TemporaryDirectory() as tmp:
+            cards = meme_library.ensure_fallback(Path(tmp), count=3)
+            self.assertEqual(len(cards), 3)
+            from PIL import Image
+
+            with Image.open(cards[0].path) as img:
+                self.assertEqual(img.size, (1080, 1080))
+
+
+class GiphyClipTest(unittest.TestCase):
+    def test_query_mapping(self):
+        import giphy_clips
+
+        self.assertEqual(giphy_clips.query_for_tags(["panic"]), "panic")
+        self.assertEqual(giphy_clips.query_for_tags(["crying", "sad"]), "crying")
+        self.assertEqual(giphy_clips.query_for_tags(["nope"]), giphy_clips.DEFAULT_QUERY)
+
+    def test_cached_clips_are_valid(self):
+        """캐시된 GIPHY 클립은 진짜 MP4 여야 한다(HTML 오류 페이지 금지)."""
+        import giphy_clips
+
+        clips = giphy_clips.cached_clips()
+        if not clips:
+            self.skipTest("GIPHY 캐시 없음 (오프라인)")
+        for clip in clips[:4]:
+            self.assertTrue(clip.path.is_file())
+            self.assertGreater(clip.path.stat().st_size, 20_000)
+            with open(clip.path, "rb") as fh:
+                self.assertIn(b"ftyp", fh.read(12))
+            self.assertGreater(clip.duration, 0.3)
+
+    def test_frames_extract_from_cached_clip(self):
+        import giphy_clips
+
+        clips = giphy_clips.cached_clips()
+        if not clips:
+            self.skipTest("GIPHY 캐시 없음 (오프라인)")
+        meta = giphy_clips.extract_frames(clips[0], fps=10, size=360)
+        self.assertIsNotNone(meta)
+        self.assertGreater(meta["count"], 3)
+        self.assertTrue(Path(meta["dir"]).is_dir())
 
 
 if __name__ == "__main__":

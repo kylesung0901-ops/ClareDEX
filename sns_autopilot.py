@@ -98,6 +98,10 @@ def empty_state() -> dict:
         "posted_keys": [],
         "history": [],
         "last_result": None,
+        # 릴스 반복 방지 — 최근 쓴 템플릿 / 정지 밈 / GIPHY 클립 ID
+        "recent_reel_templates": [],
+        "recent_meme_assets": [],
+        "recent_giphy_ids": [],
     }
 
 
@@ -117,6 +121,9 @@ def load_state(path: str | Path | None = None) -> dict:
         state["posted_keys"] = []
     if not isinstance(state.get("history"), list):
         state["history"] = []
+    for key in ("recent_reel_templates", "recent_meme_assets", "recent_giphy_ids"):
+        if not isinstance(state.get(key), list):
+            state[key] = []
     try:
         state["count"] = max(0, int(state.get("count") or 0))
     except (TypeError, ValueError):
@@ -372,9 +379,28 @@ def build_content(issue: dict | None, market: dict | None, day) -> dict:
     }
 
 
-def prepare_reels_script(issue: dict | None, market: dict | None, day) -> dict:
-    """요일 테마 대본에 오늘 이슈 한 줄을 얹는다(후킹 마지막 줄 = 노란 강조)."""
-    script = sns_studio.build_reels_script(day, market)
+REEL_TEMPLATE_KEEP = 8
+REEL_MEME_KEEP = 24
+
+
+def prepare_reels_script(issue: dict | None, market: dict | None, day, *,
+                         recent_templates: Sequence[str] | None = None,
+                         recent_memes: Sequence[str] | None = None,
+                         recent_giphy: Sequence[str] | None = None,
+                         template_id: str | None = None,
+                         context: Sequence[str] | None = None,
+                         seed: str | None = None) -> dict:
+    """오늘 이슈 한 줄을 얹은 릴스 대본 — 템플릿·밈·GIPHY 클립은 최근 사용분을 피해 고른다."""
+    extra_context = list(context or [])
+    title = str((issue or {}).get("headline") or "")
+    for tag in ("공포탐욕", "김프", "FOMC", "한국은행", "8-K", "급락", "급등", "숏"):
+        if tag in title:
+            extra_context.append(tag)
+    if (issue or {}).get("kind") == "shock":
+        extra_context.append("shock")
+    script = sns_studio.build_reels_script(
+        day, market, template_id=template_id, recent_templates=recent_templates,
+        recent_memes=recent_memes, recent_giphy=recent_giphy, context=extra_context, seed=seed)
     headline = (issue or {}).get("headline") or ""
     hook_line = (issue or {}).get("hook_line") or ""
     if hook_line:
@@ -383,6 +409,11 @@ def prepare_reels_script(issue: dict | None, market: dict | None, day) -> dict:
             lines[-1] = hook_line
         else:
             lines.append(hook_line)
+        # 같은 지표를 두 번 말하지 않는다 (예: '공포탐욕 12에서 …' + '지금 공포탐욕 12')
+        core = re.sub(r"[^0-9A-Za-z가-힣%+-]", "", hook_line).replace("지금", "")
+        head = re.sub(r"[^0-9A-Za-z가-힣%+-]", "", " ".join(lines[:-1]))
+        if core and core in head:
+            lines = lines[:-1]
         script["hook"] = "\n".join(lines)
     if headline:
         script["caption"] = f"{headline}\n\n{script['caption']}"
@@ -395,7 +426,11 @@ def reel_stem(now: datetime) -> str:
 
 def generate_reel(issue: dict | None, market: dict | None, day, *,
                   out_dir: str | Path | None = None, stem: str | None = None,
-                  fps: int | None = None, duration: float | None = None) -> dict:
+                  fps: int | None = None, duration: float | None = None,
+                  recent_templates: Sequence[str] | None = None,
+                  recent_memes: Sequence[str] | None = None,
+                  recent_giphy: Sequence[str] | None = None,
+                  template_id: str | None = None) -> dict:
     """공감형 릴스 MP4 를 public/media/reels 에 만든다. 실패해도 예외를 올리지 않는다."""
     out_dir = Path(out_dir) if out_dir else config.REELS_MEDIA_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -403,7 +438,9 @@ def generate_reel(issue: dict | None, market: dict | None, day, *,
     out = out_dir / f"{stem}.mp4"
     thumb = config.DATA_DIR / "reels" / "thumbs" / f"{stem}_thumb.png"
     thumb.parent.mkdir(parents=True, exist_ok=True)
-    script = prepare_reels_script(issue, market, day)
+    script = prepare_reels_script(issue, market, day, recent_templates=recent_templates,
+                                  recent_memes=recent_memes, recent_giphy=recent_giphy,
+                                  template_id=template_id)
     kwargs: dict[str, Any] = {}
     if fps:
         kwargs["fps"] = int(fps)
@@ -430,6 +467,12 @@ def generate_reel(issue: dict | None, market: dict | None, day, *,
         "hook": script.get("hook"),
         "punch_data": script.get("punch_data"),
         "punch_line": script.get("punch_line"),
+        "template_id": info.get("template_id") or script.get("template_id"),
+        "giphy_ids": info.get("giphy_ids") or [],
+        "meme_ids": info.get("meme_ids") or [],
+        "scene_sources": info.get("scene_sources") or [],
+        "audio_ok": info.get("audio_ok"),
+        "audio_levels": info.get("audio_levels") or {},
     }
 
 
@@ -699,11 +742,18 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
     if dry_run:
         bundle = market_bundle(market, posts, live=False)
         content = build_content(decision.get("issue"), bundle, day)
-        script = prepare_reels_script(decision.get("issue"), bundle, day)
+        script = prepare_reels_script(
+            decision.get("issue"), bundle, day,
+            recent_templates=state.get("recent_reel_templates"),
+            recent_memes=state.get("recent_meme_assets"),
+            recent_giphy=state.get("recent_giphy_ids"))
         result.update({
             "status": "dry_run",
             "texts": content,
             "reels": {"hook": script.get("hook"), "caption": script.get("caption"),
+                      "template_id": script.get("template_id"),
+                      "template_name": script.get("template_name"),
+                      "giphy_queries": script.get("giphy_queries"),
                       "punch_data": script.get("punch_data"),
                       "punch_line": script.get("punch_line"),
                       "planned_path": str((Path(video_dir) if video_dir else
@@ -779,9 +829,14 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
                 log(f"릴스 디렉터리 생성 실패: {exc}")
             video = (render_video or generate_reel)(
                 issue, bundle, day,
-                out_dir=video_dir or config.REELS_MEDIA_DIR, stem=reel_stem(now))
+                out_dir=video_dir or config.REELS_MEDIA_DIR, stem=reel_stem(now),
+                recent_templates=state.get("recent_reel_templates"),
+                recent_memes=state.get("recent_meme_assets"),
+                recent_giphy=state.get("recent_giphy_ids"))
             result["video"] = {k: video.get(k) for k in ("ok", "status", "path", "url", "error",
-                                                          "size_bytes", "image_source", "image_models")}
+                                                          "size_bytes", "image_source", "image_models",
+                                                          "template_id", "giphy_ids", "meme_ids",
+                                                          "scene_sources", "audio_ok", "audio_levels")}
             log(f"릴스 렌더: {video.get('status')} · 이미지 {video.get('image_source') or '?'} "
                 f"{'/'.join(video.get('image_models') or []) or ''}".strip())
             if video.get("ok") and ready["instagram"]["ready"]:
@@ -823,6 +878,26 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
                 "channels": {k: (v.get("status") or "") for k, v in results.items()},
                 "video": (result.get("video") or {}).get("path"),
             }
+            video_meta = result.get("video") or {}
+            if video_meta.get("template_id"):
+                templates = [t for t in (state.get("recent_reel_templates") or [])
+                             if t != video_meta["template_id"]]
+                templates.append(str(video_meta["template_id"]))
+                state["recent_reel_templates"] = templates[-REEL_TEMPLATE_KEEP:]
+            memes = list(state.get("recent_meme_assets") or [])
+            for mid in video_meta.get("meme_ids") or []:
+                if mid and mid in memes:
+                    memes.remove(mid)
+                memes.append(str(mid))
+            state["recent_meme_assets"] = [m for m in memes if m][-REEL_MEME_KEEP:]
+            giphies = list(state.get("recent_giphy_ids") or [])
+            for gid in video_meta.get("giphy_ids") or []:
+                if gid and gid in giphies:
+                    giphies.remove(gid)
+                giphies.append(str(gid))
+            state["recent_giphy_ids"] = [g for g in giphies if g][-REEL_MEME_KEEP:]
+            entry["template_id"] = video_meta.get("template_id")
+            entry["giphy_ids"] = video_meta.get("giphy_ids") or []
             state["history"] = (list(state.get("history") or []) + [entry])[-HISTORY_KEEP:]
             state["last_result"] = entry
             save_state(state, path)
@@ -863,6 +938,9 @@ def status(now: datetime | None = None, state_path: str | Path | None = None) ->
         "next_eligible_at": next_eligible_at(state, now),
         "posted_keys": (state.get("posted_keys") or [])[-8:],
         "history": (state.get("history") or [])[-3:],
+        "recent_reel_templates": (state.get("recent_reel_templates") or [])[-8:],
+        "recent_giphy_ids": (state.get("recent_giphy_ids") or [])[-8:],
+        "recent_meme_assets": (state.get("recent_meme_assets") or [])[-8:],
         "channels": ready,
         "instagram": ig_reels_publish.check_setup(),
         "reels_dir": str(config.REELS_MEDIA_DIR),
