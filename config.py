@@ -33,6 +33,8 @@ BRAND = "클레어덱스"
 BRAND_EN = "CLAREDEX"
 OPERATOR = "웨일파트너스"
 TELEGRAM_URL = "https://t.me/Clare_PerpDEX"
+# 1:1 문의 · 설정 요청 · Pro 대기 안내용 운영자 개인 연락 창구 (PR #36)
+INQUIRY_TELEGRAM_URL = "https://t.me/claredex_kr"
 WEB_URL = "https://www.claredex.com/"
 BLOG_URL = "https://blog.naver.com/cryptobrothers"
 PUBLIC_BASE_URL = os.environ.get("CLAREDEX_PUBLIC_BASE_URL", "https://www.claredex.com").rstrip("/")

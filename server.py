@@ -3,7 +3,8 @@
 public/ 정적 파일 + JSON API.
   GET  /                     메인
   GET  /signup(.html)        10초 가입 + 관심자산 온보딩
-  GET  /admin/, /admin       운영자 전용 관리자 콘솔 (로그인 게이트 · KPI · 회원 · 콘텐츠 · 수집기 · 보안)
+  GET  /admin/, /admin       운영자 전용 관리자 콘솔 — 로그인 전에는 로그인 화면만,
+                             세션이 있으면 콘솔 본문(console.html · KPI · 회원 · 콘텐츠 · 수집기 · 보안)
   GET  /sitemap.xml          메인·가입·최근 공개 글을 담은 사이트맵 (동적 생성)
   GET  /robots.txt           크롤러 규칙 (/·허용, /admin/·/api/ 차단 + sitemap 위치)
   GET  /api/ticker           실시간 지표 (실패 시 data/market_cache.json 폴백)
@@ -20,6 +21,7 @@ public/ 정적 파일 + JSON API.
   POST /api/push/subscribe   {endpoint, keys:{p256dh, auth}}  이 기기 푸시 구독 저장 · 로그인 번호 연결
   POST /api/push/test        {endpoint?}  이 기기로 테스트 푸시 1건 즉시 발송
   POST /api/signup           {phone, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
+  POST /api/leads            {kind:'pro_waitlist'|'inquiry', phone?, contact?, interest?, ...}  Pro 대기 · 1:1 문의 저장 (공개 · IP당 10분 5건)
   POST /api/watchlist        {email|phone, watchlist}
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
   PATCH /api/me/preferences  {watchlist?, sms_enabled?, alert_threshold?, nickname?}  보낸 항목만 저장 (POST 도 같은 동작)
@@ -73,8 +75,9 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -117,6 +120,7 @@ ENGAGEMENT_RATE_LIMITS: dict[str, tuple[int, float]] = {
     "track": (180, 60.0),     # 60초에 화면 이벤트 180건 (사람 1명이 낼 수 있는 양보다 넉넉하다)
     "push_subscribe": (20, 60.0),  # 60초에 푸시 구독 20회 (한 기기 재연결을 넉넉히 덮는다)
     "push_test": (5, 60.0),        # 60초에 테스트 푸시 5회 — 같은 기기를 반복해서 찌르지 않게
+    "leads": (5, 600.0),           # 10분에 리드 5건 — Pro 대기·문의 폼 도배를 막는다
 }
 ENGAGEMENT_RATE_MESSAGE = "잠시 후 다시 시도해 주세요."
 _engagement_rate_lock = threading.Lock()
@@ -918,6 +922,417 @@ def _admin_post_json(post: dict) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- 첫 HTML 프리로드 (SSR)
+# 첫 응답 자체에 최신 글·시세·통계·일정을 넣어 보낸다.
+# 화면의 "불러오는 중"·"0건" 기본값이 실제 값으로 바뀌기 전에 보이지 않게 하고,
+# 같은 데이터를 window.__CLAREDEX_PRELOAD__ 로도 넘겨 JS 가 네트워크 왕복 없이 다시 그린다.
+PRELOAD_POST_LIMIT = 20
+_SSR_BLOCK_RE = re.compile(
+    r"<!--ssr:(?P<name>[a-z0-9-]+)-->.*?<!--/ssr:(?P=name)-->",
+    re.DOTALL,
+)
+
+
+def _preload_posts() -> list[dict]:
+    """최신 공개 글 상위 20건 (첫 화면에 필요한 필드만, flow 는 뺀다)."""
+    with db.session() as conn:
+        posts = db.list_posts(conn, limit=PRELOAD_POST_LIMIT)
+        counts = db.engagement_counts(conn, [int(p["id"]) for p in posts])
+    items: list[dict] = []
+    for post in posts:
+        item = _post_json(post)
+        item.pop("flow", None)          # 상세 모달용 순서도 — 첫 응답을 무겁게 하지 않는다
+        item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
+        items.append(item)
+    return items
+
+
+def build_home_preload() -> dict:
+    """첫 화면이 필요로 하는 모든 초기 데이터 (글 · 통계 · 시세 · 공식 일정)."""
+    with db.session() as conn:
+        stats = db.confirmation_stats(conn)
+    try:
+        ticker = get_market_payload()
+    except Exception as exc:  # noqa: BLE001 — 시세가 없어도 첫 화면은 뜬다
+        ticker = {"ok": False, "items": [], "values": {}, "error": str(exc)}
+    try:
+        calendar = config.load_calendar()
+    except Exception:  # noqa: BLE001
+        calendar = {"events": []}
+    return {
+        "generated_at": config.iso_kst(),
+        "posts": _preload_posts(),
+        "stats": {
+            "today": {"date": stats["date"], "count": stats["today"]},
+            "recent": {"date": stats["recent_date"], "count": stats["recent_count"]},
+            "total": stats["total"],
+        },
+        "ticker": ticker,
+        "calendar": calendar,
+    }
+
+
+def _ssr_esc(value: object) -> str:
+    text = str(value if value is not None else "")
+    return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace('"', "&quot;").replace("'", "&#39;"))
+
+
+def _ssr_mdhm(iso: str | None) -> str:
+    """2026-11-26T14:17:01+09:00 → 11.26 14:17 (화면의 mdhm 과 같은 표기)."""
+    text = str(iso or "")
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    return f"{moment.month:02d}.{moment.day:02d} {moment.hour:02d}:{moment.minute:02d}"
+
+
+def _ssr_importance(post: dict) -> str:
+    level = str(post.get("importance") or config.IMPORTANCE_DEFAULT).upper()
+    return level if level in config.IMPORTANCE_LEVELS else config.IMPORTANCE_DEFAULT
+
+
+def _ssr_grade_tag(post: dict) -> str:
+    lv = _ssr_importance(post)
+    cls = {"S": "badge-s", "A": "badge-a", "B": "badge-b"}[lv]
+    label = config.IMPORTANCE_LEVELS[lv]["label"]
+    return f'<span class="grade-tag badge-imp {cls}">{lv} {_ssr_esc(label)}</span>'
+
+
+def _ssr_label_line(post: dict) -> str:
+    cat = post.get("category_label") or post.get("category") or ""
+    return (f'<span class="card-label">{_ssr_esc(cat)} '
+            f'<span class="dot" aria-hidden="true">·</span> {_ssr_grade_tag(post)}</span>')
+
+
+def _ssr_body(post: dict, lines: int = 3) -> str:
+    summary = post.get("summary_lines") or []
+    if isinstance(summary, str):
+        try:
+            summary = json.loads(summary)
+        except Exception:  # noqa: BLE001
+            summary = [summary]
+    clean = [str(s).strip() for s in summary if str(s).strip()][:lines]
+    if not clean:
+        clean = [str(post.get("title") or "").strip()]
+    return " ".join(clean)
+
+
+def _ssr_engagement_badge(post: dict) -> str:
+    parts = []
+    if int(post.get("comment_count") or 0) > 0:
+        parts.append(f"💬 {int(post['comment_count'])}")
+    if int(post.get("reaction_count") or 0) > 0:
+        parts.append(f"👍 {int(post['reaction_count'])}")
+    return " · ".join(parts)
+
+
+def _ssr_feed_item(post: dict, index: int) -> str:
+    pid = _ssr_esc(post.get("id"))
+    lv = _ssr_importance(post)
+    source = _ssr_esc(post.get("source_name") or "공식 원문")
+    when = _ssr_mdhm(post.get("verified_at"))
+    impact = post.get("market_impact") or ""
+    impact_html = (f'<p class="impact-line"><span>시장 영향</span> {_ssr_esc(impact)}</p>'
+                   if impact else "")
+    return (
+        f'<article class="feed-item{" is-s" if lv == "S" else ""}" data-importance="{lv}" '
+        f'data-post-id="{pid}" style="--i:{index}">'
+        f'<p class="feed-label">{_ssr_label_line(post)}</p>'
+        f'<h3><button class="post-title-btn" type="button" data-open-post="{pid}">'
+        f'{_ssr_esc(post.get("title"))}</button></h3>'
+        f'<p class="feed-body">{_ssr_esc(_ssr_body(post, 3))}</p>'
+        f'{impact_html}'
+        f'<div class="feed-foot">'
+        f'<span class="src-meta">출처 <b>{source}</b> <span class="dot" aria-hidden="true">·</span> '
+        f'<time datetime="{_ssr_esc(post.get("verified_at"))}">{when} KST</time></span>'
+        f'<span class="eng-badge" aria-hidden="true">{_ssr_esc(_ssr_engagement_badge(post))}</span>'
+        f'</div>'
+        f'<div class="card-veil">'
+        f'<span class="card-veil-hint">{source} · {when} KST 확인</span>'
+        f'<button class="card-more" type="button" data-open-post="{pid}">더 보기</button>'
+        f'</div>'
+        f'</article>'
+    )
+
+
+def _ssr_featured(post: dict | None) -> str:
+    if not post:
+        return ("<p class=\"featured-label\" id=\"featuredMeta\">오늘의 한 장 · 확인 중</p>"
+                "<h2 id=\"featuredTitle\">지금 가장 먼저 확인된 공식 원문을 불러오고 있습니다.</h2>"
+                "<p class=\"featured-body\" id=\"featuredBody\">발표가 확인되는 즉시 3줄 요약과 시장 영향 한 줄로 정리해 드립니다.</p>"
+                '<a class="btn btn-gold" id="featuredCta" href="signup.html?from=featured">내 종목 야간 S등급 비상벨 켜기 →</a>')
+    meta = (f'오늘의 한 장 <span class="dot" aria-hidden="true">·</span> {_ssr_grade_tag(post)} '
+            f'<span class="dot" aria-hidden="true">·</span> 출처 {_ssr_esc(post.get("source_name") or "공식 원문")} '
+            f'<span class="dot" aria-hidden="true">·</span> {_ssr_mdhm(post.get("verified_at"))} KST')
+    pid = _ssr_esc(post.get("id"))
+    return (
+        f'<p class="featured-label" id="featuredMeta">{meta}</p>'
+        f'<h2 id="featuredTitle" data-open-post="{pid}" role="button" tabindex="0" '
+        f'title="3초 요약 · 순서도 · 시장 영향 보기">{_ssr_esc(post.get("title"))}</h2>'
+        f'<p class="featured-body" id="featuredBody">{_ssr_esc(_ssr_body(post, 3))}</p>'
+        '<a class="btn btn-gold" id="featuredCta" href="signup.html?from=featured">내 종목 야간 S등급 비상벨 켜기 →</a>'
+    )
+
+
+def _ssr_story_card(post: dict, active: bool = False) -> str:
+    pid = _ssr_esc(post.get("id"))
+    hidden = "" if active else " hidden"
+    return (
+        f'<article class="story-card{" is-active" if active else ""}"{hidden} '
+        f'data-importance="{_ssr_importance(post)}" data-post-id="{pid}">'
+        f'<p class="story-label">{_ssr_label_line(post)}</p>'
+        f'<h3><button class="post-title-btn" type="button" data-open-post="{pid}">'
+        f'{_ssr_esc(post.get("title"))}</button></h3>'
+        f'<p class="story-excerpt">{_ssr_esc(_ssr_body(post, 2))}</p>'
+        f'<p class="story-time">출처 {_ssr_esc(post.get("source_name") or "공식 원문")} '
+        f'<span class="dot" aria-hidden="true">·</span> <time datetime="{_ssr_esc(post.get("verified_at"))}">'
+        f'{_ssr_mdhm(post.get("verified_at"))} KST</time></p>'
+        f'<div class="card-veil">'
+        f'<span class="card-veil-hint">{_ssr_esc(post.get("source_name") or "공식 원문")} · '
+        f'{_ssr_mdhm(post.get("verified_at"))} KST 확인</span>'
+        f'<button class="card-more" type="button" data-open-post="{pid}">더 보기</button>'
+        f'</div>'
+        f'</article>'
+    )
+
+
+def _ssr_ticker(ticker: dict) -> str:
+    parts = ['<span class="ticker-live" aria-hidden="true"><span class="live-dot"></span>LIVE</span>']
+    items = (ticker or {}).get("items") or []
+    for item in items[:4]:
+        key = _ssr_esc(item.get("key"))
+        label = _ssr_esc(item.get("label"))
+        display = _ssr_esc(item.get("display"))
+        delta = ""
+        value = item.get("delta")
+        if isinstance(value, (int, float)) and item.get("key") != "kimchi_premium":
+            cls = "up" if value > 0 else "down" if value < 0 else ""
+            sign = "+" if value > 0 else ""
+            delta = f' <em class="{cls}">{sign}{value:.2f}%</em>'
+        fg_dot = ""
+        fg_value = item.get("value")
+        if item.get("key") == "fear_greed" and isinstance(fg_value, (int, float)):
+            band = ("extreme-fear" if fg_value <= 25 else "fear" if fg_value < 45
+                    else "neutral" if fg_value <= 55 else "greed" if fg_value < 75 else "extreme-greed")
+            fg_dot = f'<i class="fg-dot {band}" aria-hidden="true"></i>'
+        parts.append(f'<span class="tick" role="listitem" data-key="{key}"><b>{label}</b> {fg_dot}{display}{delta}</span>')
+    note = ""
+    if ticker:
+        prefix = "지연 · " if ticker.get("stale") else ""
+        stamp = ticker.get("generated_at") or ""
+        note = prefix + (_ssr_mdhm(stamp) + " KST" if stamp else "")
+    parts.append(f'<span class="ticker-note" role="listitem">{_ssr_esc(note)}</span>')
+    return "".join(parts)
+
+
+def _ssr_patch_pulse(html: str, ticker: dict) -> str:
+    """공포탐욕 게이지·롱숏 비율·타점 바를 첫 응답에서 실제 값으로 칠한다(기본값 '—'/'불러오는 중' 제거)."""
+    values = (ticker or {}).get("values") or {}
+    items = {i.get("key"): i for i in ((ticker or {}).get("items") or []) if i.get("key")}
+
+    def num(value):
+        return value if isinstance(value, (int, float)) else None
+
+    fng = num(values.get("fear_greed"))
+    long_pct = num(values.get("long_pct"))
+    kimp = num(values.get("kimchi_premium"))
+
+    if fng is not None:
+        v = max(0.0, min(100.0, float(fng)))
+        band = ("극단적 공포" if v <= 24 else "공포" if v <= 44 else "중립" if v <= 55
+                else "탐욕" if v <= 75 else "극단적 탐욕")
+        display = str((items.get("fear_greed") or {}).get("display") or "")
+        if "·" in display:
+            band = display.split("·")[-1].strip() or band
+        html = html.replace('id="fgValue">—<', f'id="fgValue">{int(round(v))}<')
+        html = html.replace('id="fgBand">공포탐욕지수<', f'id="fgBand">{band}<')
+        html = html.replace('id="fgArc" d="M12 62 A48 48 0 0 1 108 62" pathLength="100" stroke-dasharray="0 100"',
+                            f'id="fgArc" d="M12 62 A48 48 0 0 1 108 62" pathLength="100" stroke-dasharray="{v:.1f} 100"')
+        html = html.replace('<g class="fg-needle-group" id="fgNeedleGroup">',
+                            f'<g class="fg-needle-group" id="fgNeedleGroup" transform="rotate({-90 + v * 1.8:.1f} 60 62)">')
+        html = html.replace('<section class="market-pulse" id="marketPulse" aria-label="공포탐욕지수와 롱숏 비율">',
+                            '<section class="market-pulse" id="marketPulse" data-ready="1" aria-label="공포탐욕지수와 롱숏 비율">')
+        band_cls = ("extreme-fear" if v <= 24 else "fear" if v <= 44 else "neutral"
+                    if v <= 55 else "greed" if v <= 75 else "extreme-greed")
+        html = html.replace('<div class="pulse-gauge-wrap">',
+                            f'<div class="pulse-gauge-wrap" data-band="{band_cls}">', 1)
+
+    if long_pct is not None:
+        lp = max(0.0, min(100.0, float(long_pct)))
+        sp = 100 - lp
+        html = html.replace('id="longPct">—<', f'id="longPct">{lp:.1f}%<')
+        html = html.replace('id="shortPct">—<', f'id="shortPct">{sp:.1f}%<')
+        html = html.replace('<span class="ratio-long" id="ratioLong"></span>',
+                            f'<span class="ratio-long" id="ratioLong" style="width:{lp:.1f}%"></span>')
+        html = html.replace('<span class="ratio-short" id="ratioShort"></span>',
+                            f'<span class="ratio-short" id="ratioShort" style="width:{sp:.1f}%"></span>')
+        ls = items.get("long_short") or {}
+        bits = ["롱/숏 계정 비율"]
+        source = re.sub(r"\s*계정 비율$", "", str(ls.get("source") or ""))
+        if source:
+            bits.append(source)
+        if ls.get("as_of"):
+            bits.append(f"{_ssr_mdhm(ls['as_of'])} KST")
+        if (ticker or {}).get("stale"):
+            bits.append("지연")
+        html = html.replace('id="ratioNote">롱/숏 계정 비율 · 불러오는 중<',
+                            f'id="ratioNote">{" · ".join(bits)}<')
+
+    now_bits = []
+    if kimp is not None:
+        now_bits.append(f"김프 {'+' if kimp > 0 else ''}{kimp:.2f}%")
+    if fng is not None:
+        now_bits.append(f"공포탐욕 {int(round(fng))}")
+    if long_pct is not None:
+        now_bits.append(f"롱 {long_pct:.1f}%")
+    if now_bits:
+        html = html.replace('id="alertBarNow">김프 · 공포탐욕 · 롱 비율 현재 수치<',
+                            f'id="alertBarNow">지금 {" · ".join(now_bits)}<')
+    return html
+
+
+def _ssr_count_line(stats: dict) -> str:
+    today = (stats or {}).get("today") or {}
+    recent = (stats or {}).get("recent") or {}
+    if int(today.get("count") or 0) > 0:
+        return f'오늘 확인 <strong>{int(today["count"])}</strong>건'
+    if int(recent.get("count") or 0) > 0:
+        date = _ssr_mdhm(str(recent.get("date") or "") + "T00:00:00+09:00")[:5]
+        return (f'오늘 확인 <strong>0</strong>건 <span class="recent-note">· 최근 확인 '
+                f'{_ssr_esc(date)} {int(recent["count"])}건</span>')
+    return "오늘 확인 <strong>0</strong>건"
+
+
+def _ssr_event_grade(event: dict) -> str:
+    lv = str(event.get("importance") or "A").upper()
+    if lv not in config.IMPORTANCE_LEVELS:
+        lv = "A"
+    return f'<span class="grade-tag badge-imp badge-{lv.lower()}" title="{_ssr_esc(event.get("importance_label") or "")}">{lv}</span>'
+
+
+def _ssr_calendar(calendar: dict) -> dict:
+    events = [e for e in ((calendar or {}).get("events") or []) if e.get("datetime_kst")]
+    events.sort(key=lambda e: str(e.get("datetime_kst")))
+    now = config.iso_kst()
+    upcoming = [e for e in events if str(e.get("datetime_kst")) > now][:6]
+    rows = []
+    for event in upcoming:
+        watch = event.get("watch") or event.get("id") or ""
+        note = (f'<span>{_ssr_esc(event.get("checkpoint"))}</span>' if event.get("checkpoint") else "<span></span>")
+        rows.append(
+            f'<li class="event" data-importance="{_ssr_esc(str(event.get("importance") or "A").upper())}" '
+            f'data-event-id="{_ssr_esc(event.get("id"))}">'
+            f'<div class="ev-row">'
+            f'<span class="ev-cd"><span class="ev-pill" hidden></span>'
+            f'<span class="dday" data-countdown="{_ssr_esc(event.get("datetime_kst"))}" '
+            f'title="{_ssr_esc(event.get("datetime_kst"))} 발표">D-—</span></span>'
+            f'<span class="ev-main"><b>{_ssr_esc(event.get("title"))}</b> '
+            f'<em>{_ssr_esc(event.get("org"))} · {_ssr_esc(event.get("local_time") or "")}</em></span>'
+            f'<span class="ev-when">{_ssr_mdhm(event.get("datetime_kst"))}</span>'
+            f'{_ssr_event_grade(event)}'
+            f'</div>'
+            f'<p class="ev-check">{note}'
+            f'<a class="ev-alert" href="signup.html?watch={urllib.parse.quote(str(watch))}">발표 10분 전 알림 받기 '
+            f'<span aria-hidden="true">→</span></a></p>'
+            f'</li>'
+        )
+    nxt = upcoming[0] if upcoming else None
+    if nxt:
+        check = ""
+        if nxt.get("checkpoint"):
+            check = (f'<p class="next-check" id="cdCheck"><span id="cdCheckText">{_ssr_esc(nxt["checkpoint"])}</span>'
+                     f'<a id="cdWatch" href="signup.html?watch={urllib.parse.quote(str(nxt.get("watch") or nxt.get("id") or ""))}">'
+                     f'이 일정 발표 알림 받기 →</a></p>')
+        else:
+            check = '<p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span><a id="cdWatch" href="signup.html?watch=FOMC">이 일정 발표 알림 받기 →</a></p>'
+        next_html = (
+            f'<h3 class="next-title" id="cdTitle">{_ssr_esc(nxt.get("title"))}</h3>'
+            f'<div class="next-row">'
+            f'<p class="next-org" id="cdOrg">{_ssr_esc(" · ".join([x for x in (nxt.get("org"), nxt.get("local_time")) if x]))}</p>'
+            f'<p class="next-clock" id="cdClock">D-00 00:00:00</p>'
+            f'</div>'
+            f'{check}'
+            f'<p class="next-sub"><span id="cdNote">{_ssr_esc(nxt.get("note") or "공식 일정 원문에서 확인한 시각입니다.")}</span> '
+            f'<a id="cdLink" href="{_ssr_esc(nxt.get("source_url") or "#")}" target="_blank" rel="noopener">공식 일정 ↗</a></p>'
+        )
+    else:
+        next_html = (
+            '<h3 class="next-title" id="cdTitle">등록된 공식 일정이 없습니다</h3>'
+            '<div class="next-row"><p class="next-org" id="cdOrg">일정이 등록되면 알려드립니다</p>'
+            '<p class="next-clock" id="cdClock"></p></div>'
+            '<p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span>'
+            '<a id="cdWatch" href="signup.html?watch=FOMC">이 일정 발표 알림 받기 →</a></p>'
+            '<p class="next-sub"><span id="cdNote">공식 일정 원문에서 확인한 시각입니다.</span> '
+            '<a id="cdLink" href="#" rel="noopener">공식 일정 ↗</a></p>'
+        )
+    events_html = "".join(rows) if rows else '<li class="event-empty">예정된 공식 일정이 없습니다.</li>'
+    return {"next": next_html, "events": events_html}
+
+
+def _ssr_is_recent(iso: str | None, hours: int) -> bool:
+    """주어진 ISO 시각이 지금으로부터 hours 시간 안인가(파싱 실패는 오래된 것으로 본다)."""
+    try:
+        moment = datetime.fromisoformat(str(iso or ""))
+    except ValueError:
+        return False
+    return (config.now_kst() - moment) <= timedelta(hours=hours)
+
+
+def render_home_html(source: str, preload: dict) -> str:
+    """public/index.html 을 첫 데이터로 채워 돌려준다 (블록은 <!--ssr:name--> … <!--/ssr:name-->)."""
+    posts = preload.get("posts") or []
+    stats = preload.get("stats") or {}
+    ticker = preload.get("ticker") or {}
+    calendar = preload.get("calendar") or {}
+    featured = None
+    for post in posts:
+        if _ssr_importance(post) == "S" and _ssr_is_recent(post.get("verified_at"), 72):
+            featured = post
+            break
+    featured = featured or (posts[0] if posts else None)
+    slides = [p for p in posts if p is not featured]
+    slides = ([p for p in slides if _ssr_importance(p) == "S"] + slides)[:3]
+    cal = _ssr_calendar(calendar)
+    blocks = {
+        "ticker": _ssr_ticker(ticker),
+        "featured": _ssr_featured(featured),
+        "carousel": "".join(_ssr_story_card(p, active=(i == 0)) for i, p in enumerate(slides))
+                    or ('<article class="story-card"><p class="story-label">확인 중</p>'
+                        '<h3>주요 속보를 이어서 불러옵니다.</h3>'
+                        '<p class="story-excerpt">새 공식 원문이 확인되는 즉시 이 자리에 표시됩니다.</p>'
+                        '<p class="story-time">—</p></article>'),
+        "carousel-dots": "".join(
+            f'<button type="button" class="dot-btn{" is-active" if i == 0 else ""}" role="tab" '
+            f'aria-selected="{"true" if i == 0 else "false"}" aria-label="{i + 1}번째 주요 속보" data-index="{i}"></button>'
+            for i in range(len(slides))
+        ),
+        "feed": "".join(_ssr_feed_item(p, i) for i, p in enumerate(posts))
+                or '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>',
+        "count": _ssr_count_line(stats),
+        "calendar-next": cal["next"],
+        "calendar-list": cal["events"],
+        "preload": ("<script>window.__CLAREDEX_PRELOAD__ = "
+                    + _js_json(preload) + ";</script>"),
+    }
+
+    def swap(match: re.Match) -> str:
+        name = match.group("name")
+        if name in blocks:
+            return blocks[name]
+        return match.group(0)
+
+    return _ssr_patch_pulse(_SSR_BLOCK_RE.sub(swap, source), ticker)
+
+
+def _js_json(payload: object) -> str:
+    """<script> 안에 넣을 수 있는 JSON (</script> 로 닫히지 않게 < 를 이스케이프)."""
+    return (json.dumps(payload, ensure_ascii=False)
+            .replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
+
+
+
 def build_overview() -> dict:
     """관리자 대시보드 1화면 데이터 (KPI · 추이 · 분포 · 최근 활동 · 수집기)."""
     today = config.now_kst().date().isoformat()
@@ -1149,6 +1564,79 @@ class Handler(BaseHTTPRequestHandler):
         engagement_rate_record("track", self._client_ip())
         self._send_json({"ok": True, **result}, 200)
 
+    def _handle_lead(self, body: dict) -> None:
+        """POST /api/leads — Pro 대기 신청 · 1:1 문의를 DB 에 남긴다.
+
+        공개 API 이므로 IP당 10분 5건으로 막고, 전화번호·연락처는 한 곳에만 남긴다.
+        """
+        limited, retry_after = engagement_rate_status("leads", self._client_ip())
+        if limited:
+            self._send_json({"ok": False, "code": "rate_limited",
+                             "error": "잠시 후 다시 시도해 주세요.", "retry_after": retry_after},
+                            429, headers={"Retry-After": str(retry_after)})
+            return
+
+        kind = str(body.get("kind") or "").strip()
+        if kind not in db.LEAD_KINDS:
+            self._send_json({"ok": False, "code": "invalid_kind",
+                             "error": "신청 종류를 확인해 주세요.",
+                             "allowed": list(db.LEAD_KINDS)}, 400)
+            return
+
+        raw_phone = str(body.get("phone") or "").strip()
+        phone = authflow.normalize_phone(raw_phone) if raw_phone else None
+        if raw_phone and not phone:
+            self._send_json({"ok": False, "code": "invalid_phone",
+                             "error": "휴대폰 번호를 정확히 입력해 주세요."}, 400)
+            return
+        contact = str(body.get("contact") or "").strip()
+        interest = str(body.get("interest") or "").strip()
+        if kind == "pro_waitlist" and not phone:
+            self._send_json({"ok": False, "code": "phone_required",
+                             "error": "Pro 대기 신청은 휴대폰 번호가 필요합니다."}, 400)
+            return
+        if kind == "inquiry" and not (phone or contact):
+            self._send_json({"ok": False, "code": "contact_required",
+                             "error": "답변 받을 휴대폰 번호나 텔레그램·이메일을 남겨 주세요."}, 400)
+            return
+        if len(contact) > db.LEAD_TEXT_MAX or len(interest) > db.LEAD_TEXT_MAX:
+            self._send_json({"ok": False, "code": "too_long",
+                             "error": f"연락처·관심분야는 {db.LEAD_TEXT_MAX}자 이내로 적어 주세요."}, 400)
+            return
+
+        source_post_id = body.get("source_post_id")
+        try:
+            source_post_id = int(source_post_id) if source_post_id not in (None, "", 0) else None
+        except (TypeError, ValueError):
+            source_post_id = None
+        try:
+            with db.session() as conn:
+                lead = db.add_lead(
+                    conn,
+                    kind=kind,
+                    phone=phone,
+                    contact=contact,
+                    interest=interest,
+                    source_post_id=source_post_id,
+                    source_title=str(body.get("source_title") or ""),
+                    utm_source=str(body.get("utm_source") or ""),
+                    cta_id=str(body.get("cta_id") or ""),
+                    note=str(body.get("note") or ""),
+                )
+        except ValueError as exc:
+            self._send_json({"ok": False, "code": "invalid_lead", "error": str(exc)}, 400)
+            return
+        engagement_rate_record("leads", self._client_ip())
+        message = ("Pro 대기 명단에 올렸습니다. 출시 준비가 끝나면 이 번호로 먼저 알려드립니다."
+                   if kind == "pro_waitlist" else "문의를 접수했습니다. 영업일 기준 하루 안에 답변드립니다.")
+        self._send_json({
+            "ok": True,
+            "lead": {"id": lead.get("id"), "kind": lead.get("kind"), "status": lead.get("status")},
+            "message": message,
+            "telegram": config.TELEGRAM_URL,
+            "inquiry_telegram": config.INQUIRY_TELEGRAM_URL,
+        }, 201)
+
     def _engagement_limited(self, kind: str) -> bool:
         """한도 초과면 429 + 한국어 안내를 보내고 True."""
         limited, retry_after = engagement_rate_status(kind, self._client_ip())
@@ -1160,6 +1648,32 @@ class Handler(BaseHTTPRequestHandler):
             429, headers={"Retry-After": str(retry_after)},
         )
         return True
+
+    def _send_home(self) -> None:
+        """GET / — 첫 응답에 최신 글·시세·통계·일정을 담아 보낸다.
+
+        DB·시세·일정 중 하나가 실패해도 화면은 뜨도록, 실패한 항목만 빈 값으로 넘긴다.
+        """
+        path = config.PUBLIC_DIR / "index.html"
+        if not path.is_file():
+            self._send_json({"ok": False, "error": "not found"}, 404)
+            return
+        try:
+            preload = build_home_preload()
+            html = render_home_html(path.read_text(encoding="utf-8"), preload)
+        except Exception as exc:  # noqa: BLE001 — 프리로드가 깨져도 원본 HTML 로 내려보낸다
+            print(f"[home] 프리로드 실패: {exc}")
+            self._send_file(path)
+            return
+        body = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _send_file(self, path: Path, no_store: bool = False) -> None:
         if not path.is_file():
@@ -1944,11 +2458,8 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_push_public_key()
             return
         if route == "/api/health":
-            with db.session() as conn:
-                self._send_json({"ok": True, "posts": db.count_posts(conn),
-                                 "drafts": db.count_drafts(conn),
-                                 "users": db.count_users(conn),
-                                 "time": config.iso_kst()})
+            # 운영 숫자(회원·글·초안 수)는 공개하지 않는다 — 살아 있음만 알린다.
+            self._send_json({"ok": True, "time": config.iso_kst()})
             return
 
         # ---------------------------------------------------- SEO
@@ -1960,8 +2471,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         # 정적 파일
-        if route in ("/", ""):
-            self._send_file(config.PUBLIC_DIR / "index.html")
+        if route in ("/", "", "/index.html"):
+            # 첫 HTML 에 최신 글·시세·통계·일정을 넣어 보낸다(SSR · 프리로드).
+            self._send_home()
             return
         if route in ("/signup", "/signup/"):
             self._send_file(config.PUBLIC_DIR / "signup.html")
@@ -1972,7 +2484,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_redirect("/admin/" + query)
             return
         if route == "/admin/":
-            self._send_file(config.PUBLIC_DIR / "admin" / "index.html", no_store=True)
+            # 로그인 전에는 로그인 화면만 내려보낸다 — 콘솔 본문 마크업은 세션이 있을 때만.
+            if self._is_admin():
+                self._send_file(config.PUBLIC_DIR / "admin" / "console.html", no_store=True)
+            else:
+                self._send_file(config.PUBLIC_DIR / "admin" / "index.html", no_store=True)
             return
         if route.startswith("/admin/"):
             # 관리자 콘솔 전용 CSS/JS (noindex · no-store)
@@ -1985,6 +2501,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if target.is_dir():
                 target = target / "index.html"
+            # 콘솔 본문(console.html)은 운영자 세션 없이는 내려보내지 않는다.
+            if target.name == "console.html" and not self._is_admin():
+                self._send_redirect("/admin/")
+                return
             self._send_file(target, no_store=True)
             return
         if route.startswith("/media/"):
@@ -2020,12 +2540,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         route = unquote(urlparse(self.path).path)
 
+        # 본문을 먼저 다 읽는다 — 남은 바디가 keep-alive 소켓에 남아 다음 요청 줄을 깨지 않게(로그아웃·403 포함).
         if route == "/api/admin/logout":
+            self._read_json_body()
             drop_admin_session(self._cookie_token())
             self._send_json({"ok": True, "authenticated": False}, 200, cookies=[self._admin_cookie(None)])
             return
 
         if route.startswith("/api/admin") and self._cross_origin():
+            self._read_json_body()
             self._send_json({"ok": False, "error": "cross-origin 요청은 허용하지 않습니다."}, 403)
             return
 
@@ -2037,6 +2560,11 @@ class Handler(BaseHTTPRequestHandler):
         # ---------------------------------------------------- 방문자 화면 추적 (공개 · 봇 제외)
         if route == "/api/track":
             self._handle_track(body)
+            return
+
+        # ---------------------------------------------------- 리드 · 문의 (공개 · 레이트리밋)
+        if route == "/api/leads":
+            self._handle_lead(body)
             return
 
         # ---------------------------------------------------- 반응(좋아요·별표·호재·주의)

@@ -79,6 +79,12 @@
     if (permission !== "granted") {
       throw new Error("알림 권한을 허용해야 푸시가 도착합니다.");
     }
+    /* 권한을 실제로 허용한 순간만 한 번 남긴다(이미 허용된 상태의 재연결은 세지 않는다) */
+    try {
+      if (window.ClareDEXTrack && window.ClareDEXTrack.cta) {
+        window.ClareDEXTrack.cta("push_permission_allow", "이 기기 푸시 허용");
+      }
+    } catch (e) { /* 계측 실패는 푸시를 막지 않는다 */ }
 
     const registration = await register();
     if (!registration) {

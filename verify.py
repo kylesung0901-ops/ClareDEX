@@ -56,6 +56,20 @@ def check(ok: bool, name: str, detail: str = "") -> bool:
     return bool(ok)
 
 
+ADMIN_DIR = config.PUBLIC_DIR / "admin"
+
+
+def admin_gate_html() -> str:
+    """로그인 전에 내려가는 게이트 화면 (PR #36)."""
+    return (ADMIN_DIR / "index.html").read_text(encoding="utf-8")
+
+
+def admin_console_html() -> str:
+    """로그인 후에만 내려가는 콘솔 본문 (PR #36 에서 index.html 에서 분리)."""
+    path = ADMIN_DIR / "console.html"
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """리다이렉트를 따라가지 않고 3xx 응답을 그대로 본다 (/admin → /admin/ 확인용)."""
 
@@ -64,7 +78,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def http(url: str, method: str = "GET", body: dict | None = None, timeout: int = 15,
-         cookie: str | None = None, extra_headers: dict | None = None):
+         cookie: str | None = None, extra_headers: dict | None = None, follow: bool = True):
     data = None
     headers = {"Accept": "*/*"}
     if body is not None:
@@ -74,8 +88,9 @@ def http(url: str, method: str = "GET", body: dict | None = None, timeout: int =
         headers["Cookie"] = cookie
     headers.update(extra_headers or {})
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    opener = urllib.request.build_opener() if follow else urllib.request.build_opener(_NoRedirect)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             raw = resp.read()
             return resp.status, dict(resp.headers), raw
     except urllib.error.HTTPError as exc:
@@ -92,7 +107,7 @@ def db_checks() -> None:
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for t in ("posts", "users", "naver_drafts", "auth_otp", "signup_verification", "phone_auth_state",
               "naver_publish", "alert_rules", "alert_logs", "visitor_sessions", "visitor_events",
-              "bot_hits_daily", "push_subscriptions"):
+              "bot_hits_daily", "push_subscriptions", "leads"):
         check(t in tables, f"테이블 존재: {t}")
 
     # 방문자 분석: 세션(사람 1방문) · 이벤트 원장 · 봇 차단 카운터
@@ -317,8 +332,34 @@ def server_checks(port: int) -> None:
         status, headers, raw = http(base + "/")
         html = raw.decode("utf-8", "replace")
         check(status == 200 and "text/html" in headers.get("Content-Type", ""), "GET / → 200 text/html", f"HTTP {status}")
-        check("공식 원문으로 읽는 오늘의 시장" in html and "무료 가입" in html,
-              "메인 히어로·가입 CTA 문구 포함")
+        check("뉴스로 보면 이미 늦습니다. 공식 원문 3초 결론" in html and "무료 가입" in html,
+              "메인 히어로 결핍 카피 + 가입 CTA 포함")
+        check("찌라시 빼고 기관 원문 수치와 확인 시각(KST)만" in html,
+              "히어로 서브카피: 원문 수치·확인 시각·내 종목만")
+
+        # --- PR #36: CTA 4종 역할 분리 (가입/텔레그램/1:1 문의/Pro 대기)
+        check('data-cta="hero_signup"' in html and "signup.html?cta_id=hero_signup" in html
+              and 'data-cta="hero_telegram"' in html and "t.me/Clare_PerpDEX" in html
+              and 'data-cta="hero_inquiry"' in html and "t.me/claredex_kr" in html
+              and 'data-cta="hero_pro"' in html and 'id="proScrim"' in html,
+              "히어로 CTA 4종: 가입 · 텔레그램 · 1:1 문의 · Pro 대기(모달)")
+        check('id="ahaSampleBadge"' in html and "[예시]" in html
+              and "renderAhaSample" in html,
+              "알림 미리보기 [예시] 배지 명시 (실제 오늘 S등급이 있으면 숨김)")
+        check("DART 국내주식 공시 연동 준비 중입니다" in html and "[출시 알림·종목 요청하기]" in html,
+              "국내주식 탭: 빈 목록 대신 준비 중 안내 + 종목 요청")
+        check('id="detailCtaRow"' in html and "1:1 문의 · 이 발표 해석 물어보기" in html
+              and 'id="detailSignup"' in html,
+              "상세 모달 하단 고정: 1:1 문의 · 내 종목 푸시")
+        check("/api/leads" in html and 'id="proForm"' in html and "대기명단에 올리기" in html,
+              "Pro 대기 신청 폼 → POST /api/leads")
+
+        # --- PR #36: 첫 HTML 프리로드 (SSR)
+        check("window.__CLAREDEX_PRELOAD__" in html, "첫 HTML 에 프리로드 데이터 주입")
+        check("<!--ssr:" not in html, "SSR 주석 마커는 응답에 남기지 않음")
+        check("공식 원문을 확인하는 중입니다" not in html and "공식 일정을 불러오는 중입니다" not in html
+              and "주요 속보를 불러오고 있습니다" not in html,
+              "첫 응답에 '불러오는 중' 기본값이 남지 않음")
         check("최신 속보" in html and "data-open-post" in html and "공식 원문 ↗" not in html,
               "타임라인(최신 속보) 섹션 · 카드에서 외부 원문 링크 제거 · 제목이 상세 모달을 연다")
         check('id="detailScrim"' in html and 'class="flow-card"' in html and "flow-step" in html
@@ -685,6 +726,52 @@ def server_checks(port: int) -> None:
             status, _, _ = http(base + path, "POST", body)
             check(status == 401, f"미로그인 POST {path} → 401", f"HTTP {status}")
 
+        # --- PR #36: 로그인 전 콘솔 마크업 비공개
+        status, _, raw = http(base + "/admin/")
+        gate_html = raw.decode("utf-8", "replace")
+        console_words = ("방문자 · 유입경로", "회원 관리", "수집기 · 시스템", 'id="view-overview"')
+        check(status == 200 and "운영자 로그인" in gate_html
+              and not any(w in gate_html for w in console_words),
+              "미로그인 GET /admin/ → 로그인 화면만 (콘솔 본문 미포함)", f"HTTP {status}")
+        status, headers, _ = http(base + "/admin/console.html", follow=False)
+        check(status in (301, 302) and (headers.get("Location") or "").startswith("/admin/"),
+              "미로그인 GET /admin/console.html → /admin/ 로 되돌림", f"HTTP {status}")
+        check("t.me/claredex_kr" in gate_html or "t.me/claredex_kr" in html,
+              "1:1 문의 창구(t.me/claredex_kr) 링크 노출")
+
+        # --- PR #36: 리드 · 문의 API (공개 · 레이트리밋)
+        status, _, raw = http(base + "/api/leads", "POST", {"kind": "bogus"})
+        check(status == 400 and json.loads(raw).get("code") == "invalid_kind",
+              "POST /api/leads 알 수 없는 kind → 400", f"HTTP {status}")
+        status, _, raw = http(base + "/api/leads", "POST", {"kind": "pro_waitlist"})
+        check(status == 400 and json.loads(raw).get("code") == "phone_required",
+              "POST /api/leads Pro 대기 · 번호 없음 → 400", f"HTTP {status}")
+        verify_lead_phone = "010-0000-9999"
+        status, _, raw = http(base + "/api/leads", "POST", {
+            "kind": "pro_waitlist", "phone": verify_lead_phone, "interest": "국내주식(DART)",
+            "cta_id": "verify_hero_pro", "utm_source": "verify", "source_title": "검증 리드",
+        })
+        lead = json.loads(raw)
+        check(status == 201 and lead.get("ok") and lead.get("lead", {}).get("kind") == "pro_waitlist"
+              and lead.get("inquiry_telegram") == "https://t.me/claredex_kr",
+              "POST /api/leads → 201 · leads 저장 + 문의 링크 안내", f"HTTP {status}")
+        with db.session() as conn:
+            stored = conn.execute("SELECT kind, phone, cta_id, utm_source FROM leads"
+                                  " WHERE phone = ? ORDER BY id DESC LIMIT 1", (verify_lead_phone,)).fetchone()
+            if stored:
+                conn.execute("DELETE FROM leads WHERE phone = ?", (verify_lead_phone,))
+                conn.commit()
+        check(bool(stored) and stored["kind"] == "pro_waitlist" and stored["cta_id"] == "verify_hero_pro"
+              and stored["utm_source"] == "verify",
+              "leads 테이블에 종류·번호·cta_id·유입경로 기록")
+        status, _, raw = http(base + "/api/leads", "POST", {"kind": "inquiry", "contact": "@verify_user"})
+        check(status == 201, "POST /api/leads 1:1 문의(연락처만) → 201", f"HTTP {status}")
+        with db.session() as conn:
+            row = conn.execute("SELECT id FROM leads WHERE contact = '@verify_user' ORDER BY id DESC LIMIT 1").fetchone()
+            if row:
+                conn.execute("DELETE FROM leads WHERE id = ?", (row["id"],))
+                conn.commit()
+
         status, _, raw = http(base + "/api/naver-drafts")
         drafts_denied = json.loads(raw)
         check(status == 401 and "로그인" in drafts_denied.get("error", ""),
@@ -711,6 +798,16 @@ def server_checks(port: int) -> None:
               and params.get("password_source") in ("env", "file", "default"),
               "로그인 후 GET /api/admin/session → authenticated:true · 비밀번호 저장 방식",
               str(params.get("password_source")))
+
+        # --- PR #36: 세션이 있으면 /admin/ 이 콘솔 본문을 내려준다
+        status, _, raw = http(base + "/admin/", cookie=admin_cookie)
+        console_html = raw.decode("utf-8", "replace")
+        check(status == 200 and "방문자 · 유입경로" in console_html and "회원 관리" in console_html
+              and 'id="appView"' in console_html and "운영자 로그인" not in console_html,
+              "로그인 후 GET /admin/ → 콘솔 본문 (로그인 화면 아님)", f"HTTP {status}")
+        status, _, raw = http(base + "/admin/console.html", cookie=admin_cookie)
+        check(status == 200 and "수집기 · 시스템" in raw.decode("utf-8", "replace"),
+              "로그인 후 GET /admin/console.html → 200", f"HTTP {status}")
 
         # --- 대시보드 개요
         status, _, raw = http(base + "/api/admin/overview", cookie=admin_cookie)
@@ -758,6 +855,12 @@ def server_checks(port: int) -> None:
               "POST /api/track → 봇은 기록하지 않음", str(bot_track.get("reason")))
         check(_bot_hits() >= bots_before + 1, "봇 차단 카운터 증가 (봇 필터가 실제로 작동)",
               f"{bots_before} → {_bot_hits()}")
+        status, headers, raw = http(base + "/api/health")
+        health = json.loads(raw)
+        check(status == 200 and health.get("ok") is True and "time" in health,
+              "GET /api/health → {ok, time}", f"HTTP {status}")
+        check(not any(k in health for k in ("users", "posts", "drafts")),
+              "/api/health 운영 숫자(회원·글·초안) 비공개", ",".join(sorted(health)))
         status, _, raw = http(base + "/api/track", "POST", {
             "visitor_id": "verifyvisitor01", "session_id": "testsessverify01", "stage": "detail_modal",
             "path": "/", "detail_title": "FOMC 성명 발표", "screen_w": 390,
@@ -2741,10 +2844,14 @@ def static_checks() -> None:
           "메인·회원가입에 admin-blog 링크 없음")
     check(not (config.PUBLIC_DIR / "admin-blog.html").exists(), "public/admin-blog.html 삭제됨")
 
-    admin_html = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
+    admin_html = admin_console_html()
     admin_js = (config.PUBLIC_DIR / "admin" / "app.js").read_text(encoding="utf-8")
     check("noindex, nofollow" in admin_html and "admin.css" in admin_html and "app.js" in admin_html,
           "관리자 콘솔: noindex · 전용 CSS/JS")
+    admin_gate_src = admin_gate_html()
+    check("운영자 로그인" in admin_gate_src
+          and not any(w in admin_gate_src for w in ("방문자 · 유입경로", "회원 관리", "수집기 · 시스템")),
+          "관리자 게이트: 로그인 화면만 (콘솔 본문 마크업 선반출 없음)")
     check("댓글 관리" in admin_html and 'id="view-comments"' in admin_html
           and 'id="commentRows"' in admin_html and 'id="commentSearch"' in admin_html,
           "관리자 콘솔: 댓글 관리 탭(검색·목록·삭제)")
@@ -2812,7 +2919,7 @@ def static_checks() -> None:
           and 'utm.site_link("telegram")' in insights_src
           and 'utm.tag_url(config.WEB_URL, "naver_blog")' in naver_drafts_src,
           "발행 경로 UTM: 텔레그램·쓰레드·인스타그램·네이버 블로그 링크에 자동 부착")
-    admin_html_v34 = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
+    admin_html_v34 = admin_console_html()
     check('id="visitorDiagnostics"' in admin_html_v34 and 'id="visitorSignupSteps"' in admin_html_v34
           and 'id="visitorFacts"' in admin_html_v34 and "자동 병목 진단 · 보완 처방" in admin_html_v34,
           "관리자 방문자 탭: 🩺 자동 병목 진단 카드 · 가입 세부 이탈 · 체류/UTM 점검")
@@ -2883,16 +2990,16 @@ def static_checks() -> None:
     check("document.hidden" in index_html and "setInterval(pollTick" in index_html
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
-    admin_html_cache = (config.PUBLIC_DIR / "admin" / "index.html").read_text(encoding="utf-8")
-    check('style.css?v=20261201v27' in index_html and 'app.js?v=20261201v27' in index_html
-          and 'track.js?v=20261201v27' in index_html
-          and 'push.js?v=20261201v27' in index_html
-          and 'style.css?v=20261201v27' in signup_html
-          and 'track.js?v=20261201v27' in signup_html
-          and 'push.js?v=20261201v27' in signup_html
-          and 'admin.css?v=20261201v27' in admin_html_cache
-          and 'app.js?v=20261201v27' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v27 (push.js 포함)")
+    admin_html_cache = admin_console_html()
+    check('style.css?v=20261201v28' in index_html and 'app.js?v=20261201v28' in index_html
+          and 'track.js?v=20261201v28' in index_html
+          and 'push.js?v=20261201v28' in index_html
+          and 'style.css?v=20261201v28' in signup_html
+          and 'track.js?v=20261201v28' in signup_html
+          and 'push.js?v=20261201v28' in signup_html
+          and 'admin.css?v=20261201v28' in admin_html_cache
+          and 'app.js?v=20261201v28' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v28 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
