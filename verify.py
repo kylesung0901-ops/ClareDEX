@@ -2875,6 +2875,8 @@ def insights_checks() -> None:
 
     with tempfile.TemporaryDirectory(prefix="claredex-insights-") as tmp:
         seen = Path(tmp) / "seen.json"
+        saved_sns_env = os.environ.get("SNS_AUTOPILOT_STATE_FILE")
+        os.environ["SNS_AUTOPILOT_STATE_FILE"] = str(Path(tmp) / "sns_state.json")
         item = ic.Insight(id="q-verify", source="quicktake", title="underwater", body=dirty,
                           published_at=config.iso_kst(config.now_kst()))
 
@@ -2887,17 +2889,86 @@ def insights_checks() -> None:
         def fake_threads(text, image_url=None):
             return {"ok": True, "status": "published", "post_id": "1"}
 
+        pubs = {"telegram": fake_telegram, "threads": fake_threads}
         first = ic.check_and_publish(now=config.now_kst(), market={}, state_path=seen,
                                      cache_path=Path(tmp) / "cache.json", fetch=fake_fetch,
-                                     chart=False,
-                                     publishers={"telegram": fake_telegram, "threads": fake_threads})
+                                     chart=False, publishers=pubs, force=True)
         second = ic.check_and_publish(now=config.now_kst(), market={}, state_path=seen,
                                       cache_path=Path(tmp) / "cache.json", fetch=fake_fetch,
-                                      chart=False,
-                                      publishers={"telegram": fake_telegram, "threads": fake_threads})
+                                      chart=False, publishers=pubs, force=True)
         check(first["published"] and second["reason"] == "no_new_insight",
               "중복 차단 — 같은 ID 는 두 번 발행하지 않는다", second.get("summary", ""))
         check(Path(tmp, "cache.json").exists(), "릴스용 캐시 — data/insights_cache.json 에 최신 인사이트")
+
+        # 진짜 중요한 정보만 — 잡담은 걸러지고, 점수 높은 글 하나만 나간다.
+        quiet = ic.Insight(id="q-quiet", source="quicktake", title="quiet",
+                           body=("Quiet weekend for me. Charts look fine, nothing much to report "
+                                 "honestly. I will just keep watching and see what happens next week."),
+                           published_at=config.iso_kst(config.now_kst()))
+        quiet_score, _ = ic.score_insight(quiet)
+        strong_score, strong_reasons = ic.score_insight(item)
+        quiet_result = ic.check_and_publish(
+            now=config.now_kst(), market={}, state_path=Path(tmp) / "quiet_seen.json",
+            cache_path=Path(tmp) / "cache.json", fetch=lambda: ([quiet], []), chart=False,
+            publishers=pubs)
+        check(strong_score >= ic.INSIGHTS_MIN_SCORE_DEFAULT > quiet_score
+              and quiet_result["reason"] == "low_importance"
+              and quiet_result["channels"] == {},
+              "중요도 선별 — 핵심 키워드·수치·극단 신호 글만 발행, 잡담은 제외",
+              f"강한 글 {strong_score}점 · 잡담 {quiet_score}점 · {', '.join(strong_reasons[:2])}")
+
+        # 하루 2건 상한 + 4시간 쿨다운 (인사이트 자신 + sns_autopilot 합산)
+        def limited_state(path: Path, stamps: list[str]) -> Path:
+            path.write_text(json.dumps({
+                "version": 1, "ids": [], "last_publish": stamps[-1] if stamps else None,
+                "history": [{"at": stamp, "id": f"q-{i}", "title": "t",
+                             "channels": {"telegram": "published", "threads": "published"}}
+                            for i, stamp in enumerate(stamps)]}, ensure_ascii=False), encoding="utf-8")
+            return path
+
+        now = config.now_kst()
+        cooldown = ic.check_and_publish(
+            now=now, market={}, state_path=limited_state(
+                Path(tmp) / "cool.json", [config.iso_kst(now - timedelta(hours=1))]),
+            cache_path=Path(tmp) / "cache.json", fetch=fake_fetch, chart=False, publishers=pubs)
+        capped = ic.check_and_publish(
+            now=now, market={}, state_path=limited_state(
+                Path(tmp) / "cap.json", [config.iso_kst(now - timedelta(hours=9)),
+                                         config.iso_kst(now - timedelta(hours=5))]),
+            cache_path=Path(tmp) / "cache.json", fetch=fake_fetch, chart=False, publishers=pubs)
+        forced = ic.check_and_publish(
+            now=now, market={}, state_path=limited_state(
+                Path(tmp) / "force.json", [config.iso_kst(now - timedelta(hours=9)),
+                                           config.iso_kst(now - timedelta(hours=5))]),
+            cache_path=Path(tmp) / "cache.json", fetch=fake_fetch, chart=False, publishers=pubs,
+            force=True)
+        check(cooldown["reason"] == "cooldown" and capped["reason"] == "daily_limit"
+              and forced["published"],
+              "하루 2건 상한 + 4시간 쿨다운 (--force 로만 우회)",
+              f"쿨다운 {cooldown['cooldown_left_s'] // 60}분 · 오늘 {capped['today_count']}건")
+
+        # sns_autopilot 의 텔레그램·쓰레드 발행도 같은 2건에 포함된다.
+        sns_state = {"version": 1, "date": now.date().isoformat(), "count": 1,
+                     "last_post_at": config.iso_kst(now - timedelta(hours=5)),
+                     "posted_keys": [],
+                     "history": [{"at": config.iso_kst(now - timedelta(hours=5)),
+                                  "channels": {"threads": "published", "telegram": "published"}}]}
+        Path(os.environ["SNS_AUTOPILOT_STATE_FILE"]).write_text(
+            json.dumps(sns_state, ensure_ascii=False), encoding="utf-8")
+        combined = ic.check_and_publish(
+            now=now, market={}, state_path=limited_state(
+                Path(tmp) / "combined.json", [config.iso_kst(now - timedelta(hours=8))]),
+            cache_path=Path(tmp) / "cache.json", fetch=fake_fetch, chart=False, publishers=pubs)
+        quota = sa.social_quota(sns_state, now)
+        check(combined["reason"] == "daily_limit" and quota["count"] == 1
+              and combined["today_count"] == quota["count"] + 1,
+              "합산 상한 — autopilot 텔레그램·쓰레드 1건 + 인사이트 1건 = 2건이면 중단",
+              f"autopilot {quota['count']}건 · 합산 {combined['today_count']}건")
+        if saved_sns_env is None:
+            os.environ.pop("SNS_AUTOPILOT_STATE_FILE", None)
+        else:
+            os.environ["SNS_AUTOPILOT_STATE_FILE"] = saved_sns_env
+
 
     # 자체 인포그래픽 카드 — 원문 차트 없이 1080×1080 PNG 를 우리가 그린다.
     with tempfile.TemporaryDirectory(prefix="claredex-card-") as card_dir:
@@ -2932,6 +3003,23 @@ def insights_checks() -> None:
                   [scene["giphy_query"] or "차트" for scene in script["scenes"]]))
         check(ic.source_leaks(script["caption"] + script["hook"]) == [],
               "릴스 캡션·후킹에도 출처 0건", script["template_id"])
+
+        # GIPHY 연동 — 인사이트 릴스도 1·3컷은 GIPHY 움직이는 밈, 2컷은 자체 카드.
+        import inspect  # noqa: E402
+
+        with_recent = sns_studio.build_insight_reels_script(
+            item.as_dict(), None, {"values": {"fng": 12}}, recent_giphy=["g-1", "g-2"])
+        from_autopilot = sa.prepare_reels_script(None, {"values": {"fng": 12}}, None,
+                                                 recent_giphy=["g-1"], insight=item.as_dict())
+        giphy_default = inspect.signature(sns_studio.generate_reels_video).parameters["giphy"].default
+        check(with_recent["recent_giphy_ids"] == ["g-1", "g-2"]
+              and from_autopilot["recent_giphy_ids"] == ["g-1"]
+              and giphy_default is True
+              and bool(script["scenes"][0]["giphy_query"])
+              and bool(script["scenes"][2]["giphy_query"])
+              and not script["scenes"][1]["giphy_query"],
+              "GIPHY 우선 — 1·3컷 움직이는 밈(GIPHY) + 2컷 자체 카드, 최근 클립은 다시 안 쓴다",
+              f"기본 giphy={giphy_default} · 최근 클립 {len(with_recent['recent_giphy_ids'])}개 전달")
 
     collector_text = (config.BASE_DIR / "collector.py").read_text(encoding="utf-8")
     check("insights_collector.check_and_publish" in collector_text

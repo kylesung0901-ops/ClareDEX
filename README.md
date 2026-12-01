@@ -241,6 +241,10 @@ python3 sns_studio.py reels --date 2026-12-01 --market live \
 | 트리거 | 김프 +3.0%/-0.5% · 공포탐욕 15/75 · BTC·ETH ±3% (`content.SHOCK_RULES`) 또는 최근 2시간 내 S/A급 공시·속보 |
 | 기록 | 날짜(`date`) · `count` · `last_post_at` · `posted_keys` · `history`(최근 30건) |
 
+> 텔레그램·쓰레드는 **`insights_collector` 발행분과 합산해 하루 2건**이다. 이미 찼으면 두 채널만
+> `skipped (daily_limit)` 로 건너뛰고, **인스타 릴스는 자기 상한(2건·4시간)대로 계속 올린다.**
+> `python3 sns_autopilot.py status` 의 `텔레그램·쓰레드 합산` 줄이 그 값이다.
+
 발행이 하나도 성공하지 못하면(네트워크·토큰 오류) 일일 횟수를 소모하지 않고 다음 실행에서 다시 시도한다.
 같은 순간 두 실행이 겹치면 `data/sns_autopilot.lock` 으로 한 번만 발행한다.
 
@@ -275,8 +279,8 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 ## 온체인 인사이트 (`insights_collector.py`) — 매일 나오는 2개 소스를 텔레그램·쓰레드·릴스로
 
 "이 2개 사이트에서 매일매일 새로운 소식이 나와. 그 내용으로 진행해야 돼" 요구를 옮긴 수집기다.
-`collector.py` 가 **10~15분마다 도는 수집 주기 안에서** 두 소스를 확인하고, 새 글이 있으면
-그 숫자를 **우리가 직접 그린 인포그래픽 카드**와 함께 **텔레그램 · 쓰레드**에 바로 올린다(한 실행에 최대 1건).
+`collector.py` 가 **10~15분마다 도는 수집 주기 안에서** 두 소스를 확인하고, 새 글 중 **가장 중요한 1건**을
+**우리가 직접 그린 인포그래픽 카드**와 함께 **텔레그램 · 쓰레드**에 올린다 — 텔레그램·쓰레드 합산 **하루 2건**, 두 건 사이 4시간.
 
 | 항목 | 값 |
 |---|---|
@@ -284,8 +288,25 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 | 소스 2 | `cryptoquant.com/ko/insights/quicktake` — 목록 HTML + 상세 페이지 본문(차트 이미지는 받지 않는다) |
 | 중복 | `data/insights_seen.json` 의 글 ID — 같은 글은 두 번 올리지 않는다 |
 | 신선도 | `INSIGHTS_FRESH_HOURS` (기본 **36시간**) — 그보다 오래된 미발행분은 조용히 건너뛴다 |
-| 한 실행 상한 | `INSIGHTS_MAX_PUBLISH_PER_RUN` (기본 **1**) — 남은 신선한 글은 다음 주기에 하나씩 |
+| 중요도 기준 | `INSIGHTS_MIN_SCORE` (기본 **3점**) — 미달인 단순 소감·잡담은 발행하지 않고 '본 것'으로만 남긴다 |
+| 한 실행 상한 | `INSIGHTS_MAX_PUBLISH_PER_RUN` (기본 **1**) — 후보 중 점수가 가장 높은 1건만 |
+| 하루 상한 | `INSIGHTS_DAILY_LIMIT` (기본 **2**) — `sns_autopilot` 의 텔레그램·쓰레드 발행분과 **합산** |
+| 최소 간격 | `INSIGHTS_COOLDOWN_HOURS` (기본 **4시간**) — 마지막 발행(`sns_autopilot` 포함) 후 4시간 |
 | 끄기 | `SNS_INSIGHTS_ENABLED=0` |
+
+### 진짜 중요한 정보만 (`score_insight`)
+
+"진짜 중요한정보만" 요구에 따라 점수(0~10)를 매기고 기준 미달은 내보내지 않는다.
+
+| 가점 | 내용 |
+|---|---|
+| 핵심 시장 키워드 | 고래 · 기관 · ETF · 거래소 · 스테이블코인 · 청산 · 손실 · SOPR · MVRV · LTH/STH · 연준 · 금리 · FOMC · 미결제약정 · 펀딩비 · 순유입 · 보유량 · 채굴자 · 공포탐욕 · 물가 · 관세 · 침체 — 1개 +2, 최대 +4 |
+| 구체 수치 | 달러·BTC 수량·% 변화 1개 +1, 2개 이상 +2 |
+| 큰 폭 변동 | \|변동\| 10% 이상이면 +2 |
+| 극단 신호 | 최고/최저 · 이후 처음 · 돌파 · 붕괴 · 급증/급감 +2 |
+| 감점 | 본문 60자 미만의 단문 -2 |
+
+같은 날 여러 글이 있으면 **점수가 가장 높은 1건**만 올린다(동점이면 최신). 하루 2건이 모두 나가거나 4시간이 안 지났으면 `skipped`(reason `daily_limit`/`cooldown`)로 즉시 끝나고, 수동 점검은 `--force` 로만 우회한다.
 
 ### 출처는 밝히지 않는다
 
@@ -334,7 +355,9 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 python3 insights_collector.py check               # 수집·중복 확인만 (발행 없음)
 python3 insights_collector.py fetch --json        # 두 소스에서 지금 보이는 글
 python3 insights_collector.py publish --dry-run   # 발행 문구 미리보기(네트워크·상태 변경 없음)
-python3 insights_collector.py publish             # 새 글 1건을 텔레그램·쓰레드로
+python3 insights_collector.py publish             # 가장 중요한 새 글 1건을 텔레그램·쓰레드로
+python3 insights_collector.py publish --force     # 하루 상한·쿨다운 무시 (수동 점검)
+python3 insights_collector.py publish --json      # 판정 근거(점수·이유·오늘 건수)까지 JSON 으로
 python3 insights_collector.py status              # 본 글 수·마지막 확인·최근 발행
 ```
 
@@ -419,7 +442,8 @@ python3 insights_collector.py status              # 본 글 수·마지막 확�
 
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **500/500 통과** · `python3 -m pytest` → **258 passed**
+`python3 verify.py` → **504/504 통과** · `python3 -m pytest` → **282 passed**
+- 하루 2건 · 중요도 선별 · GIPHY 릴스: `score_insight()` 점수(핵심 키워드/구체 수치/큰 폭 변동/극단 신호 — 단문 감점)로 후보를 추리고 최상위 1건만 발행, 기준 미달은 `seen` 에만 기록(다시 평가 안 함), `INSIGHTS_DAILY_LIMIT=2`·`INSIGHTS_COOLDOWN_HOURS=4` + `sns_autopilot` 텔레그램·쓰레드 발행분과 합산한 하루 2건, `--force` 우회, `sns_autopilot` 은 합산 상한이 차면 두 채널만 `daily_limit` 으로 건너뛰고 인스타 릴스는 별도 상한대로 발행, 인사이트 릴스에 `recent_giphy` 전달(같은 GIPHY 클립 재사용 금지) · `giphy=True` 기본(1·3컷 GIPHY, 2컷 자체 카드) — `tests/test_insights_collector.py` `ImportanceFilterTest`/`DailyLimitTest`/`ReelsTest`, `tests/test_sns_autopilot.py` `SocialQuotaTest`
 - 방문자 · 유입경로(봇 제외): 봇 판별(빈 UA·크롤러 18종·`navigator.webdriver`·prefetch, CUBOT 기기명 오탐 없음), 레퍼러/UTM 분류(`l.instagram.com`·`threads.net`·`t.me`·`m.search.naver.com`·`google.com`·직접·기타), 세션 여정 진행(최고 단계 유지·중복 breadcrumb 방지·페이지뷰 정의·가입 완료 회원 표시), 분석 페이로드(요약·일별 14일·유입/UTM/레퍼러·6단계 퍼널·최근 여정·빈 DB 0), `POST /api/track` 사람 200/봇 미기록/잘못된 단계 400, `GET /api/admin/analytics` 401, 봇 페이지 GET 카운터 증가·`/api/health`·`/admin/` 제외, 계측 스크립트·관리자 탭 존재 — `tests/test_visitor_analytics.py` 38개
 - 온체인 자체 차트(PR #32): 원문 차트 이미지 내려받기·게시 경로 제거(`og:image` 미수집 · `Insight.image_url` 필드 삭제), `render_insight_chart()` 1080×1080 PNG 실파일(20KB↑), 숫자 모양에 따른 그림 선택(비교 막대·게이지·꺾은선·타임라인·반원 게이지), 카드 문구 출처 0건, 예전 `.jpg` 카드 자동 교체, 외부 이미지 요청 0회 — `tests/test_insights_collector.py` `ChartRenderTest` 5개
 - 온체인 LLM 프롬프트: `LLM_PROMPT.format()` 이 JSON 예시 중괄호(`{{"title": …}}`) 때문에 `KeyError: '"title"'` 로 죽던 문제 수정, `GEMINI_API_KEY` 를 넣은 `_llm_summary()` 호출(프롬프트 치환·응답 파싱·`llm:gemini` 엔진)·본문의 중괄호 안전·키 없음/네트워크 실패 시 템플릿 폴백 — `tests/test_insights_collector.py` `LlmPromptTest` 4개
