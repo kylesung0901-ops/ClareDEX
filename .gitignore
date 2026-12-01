@@ -28,3 +28,6 @@ data/*.db
 __pycache__/
 *.pyc
 data/
+
+# GIPHY 밈 클립은 런타임 캐시 — 서버가 처음 렌더할 때 자동으로 받는다 (용량·3자 저작권)
+/assets/memes/giphy_cache/

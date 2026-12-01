@@ -18,6 +18,8 @@ IMAGE_DIR = PUBLIC_DIR / "images" / "posts"
 # 인스타 릴스 MP4 — Meta 가 video_url 로 직접 내려받는 공개 정적 경로(server.py 가 Range 지원)
 MEDIA_DIR = PUBLIC_DIR / "media"
 REELS_MEDIA_DIR = MEDIA_DIR / "reels"
+# 밈 템플릿 자산 (저장소에 커밋) — 파일을 넣으면 릴스가 자동으로 골라 돌려 쓴다
+MEMES_DIR = BASE_DIR / "assets" / "memes"
 DB_PATH = DATA_DIR / "claredex.db"
 MARKET_CACHE_PATH = DATA_DIR / "market_cache.json"
 # 공식 일정은 저장소에 커밋해 버전 관리한다(공식 원문에서 확인한 일정만).

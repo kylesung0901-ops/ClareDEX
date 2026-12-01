@@ -183,26 +183,41 @@ python3 sns_studio.py threads --date 2026-11-30 --market live
 python3 sns_studio.py week --market cache          # 7일치 한 번에
 ```
 
-### 인스타 릴스 — 1080×1920 MP4 생성기
+### 인스타 릴스 — 1080×1920 MP4 생성기 (움직이는 밈 + 9초)
 
-`generate_reels_video(...)` 가 고조회수 공식을 그대로 만든다.
+사용자가 지적한 세 가지(같은 날 똑같은 영상 3개 · 인스타 헤더에 상단 자막 잘림 · 🔇 무음)와
+"유행하는 밈을 접목해 계속 뽑아라 / giphy 밈 영상을 활용해라"를 그대로 옮긴 렌더러다.
 
-1. **상단**: 흰색 + 노랑(가격) 굵은 1인칭 후킹 자막 (요일별 7개 테마)
-2. **중앙**: 시네마틱 컷 3장(각 5초, 켄번즈 줌/팬). 이미지는 `images` CLI → Gemini API(`GEMINI_API_KEY`) → 추상 배경 순으로 만들고, 어떤 경로를 썼는지 `image_source`(`cli` | `gemini_api` | `fallback`)에 남긴다.
-3. **하단**: `claredex.com` 실시간 지표 반전 펀치라인 (`공포탐욕 19 · 롱 76% · 김프 +1.33%` + 한 문장, 9.5초에 등장)
-4. **오디오**: numpy 없이 합성한 미니멀 비트(킥·하이햇·서브베이스·펀치 임팩트) → AAC 128k
+1. **템플릿 15종 로테이션** — `REELS_TEMPLATES`. 요일 하나로 고정하지 않고
+   시장 상태(공포탐욕·김프·급변) + 최근 사용 이력(`recent_reel_templates`)으로 고른다.
+   → 같은 날 두 번 돌려도 후킹·씬·템플릿이 겹치지 않는다.
+2. **움직이는 밈 3컷 (각 3.0초)** — `giphy_clips.py`
+   - `assets/memes/giphy_cache/<GIPHY ID>.mp4` 에 캐시. `recent_giphy_ids` 로 연속 재사용 금지.
+   - GIPHY 공식 API 키(`GIPHY_API_KEY`)가 있으면 API, 없으면 giphy.com 검색 페이지에서
+     클립 ID 를 뽑아 `i.giphy.com/<id>.mp4` 로 내려받는다 — 키 없이도 동작.
+   - 클립은 ffmpeg 로 1080×1080 프레임(15fps)으로 미리 구워 `data/sns_assets/giphy_frames/` 에 캐시.
+     정사각에 가까운 클립은 꽉 채우고, 가로로 긴 클립은 원본 비율 유지 + 블러 여백(자막·인물 안 잘림).
+   - GIPHY 가 막히면 `assets/memes/*.jpg`(정지 밈 24종) → Gemini/AI 이미지 → 자체 생성 밈 카드 순으로 폴백.
+3. **씬 위 POV 라벨** — `나` · `내 친구` · `내 계좌` 같은 흰 라운드 박스 라벨을 밈 위에 얹는다
+   (히트 릴스 51.5만/41.1만/25.4만 회 형식). 캡션 바와 겹치지 않는 위치에만 놓는다.
+4. **상단 후킹 세이프존** — 첫 프레임부터 100% 불투명(페이드 없음). 후킹은
+   `y ≥ 0.135h`(인스타 상단 프로필·오디오 바 아래)에서 시작해 `top_h − 0.015h` 안에서 끝난다.
+   길어지면 폰트를 자동으로 줄여 절대 헤더에 걸리지 않는다.
+5. **하단 펀치라인 세이프존** — `공포탐욕 12 · 롱 73% · 김프 +1.02%` + 한 문장을
+   `y ≤ h − 0.10h`(인스타 하단 UI 바 위)에 맞춘다. 자리가 모자라면 폰트 → 브랜드 순으로 줄인다.
+6. **오디오** — 120BPM 다크 신스 비트(킥·햇·서브베이스·패드, 펀치 임팩트) → AAC 160k.
+   `audio_levels`(`max_db`/`mean_db`)로 실제 음량을 재서 무음 릴스(🔇)를 막는다.
+7. **알고리즘 길이** — 9.0초 · 3컷 × 3.0초 · 30fps · `+faststart` (완주율·반복재생 목표).
 
-- 한글은 `NotoSansCJKkr`(없으면 시스템 한글 폰트)로만 그린다. 폰트를 못 찾으면 렌더를 중단한다 (깨진 글자 금지).
-- ffmpeg 는 `SNS_FFMPEG` 환경변수 → `imageio_ffmpeg` 바이너리 → `PATH` 순으로 찾는다.
-- Gemini 이미지 생성은 `GEMINI_API_KEY`(또는 `GOOGLE_API_KEY`)만 있으면 되고 추가 pip 패키지는 없다 — `gemini-2.5-flash-image:generateContent` → `imagen-3.0-generate-002:predict` 순으로 시도한다.
-- 출력: 1080×1920 · H.264(High, yuv420p) · AAC 44.1k · 30fps · 기본 15초(3컷 × 5초) · `+faststart`.
+- 한글은 `NotoSansCJKkr`(없으면 시스템 한글 폰트)로만 그린다. 폰트를 못 찾으면 렌더를 중단한다.
+- ffmpeg 는 `SNS_FFMPEG` → `imageio_ffmpeg` 바이너리 → `PATH` 순으로 찾는다.
+- 렌더 결과의 `scene_sources` 가 씬별로 `giphy` | `meme` | `cli` | `gemini_api` | `fallback` 을 알려준다.
+- 밈 자산 갱신: `python3 tools/fetch_memes.py` (없는 것만) — `assets/memes/` 에 파일을 직접 넣어도 된다.
 
 ```bash
-python3 sns_studio.py reels --date 2026-11-30 --market live \
-  --out ../downloads/claredex_reels_20261130.mp4
+python3 sns_studio.py reels --date 2026-12-01 --market live \
+  --out ../downloads/claredex_reels_20261201.mp4
 ```
-
-생성 컷은 `data/sns_assets/shots/` 에 날짜·프롬프트 해시로 캐시된다 (`data/` 는 커밋하지 않는다).
 
 ## SNS 오토파일럿 (`sns_autopilot.py`) — 속보에 맞춘 하루 최대 2회 유동 발행
 
@@ -308,8 +323,8 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 - 상세 모달: 카드에서 `공식 원문 ↗` 제거·제목이 모달을 여는지, 네온 순서도 4단계(글마다 `flow` 계산), S등급 잠금·블러·가입/로그인 게이트, 반응 토글(0 미만 불가)·댓글·대댓글 트리·빈 댓글/500자 초과/없는 부모 400, 없는 글 404
 - 재방문 로그인: 가입 시 PBKDF2 해시 저장(평문 없음)·30일 세션 쿠키(`Max-Age=2592000`), `POST /api/login` 번호+비밀번호 200/401/404, `GET /api/me` 세션 조회, 비밀번호 미설정 기존 계정 409 `password_not_set`, 문자 1회 재설정 후 자동 로그인·이전 비밀번호 거부
 - 운영자 가입 알림: 설정이 없으면 발송 안 함(공개 채널 오발송 방지), 설정 시 데몬 스레드로 1통(성함·번호·관심자산·비상벨)
-- SNS 스튜디오: 미로그인 `/api/admin/sns-studio` 401, 7일 로테이션 포맷 중복 없음·금지 상투어 0건, 릴스 후킹·3컷·데이터 펀치라인 응답, 잘못된 `date` 400 — `tests/test_sns_studio.py` 19개(로테이션·금지어·지표 정규화·릴스 스크립트·H.264/AAC 렌더·썸네일 펀치라인)
-- SNS 오토파일럿: 미로그인 `/api/admin/sns-autopilot` 401, 일일 2건 상한·4시간 쿨다운·이슈 키 중복 방지·`--force`·dry-run/`no_credentials` 안전 종료, 인스타 토큰 미설정 dry-run, `tests/test_sns_autopilot.py` 39개
+- SNS 스튜디오: 미로그인 `/api/admin/sns-studio` 401, 7일 로테이션 포맷 중복 없음·금지 상투어 0건, 릴스 후킹·3컷·데이터 펀치라인 응답, 잘못된 `date` 400 — `tests/test_sns_studio.py` 35개(로테이션·금지어·지표 정규화·템플릿 15종·연속 중복 금지·세이프존·밈 서재·GIPHY 클립·H.264/AAC 렌더·무음 방지)
+- SNS 오토파일럿: 미로그인 `/api/admin/sns-autopilot` 401, 일일 2건 상한·4시간 쿨다운·이슈 키 중복 방지·`--force`·dry-run/`no_credentials` 안전 종료, 인스타 토큰 미설정 dry-run, `tests/test_sns_autopilot.py` 48개
 - 인스타 릴스 공개 미디어: `/media/reels/*.mp4` 200 `video/mp4`·`Accept-Ranges`, `Range` 206/416, 없는 파일 404, 상위 경로 403
 - 타점 비상벨: `alert_rules`·`alert_logs` 필수 컴럼, `POST /api/signup` + `alert_rule` 201·SQLite 저장(지표·연산자·임계치·6시간 쿨다운·회원 연결), 잘못된 지표·범위 밖 임계값 400 `invalid_alert_rule`, `GET /api/market` 지표, `GET`/`POST /api/alerts` 조회·변경·끄기(활성 1개 정책), 관리자 회원 목록의 타점 요약
 - 비상벨 엔진: 임계치 도달 시 `[클레어덱스 비상벨]` 1줄 발송 · 6시간 쿨다운 내 중복 차단 · 미도달/지표 없음 미발송 · 공포탐욕 조건 · 발송 실패는 실패 기록 후 재시도 가능 · SMS 미설정 시 `test_mode` 안전 반환

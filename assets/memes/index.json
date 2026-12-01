@@ -1,0 +1,317 @@
+{
+  "version": 1,
+  "source": "https://api.imgflip.com/get_memes",
+  "memes": {
+    "this_is_fine": {
+      "file": "this_is_fine.jpg",
+      "name": "This Is Fine",
+      "tags": [
+        "fire",
+        "chaos",
+        "deadpan",
+        "office"
+      ],
+      "fit": "contain",
+      "source": "https://i.imgflip.com/wxica.jpg",
+      "detail": "JPEG 580x282 49KB"
+    },
+    "distracted_boyfriend": {
+      "file": "distracted_boyfriend.jpg",
+      "name": "Distracted Boyfriend",
+      "tags": [
+        "temptation",
+        "alt",
+        "greed",
+        "street",
+        "phone"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/1ur9b0.jpg",
+      "detail": "JPEG 1200x800 94KB"
+    },
+    "drake": {
+      "file": "drake.jpg",
+      "name": "Drake Hotline Bling",
+      "tags": [
+        "choice",
+        "no",
+        "yes",
+        "clean",
+        "panel"
+      ],
+      "fit": "contain",
+      "source": "https://i.imgflip.com/30b1gx.jpg",
+      "detail": "JPEG 1200x1200 90KB"
+    },
+    "two_buttons": {
+      "file": "two_buttons.jpg",
+      "name": "Two Buttons",
+      "tags": [
+        "choice",
+        "panic",
+        "sell",
+        "hold"
+      ],
+      "fit": "contain",
+      "source": "https://i.imgflip.com/1g8my4.jpg",
+      "detail": "JPEG 600x908 63KB"
+    },
+    "uno_draw25": {
+      "file": "uno_draw25.jpg",
+      "name": "UNO Draw 25",
+      "tags": [
+        "refuse",
+        "stubborn",
+        "hold"
+      ],
+      "fit": "contain",
+      "source": "https://i.imgflip.com/3lmzyx.jpg",
+      "detail": "JPEG 500x494 28KB"
+    },
+    "panik_kalm": {
+      "file": "panik_kalm.png",
+      "name": "Panik Kalm Panik",
+      "tags": [
+        "panic",
+        "relief",
+        "panic",
+        "chart"
+      ],
+      "fit": "contain",
+      "source": "https://i.imgflip.com/3qqcim.png",
+      "detail": "PNG 640x881 162KB"
+    },
+    "sad_pablo": {
+      "file": "sad_pablo.jpg",
+      "name": "Sad Pablo Escobar",
+      "tags": [
+        "sad",
+        "alone",
+        "night",
+        "wait"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/1c1uej.jpg",
+      "detail": "JPEG 720x709 49KB"
+    },
+    "woman_yelling_cat": {
+      "file": "woman_yelling_cat.jpg",
+      "name": "Woman Yelling At Cat",
+      "tags": [
+        "fight",
+        "argue",
+        "account",
+        "cat"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/345v97.jpg",
+      "detail": "JPEG 680x438 31KB"
+    },
+    "monkey_puppet": {
+      "file": "monkey_puppet.jpg",
+      "name": "Monkey Puppet",
+      "tags": [
+        "awkward",
+        "sideeye",
+        "nervous"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/2gnnjh.jpg",
+      "detail": "JPEG 923x768 65KB"
+    },
+    "harold": {
+      "file": "harold.jpg",
+      "name": "Hide the Pain Harold",
+      "tags": [
+        "smile",
+        "pain",
+        "fake",
+        "office"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/gk5el.jpg",
+      "detail": "JPEG 480x601 30KB"
+    },
+    "expanding_brain": {
+      "file": "expanding_brain.jpg",
+      "name": "Expanding Brain",
+      "tags": [
+        "smart",
+        "genius",
+        "galaxy",
+        "logic"
+      ],
+      "fit": "contain",
+      "source": "https://i.imgflip.com/1jwhww.jpg",
+      "detail": "JPEG 857x1202 104KB"
+    },
+    "surprised_pikachu": {
+      "file": "surprised_pikachu.jpg",
+      "name": "Surprised Pikachu",
+      "tags": [
+        "shock",
+        "surprise",
+        "obvious"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/2kbn1e.jpg",
+      "detail": "JPEG 1893x1892 80KB"
+    },
+    "roll_safe": {
+      "file": "roll_safe.jpg",
+      "name": "Roll Safe",
+      "tags": [
+        "smart",
+        "tap",
+        "head",
+        "logic"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/1h7in3.jpg",
+      "detail": "JPEG 702x395 30KB"
+    },
+    "epic_handshake": {
+      "file": "epic_handshake.jpg",
+      "name": "Epic Handshake",
+      "tags": [
+        "same",
+        "meet",
+        "agree",
+        "two"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/28j0te.jpg",
+      "detail": "JPEG 900x645 90KB"
+    },
+    "boardroom": {
+      "file": "boardroom.jpg",
+      "name": "Boardroom Meeting",
+      "tags": [
+        "office",
+        "meeting",
+        "work",
+        "idea"
+      ],
+      "fit": "contain",
+      "source": "https://i.imgflip.com/m78d.jpg",
+      "detail": "JPEG 500x649 56KB"
+    },
+    "left_exit": {
+      "file": "left_exit.jpg",
+      "name": "Left Exit 12",
+      "tags": [
+        "switch",
+        "exit",
+        "alt",
+        "temptation"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/22bdq6.jpg",
+      "detail": "JPEG 804x767 63KB"
+    },
+    "waiting_skeleton": {
+      "file": "waiting_skeleton.jpg",
+      "name": "Waiting Skeleton",
+      "tags": [
+        "wait",
+        "forever",
+        "patience"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/2fm6x.jpg",
+      "detail": "JPEG 298x403 29KB"
+    },
+    "absolute_cinema": {
+      "file": "absolute_cinema.png",
+      "name": "Absolute Cinema",
+      "tags": [
+        "beautiful",
+        "praise",
+        "gold",
+        "candle"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/8d317n.png",
+      "detail": "PNG 936x725 395KB"
+    },
+    "marked_safe": {
+      "file": "marked_safe.jpg",
+      "name": "Marked Safe From",
+      "tags": [
+        "survive",
+        "safe",
+        "lucky"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/2odckz.jpg",
+      "detail": "JPEG 618x499 14KB"
+    },
+    "two_guys_bus": {
+      "file": "two_guys_bus.jpg",
+      "name": "Two Guys On A Bus",
+      "tags": [
+        "two",
+        "friends",
+        "long",
+        "short",
+        "talk"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/5v6gwj.jpg",
+      "detail": "JPEG 762x675 84KB"
+    },
+    "change_my_mind": {
+      "file": "change_my_mind.jpg",
+      "name": "Change My Mind",
+      "tags": [
+        "opinion",
+        "debate",
+        "sign",
+        "table"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/24y43o.jpg",
+      "detail": "JPEG 482x361 78KB"
+    },
+    "cmon_do_something": {
+      "file": "cmon_do_something.jpg",
+      "name": "C'mon Do Something",
+      "tags": [
+        "boring",
+        "flat",
+        "wait",
+        "chart"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/bwu6w.jpg",
+      "detail": "JPEG 448x519 9KB"
+    },
+    "spiderman_pointing": {
+      "file": "spiderman_pointing.jpg",
+      "name": "Spider-Man Pointing",
+      "tags": [
+        "same",
+        "copy",
+        "duplicate",
+        "two"
+      ],
+      "fit": "cover",
+      "source": "https://i.imgflip.com/1tkjq9.jpg",
+      "detail": "JPEG 800x450 44KB"
+    },
+    "scooby_mask": {
+      "file": "scooby_mask.jpg",
+      "name": "Scooby Doo Mask Reveal",
+      "tags": [
+        "reveal",
+        "truth",
+        "villain",
+        "surprise"
+      ],
+      "fit": "contain",
+      "source": "https://i.imgflip.com/2eeunw.jpg",
+      "detail": "JPEG 720x960 57KB"
+    }
+  },
+  "note": "공개 밈 템플릿. 파일을 직접 넣어도 된다(파일명이 id, index.json 없으면 파일명에서 태그를 추론). 상업적 사용 전 원저작권을 확인할 것."
+}

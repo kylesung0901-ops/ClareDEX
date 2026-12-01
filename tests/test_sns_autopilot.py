@@ -223,6 +223,24 @@ class ContentTest(unittest.TestCase):
         self.assertTrue(script["caption"].startswith(issue["headline"]))
         self.assertIn("claredex.com", script["caption"])
 
+    def test_consecutive_reels_never_repeat_template_or_clip(self):
+        """같은 날 두 번 돌려도 템플릿·밈·GIPHY 클립이 겹치지 않는다."""
+        first = sa.prepare_reels_script(None, MARKET, DAY)
+        second = sa.prepare_reels_script(None, MARKET, DAY,
+                                        recent_templates=[first["template_id"]],
+                                        recent_memes=first["memes"],
+                                        recent_giphy=["clip-1", "clip-2"])
+        third = sa.prepare_reels_script(
+            None, MARKET, DAY,
+            recent_templates=[first["template_id"], second["template_id"]],
+            recent_memes=first["memes"] + second["memes"],
+            recent_giphy=["clip-1", "clip-2"])
+        ids = [first["template_id"], second["template_id"], third["template_id"]]
+        self.assertEqual(len(set(ids)), 3, ids)
+        self.assertEqual(len({s["hook"] for s in (first, second, third)}), 3)
+        self.assertEqual(len(first["giphy_queries"]), 3)
+        self.assertTrue(all(first["giphy_queries"]))
+
     def test_threads_text_is_trimmed_on_line_boundary(self):
         long_issue = {"headline": "가" * 200, "hook_line": "", "url": ""}
         content = sa.build_content(long_issue, MARKET, DAY)
@@ -268,7 +286,10 @@ class RunWithFakePublishersTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"0" * 4096)
             return {"ok": True, "status": "rendered", "path": str(path),
-                    "caption": "캡션 #클레어덱스", "url": ig.public_video_url(path)}
+                    "caption": "캡션 #클레어덱스", "url": ig.public_video_url(path),
+                    "template_id": "bathroom_3sec",
+                    "giphy_ids": ["giphy-a", "giphy-b", "giphy-c"],
+                    "meme_ids": ["this_is_fine"]}
 
         def fake_instagram(path, caption, **kw):
             calls["instagram"] = (str(path), caption)
@@ -298,6 +319,9 @@ class RunWithFakePublishersTest(unittest.TestCase):
             self.assertEqual(saved["date"], "2026-11-30")
             self.assertTrue(any(key.startswith("shock:") or key.startswith("post:")
                                 for key in saved["posted_keys"]))
+            self.assertEqual(saved["recent_reel_templates"], ["bathroom_3sec"])
+            self.assertEqual(saved["recent_giphy_ids"], ["giphy-a", "giphy-b", "giphy-c"])
+            self.assertEqual(saved["recent_meme_assets"], ["this_is_fine"])
             self.assertEqual(saved["history"][-1]["channels"]["instagram"], "published")
 
             # 같은 조건으로 바로 다시 실행 → 쿨다운

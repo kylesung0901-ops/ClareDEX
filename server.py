@@ -569,6 +569,24 @@ def get_market_payload() -> dict:
     return payload
 
 
+def _reels_library_summary() -> dict:
+    """릴스 재료(정지 밈 · GIPHY 클립) 현황 — 운영자가 미리보는 값."""
+    summary: dict = {}
+    try:
+        import meme_library
+
+        summary["memes"] = meme_library.library_summary()
+    except Exception:  # noqa: BLE001
+        summary["memes"] = {"count": 0}
+    try:
+        import giphy_clips
+
+        summary["giphy"] = giphy_clips.summary()
+    except Exception:  # noqa: BLE001
+        summary["giphy"] = {"count": 0}
+    return summary
+
+
 def build_sns_studio_payload(day=None) -> dict:
     """SNS 스튜디오 — 오늘의 쓰레드 글, 7일 포맷 로테이션, 인스타 릴스 기획을 한 번에 만든다."""
     today = day or config.now_kst().date()
@@ -583,7 +601,18 @@ def build_sns_studio_payload(day=None) -> dict:
     market["fng_history"], market["btc_history"] = sns_studio.history_from_posts(posts)
 
     week = sns_studio.generate_threads_week(today, market)
-    reels = sns_studio.build_reels_script(today, market)
+    # 미리보기도 실제 발행과 같은 로테이션 규칙을 쓴다 (최근 템플릿·밈·GIPHY 클립 회피)
+    try:
+        import sns_autopilot
+
+        recent = sns_autopilot.load_state()
+    except Exception:  # noqa: BLE001 - 상태 파일이 없어도 미리보기는 떠야 한다
+        recent = {}
+    reels = sns_studio.build_reels_script(
+        today, market,
+        recent_templates=recent.get("recent_reel_templates"),
+        recent_memes=recent.get("recent_meme_assets"),
+        recent_giphy=recent.get("recent_giphy_ids"))
     reels.pop("market", None)
     hits = sorted({phrase for post in week for phrase in sns_studio.check_threads_text(post["text"])})
     normalized = sns_studio.normalize_market(market)
@@ -599,6 +628,7 @@ def build_sns_studio_payload(day=None) -> dict:
         "formats": [{"index": i, "weekday": sns_studio.WEEKDAY_KR[i], **fmt}
                     for i, fmt in enumerate(sns_studio.THREAD_FORMATS)],
         "reels": reels,
+        "reels_library": _reels_library_summary(),
         "banned_hits": hits,
     }
 

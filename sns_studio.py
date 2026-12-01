@@ -83,13 +83,21 @@ FFMPEG_CANDIDATES = (
 
 ASSETS_DIR = config.DATA_DIR / "sns_assets"
 
-# 릴스 기본 규격
+# 릴스 기본 규격 — 알고리즘 우선: 9초 · 3컷 × 3초 · 0초대 후킹(페이드 없음)
 REELS_SIZE = (1080, 1920)
 REELS_FPS = 30
-REELS_DURATION = 15.0         # 3컷 × 5초 — '영상이 너무 짧다' 피드백 반영 (이전 9초)
-REELS_PUNCH_AT = 9.5          # 하단 데이터 반전 펀치라인이 올라오는 시각(초) — 3번째 컷 직전 한 박자
+REELS_DURATION = 9.0          # 완주율·반복재생을 노린 짧은 길이 (이전 15초)
+REELS_SCENE_SECONDS = 3.0     # 3컷 × 3.0초 — 첫 프레임부터 다음 컷까지 끊김 없이
+REELS_PUNCH_AT = 6.0          # 3번째 컷과 함께 데이터 펀치라인 (남은 3초 동안 읽힌다)
 REELS_PUNCH_TAIL = 1.5        # 펀치라인이 최소한 이만큼은 머무르도록 클립 길이에 맞춰 당긴다
-REELS_CAPTION_AT = 0.5        # 씬 설명 자막이 붙는 시각(초)
+REELS_CAPTION_AT = 0.15       # 씬 설명 자막이 붙는 시각(초) — 컷 직후 바로
+REELS_HOOK_AT = 0.0           # 상단 후킹은 0초부터 100% 불투명 (첫 프레임이 곧 후킹)
+
+# 인스타 릴스 세이프존 (1080x1920 기준 비율)
+REELS_TOP_BAND = 0.275        # 상단 검은 여백 = 화면의 27.5% (528px) — 후킹 3줄 + 펀치 여유
+REELS_TOP_SAFE = 0.135        # 인스타 상단 프로필/오디오 바가 덮는 높이 (259px)
+REELS_TOP_GAP = 0.015         # 후킹과 사각 씬 사이 최소 여백
+REELS_BOTTOM_SAFE = 0.10      # 인스타 하단 UI 바가 덮는 높이 (192px)
 
 
 # --------------------------------------------------------------------------- 지표
@@ -513,102 +521,426 @@ def check_threads_text(text: str) -> list[str]:
 
 
 # --------------------------------------------------------------------------- 릴스 기획
-REELS_THEMES: dict[int, dict[str, Any]] = {
-    0: {
-        "hook": "월요일 아침부터\n차트 여는 1년차 코인러:",
-        "scenes": [
-            ("cinematic still, young Korean man in a dark bedroom at 3am, face lit only by phone screen "
-             "showing a red chart, film grain, shallow depth of field, no text, no logos",
-             "새벽 3시, 폰만 켜져 있음"),
-            ("close-up of a hand holding a phone tightly in a dark room, screen glow on knuckles, "
-             "cinematic, moody teal and orange, no text",
-             "손에 힘 들어간 거 티남"),
-            ("cinematic wide shot, empty office at dawn, man hunched over a desk watching a monitor "
-             "with red candles, cold blue light, film grain, no text",
-             "출근해서 또 봄"),
-        ],
+# --------------------------------------------------------------------------- 릴스 기획
+# 한 편 = 밈 3컷 + 한국어 POV 라벨 + 실시간 지표 펀치라인.
+# 요일 하나로 고정하던 예전 방식(같은 날 3편이 전부 동일)을 버리고, 15개 템플릿을
+# 맥락(시장 상태·이슈) + 로테이션으로 고른다. 후킹은 전부 2줄 이하.
+REELS_TEMPLATES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "bathroom_3sec",
+        "name": "회사 화장실 3초",
+        "tags": ("office", "phone", "awkward"),
+        "hook": ("회사 화장실에서", "3초만 차트 보는 사람:"),
+        "scenes": (
+            {"meme_ids": ("monkey_puppet", "two_guys_bus"), "tags": ("office", "awkward"),
+             "caption": "3초만 보기로 했는데",
+             "labels": (("나", "bl"),),
+             "prompt": "cinematic still, Korean office worker alone in a bright restroom staring at "
+                       "a phone, harsh fluorescent light, tense face, film grain, no text"},
+            {"meme_ids": ("cmon_do_something", "this_is_fine"), "tags": ("chart", "flat"),
+             "caption": "빨간불",
+             "labels": (("내 계좌", "br"),),
+             "prompt": "macro shot of a phone screen with a red descending candlestick chart "
+                       "reflected in tired eyes, dark hallway, cinematic, no text"},
+            {"meme_ids": ("harold", "boardroom"), "tags": ("office", "smile"),
+             "caption": "다시 자리로",
+             "labels": (("표정 관리", "tr"),),
+             "prompt": "cinematic still of a man back at his desk, phone face down, staring blankly "
+                       "at a monitor, blurred office background, no text"},
+        ),
     },
-    1: {
-        "hook": "회사 화장실에서\n3초만 차트 보는 사람:",
-        "scenes": [
-            ("cinematic shot of a man standing in a bright office restroom looking at his phone, "
-             "harsh fluorescent light, tense face, film grain, no text",
-             "3초만 보기로 했는데"),
-            ("macro shot of a smartphone screen in a dark hallway, red descending candlestick chart "
-             "reflected in tired eyes, cinematic, no text",
-             "빨간불"),
-            ("cinematic still of a man back at his desk, phone face down, staring blankly at a monitor, "
-             "office background blurred, no text",
-             "다시 자리로"),
-        ],
+    {
+        "id": "loss_cut_30min",
+        "name": "손절 버튼 30분",
+        "tags": ("panic", "choice", "loss"),
+        "hook": ("손절 버튼 위에서", "30분째 고민 중:"),
+        "scenes": (
+            {"meme_ids": ("two_buttons", "change_my_mind"), "tags": ("choice", "panic"),
+             "caption": "누르면 끝인데",
+             "labels": (("손절", "tl"), ("존버", "tr")),
+             "prompt": "extreme close-up of a thumb hovering over a phone screen in a dark room, "
+                       "cyan screen light, cinematic macro, film grain, no text"},
+            {"meme_ids": ("panik_kalm", "monkey_puppet"), "tags": ("panic", "relief"),
+             "caption": "결국 안 누름",
+             "labels": (("나", "br"),),
+             "prompt": "cinematic still, young Korean woman on a bed at night staring at a phone "
+                       "showing a red chart, soft window light, film grain, no text"},
+            {"meme_ids": ("sad_pablo", "cmon_do_something"), "tags": ("sad", "night"),
+             "caption": "커피만 세 잔째",
+             "labels": (("새벽 3시", "tl"),),
+             "prompt": "cinematic shot of an iced americano with condensation next to a phone on a "
+                       "desk, dim night light, bokeh, no text"},
+        ),
     },
-    2: {
-        "hook": "손절 버튼 위에서\n30분째 고민 중:",
-        "scenes": [
-            ("extreme close-up of a thumb hovering over a phone screen in a dark room, "
-             "cyan screen light, cinematic macro, film grain, no text",
-             "누르면 끝인데"),
-            ("cinematic still, young woman sitting on a bed at night staring at a phone showing a red "
-             "chart, soft window light, film grain, no text",
-             "결국 안 누름"),
-            ("cinematic shot of an iced americano with condensation next to a phone on a desk, "
-             "dim night light, bokeh, no text",
-             "커피만 세 잔째"),
-        ],
+    {
+        "id": "short_squeeze",
+        "name": "숏 쳤는데 또 오름",
+        "tags": ("shock", "short", "pump"),
+        "hook": ("숏 쳤는데", "또 오르는 걸 본 사람:"),
+        "scenes": (
+            {"meme_ids": ("cmon_do_something", "waiting_skeleton"), "tags": ("wait", "chart"),
+             "caption": "안 오를 줄 알았는데",
+             "labels": (("숏", "tr"),),
+             "prompt": "cinematic still of a man walking on a city street at night staring at his "
+                       "phone, neon reflections, motion blur, film grain, no text"},
+            {"meme_ids": ("surprised_pikachu", "scooby_mask"), "tags": ("shock", "surprise"),
+             "caption": "표정 관리 실패",
+             "labels": (("나", "bl"),),
+             "prompt": "close-up of eyes widening slightly, phone glow, dark room, cinematic, no text"},
+            {"meme_ids": ("woman_yelling_cat", "absolute_cinema"), "tags": ("fight", "panic"),
+             "caption": "여기서 또 고민",
+             "labels": (("롱", "tl"), ("숏", "tr")),
+             "prompt": "cinematic rooftop shot at night, man sitting alone with phone, city lights "
+                       "behind, cold blue tone, no text"},
+        ),
     },
-    3: {
-        "hook": "숏 쳤는데\n또 오르는 걸 본 사람:",
-        "scenes": [
-            ("cinematic still of a man walking on a city street at night staring at his phone, "
-             "neon reflections, motion blur, film grain, no text",
-             "길에서 확인"),
-            ("close-up of eyes widening slightly, phone glow, dark room, cinematic, no text",
-             "표정 관리 실패"),
-            ("cinematic rooftop shot at night, man sitting alone with phone, city lights behind, "
-             "cold blue tone, no text",
-             "여기서 또 고민"),
-        ],
+    {
+        "id": "fear_buy",
+        "name": "공포탐욕 12 매수",
+        "tags": ("fear", "buy", "fng"),
+        "hook": ("공포탐욕 12에서", "매수 버튼 앞에 선 나:"),
+        "scenes": (
+            {"meme_ids": ("sad_pablo", "waiting_skeleton"), "tags": ("sad", "wait"),
+             "caption": "무서운데 사야 한다면",
+             "labels": (("공포탐욕 12", "tl"),),
+             "prompt": "cinematic still, exhausted young Korean person alone in a dark room at 3am, "
+                       "face lit only by phone screen, red chart reflection, film grain, no text"},
+            {"meme_ids": ("roll_safe", "expanding_brain"), "tags": ("smart", "logic"),
+             "caption": "남들 팔 때가 기회라는데",
+             "labels": (("나", "br"),),
+             "prompt": "close-up of a hand tapping a phone screen with a fear and greed gauge, dark "
+                       "room, dim gold light, cinematic, no text"},
+            {"meme_ids": ("this_is_fine", "marked_safe"), "tags": ("deadpan", "fire"),
+             "caption": "일단 절반만",
+             "labels": (("내 계좌", "bl"),),
+             "prompt": "cinematic wide shot of a dark apartment at night, single screen glowing, "
+                       "silhouette on a sofa, no text"},
+        ),
     },
-    4: {
-        "hook": "금요일 밤, 롱인 내가\n제일 무서운 순간:",
-        "scenes": [
-            ("cinematic still, man in a dim living room on a Friday night, phone in hand, "
-             "TV glow, film grain, no text",
-             "주말은 시장이 쉬는데"),
-            ("close-up of a phone displaying a red candle chart, thumb scrolling, dark, cinematic, no text",
-             "나는 안 쉼"),
-            ("cinematic shot of a man lying on a sofa at night holding a phone above his face, "
-             "warm lamp light, film grain, no text",
-             "결국 또 열어봄"),
-        ],
+    {
+        "id": "kimp_spike",
+        "name": "김프 벌어졌을 때",
+        "tags": ("kimp", "greed", "arbitrage"),
+        "hook": ("김프 벌어졌다는 말 듣고", "계좌 여는 사람:"),
+        "scenes": (
+            {"meme_ids": ("distracted_boyfriend", "left_exit"), "tags": ("temptation", "alt"),
+             "caption": "비트는 안 보임",
+             "labels": (("나", "tl"), ("김프", "tc"), ("비트", "tr")),
+             "prompt": "cinematic still of a man on a city street turning his head, phone with a "
+                       "green chart in hand, golden hour, film grain, no text"},
+            {"meme_ids": ("left_exit", "epic_handshake"), "tags": ("exit", "switch"),
+             "caption": "환전부터 찾음",
+             "labels": (("원화", "tl"), ("김프", "tr")),
+             "prompt": "close-up of hands holding a phone with a trading app showing a premium "
+                       "percentage, dark room, cyan glow, no text"},
+            {"meme_ids": ("drake", "absolute_cinema"), "tags": ("choice", "greed"),
+             "caption": "결론: 이미 늦음",
+             "labels": (("김프", "br"),),
+             "prompt": "cinematic shot of a bank ATM at night, blue glow, a hand holding a card, "
+                       "film grain, no text"},
+        ),
     },
-    5: {
-        "hook": "주말에도 시세 보는 나\nvs 그냥 자는 친구:",
-        "scenes": [
-            ("cinematic split-feeling shot of a man on a sunny Saturday morning looking at a phone, "
-             "bright cafe window, natural light, film grain, no text",
-             "친구는 자는 중"),
-            ("macro of a phone screen in a bright cafe, red and green chart, coffee cup blurred, no text",
-             "나는 시세"),
-            ("cinematic shot of friends laughing at a table while one person glances at his phone, "
-             "warm afternoon light, film grain, no text",
-             "모르는 척"),
-        ],
+    {
+        "id": "fed_night",
+        "name": "FOMC 밤",
+        "tags": ("macro", "fed", "night"),
+        "hook": ("FOMC 밤,", "알람 맞춰놓고 잔 사람:"),
+        "scenes": (
+            {"meme_ids": ("boardroom", "harold"), "tags": ("office", "meeting"),
+             "caption": "회의는 왜 밤에 하냐면",
+             "labels": (("나", "bl"),),
+             "prompt": "cinematic still of a man sitting at a desk on a Sunday night, laptop "
+                       "showing a calendar, warm lamp, film grain, no text"},
+            {"meme_ids": ("sad_pablo", "waiting_skeleton"), "tags": ("sad", "wait"),
+             "caption": "3시에 깼는데",
+             "labels": (("새벽 3시", "tl"),),
+             "prompt": "close-up of a phone alarm set to 3:00 AM on a bedside table, dark room, "
+                       "soft screen glow, cinematic, no text"},
+            {"meme_ids": ("this_is_fine", "panik_kalm"), "tags": ("deadpan", "panic"),
+             "caption": "결론: 그냥 잠",
+             "labels": (("금리", "tr"),),
+             "prompt": "cinematic wide shot of a dark apartment at night, single phone glowing on "
+                       "a bed, silhouette under a blanket, no text"},
+        ),
     },
-    6: {
-        "hook": "다음 주 FOMC 앞두고\n지갑 여는 나:",
-        "scenes": [
-            ("cinematic still of a man sitting at a desk on a Sunday night, laptop showing a calendar, "
-             "warm lamp, film grain, no text",
-             "일요일 밤"),
-            ("close-up of hands holding a phone with a trading app, dark room, cyan glow, no text",
-             "손가락이 먼저 움직임"),
-            ("cinematic wide shot of a dark apartment at night, single screen glowing, silhouette, "
-             "no text",
-             "결론: 일단 존버"),
-        ],
+    {
+        "id": "monday_open",
+        "name": "월요일 9시",
+        "tags": ("office", "open", "monday"),
+        "hook": ("월요일 9시,", "회의 중에 폰 보는 나:"),
+        "scenes": (
+            {"meme_ids": ("boardroom", "two_guys_bus"), "tags": ("office", "meeting"),
+             "caption": "발표는 남이 하는 중",
+             "labels": (("회의", "tl"), ("나", "br")),
+             "prompt": "cinematic still of a Korean office meeting room, projector light, one man "
+                       "glancing at his phone under the table, film grain, no text"},
+            {"meme_ids": ("monkey_puppet", "harold"), "tags": ("awkward", "office"),
+             "caption": "고개만 끄덕임",
+             "labels": (("내 폰", "bl"),),
+             "prompt": "macro shot of a phone hidden under a meeting table, green candles on "
+                       "screen, dark suit sleeve, cinematic, no text"},
+            {"meme_ids": ("cmon_do_something", "harold"), "tags": ("flat", "chart"),
+             "caption": "9시에 뭐가 되겠어",
+             "labels": (("9시", "tr"),),
+             "prompt": "cinematic wide shot of an open-plan office at 9am, cold blue light, one "
+                       "screen glowing with a chart, no text"},
+        ),
     },
-}
+    {
+        "id": "weekend_rest",
+        "name": "주말에도 차트",
+        "tags": ("weekend", "night", "phone"),
+        "hook": ("주말인데", "차트는 안 쉬는 사람:"),
+        "scenes": (
+            {"meme_ids": ("this_is_fine", "marked_safe"), "tags": ("deadpan", "weekend"),
+             "caption": "시장은 쉬는데",
+             "labels": (("나", "bl"),),
+             "prompt": "cinematic still, man in a dim living room on a Saturday afternoon, phone "
+                       "in hand, TV glow, film grain, no text"},
+            {"meme_ids": ("cmon_do_something", "waiting_skeleton"), "tags": ("wait", "flat"),
+             "caption": "나는 안 쉼",
+             "labels": (("차트", "tr"),),
+             "prompt": "close-up of a phone displaying a flat chart on a weekend, thumb scrolling, "
+                       "dark, cinematic, no text"},
+            {"meme_ids": ("sad_pablo", "two_guys_bus"), "tags": ("sad", "friends"),
+             "caption": "친구는 자는 중",
+             "labels": (("친구", "tl"), ("나", "br")),
+             "prompt": "cinematic shot of friends laughing at a table while one person glances at "
+                       "his phone, warm afternoon light, film grain, no text"},
+        ),
+    },
+    {
+        "id": "alt_rotation",
+        "name": "알트만 오를 때",
+        "tags": ("alt", "rotation", "greed"),
+        "hook": ("비트는 안 오르는데", "알트만 오를 때:"),
+        "scenes": (
+            {"meme_ids": ("left_exit", "distracted_boyfriend"), "tags": ("switch", "alt"),
+             "caption": "마음이 흔들림",
+             "labels": (("비트", "tl"), ("알트", "tr")),
+             "prompt": "cinematic still of a highway exit sign at dusk, car headlights, one car "
+                       "swerving, film grain, no text"},
+            {"meme_ids": ("epic_handshake", "spiderman_pointing"), "tags": ("same", "agree"),
+             "caption": "어제 산 놈이 제일 셈",
+             "labels": (("내 알트", "tl"), ("남의 알트", "tr")),
+             "prompt": "close-up of two phones side by side on a desk, one green chart one red, "
+                       "warm desk lamp, cinematic, no text"},
+            {"meme_ids": ("drake", "change_my_mind"), "tags": ("choice", "no"),
+             "caption": "결론: 이미 늦음",
+             "labels": (("갈아타기", "br"),),
+             "prompt": "cinematic shot of a dark trading desk at night, multiple monitors with "
+                       "altcoin charts, teal glow, no text"},
+        ),
+    },
+    {
+        "id": "zen_hold",
+        "name": "존버 3년차",
+        "tags": ("hold", "deadpan", "long"),
+        "hook": ("3년 존버 선언한 사람의", "하루:"),
+        "scenes": (
+            {"meme_ids": ("roll_safe", "expanding_brain"), "tags": ("smart", "logic"),
+             "caption": "차트를 안 보면 안 빠짐",
+             "labels": (("존버", "br"),),
+             "prompt": "cinematic still of a man calmly making coffee in a sunlit kitchen, phone "
+                       "face down on the counter, film grain, no text"},
+            {"meme_ids": ("this_is_fine", "waiting_skeleton"), "tags": ("deadpan", "fire"),
+             "caption": "오늘도 안 봄",
+             "labels": (("내 계좌", "bl"),),
+             "prompt": "cinematic wide shot of a person reading a book on a sofa while a phone "
+                       "glows face down on the table, warm evening light, no text"},
+            {"meme_ids": ("waiting_skeleton", "sad_pablo"), "tags": ("wait", "long"),
+             "caption": "3년째 같은 자리",
+             "labels": (("3년", "tl"),),
+             "prompt": "cinematic shot of a dusty laptop on a windowsill, morning light, plant "
+                       "leaves, film grain, no text"},
+        ),
+    },
+    {
+        "id": "breaking_8k",
+        "name": "8-K 뜬 날",
+        "tags": ("shock", "news", "breaking"),
+        "hook": ("장 마감 후 8-K 뜬 날", "알림 본 나:"),
+        "scenes": (
+            {"meme_ids": ("surprised_pikachu", "scooby_mask"), "tags": ("shock", "surprise"),
+             "caption": "이 시간에?",
+             "labels": (("8-K", "tr"),),
+             "prompt": "cinematic still of a phone lighting up with a breaking news alert on a "
+                       "night desk, blue glow, film grain, no text"},
+            {"meme_ids": ("scooby_mask", "change_my_mind"), "tags": ("reveal", "truth"),
+             "caption": "열어보니 별거 아님",
+             "labels": (("속보", "tl"),),
+             "prompt": "macro shot of a news article on a phone screen, red headline bar, thumb "
+                       "scrolling, dark room, cinematic, no text"},
+            {"meme_ids": ("absolute_cinema", "sad_pablo"), "tags": ("praise", "sad"),
+             "caption": "그래도 또 산다",
+             "labels": (("나", "br"),),
+             "prompt": "cinematic shot of a man leaning back in a chair staring at a ceiling, "
+                       "single monitor glow, film grain, no text"},
+        ),
+    },
+    {
+        "id": "subway_chart",
+        "name": "지하철 한 정거장",
+        "tags": ("subway", "phone", "commute"),
+        "hook": ("지하철에서", "한 정거장만 보려던 사람:"),
+        "scenes": (
+            {"meme_ids": ("two_guys_bus", "monkey_puppet"), "tags": ("subway", "people"),
+             "caption": "내릴 역을 지나침",
+             "labels": (("나", "bl"),),
+             "prompt": "cinematic still inside a Korean subway car, commuters, one man staring at "
+                       "his phone, fluorescent light, film grain, no text"},
+            {"meme_ids": ("monkey_puppet", "harold"), "tags": ("awkward", "phone"),
+             "caption": "옆 사람도 같은 화면",
+             "labels": (("옆 사람", "tl"), ("나", "br")),
+             "prompt": "close-up of a hand gripping a subway pole while holding a phone with a "
+                       "red chart, motion blur, cinematic, no text"},
+            {"meme_ids": ("cmon_do_something", "waiting_skeleton"), "tags": ("flat", "wait"),
+             "caption": "결국 다음 역에서 내림",
+             "labels": (("한 정거장", "tr"),),
+             "prompt": "cinematic shot of a subway platform at night, train lights, a man standing "
+                       "still looking at his phone, no text"},
+        ),
+    },
+    {
+        "id": "convenience_money",
+        "name": "편의점 ATM",
+        "tags": ("money", "buy", "night"),
+        "hook": ("편의점 ATM 앞에서", "생각나는 그 숫자:"),
+        "scenes": (
+            {"meme_ids": ("drake", "two_buttons"), "tags": ("choice", "money"),
+             "caption": "지금 사면 더 오를까",
+             "labels": (("추가 매수", "tl"),),
+             "prompt": "cinematic still of a convenience store ATM at night, blue light, a hand "
+                       "holding a card, film grain, no text"},
+            {"meme_ids": ("change_my_mind", "boardroom"), "tags": ("opinion", "debate"),
+             "caption": "이미 세 번 왔다",
+             "labels": (("세 번째", "br"),),
+             "prompt": "close-up of a receipt printing out of an ATM, dim store light, cinematic "
+                       "macro, no text"},
+            {"meme_ids": ("sad_pablo", "marked_safe"), "tags": ("sad", "regret"),
+             "caption": "결국 라면만 삼",
+             "labels": (("라면", "bl"),),
+             "prompt": "cinematic shot of a convenience store shelf at night, instant noodles, "
+                       "fluorescent light, film grain, no text"},
+        ),
+    },
+    {
+        "id": "account_night",
+        "name": "새벽 3시 계좌",
+        "tags": ("night", "sad", "account"),
+        "hook": ("새벽 3시,", "계좌 다시 여는 사람:"),
+        "scenes": (
+            {"meme_ids": ("sad_pablo", "waiting_skeleton"), "tags": ("sad", "night"),
+             "caption": "안 열어도 아는데",
+             "labels": (("3시", "tl"),),
+             "prompt": "cinematic still, exhausted man lying in bed holding a phone above his "
+                       "face, screen light, film grain, no text"},
+            {"meme_ids": ("surprised_pikachu", "monkey_puppet"), "tags": ("shock", "phone"),
+             "caption": "숫자가 낯설다",
+             "labels": (("내 계좌", "br"),),
+             "prompt": "extreme close-up of a phone screen with a portfolio balance, thumb "
+                       "hovering, dark room, cinematic, no text"},
+            {"meme_ids": ("this_is_fine", "roll_safe"), "tags": ("deadpan", "calm"),
+             "caption": "닫고 다시 잠",
+             "labels": (("나", "bl"),),
+             "prompt": "cinematic wide shot of a dark bedroom at 3am, phone screen going dark, "
+                       "silhouette rolling over, no text"},
+        ),
+    },
+    {
+        "id": "profit_friends",
+        "name": "수익 난 사람 말",
+        "tags": ("profit", "debate", "friends"),
+        "hook": ("수익 난 사람 말은", "다 맞아 보인다:"),
+        "scenes": (
+            {"meme_ids": ("change_my_mind", "woman_yelling_cat"), "tags": ("debate", "fight"),
+             "caption": "그때 그거 샀으면",
+             "labels": (("친구", "tl"), ("나", "tr")),
+             "prompt": "cinematic still of two friends at a cafe table, one showing a phone "
+                       "chart, warm afternoon light, film grain, no text"},
+            {"meme_ids": ("two_guys_bus", "epic_handshake"), "tags": ("friends", "two"),
+             "caption": "나는 왜 안 샀지",
+             "labels": (("수익", "bl"), ("나", "br")),
+             "prompt": "close-up of two hands holding phones side by side, one green chart, warm "
+                       "cafe light, cinematic, no text"},
+            {"meme_ids": ("woman_yelling_cat", "sad_pablo"), "tags": ("fight", "sad"),
+             "caption": "결론: 다음엔 나도",
+             "labels": (("다음", "bc"),),
+             "prompt": "cinematic shot of a man alone in a cafe after friends left, phone glowing, "
+                       "evening window light, no text"},
+        ),
+    },
+)
+
+
+def template_ids() -> list[str]:
+    return [str(t["id"]) for t in REELS_TEMPLATES]
+
+
+def template_by_id(template_id: str | None) -> dict | None:
+    for tpl in REELS_TEMPLATES:
+        if tpl["id"] == template_id:
+            return tpl
+    return None
+
+
+def _market_context(m: dict, context: Iterable[str] | None = None) -> set[str]:
+    """시장 상태 + 이슈 문구 → 템플릿 태그 매칭용 맥락 태그."""
+    tags = {str(t).lower() for t in (context or ())}
+    fng = m.get("fng")
+    if fng is not None:
+        if fng <= 25:
+            tags.update({"fear", "fng"})
+        elif fng >= 75:
+            tags.update({"greed"})
+    kimp = m.get("kimp_pct")
+    if kimp is not None and abs(float(kimp)) >= 2.0:
+        tags.add("kimp")
+    delta = m.get("btc_delta_pct")
+    if delta is not None:
+        if float(delta) <= -2.0:
+            tags.update({"loss", "shock", "dump"})
+        elif float(delta) >= 2.0:
+            tags.update({"pump", "shock"})
+    if m.get("long_pct") is not None and float(m["long_pct"]) >= 65:
+        tags.update({"panic", "long"})
+    return tags
+
+
+def select_template(day: date, market_data: dict | None = None, *,
+                    template_id: str | None = None,
+                    recent: Sequence[str] | None = None,
+                    context: Iterable[str] | None = None,
+                    seed: str | None = None) -> dict:
+    """맥락 점수 + 최근 사용 회피 + 날짜 로테이션으로 템플릿 하나를 고른다."""
+    if template_id:
+        found = template_by_id(template_id)
+        if found:
+            return found
+    m = normalize_market(market_data)
+    ctx = _market_context(m, context)
+    recent_ids = [str(x) for x in (recent or [])]
+    recent_set = set(recent_ids)
+
+    def score(tpl: dict) -> tuple[float, int]:
+        overlap = len({t.lower() for t in tpl.get("tags") or ()} & ctx)
+        base = 1.4 * overlap
+        # 최근에 쓴 템플릿은 강하게 밀어낸다 (최근일수록 더)
+        penalty = 0.0
+        for depth, used in enumerate(reversed(recent_ids)):
+            if used == tpl["id"]:
+                penalty += 6.0 + depth * 0.5
+        return (base - penalty, 0)
+
+    scored = [(tpl, score(tpl)[0]) for tpl in REELS_TEMPLATES]
+    fresh = [item for item in scored if item[0]["id"] not in recent_set]
+    pool = fresh or scored
+    best = max(s for _, s in pool)
+    top = [tpl for tpl, s in pool if s >= best - 0.2]
+    digest = hashlib.sha1(
+        f"{day.isoformat()}|{len(recent_ids)}|{seed or ''}|{','.join(sorted(ctx))}".encode("utf-8")
+    ).digest()
+    return top[int(digest[0]) % len(top)]
 
 
 def _punch_lines(m: dict) -> tuple[str, str]:
@@ -628,22 +960,86 @@ def _punch_lines(m: dict) -> tuple[str, str]:
     elif m.get("kimp_pct") is not None:
         sentence = "숫자는 claredex.com에 3초마다 갱신됩니다"
     else:
-        sentence = "오늘 숫자, claredex.com에서"
+        sentence = "오늘 숫자, 3초마다 갱신됩니다"
     return data_line, sentence
 
 
+def _scene_media_plan(scenes: Sequence[dict], *, day: date, template_id: str,
+                      recent_memes: Sequence[str] | None = None,
+                      assets: Sequence[Any] | None = None) -> list[dict]:
+    """씬마다 밈 자산을 고정 배정한다(최근 사용분 회피). 밈이 없으면 빈 값."""
+    import meme_library
+
+    library = list(assets) if assets is not None else meme_library.load_assets()
+    used = [str(x) for x in (recent_memes or [])]
+    plan: list[dict] = []
+    for i, scene in enumerate(scenes):
+        asset = meme_library.pick(
+            library,
+            prefer_ids=scene.get("meme_ids") or (),
+            tags=scene.get("tags") or (),
+            exclude=used + [p["meme_id"] for p in plan if p.get("meme_id")],
+            seed=f"{day.isoformat()}|{template_id}|{i}",
+        )
+        entry = {"meme_id": "", "meme_path": "", "meme_kind": "", "meme_fit": ""}
+        if asset is not None:
+            entry = {"meme_id": asset.id, "meme_path": str(asset.path),
+                     "meme_kind": asset.kind, "meme_fit": asset.fit}
+        plan.append(entry)
+    return plan
+
+
 def build_reels_script(day: date | None = None, market_data: dict | None = None,
-                       duration: float = REELS_DURATION) -> dict:
-    """릴스 한 편의 대본 — 후킹 / 3컷 / 데이터 펀치라인 / 캡션."""
+                       duration: float = REELS_DURATION, *,
+                       template_id: str | None = None,
+                       recent_templates: Sequence[str] | None = None,
+                       recent_memes: Sequence[str] | None = None,
+                       recent_giphy: Sequence[str] | None = None,
+                       context: Iterable[str] | None = None,
+                       seed: str | None = None,
+                       assets: Sequence[Any] | None = None) -> dict:
+    """릴스 한 편의 대본 — 후킹 / 밈 3컷 + POV 라벨 / 데이터 펀치라인 / 캡션.
+
+    같은 날 두 번 돌려도 같은 영상이 나오지 않도록 `recent_templates`·`recent_memes`
+    (sns_autopilot 상태 파일)를 받아 겹치지 않는 템플릿·밈을 고른다.
+    """
     day = day or config.now_kst().date()
     m = normalize_market(market_data)
-    theme = REELS_THEMES[day.weekday()]
-    hook = theme["hook"]
+    template = select_template(day, m, template_id=template_id, recent=recent_templates,
+                               context=context, seed=seed)
+    hook_lines = [str(line) for line in template["hook"]]
     if m.get("btc_krw"):
-        hook = f"{hook}\n지금 {_man(m['btc_krw'])}"
+        hook_lines.append(f"지금 {_man(m['btc_krw'])}")
+    hook = "\n".join(hook_lines)
     punch_at = min(REELS_PUNCH_AT, max(0.0, duration - REELS_PUNCH_TAIL))
     data_line, sentence = _punch_lines(m)
-    scenes = [{"prompt": prompt, "caption": caption} for prompt, caption in theme["scenes"]]
+    raw_scenes = [dict(scene) for scene in template["scenes"]]
+    plan = _scene_media_plan(raw_scenes, day=day, template_id=template["id"],
+                             recent_memes=recent_memes, assets=assets)
+    import giphy_clips
+
+    scenes: list[dict] = []
+    for scene, media in zip(raw_scenes, plan):
+        tags = [str(t) for t in (scene.get("tags") or ())]
+        labels = []
+        for label in scene.get("labels") or ():
+            if isinstance(label, dict):
+                labels.append({"text": str(label.get("text") or ""),
+                               "pos": str(label.get("pos") or "bl")})
+            elif isinstance(label, (list, tuple)) and label:
+                labels.append({"text": str(label[0]),
+                               "pos": str(label[1]) if len(label) > 1 else "bl"})
+        scenes.append({
+            "prompt": str(scene.get("prompt") or ""),
+            "caption": str(scene.get("caption") or "")[:24],
+            "labels": [lb for lb in labels if lb["text"]],
+            "meme_id": media["meme_id"],
+            "meme_path": media["meme_path"],
+            "meme_kind": media["meme_kind"],
+            "meme_fit": media["meme_fit"],
+            "tags": tags,
+            "giphy_query": giphy_clips.query_for_tags(tags),
+        })
     caption_lines = [
         hook.replace("\n", " "),
         "",
@@ -658,8 +1054,14 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
     return {
         "date": day.isoformat(),
         "weekday": WEEKDAY_KR[day.weekday()],
+        "template_id": template["id"],
+        "template_name": template["name"],
         "hook": hook,
+        "hook_lines": hook_lines,
         "scenes": scenes,
+        "memes": [s["meme_id"] for s in scenes if s["meme_id"]],
+        "giphy_queries": [s["giphy_query"] for s in scenes],
+        "recent_giphy_ids": [str(x) for x in (recent_giphy or [])],
         "punch_data": data_line,
         "punch_line": sentence,
         "brand": "claredex.com · @claredex_kr",
@@ -727,11 +1129,15 @@ def extract_frame(video: str | Path, at: float, out_path: str | Path) -> Path:
 
 # --------------------------------------------------------------------------- 오디오
 def _synthesize_beat(path: Path, duration: float, punch_at: float = REELS_PUNCH_AT,
-                     bpm: float = 100.0, sample_rate: int = 44100) -> Path:
-    """미니멀 비트 — 킥·하이햇·서브베이스 + 펀치라인 임팩트. 외부 음원 없이 합성한다."""
+                     bpm: float = 120.0, sample_rate: int = 44100) -> Path:
+    """다크 신스 비트 — 킥·햇·서브베이스·패드 + 펀치 임팩트. 외부 음원 없이 합성한다.
+
+    9초 릴스 기준: 0초에 바로 첫 킥(무음 도입 없음), 120BPM 으로 3컷 비트를 타고,
+    펀치라인 순간에 라이저 → 임팩트. 피크 -1dB, 평균 음량은 또렷하게(약 -18dBFS).
+    """
     n = int(duration * sample_rate)
     buf = [0.0] * n
-    rng = _Lcg(20261130)
+    rng = _Lcg(20261201)
 
     def add(start: float, samples: Iterable[float], gain: float = 1.0) -> None:
         base = int(start * sample_rate)
@@ -740,26 +1146,26 @@ def _synthesize_beat(path: Path, duration: float, punch_at: float = REELS_PUNCH_
             if 0 <= idx < n:
                 buf[idx] += value * gain
 
-    def kick(length: float = 0.20) -> list[float]:
+    def kick(length: float = 0.22) -> list[float]:
         count = int(length * sample_rate)
         out = []
         for i in range(count):
             t = i / sample_rate
-            env = math.exp(-t * 26.0)
-            freq = 110.0 * math.exp(-t * 18.0) + 46.0
-            out.append(math.sin(2 * math.pi * freq * t) * env)
+            env = math.exp(-t * 22.0)
+            freq = 118.0 * math.exp(-t * 16.0) + 44.0
+            out.append((math.sin(2 * math.pi * freq * t) + 0.25 * math.sin(4 * math.pi * freq * t)) * env)
         return out
 
-    def hat(length: float = 0.045) -> list[float]:
+    def hat(length: float = 0.05) -> list[float]:
         count = int(length * sample_rate)
         out = []
         prev = 0.0
         for i in range(count):
             t = i / sample_rate
             noise = rng.next() * 2 - 1
-            hp = noise - prev * 0.6      # 살짝 하이패스 느낌
+            hp = noise - prev * 0.72
             prev = noise
-            out.append(hp * math.exp(-t * 90.0) * 0.5)
+            out.append(hp * math.exp(-t * 75.0) * 0.55)
         return out
 
     def bass(freq: float, length: float) -> list[float]:
@@ -767,53 +1173,55 @@ def _synthesize_beat(path: Path, duration: float, punch_at: float = REELS_PUNCH_
         out = []
         for i in range(count):
             t = i / sample_rate
-            env = min(1.0, t * 40) * math.exp(-t * 2.2)
-            out.append((math.sin(2 * math.pi * freq * t) + 0.3 * math.sin(4 * math.pi * freq * t)) * env * 0.5)
+            env = min(1.0, t * 60) * math.exp(-t * 2.6)
+            out.append((math.sin(2 * math.pi * freq * t)
+                        + 0.32 * math.sin(2 * math.pi * freq * 2 * t)) * env * 0.55)
         return out
 
     beat = 60.0 / bpm
     t = 0.0
     step = 0
-    while t < duration - 0.05:
-        if step % 2 == 0:
-            add(t, kick(), 0.62)
-        add(t + beat / 2, hat(), 0.10)
-        add(t + beat / 4, hat(), 0.05)
+    while t < duration - 0.02:
+        add(t, kick(), 0.72)                       # 4분음표마다 킥
+        add(t + beat / 2, hat(), 0.12)             # 8분음표 햇
+        if step % 2 == 1:
+            add(t + beat / 4, hat(), 0.05)
         if step % 4 == 0:
-            add(t, bass(55.0 if step % 8 == 0 else 65.4, beat * 1.6), 0.30)
+            add(t, bass(55.0 if step % 8 == 0 else 65.4, beat * 1.4), 0.34)
         t += beat
         step += 1
 
-    # 빈 구간을 메우는 낮은 드론 (지속음)
-    drone = []
+    # 낮게 깔리는 다크 패드 (단조 화음, 아주 작게) — 빈 구간을 채운다
+    chord = (110.0, 130.81, 164.81)
     for i in range(n):
         x = i / sample_rate
-        env = min(1.0, x * 1.5) * min(1.0, max(0.0, (duration - x) * 1.5))
-        drone.append(math.sin(2 * math.pi * 55.0 * x) * 0.16 * env)
-    for i, value in enumerate(drone):
-        buf[i] += value
+        env = min(1.0, x * 2.0) * min(1.0, max(0.0, (duration - x) * 2.0))
+        pad = sum(math.sin(2 * math.pi * f * x) for f in chord) / len(chord)
+        buf[i] += pad * 0.10 * env
 
     # 펀치라인 직전 라이저 + 임팩트
-    riser_len = 0.7
-    riser = []
+    riser_len = 0.6
     count = int(riser_len * sample_rate)
-    for i in range(count):
-        x = i / count
-        riser.append((rng.next() * 2 - 1) * (x ** 2.5) * 0.16)
+    riser = [(rng.next() * 2 - 1) * ((i / count) ** 2.2) * 0.22 for i in range(count)]
     add(max(0.0, punch_at - riser_len), riser)
-    add(punch_at, kick(0.45), 0.55)
-    add(punch_at, hat(0.12), 0.25)
+    add(punch_at, kick(0.5), 0.72)
+    add(punch_at, hat(0.14), 0.3)
+    add(punch_at, bass(43.65, 0.9), 0.4)
 
-    # 페이드 인/아웃
-    fade = int(0.12 * sample_rate)
-    tail = int(0.5 * sample_rate)
-    for i in range(fade):
-        buf[i] *= i / fade
-    for i in range(tail):
+    # 시작은 6ms 만에 풀레벨(딜레이 없음), 끝만 짧게 페이드아웃
+    fade_in = max(8, int(0.006 * sample_rate))
+    tail = int(0.35 * sample_rate)
+    for i in range(min(fade_in, n)):
+        buf[i] *= i / fade_in
+    for i in range(min(tail, n)):
         idx = n - 1 - i
         if idx >= 0:
             buf[idx] *= i / tail
 
+    # 살짝 눌러 주는 새추레이션(피크만 키우면 작게 들린다) → 평균 음량을 끌어올린다
+    drive = 1.35
+    for i, value in enumerate(buf):
+        buf[i] = math.tanh(value * drive * 1.6) / math.tanh(drive)
     peak = max(1e-9, max(abs(v) for v in buf))
     scale = 0.95 / peak
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -829,6 +1237,26 @@ def _synthesize_beat(path: Path, duration: float, punch_at: float = REELS_PUNCH_
     return path
 
 
+def audio_levels(path: str | Path) -> dict:
+    """ffmpeg volumedetect 로 실제 음량을 잰다 — '무음 릴스(🔇)'를 눈으로 확인하는 대신 숫자로."""
+    ff = ffmpeg_path()
+    try:
+        proc = subprocess.run([ff, "-hide_banner", "-i", str(path), "-map", "0:a:0",
+                               "-af", "volumedetect", "-f", "null", "-"],
+                              capture_output=True, text=True, timeout=90)
+    except (subprocess.SubprocessError, OSError):
+        return {}
+    text = (proc.stderr or "") + (proc.stdout or "")
+    out: dict = {"ok": proc.returncode == 0}
+    m = re.search(r"max_volume:\s*(-?[\d.]+) dB", text)
+    if m:
+        out["max_db"] = float(m.group(1))
+    m = re.search(r"mean_volume:\s*(-?[\d.]+) dB", text)
+    if m:
+        out["mean_db"] = float(m.group(1))
+    return out
+
+
 class _Lcg:
     """numpy 없이 쓰는 결정론적 난수 (노이즈 합성용)."""
 
@@ -841,12 +1269,21 @@ class _Lcg:
 
 
 # --------------------------------------------------------------------------- 이미지
+_FONT_CACHE: dict[int, Any] = {}
+
+
 def _font(size: int):
     from PIL import ImageFont
 
+    size = max(8, int(size))
+    cached = _FONT_CACHE.get(size)
+    if cached is not None:
+        return cached
     for candidate in FONT_CANDIDATES:
         if candidate and Path(candidate).exists():
-            return ImageFont.truetype(candidate, size)
+            font = ImageFont.truetype(candidate, size)
+            _FONT_CACHE[size] = font
+            return font
     raise RuntimeError("한글 폰트를 찾지 못했습니다. FONT_CANDIDATES 에 .ttf/.otf 경로를 추가하세요.")
 
 
@@ -1016,86 +1453,39 @@ def generate_scene_images(script: dict, assets_dir: Path | None = None,
                           report: dict | None = None) -> list[Path]:
     """씬 이미지 3장 — images CLI → Gemini API → 추상 배경 순으로 시도한다.
 
-    어떤 경로로 만들었는지 `report`(dict)에 남긴다:
-        image_source  : 'cli' | 'gemini_api' | 'fallback' | 'disabled'
-        image_sources : 씬별 {'index', 'source', 'model', 'path'}
-        image_models  : 실제로 성공한 모델 이름
-        image_errors  : 실패 사유(최근 것부터 최대 6개)
-        images_cli / gemini_key : 이 실행에서 CLI·키를 쓸 수 있었는지
+    어떤 경로로 만들었는지 `report`(dict)에 남긴다 (image_source / image_sources /
+    image_models / image_errors / images_cli / gemini_key). GIPHY·밈을 쓰지 않을 때의
+    백업 경로이며, 캐시 파일명에는 템플릿 id 가 들어가 다른 릴스의 PNG 를 재사용하지 않는다.
     """
-    out_dir = _shots_dir(assets_dir) / "shots"
-    out_dir.mkdir(parents=True, exist_ok=True)
     cli = shutil.which("images")
     api_key = gemini_api_key()
-    better_source = bool(cli or api_key)
     paths: list[Path] = []
     sources: list[dict] = []
     models: list[str] = []
-    errors: list[str] = []
-    for i, scene in enumerate(script["scenes"]):
-        prompt = scene["prompt"]
-        digest = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:10]
-        path = out_dir / f"{script['date']}_{i}_{digest}.png"
-        meta = _read_shot_meta(path) if path.exists() else {}
-        cached_source = str(meta.get("source") or "")
-        # 진짜 이미지로 만든 캐시는 재사용. 예전 추상 배경은 더 나은 경로가 생겼으면 다시 만든다.
-        reusable = cached_source in REAL_IMAGE_SOURCES or not better_source
-        if skip_existing and path.exists() and path.stat().st_size > 20_000 and reusable:
-            paths.append(path)
-            sources.append({"index": i, "source": cached_source or "fallback",
-                            "model": str(meta.get("model") or ""), "path": str(path),
-                            "cached": True})
-            continue
-        source, model = "fallback", ""
-        if cli:
-            for attempt in range(3):
-                proc = subprocess.run([cli, prompt, "--out", str(path)],
-                                      capture_output=True, text=True, cwd=str(config.BASE_DIR.parent))
-                if proc.returncode == 0 and path.exists() and path.stat().st_size > 200_000:
-                    source = "cli"
-                    break
-                errors.append(f"images CLI: exit {proc.returncode} {(proc.stderr or '').strip()[:160]}")
-                time.sleep(1.5 * (attempt + 1))
-        if source != "cli" and api_key:
-            try:
-                raw, model = _gemini_image_bytes(prompt, api_key)
-                if _save_shot_bytes(raw, path):
-                    source = "gemini_api"
-                else:
-                    errors.append("gemini: 응답 이미지를 읽지 못함")
-                    model = ""
-            except Exception as exc:  # noqa: BLE001 - 추상 배경으로 내려간다
-                errors.append(_safe_error(exc))
-        if source == "fallback":
-            _abstract_backdrop(path, index=i)
-        _write_shot_meta(path, source=source, prompt=prompt, model=model)
+    buffer: dict = {"errors": []}
+    for i, scene in enumerate(script.get("scenes") or []):
+        path, source, model = _generate_scene_image(script, i, scene, assets_dir, buffer,
+                                                    skip_existing=skip_existing)
         if model and model not in models:
             models.append(model)
         paths.append(path)
         sources.append({"index": i, "source": source, "model": model, "path": str(path)})
-
     found = {item["source"] for item in sources}
-    if "cli" in found:
-        overall = "cli"
-    elif "gemini_api" in found:
-        overall = "gemini_api"
-    elif "fallback" in found:
-        overall = "fallback"
-    else:  # 전부 캐시 재사용이고 캐시 출처를 모름
-        overall = "fallback"
+    overall = ("cli" if "cli" in found else
+               "gemini_api" if "gemini_api" in found else "fallback")
     if report is not None:
         report.update({
             "image_source": overall,
             "image_sources": sources,
             "image_models": models,
-            "image_errors": errors[-6:],
+            "image_errors": (buffer.get("errors") or [])[-6:],
             "images_cli": bool(cli),
             "gemini_key": bool(api_key),
         })
     if overall != "cli":
         print(f"[sns_studio] 씬 이미지 소스: {overall} (images CLI={'있음' if cli else '없음'}, "
               f"GEMINI_API_KEY={'있음' if api_key else '없음'})", file=sys.stderr)
-        for err in errors[-3:]:
+        for err in (buffer.get("errors") or [])[-3:]:
             print(f"[sns_studio] 이미지 생성 실패: {err}", file=sys.stderr)
     return paths
 
@@ -1180,12 +1570,25 @@ def _compose_background(size: tuple[int, int]):
     return Image.new("RGB", size, (6, 7, 9))
 
 
-def _scene_crop(base, t_local: float, seg: float, out_size: int, pan_x: float, pan_y: float,
-                zoom_from: float = 1.0, zoom_to: float = 1.12):
-    """켄번즈 줌/팬. base 는 1210 정사각 이미지."""
+def _contain(img, size: int = 1210, bg=(6, 7, 9)):
+    """원본 비율 유지 + 남는 자리는 어둡게 (밈 자막이 잘리지 않게)."""
     from PIL import Image
 
-    progress = max(0.0, min(1.0, t_local / seg))
+    w, h = img.size
+    scale = min(size / w, size / h)
+    new = (max(1, int(w * scale)), max(1, int(h * scale)))
+    canvas = Image.new("RGB", (size, size), bg)
+    canvas.paste(img.resize(new, Image.LANCZOS), ((size - new[0]) // 2, (size - new[1]) // 2))
+    return canvas
+
+
+def _scene_crop(base, t_local: float, seg: float, out_size: int, pan_x: float = 0.0,
+                pan_y: float = 0.0, zoom_from: float = 1.0, zoom_to: float = 1.12,
+                still: bool = False):
+    """켄번즈 줌/팬. base 는 1210 정사각 이미지. 밈 사진은 still=True 로 흔들지 않는다."""
+    from PIL import Image
+
+    progress = 0.0 if still else max(0.0, min(1.0, t_local / max(0.01, seg)))
     eased = 1 - (1 - progress) ** 3
     zoom = zoom_from + (zoom_to - zoom_from) * eased
     bw, bh = base.size
@@ -1199,96 +1602,424 @@ def _scene_crop(base, t_local: float, seg: float, out_size: int, pan_x: float, p
     return base.crop(box).resize((out_size, out_size), Image.BILINEAR)
 
 
-def _render_frame(t: float, script: dict, bases: list, duration: float, size: tuple[int, int],
-                  fonts: dict, punch_at: float = REELS_PUNCH_AT, thumbnail_mode: bool = False):
+_FRAME_CACHE: dict = {}
+
+
+class _MediaSource:
+    """씬 하나의 그림/영상 소스 — 프레임을 필요할 때만 읽는다."""
+
+    _frame_cache: dict[str, Any] = {}
+
+    def __init__(self, item: dict, scene: dict | None = None):
+        self.item = item or {}
+        self.scene = scene or {}
+        self.kind = str(self.item.get("kind") or "image")
+        self.frames: list[Path] = []
+        self.fps = int(self.item.get("fps") or 15)
+        self.clip_duration = float(self.item.get("clip_duration") or 0.0)
+        self._base = None
+        self._last_index = -1
+        self._last_image = None
+        if self.kind == "video":
+            frame_dir = Path(str(self.item.get("frames_dir") or ""))
+            if frame_dir.is_dir():
+                self.frames = sorted(frame_dir.glob("[0-9][0-9][0-9][0-9].jpg"))
+            if not self.frames:
+                self.kind = "image"   # 프레임이 없으면 정지 이미지로 내려간다
+        if self.kind == "image":
+            path = Path(str(self.item.get("path") or ""))
+            if path.is_file():
+                from PIL import Image
+
+                with Image.open(path) as img:
+                    img = img.convert("RGB")
+                    fit = str(self.item.get("fit") or "cover")
+                    self._base = (_square(img) if fit != "contain" else _contain(img))
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.frames) or self._base is not None
+
+    def frame(self, t_local: float, seg: float, out_size: int, still: bool = False):
+        from PIL import Image
+
+        if self.kind == "video" and self.frames:
+            count = len(self.frames)
+            offset = int(max(0.0, t_local) * self.fps) % max(1, count)
+            key = (str(self.frames[0].parent), offset, out_size)
+            cached = _FRAME_CACHE.get(key)
+            if cached is None:
+                with Image.open(self.frames[offset]) as img:
+                    cached = img.convert("RGB").resize((out_size, out_size), Image.BILINEAR)
+                if len(_FRAME_CACHE) > 24:
+                    for old_key in list(_FRAME_CACHE)[:10]:
+                        _FRAME_CACHE.pop(old_key, None)
+                _FRAME_CACHE[key] = cached
+            return cached
+        if self._base is None:
+            self._base = _compose_background((out_size, out_size))
+        keep_still = still or self.kind == "image" and str(self.item.get("fit")) == "contain" \
+            or bool(self.scene.get("still"))
+        return _scene_crop(self._base, t_local, seg, out_size, still=keep_still)
+
+
+def reels_layout(size: tuple[int, int] = REELS_SIZE) -> dict:
+    """릴스 세이프존 계산값 — 테스트와 렌더가 같은 숫자를 쓴다."""
+    w, h = size
+    top_h = int(h * REELS_TOP_BAND)
+    return {
+        "width": w,
+        "height": h,
+        "top_h": top_h,                                     # 사각 씬이 시작하는 y
+        "hook_top": int(h * REELS_TOP_SAFE),                # 인스타 상단 바 아래
+        "hook_bottom": top_h - int(h * REELS_TOP_GAP),      # 씬 위 최소 여백
+        "scene_h": w,                                       # 1:1 씬
+        "punch_top": top_h + w,
+        "punch_bottom_limit": h - int(h * REELS_BOTTOM_SAFE),
+        "safe_bottom": h - int(h * REELS_BOTTOM_SAFE),
+        "brand_y": None,
+    }
+
+
+def _measure(text: str, font, draw) -> tuple[int, int]:
+    if not text:
+        return (0, 0)
+    box = draw.textbbox((0, 0), text, font=font)
+    return (box[2] - box[0], box[3] - box[1])
+
+
+_HOOK_CACHE: dict = {}
+_PUNCH_CACHE: dict = {}
+
+
+def _hook_block(script: dict, w: int, band_h: int, draw) -> tuple[list[str], Any, int]:
+    """후킹을 세이프존 안에 맞춘다 — 3줄 이상으로 넘쳐도 폰트를 줄여 절대 넘치지 않게."""
+    key = (str(script.get("hook") or ""), w, band_h)
+    if key in _HOOK_CACHE:
+        return _HOOK_CACHE[key]
+    result = _hook_block_uncached(script, w, band_h, draw)
+    _HOOK_CACHE[key] = result
+    return result
+
+
+def _hook_block_uncached(script: dict, w: int, band_h: int, draw) -> tuple[list[str], Any, int]:
+    raw = [line for line in str(script.get("hook") or "").split("\n") if line.strip()]
+    max_width = int(w * 0.90)
+    size = int(w * 0.079)
+    min_size = int(w * 0.040)
+    best: tuple[list[str], Any, int] | None = None
+    while size >= min_size:
+        font = _font(size)
+        wrapped: list[str] = []
+        for line in raw:
+            wrapped.extend(_wrap(line, font, max_width, draw))
+        line_h = int(size * 1.22)
+        total = line_h * max(1, len(wrapped))
+        best = (wrapped, font, total)
+        if len(wrapped) <= 4 and total <= band_h:
+            return wrapped, font, total
+        size -= 2
+    return best or ([], _font(min_size), 0)
+
+
+def _punch_block(script: dict, w: int, available: int, draw) -> dict:
+    """하단 펀치라인 블록 — 세이프존 안에 들어가도록 폰트를 줄이고 브랜드는 마지막에 뺀다."""
+    key = (str(script.get("punch_data") or ""), str(script.get("punch_line") or ""), w, available)
+    if key in _PUNCH_CACHE:
+        return _PUNCH_CACHE[key]
+    result = _punch_block_uncached(script, w, available, draw)
+    _PUNCH_CACHE[key] = result
+    return result
+
+
+def _punch_block_uncached(script: dict, w: int, available: int, draw) -> dict:
+    data = str(script.get("punch_data") or "")
+    line = str(script.get("punch_line") or "")
+    brand = str(script.get("brand") or "")
+    data_size, line_size, brand_size = int(w * 0.052), int(w * 0.040), int(w * 0.024)
+    for shrink in range(0, 14):
+        d_size = max(int(w * 0.032), data_size - shrink * 2)
+        l_size = max(int(w * 0.026), line_size - shrink * 2)
+        b_size = max(int(w * 0.018), brand_size - shrink)
+        d_font, l_font, b_font = _font(d_size), _font(l_size), _font(b_size)
+        while d_size > int(w * 0.030) and draw.textlength(data, font=d_font) > w * 0.90:
+            d_size -= 2
+            d_font = _font(d_size)
+        while l_size > int(w * 0.026) and draw.textlength(line, font=l_font) > w * 0.90:
+            l_size -= 2
+            l_font = _font(l_size)
+        # 줄 높이는 잉크 bbox 가 아니라 em 박스 기준 — 그래야 밑줄이 글자를 관통하지 않는다
+        d_line = int(d_size * 1.20)
+        l_line = int(l_size * 1.22)
+        b_line = int(b_size * 1.22)
+        gap = max(10, int(w * 0.012))
+        with_brand = d_line + gap + l_line + gap + b_line
+        without_brand = d_line + gap + l_line
+        if with_brand <= available:
+            return {"data": data, "line": line, "brand": brand, "data_font": d_font,
+                    "line_font": l_font, "brand_font": b_font, "data_line": d_line,
+                    "line_line": l_line, "brand_line": b_line, "gap": gap,
+                    "total": with_brand, "include_brand": True}
+        if without_brand <= available:
+            return {"data": data, "line": line, "brand": "", "data_font": d_font,
+                    "line_font": l_font, "brand_font": b_font, "data_line": d_line,
+                    "line_line": l_line, "brand_line": 0, "gap": gap,
+                    "total": without_brand, "include_brand": False}
+    return {"data": data, "line": line, "brand": "", "data_font": _font(int(w * 0.030)),
+            "line_font": _font(int(w * 0.026)), "brand_font": _font(int(w * 0.018)),
+            "data_line": int(w * 0.036), "line_line": int(w * 0.032), "brand_line": 0,
+            "gap": 10, "total": 0, "include_brand": False}
+
+
+_LABEL_MARGIN = 0.06
+
+
+def _label_xy(pos: str, rect: tuple[int, int, int, int], box: tuple[int, int],
+              margin: float = _LABEL_MARGIN) -> tuple[int, int]:
+    """라벨 상자 좌상단 좌표 — 씬 사각형 안의 9개 지점."""
+    left, top, right, bottom = rect
+    bw, bh = box
+    mw = int((right - left) * margin)
+    mh = int((bottom - top) * margin)
+    x = {
+        "tl": left + mw, "tc": (left + right) // 2 - bw // 2, "tr": right - mw - bw,
+        "ml": left + mw, "mc": (left + right) // 2 - bw // 2, "mr": right - mw - bw,
+        "bl": left + mw, "bc": (left + right) // 2 - bw // 2, "br": right - mw - bw,
+    }.get(pos, left + mw)
+    y = {
+        "tl": top + mh, "tc": top + mh, "tr": top + mh,
+        "ml": (top + bottom) // 2 - bh // 2, "mc": (top + bottom) // 2 - bh // 2,
+        "mr": (top + bottom) // 2 - bh // 2,
+        "bl": bottom - mh - bh, "bc": bottom - mh - bh, "br": bottom - mh - bh,
+    }.get(pos, bottom - mh - bh)
+    return int(x), int(y)
+
+
+def _draw_scene_labels(draw, labels: Sequence[dict], rect: tuple[int, int, int, int],
+                       t_local: float, w: int) -> None:
+    """밈 위에 붙는 한국어 POV 라벨 (흰 라운드 박스 + 검정 굵은 글씨)."""
+    if not labels:
+        return
+    size = max(24, int(w * 0.030))
+    for i, label in enumerate(labels):
+        text = str((label or {}).get("text") or "").strip()
+        if not text:
+            continue
+        appear = 0.10 + i * 0.16
+        alpha = min(1.0, max(0.0, (t_local - appear) / 0.18))
+        if alpha <= 0:
+            continue
+        font = _font(size)
+        tw = draw.textlength(text, font=font)
+        box = (int(tw) + int(size * 0.95), int(size * 1.62))
+        x, y = _label_xy(str(label.get("pos") or "bl"), rect, box)
+        pad_x, pad_y = int(size * 0.48), int(size * 0.31)
+        radius = max(8, int(size * 0.34))
+        # 살짝 떨어진 그림자 → 밈 배경 위에서도 읽힌다
+        draw.rounded_rectangle([x + 3, y + 4, x + box[0] + 3, y + box[1] + 4],
+                               radius=radius, fill=(0, 0, 0, int(140 * alpha)))
+        draw.rounded_rectangle([x, y, x + box[0], y + box[1]], radius=radius,
+                               fill=(255, 255, 255, int(248 * alpha)),
+                               outline=(12, 12, 14, int(255 * alpha)), width=max(2, w // 420))
+        draw.text((x + pad_x, y + pad_y - int(size * 0.06)), text, font=font,
+                  fill=(12, 12, 14, int(255 * alpha)))
+
+
+def _render_frame(t: float, script: dict, sources: Sequence[_MediaSource], duration: float,
+                  size: tuple[int, int], fonts: dict, punch_at: float = REELS_PUNCH_AT,
+                  thumbnail_mode: bool = False):
     from PIL import Image, ImageDraw
 
     w, h = size
-    top_h = int(h * 0.22)
-    scene_h = w
-    frame = _compose_background(size)
-    draw = ImageDraw.Draw(frame)
+    layout = reels_layout(size)
+    top_h = layout["top_h"]
+    scene_h = layout["scene_h"]
+    frame = _compose_background(size).convert("RGBA")
+    draw = ImageDraw.Draw(frame, "RGBA")
 
-    n = len(bases)
+    n = max(1, len(sources))
     seg = duration / n
     idx = min(n - 1, int(t / seg))
     t_local = t - idx * seg
-    # 비트에 맞춘 하드 컷 (크로스페이드는 얼굴이 겹쳐 보여서 쓰지 않는다)
-    scene = _scene_crop(bases[idx], t_local, seg, scene_h, pan_x=(-1) ** idx * 0.6 * idx,
-                        pan_y=0.4 * ((-1) ** idx), zoom_from=1.02 if idx % 2 == 0 else 1.12,
-                        zoom_to=1.14 if idx % 2 == 0 else 1.0)
-    frame.paste(scene, (0, top_h))
+    source = sources[idx]
 
-    # 상단 후킹 (흰색 + 노랑 강조), 첫 0.45초 팝인
-    hook_alpha = min(1.0, t / 0.45)
-    hook_lines = script["hook"].split("\n")
-    hook_size = int(w * 0.079)
-    hook_max = int(w * 0.90)
-    hook_font = _font(hook_size)
-    while hook_size > int(w * 0.05) and any(
-            draw.textlength(line, font=hook_font) > hook_max for line in hook_lines):
-        hook_size -= 2
-        hook_font = _font(hook_size)
-    wrapped: list[str] = []
-    for line in hook_lines:
-        wrapped.extend(_wrap(line, hook_font, hook_max, draw))
-    total_h = len(wrapped) * int(hook_font.size * 1.22)
-    y = top_h // 2 - total_h // 2 + int((1 - hook_alpha) * 18)
-    for i, line in enumerate(wrapped):
+    # ---- 1컷: 움직이는 밈 (정사각 크롭 없이 원본 비율 유지 + 블러 배경은 미리 구워져 있음)
+    scene = source.frame(t_local, seg, scene_h)
+    frame.paste(scene.convert("RGB"), (0, top_h))
+
+    # 씬 위/아래 경계를 살짝 어둡게 — 검은 여백과 붙는 부분을 부드럽게
+    fade = Image.new("RGBA", (w, scene_h), (0, 0, 0, 0))
+    fade_draw = ImageDraw.Draw(fade)
+    for i in range(48):
+        alpha = int(120 * (1 - i / 48))
+        fade_draw.line([(0, i), (w, i)], fill=(6, 7, 9, alpha))
+        fade_draw.line([(0, scene_h - 1 - i), (w, scene_h - 1 - i)], fill=(6, 7, 9, alpha))
+    frame.alpha_composite(fade, (0, top_h))
+
+    # ---- 상단 후킹: 0초부터 100% (첫 프레임이 곧 후킹)
+    band_h = layout["hook_bottom"] - layout["hook_top"]
+    hook_lines, hook_font, total_h = _hook_block(script, w, band_h, draw)
+    hook_size = int(getattr(hook_font, "size", int(w * 0.06)))
+    line_h = int(hook_size * 1.22)
+    y0 = layout["hook_top"] + max(0, (band_h - total_h) // 2)
+    stroke = max(2, w // 300)
+    for i, line in enumerate(hook_lines):
         fill = (255, 255, 255)
-        if i == len(wrapped) - 1:
+        if i == len(hook_lines) - 1:
             fill = (255, 214, 64)
-        color = _text_color(fill, hook_alpha)
-        stroke = max(2, w // 300)
-        y_line = y + i * int(hook_font.size * 1.22)
-        draw.text((w // 2, y_line), line, font=hook_font, fill=color, anchor="mt",
-                  stroke_width=stroke, stroke_fill=color)
+        y_line = y0 + i * line_h
+        draw.text((w // 2, y_line), line, font=hook_font, fill=fill, anchor="mt",
+                  stroke_width=stroke, stroke_fill=fill)
         if thumbnail_mode and i == 0:
-            draw.rectangle([w // 2 - 70, y_line - 16, w // 2 + 70, y_line - 10], fill=(255, 214, 64))
+            draw.rectangle([w // 2 - 70, y_line - 16, w // 2 + 70, y_line - 10],
+                           fill=(255, 214, 64))
 
-    # 씬 캡션 (씬 시작 0.35초 뒤 페이드 인, 씬 영역 하단)
-    if t >= REELS_CAPTION_AT * 0.4:
-        caption = script["scenes"][idx]["caption"]
-        cap_font = _font(int(w * 0.042))
-        cap_alpha = min(1.0, max(0.0, (t_local - 0.12) / 0.35))
-        cap_y = top_h + scene_h - int(w * 0.075)
-        cw = draw.textlength(caption, font=cap_font)
-        pad = int(w * 0.025)
-        draw.rectangle([w // 2 - cw / 2 - pad, cap_y - int(cap_font.size * 0.35),
-                        w // 2 + cw / 2 + pad, cap_y + int(cap_font.size * 1.2)],
-                       fill=(0, 0, 0))
-        draw.text((w // 2, cap_y), caption, font=cap_font,
-                  fill=_text_color((245, 245, 245), cap_alpha), anchor="mt")
+    # ---- 씬 캡션 (컷 직후 바로) + 밈 POV 라벨
+    if t_local >= REELS_CAPTION_AT * 0.4:
+        caption = str((script["scenes"][idx] or {}).get("caption") or "")
+        if caption:
+            cap_font = _font(int(w * 0.040))
+            cap_alpha = min(1.0, max(0.0, (t_local - REELS_CAPTION_AT * 0.4) / 0.22))
+            cap_y = top_h + scene_h - int(w * 0.082)
+            cw = draw.textlength(caption, font=cap_font)
+            pad = int(w * 0.024)
+            draw.rounded_rectangle(
+                [w // 2 - cw / 2 - pad, cap_y - int(cap_font.size * 0.30),
+                 w // 2 + cw / 2 + pad, cap_y + int(cap_font.size * 1.16)],
+                radius=int(w * 0.012), fill=(0, 0, 0, int(205 * cap_alpha)))
+            draw.text((w // 2, cap_y), caption, font=cap_font,
+                      fill=(245, 245, 245, int(255 * cap_alpha)), anchor="mt")
+    labels = list((script["scenes"][idx] or {}).get("labels") or [])
+    # 캡션 바와 겹치지 않게 라벨 영역의 아래쪽을 띄운다
+    _draw_scene_labels(draw, labels, (0, top_h, w, top_h + scene_h - int(w * 0.125)), t_local, w)
 
-    # 하단 데이터 펀치라인
-    bottom_top = top_h + scene_h
-    bottom_h = h - bottom_top
+    # ---- 하단 데이터 펀치라인 (세이프존 안)
+    punch_top = layout["punch_top"]
+    available = layout["punch_bottom_limit"] - punch_top - max(6, int(h * 0.004))
+    block = _punch_block(script, w, available, draw)
     if t >= punch_at:
-        punch_alpha = min(1.0, (t - punch_at) / 0.35)
-        slide = int((1 - punch_alpha) * 26)
-        data_font = _font(int(w * 0.055))
-        line_font = _font(int(w * 0.046))
-        while data_font.size > int(w * 0.036) and draw.textlength(script["punch_data"], font=data_font) > w * 0.86:
-            data_font = _font(data_font.size - 2)
-        brand_font = _font(int(w * 0.026))
-        data_y = bottom_top + int(bottom_h * 0.16) + slide
-        draw.text((w // 2, data_y), script["punch_data"], font=data_font,
-                  fill=_text_color((255, 214, 64), punch_alpha), anchor="mt",
-                  stroke_width=max(2, w // 360), stroke_fill=_text_color((255, 214, 64), punch_alpha))
-        draw.text((w // 2, data_y + int(w * 0.088)), script["punch_line"], font=line_font,
-                  fill=_text_color((240, 240, 240), punch_alpha), anchor="mt")
-        # 밑줄 스윕
-        sweep = int(min(1.0, (t - punch_at) / 0.5) * w * 0.30)
-        draw.rectangle([w // 2 - sweep // 2, data_y + int(w * 0.165),
-                        w // 2 + sweep // 2, data_y + int(w * 0.165) + max(3, w // 270)],
-                       fill=(255, 214, 64))
-        draw.text((w // 2, h - int(bottom_h * 0.14)), script["brand"], font=brand_font,
-                  fill=(150, 150, 150), anchor="mt")
-    else:
-        brand_font = _font(int(w * 0.026))
-        draw.text((w // 2, h - int(bottom_h * 0.22)), script["brand"], font=brand_font,
-                  fill=(110, 110, 110), anchor="mt")
-    return frame
+        punch_alpha = min(1.0, (t - punch_at) / 0.25)
+        slide = int((1 - punch_alpha) * 22)
+        y = punch_top + max(0, (available - block["total"]) // 2) + slide
+        draw.text((w // 2, y), block["data"], font=block["data_font"],
+                  fill=(255, 214, 64, int(255 * punch_alpha)), anchor="mt",
+                  stroke_width=max(2, w // 360),
+                  stroke_fill=(255, 214, 64, int(255 * punch_alpha)))
+        sweep = int(min(1.0, (t - punch_at) / 0.45) * w * 0.26)
+        bar_y = y + block["data_line"] + max(2, int(w * 0.004))
+        draw.rectangle([w // 2 - sweep // 2, bar_y, w // 2 + sweep // 2, bar_y + max(4, w // 240)],
+                       fill=(255, 214, 64, int(235 * punch_alpha)))
+        y2 = y + block["data_line"] + block["gap"]
+        draw.text((w // 2, y2), block["line"], font=block["line_font"],
+                  fill=(240, 240, 240, int(255 * punch_alpha)), anchor="mt")
+        if block["include_brand"]:
+            y3 = y2 + block["line_line"] + block["gap"] // 2
+            draw.text((w // 2, y3), block["brand"], font=block["brand_font"],
+                      fill=(150, 150, 150, int(235 * punch_alpha)), anchor="mt")
+
+    # ---- 브랜드 워터마크 (씬 우상단, 인스타 UI 와 겹치지 않는 자리)
+    brand_font = _font(int(w * 0.021))
+    label = str(script.get("brand") or "claredex.com")
+    tw = draw.textlength(label, font=brand_font)
+    px, py = int(w * 0.020), int(w * 0.022)
+    draw.rounded_rectangle([w - tw - px - 18, top_h + py, w - px, top_h + py + brand_font.size + 12],
+                           radius=8, fill=(0, 0, 0, 120))
+    draw.text((w - px - 9, top_h + py + 4), label, font=brand_font,
+              fill=(235, 235, 235, 205), anchor="rt")
+    return frame.convert("RGB")
+
+
+def _shot_path(script: dict, index: int, prompt: str, assets_dir: Path | None) -> Path:
+    out_dir = _shots_dir(assets_dir) / "shots"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:8]
+    template = re.sub(r"[^0-9A-Za-z_-]+", "", str(script.get("template_id") or "no-template"))
+    return out_dir / f"{script['date']}_{template}_{index}_{digest}.png"
+
+
+def _generate_scene_image(script: dict, index: int, scene: dict, assets_dir: Path | None,
+                          report: dict, skip_existing: bool = True) -> tuple[Path, str, str]:
+    """AI 이미지 한 장 — images CLI → Gemini API → 추상 배경."""
+    prompt = str(scene.get("prompt") or "")
+    path = _shot_path(script, index, prompt, assets_dir)
+    cli = shutil.which("images")
+    api_key = gemini_api_key()
+    better_source = bool(cli or api_key)
+    meta = _read_shot_meta(path) if path.exists() else {}
+    cached_source = str(meta.get("source") or "")
+    reusable = cached_source in REAL_IMAGE_SOURCES or not better_source
+    if skip_existing and path.exists() and path.stat().st_size > 20_000 and reusable:
+        return path, (cached_source or "fallback"), str(meta.get("model") or "")
+    source, model = "fallback", ""
+    if cli:
+        for attempt in range(2):
+            proc = subprocess.run([cli, prompt, "--out", str(path)],
+                                  capture_output=True, text=True,
+                                  cwd=str(config.BASE_DIR.parent))
+            if proc.returncode == 0 and path.exists() and path.stat().st_size > 200_000:
+                source = "cli"
+                break
+            report.setdefault("errors", []).append(
+                f"images CLI: exit {proc.returncode} {(proc.stderr or '').strip()[:160]}")
+            time.sleep(1.0 * (attempt + 1))
+    if source != "cli" and api_key:
+        try:
+            raw, model = _gemini_image_bytes(prompt, api_key)
+            if _save_shot_bytes(raw, path):
+                source = "gemini_api"
+            else:
+                report.setdefault("errors", []).append("gemini: 응답 이미지를 읽지 못함")
+                model = ""
+        except Exception as exc:  # noqa: BLE001 - 추상 배경으로 내려간다
+            report.setdefault("errors", []).append(_safe_error(exc))
+    if source == "fallback":
+        _abstract_backdrop(path, index=index)
+    _write_shot_meta(path, source=source, prompt=prompt, model=model)
+    return path, source, model
+
+
+def _giphy_sources(script: dict, *, allow_fetch: bool, report: dict | None = None,
+                   max_queries: int = 3) -> list[dict]:
+    """씬별 GIPHY 클립을 확보하고 프레임을 뽑는다(실패해도 조용히 빈 값)."""
+    import giphy_clips
+
+    scenes = script.get("scenes") or []
+    wanted: list[str] = []
+    for scene in scenes:
+        wanted.append(str(scene.get("giphy_query") or giphy_clips.query_for_tags(scene.get("tags"))))
+    cached = giphy_clips.cached_clips()
+    fetched: list = []
+    if allow_fetch:
+        try:
+            fetched = giphy_clips.ensure_for_queries(
+                wanted, limit=4, exclude=script.get("recent_giphy_ids") or (),
+                max_queries=max_queries)
+        except Exception as exc:  # noqa: BLE001 - 오프라인이어도 렌더는 계속
+            if report is not None:
+                report.setdefault("errors", []).append(f"giphy: {exc}")
+    pool = {c.id: c for c in (cached + fetched)}
+    clips = list(pool.values())
+    used: list[str] = []
+    media: list[dict] = []
+    for i, scene in enumerate(scenes):
+        query = wanted[i] if i < len(wanted) else ""
+        clip = giphy_clips.pick_clip(clips, prefer_query=query,
+                                     exclude=list(script.get("recent_giphy_ids") or []) + used,
+                                     seed=f"{script.get('date')}|{script.get('template_id')}|{i}")
+        frames = giphy_clips.extract_frames(clip) if clip is not None else None
+        if clip is None or frames is None:
+            media.append({"kind": "", "source": "none"})
+            continue
+        used.append(clip.id)
+        media.append({"kind": "video", "source": "giphy", "path": str(clip.path),
+                      "frames_dir": frames["dir"], "fps": frames["fps"],
+                      "clip_duration": frames["clip_duration"],
+                      "giphy_id": clip.id, "giphy_query": clip.query,
+                      "duration": clip.duration, "width": clip.width, "height": clip.height})
+    if report is not None:
+        report["giphy_ids"] = used
+        report["giphy_available"] = len(clips)
+    return media
 
 
 def generate_reels_video(out_path: str | Path, script: dict | None = None,
@@ -1300,35 +2031,83 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
                          duration: float = REELS_DURATION,
                          audio: bool = True,
                          generate_images: bool = True,
+                         giphy: bool = True,
+                         use_memes: bool = True,
                          thumbnail_path: str | Path | None = None,
                          crf: int = 20) -> dict:
-    """1080x1920 H.264+AAC MP4 를 실제로 만든다. 반환값에 경로·규격·썸네일이 들어 있다."""
+    """1080x1920 H.264+AAC MP4 를 실제로 만든다. 반환값에 경로·규격·썸네일이 들어 있다.
+
+    씬 소스 우선순위: GIPHY 움직이는 밈 → assets/memes/ 정지 밈 → AI 이미지 → 추상 배경.
+    """
     from PIL import Image
 
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     script = script or build_reels_script(date, market_data, duration)
+    duration = float(script.get("duration") or duration)
     punch_at = float(script.get("punch_at") or min(REELS_PUNCH_AT, max(0.0, duration - REELS_PUNCH_TAIL)))
-    bases: list = []
-    image_report: dict = {}
-    if generate_images:
-        for path in generate_scene_images(script, Path(assets_dir) if assets_dir else None,
-                                          report=image_report):
-            with Image.open(path) as shot:
-                bases.append(_square(shot.convert("RGB")))
-    else:
-        image_report["image_source"] = "disabled"
-    if not bases:
-        for i in range(len(script["scenes"])):
-            fallback = Path(tempfile.mkdtemp(prefix="sns-shot-")) / f"{i}.png"
+    report: dict = {}
+    media: list[dict] = []
+
+    # ① GIPHY 움직이는 밈
+    if giphy:
+        try:
+            media = _giphy_sources(script, allow_fetch=True, report=report)
+        except Exception as exc:  # noqa: BLE001
+            report.setdefault("errors", []).append(f"giphy: {exc}")
+            media = []
+    if len(media) != len(script.get("scenes") or []):
+        fixed = [{"kind": "", "source": "none"} for _ in script.get("scenes") or []]
+        for i, item in enumerate(media[:len(fixed)]):
+            if item.get("kind"):
+                fixed[i] = item
+        media = fixed
+
+    # ② 정지 밈 / ③ AI 이미지 / ④ 추상 배경
+    for i, scene in enumerate(script.get("scenes") or []):
+        if media[i].get("kind"):
+            continue
+        meme_path = Path(str(scene.get("meme_path") or ""))
+        if use_memes and meme_path.is_file():
+            media[i] = {"kind": "image", "source": "meme", "path": str(meme_path),
+                        "fit": scene.get("meme_fit") or "cover", "meme_id": scene.get("meme_id")}
+            continue
+        if generate_images:
+            path, source, model = _generate_scene_image(script, i, scene, Path(assets_dir) if assets_dir else None, report)
+            if model and model not in report.setdefault("models", []):
+                report["models"].append(model)
+            if path.is_file() and path.stat().st_size > 20_000:
+                media[i] = {"kind": "image", "source": source, "path": str(path), "fit": "cover"}
+                continue
+        fallback = Path(tempfile.mkdtemp(prefix="sns-shot-")) / f"{i}.png"
+        try:
+            import meme_library
+
+            cards = meme_library.ensure_fallback()
+            fallback = Path(cards[i % len(cards)].path)
+        except Exception:  # noqa: BLE001
             _abstract_backdrop(fallback, index=i)
-            bases.append(_square(Image.open(fallback).convert("RGB")))
+        media[i] = {"kind": "image", "source": "fallback", "path": str(fallback), "fit": "cover"}
+
+    sources = [_MediaSource(item, scene) for item, scene in zip(media, script.get("scenes") or [])]
+    if not all(src.ready for src in sources):
+        blank = []
+        for i, src in enumerate(sources):
+            if src.ready:
+                blank.append(src)
+                continue
+            path = Path(tempfile.mkdtemp(prefix="sns-shot-")) / f"{i}.png"
+            _abstract_backdrop(path, index=i)
+            blank.append(_MediaSource({"kind": "image", "path": str(path), "fit": "cover"}))
+        sources = blank
+    script["media"] = media
 
     fonts = {"bold": _font(64), "base": _font(48)}
     total_frames = max(1, int(round(duration * fps)))
-    thumb_frame = int(round(min(duration - 0.2, punch_at + 0.9) * fps))
+    thumb_frame = int(round(min(duration - 0.2, punch_at + 0.7) * fps))
     thumbnail_path = Path(thumbnail_path) if thumbnail_path else out_path.with_name(out_path.stem + "_thumb.png")
     wav_path: Path | None = None
+    code, stderr = 0, ""
     with tempfile.TemporaryDirectory(prefix="sns-reels-") as tmp:
         if audio:
             wav_path = _synthesize_beat(Path(tmp) / "beat.wav", duration, punch_at=punch_at)
@@ -1339,9 +2118,9 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
             cmd += ["-i", str(wav_path)]
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
                 "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2",
-                "-movflags", "+faststart"]
+                "-movflags", "+faststart", "-g", str(max(15, fps)), "-tune", "zerolatency"]
         if wav_path:
-            cmd += ["-c:a", "aac", "-b:a", "128k", "-ar", "44100"]
+            cmd += ["-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2"]
         cmd += ["-shortest", str(out_path)]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE)
@@ -1349,7 +2128,7 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
         try:
             for i in range(total_frames):
                 t = i / fps
-                frame = _render_frame(t, script, bases, duration, size, fonts, punch_at=punch_at)
+                frame = _render_frame(t, script, sources, duration, size, fonts, punch_at=punch_at)
                 if i == thumb_frame:
                     frame.save(thumbnail_path)
                 proc.stdin.write(frame.tobytes())
@@ -1360,21 +2139,33 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
     if code != 0:
         raise RuntimeError(f"ffmpeg 렌더 실패 (exit {code}): {stderr[-800:]}")
     if not thumbnail_path.exists():
-        extract_frame(out_path, min(punch_at + 0.9, duration - 0.2), thumbnail_path)
+        extract_frame(out_path, min(punch_at + 0.7, duration - 0.2), thumbnail_path)
     info = probe_media(out_path)
+    levels = audio_levels(out_path)
+    sources_used = [m.get("source") for m in media]
     info.update({
         "thumbnail": str(thumbnail_path),
         "duration_target": duration,
         "fps_target": fps,
         "audio": bool(wav_path),
-        "image_source": image_report.get("image_source", "fallback"),
-        "image_sources": image_report.get("image_sources") or [],
-        "image_models": image_report.get("image_models") or [],
-        "image_errors": image_report.get("image_errors") or [],
-        "images_cli": image_report.get("images_cli"),
-        "gemini_key": image_report.get("gemini_key"),
-        "script": {k: script[k] for k in ("date", "hook", "punch_data", "punch_line", "caption")},
+        "audio_levels": levels,
+        "audio_ok": bool(levels.get("max_db", -999) > -40) if audio else False,
+        "image_source": ("giphy" if "giphy" in sources_used else
+                         next((s for s in sources_used if s in ("meme", "cli", "gemini_api")),
+                              "fallback")),
+        "scene_sources": sources_used,
+        "image_models": report.get("models") or [],
+        "image_errors": (report.get("errors") or [])[-6:],
+        "giphy_ids": [m.get("giphy_id") for m in media if m.get("giphy_id")],
+        "giphy_queries": [m.get("giphy_query") for m in media if m.get("giphy_query")],
+        "meme_ids": [m.get("meme_id") for m in media if m.get("meme_id")],
+        "template_id": script.get("template_id"),
+        "layout": {k: v for k, v in reels_layout(size).items() if v is not None},
+        "script": {k: script.get(k) for k in ("date", "template_id", "hook", "punch_data",
+                                               "punch_line", "caption")},
     })
+    if not info.get("audio_codec") and audio and levels.get("max_db", 0) > -40:
+        info["audio_note"] = "aac 트랙 없음 — ffmpeg 오디오 매핑 확인 필요"
     return info
 
 
@@ -1454,6 +2245,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-images", action="store_true", help="이미지 생성 건너뛰기 (기존 컷 재사용)")
     parser.add_argument("--no-audio", action="store_true", help="오디오 트랙 없이 렌더")
     parser.add_argument("--duration", type=float, default=REELS_DURATION)
+    parser.add_argument("--template", default=None, help="릴스 템플릿 id 강제 지정")
+    parser.add_argument("--no-giphy", action="store_true", help="GIPHY 클립 없이 (정지 밈/AI)")
+    parser.add_argument("--recent-template", action="append", default=[],
+                        help="최근 쓴 템플릿 id (여러 번 지정) — 로테이션 미리보기")
     parser.add_argument("--json", action="store_true", help="결과 JSON 만 출력")
     args = parser.parse_args(argv)
 
@@ -1481,9 +2276,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     out_path = Path(args.out) if args.out else Path(config.DATA_DIR) / f"claredex_reels_{day:%Y%m%d}.mp4"
-    info = generate_reels_video(out_path, market_data=payload, date=day,
+    script = build_reels_script(day, payload, template_id=args.template,
+                                recent_templates=args.recent_template or None)
+    info = generate_reels_video(out_path, script=script, market_data=payload, date=day,
                                 generate_images=not args.no_images, audio=not args.no_audio,
-                                duration=args.duration,
+                                giphy=not args.no_giphy, duration=args.duration,
                                 thumbnail_path=args.thumb)
     if args.json:
         print(json.dumps(info, ensure_ascii=False, indent=2, default=str))
@@ -1493,8 +2290,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"규격  : {info.get('width')}x{info.get('height')} · {info.get('video_codec')} · "
               f"{info.get('audio_codec') or '무음'} · {info.get('duration', 0):.2f}s · "
               f"{info['size_bytes'] / 1024 / 1024:.1f}MB")
-        print(f"이미지: {info.get('image_source')} "
-              f"{'/'.join(info.get('image_models') or []) or ''}".strip())
+        print(f"템플릿: {info.get('template_id')} · 씬 {', '.join(info.get('scene_sources') or [])}")
+        print(f"오디오: {info.get('audio_codec') or '없음'} "
+              f"{(info.get('audio_levels') or {}).get('max_db', '-')}dB")
         print("\n" + info["script"]["caption"])
     return 0
 
