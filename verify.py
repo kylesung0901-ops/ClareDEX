@@ -350,6 +350,9 @@ def server_checks(port: int) -> None:
               "알림 미리보기 [예시] 배지 명시 (실제 오늘 S등급이 있으면 숨김)")
         check("DART 국내주식 공시 연동 준비 중입니다" in html and "[출시 알림·종목 요청하기]" in html,
               "국내주식 탭: 빈 목록 대신 준비 중 안내 + 종목 요청")
+        check('state.category === "kr-stock" && !state.posts.some((p) => p.category === "kr-stock")' in html
+              and "ensureCategoryPosts" in html and "조건에 맞는 국내주식 공시가 없습니다" in html,
+              "국내주식 탭: kr-stock 글이 있으면 카드, 0건일 때만 준비 중 안내")
         check('id="detailCtaRow"' in html and "1:1 문의 · 이 발표 해석 물어보기" in html
               and 'id="detailSignup"' in html,
               "상세 모달 하단 고정: 1:1 문의 · 내 종목 푸시")
@@ -683,6 +686,32 @@ def server_checks(port: int) -> None:
         macro = json.loads(raw)
         check(status == 200 and macro["posts"] and all(p["category"] == "macro" for p in macro["posts"]),
               "GET /api/posts?category=macro 필터")
+
+        # --- PR #38: 국내주식(kr-stock) 글이 실제 피드에 노출되는가
+        kr_fixture = content.dart_post(
+            {"corp_name": "월덱스", "report_nm": "주요사항보고서(자기주식취득신탁계약해지결정)",
+             "rcept_no": f"20261202{int(time.time()) % 100000:05d}", "rcept_dt": "20261202",
+             "market": "코스닥",
+             "link": f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo=verify-kr-{int(time.time())}",
+             "published_kst": config.parse_kst("2026-12-02T11:49:00+09:00")},
+            config.iso_kst(),
+            source_text="계약금액(원) 해지 전 20,000,000,000 보통주식 723,553 비율(%) 4.38",
+        )
+        kr_fixture.update(created_at=config.iso_kst(), is_member_early=False)
+        kr_report = content.evaluate_quality(kr_fixture)
+        kr_fixture["quality_score"], kr_fixture["quality_flags"] = kr_report["score"], kr_report["flags"]
+        kr_fixture["status"] = content.quality_gate(kr_fixture)
+        with db.session() as conn:
+            kr_id, kr_created = db.insert_post(conn, kr_fixture)
+        status, _, raw = http(base + "/api/posts?category=kr-stock")
+        kr = json.loads(raw)
+        check(status == 200 and kr_created and kr.get("count", 0) >= 1
+              and all(p["category"] == "kr-stock" for p in kr.get("posts") or [])
+              and any(p["id"] == kr_id for p in kr.get("posts") or []),
+              "GET /api/posts?category=kr-stock → DART 국내주식 글 노출", f"{kr.get('count')}건")
+        with db.session() as conn:
+            conn.execute("DELETE FROM posts WHERE id = ?", (kr_id,))
+            conn.commit()
 
         status, _, raw = http(base + "/api/posts?importance=S")
         s_only = json.loads(raw)
@@ -2623,6 +2652,99 @@ def realtime_source_checks() -> None:
           "노동부 피드: 지표만 통과(개별 단속 보도자료 제외)")
     check(content.rss_skip("sec_press", "SEC Investor Advisory Committee to Host Dec. 3 Virtual Meeting") is True,
           "SEC 보도자료: 자문위원회·회의 공지 제외")
+
+    # ---- PR #38: DART 국내주식 공시 (RSS 파서 · 중요도 · 본문 수치 · 초안 보류)
+    import collector  # noqa: E402
+
+    check(config.DART_RSS_URL.startswith("https://dart.fss.or.kr/")
+          and hasattr(config, "DART_API_KEY") and callable(config.dart_api_key),
+          "DART 설정: 공식 RSS + DART_API_KEY(선택) 지원")
+    dart_xml = ("<rss><channel>"
+                "<item><title>(코스닥)월덱스 - 주요사항보고서(자기주식취득신탁계약해지결정)</title>"
+                "<link>https://dart.fss.or.kr/api/link.jsp?rcpNo=20261202000096</link>"
+                "<category>코스닥</category><pubDate>Wed, 02 Dec 2026 02:49:00 GMT</pubDate></item>"
+                "<item><title>(유가)삼성전자 - 주식소각결정</title>"
+                "<link>https://dart.fss.or.kr/api/link.jsp?rcpNo=20261202000111</link>"
+                "<category>유가</category><pubDate>Wed, 02 Dec 2026 02:40:00 GMT</pubDate></item>"
+                "</channel></rss>")
+    dart_rows = collector.parse_dart_rss(dart_xml)
+    check(len(dart_rows) == 2 and dart_rows[0]["corp_name"] == "월덱스"
+          and dart_rows[0]["report_nm"] == "주요사항보고서(자기주식취득신탁계약해지결정)"
+          and dart_rows[0]["rcept_no"] == "20261202000096"
+          and dart_rows[0]["link"].endswith("rcpNo=20261202000096")
+          and config.fmt_kst(dart_rows[0]["published_kst"], "%H:%M") == "11:49",
+          "DART 오늘의 공시 RSS 파싱: 시장·회사·공시명·접수번호·KST 시각",
+          f"{len(dart_rows)}건")
+    check(content.dart_importance("상장폐지") == "S"
+          and content.dart_importance("주요사항보고서(유상증자결정)") == "A"
+          and content.dart_importance("증권발행실적보고서") == "B"
+          and content.dart_importance("최대주주등소유주식변동신고서") == "B",
+          "DART 중요도 S/A/B (상장폐지 S · 유상증자 A · 반복 공시 B)")
+    check("삼성전자" in content.dart_company_tags("삼성전자")
+          and "SK하이닉스" in content.dart_company_tags("SK하이닉스")
+          and "현대차" in content.dart_company_tags("현대자동차"),
+          "DART 주요 대기업·관심종목 태그")
+
+    dart_row = {"corp_name": "월덱스", "report_nm": "주요사항보고서(자기주식취득신탁계약해지결정)",
+                "rcept_no": "20261202000096", "rcept_dt": "20261202", "market": "코스닥",
+                "link": "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261202000096",
+                "published_kst": config.parse_kst("2026-12-02T11:49:00+09:00")}
+    dart_body = ("자기주식취득 신탁계약 해지 결정 1. 계약금액(원) 해지 전 20,000,000,000 해지 후 - "
+                 "해지 전 자기주식 보유현황 보통주식 723,553 비율(%) 4.38")
+    dart_post = content.dart_post(dart_row, config.iso_kst(), source_text=dart_body)
+    dart_report = content.evaluate_quality(dart_post)
+    dart_post["quality_score"], dart_post["quality_flags"] = dart_report["score"], dart_report["flags"]
+    check(dart_post["category"] == "kr-stock" and dart_post["source_name"] == "금감원 DART"
+          and dart_post["source_grade"] == "1차 공식" and dart_post["topic"] == "kr-filing"
+          and dart_post["importance"] in ("S", "A") and dart_post["key_numbers"]
+          and dart_post["affected_assets"] and dart_post["conclusion"],
+          "DART 글: kr-stock · 금감원 DART · 1차 공식 · kr-filing · S/A · 원문 수치",
+          f"{dart_post['importance']} · {dart_post['key_numbers'][0][:40]}")
+    check(content.quality_gate(dart_post) == "published"
+          and not content.boilerplate_hits(" ".join(dart_post["summary_lines"])),
+          "DART 글: 본문 수치 있으면 발행(템플릿 상용구 없음)")
+    dart_held = content.dart_post(dart_row, config.iso_kst(), source_text="")
+    held_report = content.evaluate_quality(dart_held)
+    dart_held["quality_score"], dart_held["quality_flags"] = held_report["score"], held_report["flags"]
+    check(content.quality_gate(dart_held) == "draft", "DART 글: 본문을 못 읽으면 초안 보류")
+
+    # ---- PR #38: 거래소 공지 (상장·상폐·입출금·네트워크만 · 이벤트/완료 제외)
+    check(content.exchange_notice_kind("케이젠(KGEN) 신규 거래지원 안내 (BTC, USDT 마켓)") == "listing"
+          and content.exchange_notice_kind("만트라(MANTRA) 거래지원 종료 안내 (12/14 15:00)") == "delisting"
+          and content.exchange_notice_kind("만트라(MANTRA) 출금 일시 중지 안내 (12/02 오후 6시~)")
+          == "deposit_withdrawal"
+          and content.exchange_notice_kind("스택스(STX) 네트워크 업그레이드 안내") == "network_upgrade"
+          and content.exchange_notice_kind("바빌론(BABY) 입출금 일시 중단 안내 (완료)") is None
+          and content.exchange_notice_kind("[HELLO, RLUSD!] 거래하고 경품 받아가세요! (이벤트 종료)") is None,
+          "거래소 공지 선별: 상장·상폐·입출금·네트워크만 (이벤트·점검 완료 제외)")
+    ex_post = content.exchange_notice_post(
+        {"exchange": "bithumb", "notice_id": "1655991",
+         "title": "만트라(MANTRA) 출금 일시 중지 안내 (12/02 오후 6시~)",
+         "url": "https://feed.bithumb.com/notice/1655991",
+         "published_kst": config.parse_kst("2026-12-02T10:30:00+09:00"), "category": "입출금"},
+        config.iso_kst())
+    check(ex_post["category"] == "coin" and ex_post["topic"] == "exchange-notice"
+          and ex_post["source_grade"] == "거래소 공식" and ex_post["importance"] == "A"
+          and ex_post["key_numbers"] and ex_post["affected_assets"] == ["MANTRA"]
+          and ex_post["conclusion"].startswith("빗썸"),
+          "거래소 공지 글: coin · exchange-notice · 거래소 공식 · 결론·수치·영향 자산",
+          str(ex_post["key_numbers"]))
+    upbit_payload = {"success": True, "data": {"notices": [
+        {"listed_at": "2026-11-27T16:02:33+09:00", "id": 6834,
+         "title": "케이젠(KGEN), 플레어(FLR) 신규 거래지원 안내 (BTC, USDT 마켓)", "category": "거래"}]}}
+    upbit_rows = collector.parse_upbit_notices(upbit_payload, "trade")
+    bithumb_rows = collector.parse_bithumb_notices([
+        {"categories": ["입출금"], "title": "만트라(MANTRA) 출금 일시 중지 안내 (12/02 오후 6시~)",
+         "pc_url": "https://feed.bithumb.com/notice/1655991", "published_at": "2026-12-02 10:30:00"}])
+    binance_rows = collector.parse_binance_articles([
+        {"id": 290397, "code": "verify-binance-code",
+         "title": "Notice of Removal of Spot Trading Pairs - 2026-11-20"}], 161)
+    check(len(upbit_rows) == 1 and upbit_rows[0]["url"] == "https://upbit.com/service_center/notice?id=6834"
+          and len(bithumb_rows) == 1 and bithumb_rows[0]["category"] == "입출금"
+          and len(binance_rows) == 1
+          and binance_rows[0]["url"].endswith("/detail/verify-binance-code"),
+          "거래소 공식 응답 파서: 업비트 · 빗썸 · 바이낸스",
+          "업비트/빗썸/바이낸스 각 1건")
 
     # ---- 급변 속보 신호 → 글
     def market(btc_delta: float = -0.5, eth_delta: float = 0.4,

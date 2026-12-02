@@ -24,6 +24,7 @@ import argparse
 import gzip
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -86,6 +87,23 @@ def http_get(
 def http_json(url: str, headers: dict[str, str] | None = None, timeout: int = config.HTTP_TIMEOUT) -> object:
     raw = http_get(url, headers=headers, timeout=timeout)
     return json.loads(raw.decode("utf-8-sig"))
+
+
+def decode_html(raw: bytes) -> str:
+    """HTML 바이트를 문서가 선언한 문자셋으로 읽는다.
+
+    DART 공시 원문은 같은 서버에서도 UTF-8 문서와 EUC-KR(MS949) 문서가 섞여 내려온다.
+    문자셋을 무시하고 UTF-8 로 읽으면 한글이 깨져 본문 수치 문장이 사라진다.
+    """
+    head = raw[:4096].decode("ascii", "ignore").lower()
+    match = re.search(r'charset=["\']?([\w-]+)', head)
+    charset = (match.group(1) if match else "utf-8").lower()
+    if charset in ("euc-kr", "euc_kr", "ks_c_5601-1987", "ms949", "cp949", "ksc5601"):
+        charset = "cp949"
+    try:
+        return raw.decode(charset, "replace")
+    except LookupError:
+        return raw.decode("utf-8", "replace")
 
 
 # ------------------------------------------------------------------ 원문 본문 읽기
@@ -331,13 +349,21 @@ def fetch_rss(source_key: str, limit: int = 5) -> list[dict]:
     return items[:limit]
 
 
-# ------------------------------------------------------------------ OpenDART / ECOS (키 필요)
+# ------------------------------------------------------------------ 금감원 DART 국내 공시
+# 1) DART_API_KEY 가 있으면 OpenDART(list.json)로 접수번호·회사명·공시명·접수일을 받는다.
+# 2) 키가 없어도 금감원 '오늘의 공시' RSS 로 같은 항목(시장·회사명·공시명·접수번호·공시 시각 KST)을
+#    받을 수 있다 — 키 없이도 국내 공시가 실제로 흐른다.
+# 본문은 공시 뷰어(main.do → report/viewer.do)에서 문단·수치를 읽는다. 못 읽으면 초안으로 보류.
+
+DART_RSS_ITEM_LIMIT = 60
+DART_MAJOR_LIMIT = 6      # 한 번에 본문까지 읽을 중요 공시 수(원문 서버 부담 제한)
+DART_TITLE_RE = re.compile(r"^\(([^)]*)\)\s*(.+?)\s+-\s+(.+)$")
 
 
-def fetch_dart(limit: int = 3) -> list[dict]:
-    key = os.environ.get("OPENDART_API_KEY", "").strip()
+def fetch_dart_api(limit: int = 3) -> list[dict]:
+    """OpenDART list.json — DART_API_KEY(또는 OPENDART_API_KEY)가 있을 때만."""
+    key = config.dart_api_key()
     if not key:
-        log("[OpenDART] OPENDART_API_KEY 미설정 — 건너뜀 (키 발급 후 .env 에 추가하면 국내 공시가 자동 수집됩니다)")
         return []
     bgn = (config.now_kst() - timedelta(days=7)).strftime("%Y%m%d")
     url = (
@@ -353,8 +379,112 @@ def fetch_dart(limit: int = 3) -> list[dict]:
         log(f"[OpenDART] 응답 상태 {data.get('status')} {data.get('message')}")  # type: ignore[union-attr]
         return []
     rows = (data.get("list") or [])[:limit]  # type: ignore[union-attr]
+    for row in rows:
+        row["link"] = config.DART_REPORT_URL.format(rcept_no=row.get("rcept_no") or "")
     log(f"[OpenDART] 최근 공시 {len(rows)}건 수신")
     return rows
+
+
+def parse_dart_rss(xml_text: str, limit: int = DART_RSS_ITEM_LIMIT) -> list[dict]:
+    """'오늘의 공시' RSS XML → 공시 항목 목록(테스트에서도 같은 파서를 쓴다)."""
+    root = ET.fromstring(xml_text)
+    items: list[dict] = []
+    for node in root.findall(".//item"):
+        title = (node.findtext("title") or "").strip()
+        link = (node.findtext("link") or "").strip()
+        market = (node.findtext("category") or "").strip()
+        pub = (node.findtext("pubDate") or "").strip()
+        if not title:
+            continue
+        match = DART_TITLE_RE.match(title)
+        if match:
+            market = match.group(1).strip() or market
+            corp, report = match.group(2).strip(), match.group(3).strip()
+        elif " - " in title:
+            corp, report = [part.strip() for part in title.split(" - ", 1)]
+        else:
+            corp, report = "", title
+        rcept = re.search(r"rcpNo=(\d+)", link)
+        try:
+            published = config.kst_from_utc_string(pub) if pub else None
+        except Exception:  # noqa: BLE001
+            published = None
+        items.append({
+            "corp_name": corp,
+            "report_nm": report,
+            "rcept_no": rcept.group(1) if rcept else "",
+            "rcept_dt": (rcept.group(1)[:8] if rcept else (published.strftime("%Y%m%d") if published else "")),
+            "market": market,
+            "link": config.DART_REPORT_URL.format(rcept_no=rcept.group(1)) if rcept else link,
+            "published_kst": published,
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+def fetch_dart_rss(limit: int = DART_RSS_ITEM_LIMIT) -> list[dict]:
+    """금감원 DART '오늘의 공시' RSS — 제목이 '(시장)회사 - 공시명' 형태로 들어온다."""
+    raw = http_get(config.DART_RSS_URL, headers={"Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8"})
+    items = parse_dart_rss(decode_html(raw), limit=limit)
+    log(f"[DART] 오늘의 공시 RSS {len(items)}건 수신")
+    return items
+
+
+def dart_report_text(rcept_no: str) -> str:
+    """공시 원문 뷰어 본문 텍스트. 실패하면 빈 문자열(⇒ 초안 보류 사유)."""
+    rcept_no = re.sub(r"\D", "", str(rcept_no or ""))
+    if not rcept_no:
+        return ""
+    headers = {"Referer": "https://dart.fss.or.kr/"}
+    try:
+        page = http_get(config.DART_MAIN_URL.format(rcept_no=rcept_no), headers=headers)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[DART] 공시 화면 읽기 실패 {rcept_no}: {exc}")
+        return ""
+    main_html = decode_html(page)
+    # 뷰어가 처음 여는 문서 호출: viewDoc("<rcpNo>", "<dcmNo>", "<eleId>", "<offset>", "<length>", "<dtd>", "")
+    call = re.search(
+        r'viewDoc\(\s*"%s"\s*,\s*"(\d+)"\s*,\s*"(\d*)"\s*,\s*"(\d*)"\s*,\s*"(\d*)"\s*,\s*"([\w.]+)"' % re.escape(rcept_no),
+        main_html,
+    )
+    if not call:
+        log(f"[DART] 공시 뷰어 문서 번호를 찾지 못함 {rcept_no}")
+        return ""
+    dcm, ele, offset, length, dtd = call.groups()
+    viewer_url = (f"{config.DART_VIEWER_URL}?rcpNo={rcept_no}&dcmNo={dcm}&eleId={ele or 0}"
+                  f"&offset={offset or 0}&length={length or 0}&dtd={dtd}")
+    try:
+        viewer = http_get(viewer_url, headers=headers, retries=1)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[DART] 공시 본문 읽기 실패 {rcept_no}: {exc}")
+        return ""
+    text = _clean_article_junk(_strip_tags(decode_html(viewer)))
+    time.sleep(0.25)  # 원문 서버에 부담을 주지 않는다
+    return text[:ARTICLE_TEXT_LIMIT]
+
+
+def collect_dart_posts(verified_at: str, api_limit: int = 3,
+                       major_limit: int = DART_MAJOR_LIMIT) -> tuple[list[dict], str]:
+    """국내 공시 글 목록 + 수집 상태. 키가 있으면 OpenDART, 없으면 공식 RSS 로 동작한다."""
+    rows: list[dict] = []
+    origin = "rss"
+    if config.dart_api_key():
+        rows = fetch_dart_api(limit=api_limit)
+        origin = "api"
+    if not rows:
+        all_rows = fetch_dart_rss()
+        rows = [row for row in all_rows if content.dart_is_major(row.get("report_nm") or "")][:major_limit]
+        origin = "rss"
+    posts: list[dict] = []
+    read = 0
+    for row in rows:
+        body = dart_report_text(row.get("rcept_no") or "")
+        read += 1 if body else 0
+        posts.append(content.dart_post(row, verified_at, source_text=body))
+    status = f"ok ({origin} {len(rows)}건 · 본문 {read}건)" if rows else "none (중요 공시 없음)"
+    log(f"[DART] {status}")
+    return posts, status
 
 
 def fetch_ecos() -> dict | None:
@@ -378,6 +508,218 @@ def fetch_ecos() -> dict | None:
     last = rows[-1]
     log(f"[ECOS] 한국은행 기준금리 {last.get('TIME')} = {last.get('DATA_VALUE')}% (출처: 한국은행 ECOS)")
     return last
+
+
+# ------------------------------------------------------------------ 거래소 공지 (업비트 · 빗썸 · 바이낸스)
+# 2026-12-02 실측: 빗썸·바이낸스 공식 피드는 어디서나 응답하고, 업비트 공지 API(api-manager)는
+# 국내 회선에서만 열린다(해외 데이터센터 IP 는 Cloudflare 403). 그래서 업비트는 실패를 기록하고
+# 나머지 거래소 수집을 계속한다 — 한 곳이 막혀도 피드는 멈추지 않는다.
+
+EXCHANGE_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8",
+}
+UPBIT_HEADERS = dict(EXCHANGE_HEADERS, Referer="https://upbit.com/", Origin="https://upbit.com")
+EXCHANGE_NOTICE_LIMIT = 4      # 거래소당 한 번에 글 후보로 담을 공지 수(최신순)
+BINANCE_DETAIL_LIMIT = 8       # 본문까지 읽을 바이낸스 공지 수
+
+
+def _kst(value: str) -> datetime | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=config.KST)
+    return dt.astimezone(config.KST)
+
+
+def parse_upbit_notices(payload: object, category: str = "") -> list[dict]:
+    """업비트 announcements 응답 → 공지 목록.
+
+    응답 모양: {"success": true, "data": {"notices": [{"id", "title", "listed_at", "category"}]}}
+    """
+    notices = ((payload or {}).get("data") or {}).get("notices") or []  # type: ignore[union-attr]
+    out: list[dict] = []
+    for row in notices:
+        notice_id = row.get("id")
+        title = str(row.get("title") or "").strip()
+        if not title or notice_id is None:
+            continue
+        out.append({
+            "exchange": "upbit",
+            "notice_id": notice_id,
+            "title": title,
+            "url": config.UPBIT_NOTICE_URL.format(id=notice_id),
+            "published_kst": _kst(str(row.get("listed_at") or row.get("first_listed_at") or "")),
+            "category": str(row.get("category") or category),
+        })
+    return out
+
+
+def fetch_upbit_notices(per_category: int = 20) -> list[dict]:
+    """업비트 공지사항 — 카테고리 trade(거래)·wallet(입출금)·maintenance(점검)."""
+    out: list[dict] = []
+    errors: list[str] = []
+    for category in config.UPBIT_NOTICE_CATEGORIES:
+        url = (f"{config.UPBIT_ANNOUNCEMENTS_URL}?category={category}&os=web"
+               f"&page=1&per_page={per_category}")
+        try:
+            data = http_json(url, headers=UPBIT_HEADERS, timeout=15)
+        except Exception as exc:  # noqa: BLE001 — 카테고리 하나가 막혀도 나머지를 본다
+            errors.append(f"{category}: {exc}")
+            continue
+        out.extend(parse_upbit_notices(data, category))
+    if errors:
+        log(f"[업비트] 카테고리 실패: {'; '.join(errors)[:200]}")
+    if not out and errors:
+        raise FetchError("업비트 공지 API 접근 실패 — " + "; ".join(errors)[:240])
+    log(f"[업비트] 공지 {len(out)}건 수신")
+    return out
+
+
+def parse_bithumb_notices(rows: object) -> list[dict]:
+    """빗썸 공지 JSON(배열) → 공지 목록"""
+    items = rows if isinstance(rows, list) else ((rows or {}).get("data") or [])  # type: ignore[union-attr]
+    out: list[dict] = []
+    for row in items:
+        if not isinstance(row, dict):
+            continue
+        title = str(row.get("title") or "").strip()
+        if not title:
+            continue
+        try:
+            published = datetime.strptime(str(row.get("published_at") or ""),
+                                          "%Y-%m-%d %H:%M:%S").replace(tzinfo=config.KST)
+        except ValueError:
+            published = _kst(str(row.get("published_at") or ""))
+        out.append({
+            "exchange": "bithumb",
+            "notice_id": str(row.get("pc_url") or "").rsplit("/", 1)[-1],
+            "title": title,
+            "url": str(row.get("pc_url") or "").strip(),
+            "published_kst": published,
+            "category": ", ".join(str(c) for c in (row.get("categories") or [])),
+        })
+    return out
+
+
+def fetch_bithumb_notices() -> list[dict]:
+    """빗썸 공지 — 공식 JSON 피드(최신 5건, 공지 시각 KST)."""
+    out = parse_bithumb_notices(http_json(config.BITHUMB_NOTICE_API, headers=EXCHANGE_HEADERS, timeout=15))
+    log(f"[빗썸] 공지 {len(out)}건 수신")
+    return out
+
+
+def _binance_title_date(title: str) -> datetime | None:
+    match = re.search(r"(\d{4}-\d{2}-\d{2})\s*[)\]]?\s*$", title or "")
+    if not match:
+        return None
+    try:
+        return datetime.strptime(match.group(1), "%Y-%m-%d").replace(tzinfo=config.KST)
+    except ValueError:
+        return None
+
+
+def _binance_body_text(raw: object) -> str:
+    """바이낸스 공지 본문(JSON 노드 트리)에서 사람이 읽는 텍스트만 뽑는다."""
+    data: object = raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except Exception:  # noqa: BLE001 — HTML 이나 평문이면 그대로 벗긴다
+            return _strip_tags(raw)
+    pieces: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            if node.get("node") == "text" and node.get("text"):
+                pieces.append(str(node["text"]))
+            for child in node.get("child") or []:  # type: ignore[union-attr]
+                walk(child)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    return re.sub(r"\s+", " ", " ".join(pieces)).strip()
+
+
+def fetch_binance_notice_body(code: str, item: dict | None = None) -> str:
+    """바이낸스 공지 1건의 본문 · 게시 시각(ms) — 실패하면 빈 문자열."""
+    if not code:
+        return ""
+    try:
+        data = http_json(f"{config.BINANCE_ARTICLE_DETAIL_API}?articleCode={code}",
+                         headers=EXCHANGE_HEADERS, timeout=15)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[바이낸스] 본문 읽기 실패 {code[:12]}: {exc}")
+        return ""
+    body = (data or {}).get("data") or {}  # type: ignore[union-attr]
+    published_ms = str(body.get("publishDate") or "").strip()  # type: ignore[union-attr]
+    if item is not None and published_ms.isdigit():
+        try:
+            item["published_kst"] = datetime.fromtimestamp(
+                int(published_ms) / 1000, tz=timezone.utc).astimezone(config.KST)
+        except Exception:  # noqa: BLE001
+            pass
+    return _binance_body_text(body.get("body"))[:ARTICLE_TEXT_LIMIT]  # type: ignore[union-attr]
+
+
+BINANCE_CATALOG_LABELS = {48: "신규 상장", 161: "상장폐지", 157: "점검·네트워크"}
+
+
+def parse_binance_articles(articles: object, catalog: int = 0) -> list[dict]:
+    """바이낸스 공지 목록 응답 → 공지 목록(제목 끝 날짜를 게시 시각으로 쓴다)."""
+    out: list[dict] = []
+    for row in articles if isinstance(articles, list) else []:
+        if not isinstance(row, dict):
+            continue
+        title = str(row.get("title") or "").strip()
+        code = str(row.get("code") or "").strip()
+        if not title or not code:
+            continue
+        out.append({
+            "exchange": "binance",
+            "notice_id": str(row.get("id") or code),
+            "code": code,
+            "title": title,
+            "url": config.BINANCE_ARTICLE_URL.format(code=code),
+            "published_kst": _binance_title_date(title),
+            "category": BINANCE_CATALOG_LABELS.get(catalog, ""),
+            "catalog": catalog,
+        })
+    return out
+
+
+def fetch_binance_notices(per_catalog: int = 20, detail_limit: int = BINANCE_DETAIL_LIMIT) -> list[dict]:
+    """바이낸스 공지 — 신규 상장(48)·상장폐지(161)·점검·네트워크(157) 카탈로그만 본다."""
+    candidates: list[dict] = []
+    for catalog in config.BINANCE_NOTICE_CATALOGS:
+        url = (f"{config.BINANCE_ARTICLE_LIST_API}?catalogId={catalog}"
+               f"&pageNo=1&pageSize={per_catalog}")
+        try:
+            data = http_json(url, headers=EXCHANGE_HEADERS, timeout=15)
+        except Exception as exc:  # noqa: BLE001
+            log(f"[바이낸스] 카탈로그 {catalog} 실패: {exc}")
+            continue
+        articles = ((data or {}).get("data") or {}).get("articles") or []  # type: ignore[union-attr]
+        candidates.extend(parse_binance_articles(articles, catalog))
+    candidates.sort(key=lambda c: c["published_kst"] or datetime.min.replace(tzinfo=config.KST),
+                    reverse=True)
+    # 본문은 시장 영향이 큰 공지만 읽는다(요청 수 제한).
+    picked = [c for c in candidates
+              if content.exchange_notice_kind(c["title"], c.get("category") or "")][:detail_limit]
+    for item in picked:
+        item["source_text"] = fetch_binance_notice_body(item["code"], item)
+        time.sleep(0.15)
+    log(f"[바이낸스] 공지 {len(candidates)}건 수신 · 본문 {len(picked)}건")
+    return candidates
 
 
 # ------------------------------------------------------------------ 시장 지표
@@ -1114,13 +1456,12 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         log(f"[SEC] 수집 실패: {exc}")
 
     try:
-        dart_rows = fetch_dart(limit=3)
-        for row in dart_rows:
-            body = fetch_article_text(f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={row.get('rcept_no')}")
-            posts.append(content.dart_post(row, verified_at, source_text=body))
-        source_status["dart"] = f"ok ({len(dart_rows)})" if dart_rows else "no-key"
+        dart_posts, dart_status = collect_dart_posts(verified_at)
+        posts.extend(dart_posts)
+        source_status["dart"] = dart_status
     except Exception as exc:  # noqa: BLE001
         source_status["dart"] = f"fail: {exc}"
+        log(f"[DART] 수집 실패: {exc}")
 
     try:
         ecos_last = fetch_ecos()
@@ -1140,6 +1481,27 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         except Exception as exc:  # noqa: BLE001
             source_status[status_key] = f"fail: {exc}"
             log(f"[RSS:{source_key}] 수집 실패: {exc}")
+
+    # 거래소 공지 — 업비트·빗썸·바이낸스. 한 곳이 막혀도 나머지는 그대로 수집한다.
+    for exchange, fetcher in (("upbit", fetch_upbit_notices),
+                              ("bithumb", fetch_bithumb_notices),
+                              ("binance", fetch_binance_notices)):
+        try:
+            notices = fetcher()
+            picked = [notice for notice in notices
+                      if content.exchange_notice_kind(notice.get("title") or "",
+                                                      notice.get("category") or "")]
+            picked.sort(key=lambda n: n.get("published_kst")
+                        or datetime.min.replace(tzinfo=config.KST), reverse=True)
+            picked = picked[:EXCHANGE_NOTICE_LIMIT]
+            for notice in picked:
+                posts.append(content.exchange_notice_post(
+                    notice, verified_at, source_text=notice.get("source_text") or ""))
+            source_status[exchange] = (
+                f"ok ({len(notices)}건 · 채택 {len(picked)})" if notices else "none")
+        except Exception as exc:  # noqa: BLE001
+            source_status[exchange] = f"fail: {exc}"
+            log(f"[{exchange}] 공지 수집 실패: {exc}")
 
     # 시장 지표를 먼저 모아 급변 속보까지 글 목록에 넣은 뒤에 저장한다.
     # (속보·공시가 한 실행의 발행 상한(max_new) 안에서 가장 최근 글로 먼저 나가도록)

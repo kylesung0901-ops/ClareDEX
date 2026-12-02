@@ -26,7 +26,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 
 - 필수 패키지: Python 3.12 표준 라이브러리 + `Pillow`(썸네일). `lxml`/`matplotlib`은 쓰지 않았습니다.
 - 한글 폰트: `/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf` 를 사용하며, 다른 환경에서는 `thumbnail.py` 의 `FONT_CANDIDATES` 에 경로를 추가하면 됩니다.
-- `.env`(선택): `.env.example` 을 복사해 `OPENDART_API_KEY`, `ECOS_API_KEY` 를 넣으면 국내 공시·한국은행 기준금리 수집이 활성화됩니다. 키가 없으면 로그만 남기고 건너뜁니다.
+- `.env`(선택): `.env.example` 을 복사해 `ECOS_API_KEY` 를 넣으면 한국은행 기준금리 수집이 활성화됩니다. `DART_API_KEY`(OpenDART 인증키, 구 이름 `OPENDART_API_KEY` 도 인정)가 있으면 OpenDART API 를 먼저 쓰고, **키가 없어도 금감원 '오늘의 공시' RSS 로 국내 공시가 수집됩니다**. 키 없이 동작하는 소스(거래소 공지 포함)는 키와 무관하게 항상 돕니다.
 
 ### 회원 로그인 · 운영자 가입 알림 환경변수
 
@@ -84,7 +84,11 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | OKX 롱/숏 계정 비율 | BTC 롱숏 | Binance Futures가 차단되어 OKX로 대체. 계산식은 응답 `note`에 명시 |
 | Alternative.me | 공포탐욕지수 | 일별 지수 |
 | exchangerate-api (open.er-api.com) | USD/KRW | 일별 고시 환율. 김치프리미엄 계산에 사용 |
-| OpenDART / 한국은행 ECOS | 국내 공시·기준금리 | `.env` 키가 있을 때만 동작하는 어댑터 |
+| OpenDART / 한국은행 ECOS | 국내 공시·기준금리 | OpenDART 키(`DART_API_KEY`)가 있을 때 API 로, `ECOS_API_KEY` 가 있을 때 기준금리를 수집 |
+| 금감원 DART '오늘의 공시' RSS | 국내주식 공시 (`kr-stock` · `kr-filing`) | `dart.fss.or.kr/api/todayRSS.xml` (키 불필요). 상장폐지·관리종목·감사의견은 S, 자기주식·유상증자·전환사채·단일판매·공급계약·잠정실적·영업양수도는 A. 본문은 공시 뷰어(`main.do → report/viewer.do`)에서 실제 표·수치를 읽고, 못 읽으면 초안 보류. 주요 대기업(삼성전자·SK하이닉스·현대차·LG에너지솔루션·NAVER·카카오·셀트리온·기아 등)은 태그 부여 |
+| 업비트 공지 (`api-manager.upbit.com/api/v1/announcements`) | 상장·상폐·입출금·점검 (`coin` · `exchange-notice`) | 카테고리 `trade`·`wallet`·`maintenance` 최신 20건 중 **신규 거래지원·거래지원 종료·유의 종목·입출금 중단/재개·네트워크 업그레이드·점검**만 발행. 이벤트·에어드랍·`(완료)` 공지는 제외. 이 엔드포인트는 해외 데이터센터 IP 를 Cloudflare 로 막으므로(국내 회선에서는 200) 막히면 `source_status['upbit']` 에 사유를 남기고 나머지 거래소 수집은 계속한다 |
+| 빗썸 공지 (`api.bithumb.com/v1/notices`) | 상장·입출금 (`coin` · `exchange-notice`) | 최신 5건 JSON(공지 시각 KST). 카테고리 `이벤트` 는 제외 |
+| 바이낸스 공지 (`bapi/composite ... catalog/list`) | 신규 상장(48)·상장폐지(161)·점검·네트워크(157) | 제목에서 종류를 고르고, 시장 영향이 큰 공지만 본문 API(`article/detail`)로 실제 날짜·수치를 확인 |
 
 **사실성 원칙**
 - 수치·인용은 원문 응답에서 받은 값만 사용하며, 생성한 문장에 숫자를 새로 만들지 않습니다.

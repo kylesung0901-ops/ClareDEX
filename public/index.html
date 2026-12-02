@@ -1227,6 +1227,24 @@
     chip.addEventListener("click", () => setWatch(chip.dataset.watch === state.watch ? null : chip.dataset.watch));
   });
 
+  /* 국내주식처럼 최근 60건 밖에 있는 카테고리는 그 카테고리만 따로 받아 온다
+     (글이 있는데 '연동 준비 중'으로 보이는 오판을 막는다). 한 카테고리당 한 번만 요청한다. */
+  const categoryFetched = {};
+  async function ensureCategoryPosts(category) {
+    if (!category || category === "all" || categoryFetched[category]) return;
+    categoryFetched[category] = true;
+    try {
+      const data = await getJSON(`/api/posts?category=${encodeURIComponent(category)}&limit=20`, null);
+      const known = {};
+      state.posts.forEach((p) => { known[String(p.id)] = true; });
+      const extra = (data.posts || []).filter((p) => !known[String(p.id)]);
+      if (extra.length) {
+        state.posts = extra.concat(state.posts);
+        renderFeed();
+      }
+    } catch (err) { /* 실패해도 기존 화면은 그대로 둔다 */ }
+  }
+
   function renderFeed() {
     const feed = $("#feed");
     const favKeys = myFavKeys();
@@ -1237,8 +1255,8 @@
     renderSearchStatus(list.length, q);
     renderFeedLive(list.length);
     if (!list.length) {
-      /* 국내주식: 아직 macro·us-stock·coin 만 수집한다 — 빈 목록 대신 정직하게 알리고 리드를 받는다 */
-      if (state.category === "kr-stock") {
+      /* 국내주식: kr-stock 글이 한 건도 없을 때만 '연동 준비 중' 안내 (글이 있으면 필터 결과 없음 안내로) */
+      if (state.category === "kr-stock" && !state.posts.some((p) => p.category === "kr-stock")) {
         feed.innerHTML = `<div class="feed-empty feed-soon">
           <b>DART 국내주식 공시 연동 준비 중입니다.</b><br>
           지금은 미국 공시·연준·경제지표만 공식 원문으로 확인합니다. 국내 종목은 DART 원문을 붙이는 중입니다.
@@ -1247,6 +1265,11 @@
         </div>`;
         const waitBtn = $("#krStockWait");
         if (waitBtn) waitBtn.addEventListener("click", () => openLead("inquiry", "kr_stock_request"));
+        ensureCategoryPosts("kr-stock");
+        return;
+      }
+      if (state.category === "kr-stock") {
+        feed.innerHTML = '<div class="feed-empty">조건에 맞는 국내주식 공시가 없습니다.<br>내 종목·검색 조건을 바꿔 보세요.</div>';
         return;
       }
       if (q) {
