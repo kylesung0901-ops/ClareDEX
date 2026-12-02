@@ -461,8 +461,8 @@ class StaticMarkupTest(unittest.TestCase):
         self.assertIn('id="cdList"', self.html)
         self.assertIn("발표 전 확인할 3가지", self.html)
 
-    def test_compliance_notice_kept(self) -> None:
-        self.assertIn(NOTICE, self.html)
+    def test_compliance_notice_removed(self) -> None:
+        self.assertNotIn(NOTICE, self.html)
 
     def test_track_events_registered(self) -> None:
         for name in FEATURE_EVENTS:
@@ -638,7 +638,7 @@ class HttpTest(unittest.TestCase):
         self.assertIn('id="derivativesCenter"', html)
         self.assertIn("발표 10분 전 알림 예약", html)
         self.assertIn('id="icsSubscribe"', html)
-        self.assertIn(NOTICE, html)
+        self.assertNotIn(NOTICE, html)
 
 
 if __name__ == "__main__":
