@@ -92,11 +92,13 @@ import config
 config.load_env()
 
 import authflow  # noqa: E402
+import briefing  # noqa: E402
 import collector  # noqa: E402
 import content  # noqa: E402
 import db  # noqa: E402
 import push_service  # noqa: E402
 import sns_studio  # noqa: E402
+import telegram_alerts  # noqa: E402
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 PROVIDERS = {"email", "phone", "kakao", "google", "naver"}
@@ -903,6 +905,9 @@ def _member_json(user: dict, rule: dict | None) -> dict:
         "alert_threshold": threshold,
         "alert_threshold_label": db.ALERT_THRESHOLD_LABELS[threshold],
         "sms_enabled": bool(int(user["sms_enabled"])) if user.get("sms_enabled") is not None else True,
+        "delivery_mode": db.normalize_delivery_mode(user.get("delivery_mode")),
+        "telegram_linked": bool(str(user.get("telegram_chat_id") or "").strip()),
+        "briefing_subscribed": bool(int(user.get("briefing_subscribed") or 0)),
     }
 
 
@@ -1874,6 +1879,7 @@ def build_sitemap(base: str | None = None, limit: int = 200) -> str:
     entries: list[tuple[str, str, str, str]] = [
         ("/", today, "1.0", "daily"),
         ("/signup.html", today, "0.8", "weekly"),
+        ("/briefing", today, "0.8", "daily"),
     ]
     try:
         with db.session() as conn:
@@ -2889,16 +2895,129 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "code": "nickname_too_long",
                                      "error": f"닉네임은 {MEMBER_NICKNAME_MAX}자 이내로 입력해 주세요."}, 400)
                     return
-            if watchlist is None and threshold is None and sms_enabled is None and nickname is None:
+            # ---- 발송 방식: instant(실시간) / daily_digest(하루 한 번 요약)
+            delivery_mode = None
+            if body.get("delivery_mode") is not None:
+                candidate = str(body.get("delivery_mode") or "").strip()
+                if candidate not in db.DELIVERY_MODES:
+                    self._send_json({"ok": False, "code": "invalid_delivery_mode",
+                                     "error": "발송 방식은 실시간 또는 하루 한 번 요약 중에서 골라 주세요.",
+                                     "allowed": list(db.DELIVERY_MODES)}, 400)
+                    return
+                delivery_mode = candidate
+            # ---- 조용 시간: {enabled, start, end} — enabled=false 면 지금처럼 언제나 받는다.
+            quiet_start = None
+            quiet_end = None
+            raw_quiet = body.get("quiet_hours")
+            if raw_quiet is not None:
+                if not isinstance(raw_quiet, dict):
+                    self._send_json({"ok": False, "code": "invalid_quiet_hours",
+                                     "error": "조용 시간은 {enabled, start, end} 형식으로 보내 주세요."}, 400)
+                    return
+                start = str(raw_quiet.get("start") or db.DEFAULT_QUIET_START).strip()
+                end = str(raw_quiet.get("end") or db.DEFAULT_QUIET_END).strip()
+                if db.normalize_hhmm(start, "") == "" or db.normalize_hhmm(end, "") == "":
+                    self._send_json({"ok": False, "code": "invalid_quiet_hours",
+                                     "error": "조용 시간은 00:00~23:59 사이 HH:MM 형식이어야 합니다."}, 400)
+                    return
+                start = db.normalize_hhmm(start, db.DEFAULT_QUIET_START)
+                end = db.normalize_hhmm(end, db.DEFAULT_QUIET_END)
+                if start == end:
+                    self._send_json({"ok": False, "code": "invalid_quiet_hours",
+                                     "error": "조용 시간의 시작과 끝이 같으면 구간을 정할 수 없습니다."}, 400)
+                    return
+                enabled = bool(raw_quiet.get("enabled"))
+                quiet_start, quiet_end = start, end
+                # 기존 '야간 알림 수신'과 같은 뜻으로 맞춘다(enabled = 야간 수신 끔).
+                sms_enabled = not enabled
+            if watchlist is None and threshold is None and sms_enabled is None and nickname is None \
+                    and delivery_mode is None and quiet_start is None and quiet_end is None:
                 self._send_json({"ok": True, "preferences": current, "changed": False,
                                  "message": "바뀐 설정이 없습니다."}, 200)
                 return
             prefs = db.update_member_preferences(
                 conn, int(user["id"]), watchlist=watchlist, sms_enabled=sms_enabled,
                 alert_threshold=threshold, nickname=nickname,
+                delivery_mode=delivery_mode, quiet_start=quiet_start, quiet_end=quiet_end,
             )
         self._send_json({"ok": True, "preferences": prefs, "changed": True,
                          "message": "내 알림 설정을 저장했습니다."}, 200)
+
+    # ------------------------------------------------------------ 아침 브리핑 · 단방향 봇 (PR #44)
+    def _handle_briefing_member(self, route: str, body: dict | None = None) -> None:
+        if self._cross_origin():
+            self._send_json({"ok": False, "code": "cross_origin",
+                             "error": "cross-origin 요청은 허용하지 않습니다."}, 403)
+            return
+        body = body if isinstance(body, dict) else {}
+        with db.session() as conn:
+            user = self._member_user(conn)
+            if not user:
+                self._send_json({"ok": False, "code": "login_required",
+                                 "error": "로그인 후 이용할 수 있습니다.",
+                                 "signup_url": "signup.html"}, 401)
+                return
+            if route == "/api/briefing/checkin":
+                item = str(body.get("item") or "").strip()
+                if item not in db.BRIEFING_CHECK_ITEMS:
+                    self._send_json({"ok": False, "code": "invalid_item",
+                                     "error": "확인 항목은 일정·공시·지표 세 가지입니다.",
+                                     "allowed": list(db.BRIEFING_CHECK_ITEMS)}, 400)
+                    return
+                raw_checked = body.get("checked", True)
+                if isinstance(raw_checked, bool):
+                    checked = raw_checked
+                else:
+                    checked = str(raw_checked).strip().lower() not in ("false", "0", "no", "off")
+                day = config.iso_kst()[:10]
+                checks = db.set_briefing_check(conn, int(user["id"]), day, item, checked)
+                streak = db.briefing_streak(conn, int(user["id"]))
+                self._send_json({"ok": True, "date_kst": day, "checks": checks,
+                                 "all_done": all(checks.values()),
+                                 "streak": streak,
+                                 "streak_badge": briefing._streak_badge(streak),
+                                 "message": "오늘 확인을 기록했습니다."}, 200)
+                return
+            if route == "/api/briefing/subscribe":
+                raw = body.get("subscribed", True)
+                subscribed = raw if isinstance(raw, bool) else \
+                    str(raw).strip().lower() not in ("false", "0", "no", "off")
+                updated = db.set_briefing_subscription(conn, int(user["id"]), subscribed)
+                linked = bool(str(updated.get("telegram_chat_id") or "").strip())
+                self._send_json({
+                    "ok": True, "subscribed": subscribed, "telegram_linked": linked,
+                    "telegram_configured": telegram_alerts.configured(),
+                    "message": ("아침 브리핑을 신청했습니다. 텔레그램을 연결하면 매일 아침 이 대화로 보내 드립니다."
+                                if subscribed else "아침 브리핑 신청을 해제했습니다."),
+                }, 200)
+                return
+            # /api/me/telegram-link — 30분·1회용 연결 링크
+            if not telegram_alerts.configured():
+                self._send_json({"ok": False, "code": "telegram_unconfigured",
+                                 "error": "텔레그램 봇이 아직 설정되지 않았습니다. 고객지원으로 알려 주시면 연결해 드립니다.",
+                                 "help_url": "https://t.me/claredex_kr"}, 503)
+                return
+            token = telegram_alerts.new_link_token()
+            link = db.create_telegram_link(conn, int(user["id"]), token)
+            self._send_json({
+                "ok": True,
+                "deep_link": telegram_alerts.deep_link(token),
+                "expires_at": link["expires_at"],
+                "expires_in_minutes": db.TELEGRAM_LINK_TTL_MINUTES,
+                "bot_username": telegram_alerts.bot_username(),
+                "already_linked": bool(str(user.get("telegram_chat_id") or "").strip()),
+            }, 200)
+
+    def _handle_telegram_webhook(self, route: str, body: dict | None = None) -> None:
+        secret = telegram_alerts.webhook_secret()
+        supplied = route[len("/api/telegram/webhook"):].strip("/")
+        if not secret or not hmac.compare_digest(str(supplied), str(secret)):
+            self._send_json({"ok": False, "error": "forbidden"}, 403)
+            return
+        with db.session() as conn:
+            result = telegram_alerts.webhook_payload(conn, body if isinstance(body, dict) else {})
+        # 텔레그램은 200 을 받아야 재전송을 멈춘다 — 처리 결과는 본문에 남긴다.
+        self._send_json({"ok": True, **result}, 200)
 
     # ------------------------------------------------------------ GET
     def do_GET(self) -> None:  # noqa: N802
@@ -3236,6 +3355,20 @@ class Handler(BaseHTTPRequestHandler):
 
             self._send_json(sns_autopilot.status())
             return
+        if route == "/api/admin/alerts-ops":
+            # 알림 발송 운영 — 채널·상태별 건수, 아침 묶음 대기, 텔레그램 연결 수(PR #44).
+            if not self._require_admin():
+                return
+            try:
+                hours = max(1, min(int((qs.get("hours") or ["24"])[0]), 24 * 30))
+            except ValueError:
+                hours = 24
+            with db.session() as conn:
+                payload = db.delivery_ops(conn, hours=hours)
+                payload["briefing_subscribers"] = len(db.briefing_subscribers(conn))
+            payload["telegram_configured"] = telegram_alerts.configured()
+            self._send_json(payload)
+            return
         if route == "/api/naver-drafts":
             if not self._is_admin():
                 self._send_json({"ok": False, "error": "운영자 로그인이 필요합니다.", "login": "/admin/"}, 401)
@@ -3265,6 +3398,47 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == "/api/calendar":
             self._send_json({"ok": True, **config.load_calendar()})
+            return
+        if route == "/api/calendar/reaction-stats":
+            # 과거 발표 뒤 BTC 반응 — 방향 예측 없이 과거 값만. 기간·표본·산식을 함께 내려 준다.
+            kind = (qs.get("kind") or [None])[0]
+            if kind and kind not in briefing.release_kind_labels():
+                self._send_json({"ok": False, "code": "invalid_kind",
+                                 "error": "kind 는 cpi·employment·fomc 중 하나입니다."}, 400)
+                return
+            payload = briefing.reaction_stats(kind=kind)
+            self._send_json(payload, 200)
+            return
+        if route == "/api/briefing":
+            with db.session() as conn:
+                user = self._member_user(conn)
+                payload = briefing.build_briefing(conn, user=user, market=get_market_payload())
+            self._send_json(payload, 200)
+            return
+        if route == "/api/weekly-report":
+            with db.session() as conn:
+                payload = briefing.build_weekly_report(conn)
+            self._send_json(payload, 200)
+            return
+        if route == "/api/recap":
+            with db.session() as conn:
+                payload = briefing.build_recap(conn)
+            self._send_json(payload, 200)
+            return
+        if route == "/api/me/telegram":
+            # 단방향 봇 연결 상태 — 봇이 설정되지 않았으면 숨기지 않고 그대로 알린다.
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인 후 텔레그램을 연결할 수 있습니다."}, 401)
+                    return
+                linked = bool(str(user.get("telegram_chat_id") or "").strip())
+            self._send_json({"ok": True, "configured": telegram_alerts.configured(),
+                             "bot_username": telegram_alerts.bot_username() or None,
+                             "linked": linked,
+                             "help_url": "https://t.me/claredex_kr",
+                             "reply": telegram_alerts.HELP_REPLY}, 200)
             return
         if route == "/api/event-reminders":
             # 공식 일정 알림 예약 현황 — 로그인 회원 본인 것만(PR #42).
@@ -3309,6 +3483,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route in ("/signup", "/signup/"):
             self._send_file(config.PUBLIC_DIR / "signup.html")
+            return
+        if route in ("/briefing", "/briefing/"):
+            # 아침 브리핑 · 주간 리포트 · 과거 반응 · 복기 (PR #44) — 로그인 없이도 열린다.
+            self._send_file(config.PUBLIC_DIR / "briefing.html")
             return
         if route in ("/admin", "/admin/index.html"):
             # 상대 경로(admin.css · app.js)가 /admin.css 로 풀려 빈 화면이 되지 않게 슬래시로 넘긴다.
@@ -3612,6 +3790,15 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/me/preferences":
             # PATCH 가 막힌 프록시·구형 브라우저를 위해 같은 동작을 POST 로도 받는다.
             self._handle_preferences_patch(body)
+            return
+
+        # ---------------------------------------------------- 아침 브리핑 · 단방향 봇 (PR #44)
+        if route in ("/api/briefing/checkin", "/api/briefing/subscribe", "/api/me/telegram-link"):
+            self._handle_briefing_member(route, body)
+            return
+        if route.startswith("/api/telegram/webhook"):
+            # 텔레그램 봇 웹훅 — secret 경로가 맞을 때만 처리한다.
+            self._handle_telegram_webhook(route, body)
             return
 
         if route == "/api/logout":
@@ -4119,6 +4306,58 @@ def start_event_reminder_loop(interval: float = EVENT_REMINDER_TICK_SECONDS):
     return thread
 
 
+# ---------------------------------------------------------------- 알림 운영 루프 (PR #44)
+# 60초마다: ① 하루 한 번 요약(08:00 KST) 발송 ② 발표 후 복기 스냅샷 기록
+#           ③ 07:30 KST 아침 브리핑(텔레그램) ④ 5분마다 봇 폴링(웹훅 미설정 배포)
+ALERT_OPS_TICK_SECONDS = 60.0
+
+
+def start_alert_ops_loop(interval: float = ALERT_OPS_TICK_SECONDS):
+    """CLAREDEX_ALERT_OPS=0 이면 켜지 않는다(테스트용)."""
+    flag = str(os.environ.get("CLAREDEX_ALERT_OPS", "1")).strip().lower()
+    if flag in ("0", "false", "no", "off"):
+        return None
+
+    state = {"last_telegram_poll": 0.0}
+
+    def loop() -> None:
+        while True:
+            try:
+                now = config.now_kst()
+                with db.session() as conn:
+                    collector.dispatch_daily_digests(conn, now=now)
+                with db.session() as conn:
+                    briefing.capture_recap_snapshots(conn, now=now)
+                if now.hour == 7 and now.minute >= 30:
+                    with db.session() as conn:
+                        telegram_alerts.broadcast_morning_briefing(
+                            conn, now=now, market=get_market_payload())
+                if telegram_alerts.configured() and time.time() - state["last_telegram_poll"] > 300:
+                    with db.session() as conn:
+                        telegram_alerts.poll_updates(conn, now=now)
+                    state["last_telegram_poll"] = time.time()
+            except Exception as exc:  # noqa: BLE001 — 루프는 어떤 오류에도 멈추지 않는다
+                print(f"[알림 운영] 확인 실패: {exc}")
+            time.sleep(max(10.0, float(interval)))
+
+    thread = threading.Thread(target=loop, name="claredex-alert-ops", daemon=True)
+    thread.start()
+    return thread
+
+
+def warm_reaction_stats() -> threading.Thread:
+    """과거 반응 통계를 백그라운드에서 미리 계산해 첫 화면이 기다리지 않게 한다."""
+    def worker() -> None:
+        try:
+            briefing.reaction_stats()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[반응 통계] 미리 계산 건너뜀: {exc}")
+
+    thread = threading.Thread(target=worker, name="claredex-reaction-stats", daemon=True)
+    thread.start()
+    return thread
+
+
 def serve(port: int = 8000, host: str = "0.0.0.0") -> ThreadingHTTPServer:
     source = admin_password_source()
     if source == "default":
@@ -4143,6 +4382,8 @@ def main() -> int:
     args = parser.parse_args()
     httpd = serve(port=args.port, host=args.host)
     start_event_reminder_loop()
+    start_alert_ops_loop()
+    warm_reaction_stats()
     print(f"ClareDEX v2 · http://localhost:{args.port}  (Ctrl+C 로 종료)")
     try:
         httpd.serve_forever()

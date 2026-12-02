@@ -855,6 +855,64 @@ def _open_interest() -> dict:
     raise FetchError(" · ".join(errors))
 
 
+def _usd_eth() -> dict:
+    """ETH/USD — 바이낸스 공개 미러 → OKX → 업비트÷환율 순. 성공한 소스를 그대로 표기한다."""
+    try:
+        d = http_json("https://data-api.binance.vision/api/v3/ticker/price?symbol=ETHUSDT", timeout=8)
+        if d.get("price"):
+            return {"price": float(d["price"]), "source": "Binance 공개 미러"}
+    except Exception as exc:  # noqa: BLE001
+        log(f"[ETH/USD] 바이낸스 미러 실패: {exc}")
+    try:
+        d = http_json("https://www.okx.com/api/v5/market/ticker?instId=ETH-USDT", timeout=8)
+        row = (d.get("data") or [{}])[0]
+        if row.get("last"):
+            return {"price": float(row["last"]), "source": "OKX"}
+    except Exception as exc:  # noqa: BLE001
+        log(f"[ETH/USD] OKX 실패: {exc}")
+    raise FetchError("ETH/USD 시세를 확인하지 못했습니다.")
+
+
+def market_snapshot() -> dict:
+    """발표 후 복기용 한 시점 시세 — BTC/ETH(USD) · USD/KRW · 김프.
+
+    실패한 항목은 값을 넣지 않는다(추측 금지). source 에 실제로 성공한 소스를 남긴다.
+    """
+    snap: dict = {"as_of": config.iso_kst(), "sources": [], "errors": {}}
+    upbit = {}
+    try:
+        upbit = _upbit()
+    except Exception as exc:  # noqa: BLE001
+        snap["errors"]["upbit"] = str(exc)
+    try:
+        btc = _usd_btc()
+        snap["btc_usd"] = float(btc["price"])
+        snap["sources"].append(btc["source"])
+    except Exception as exc:  # noqa: BLE001
+        snap["errors"]["btc_usd"] = str(exc)
+    try:
+        eth = _usd_eth()
+        snap["eth_usd"] = float(eth["price"])
+        snap["sources"].append(eth["source"])
+    except Exception as exc:  # noqa: BLE001
+        snap["errors"]["eth_usd"] = str(exc)
+    try:
+        fx = _usdkrw()
+        snap["usdkrw"] = float(fx["value"])
+        snap["sources"].append(fx["source"])
+    except Exception as exc:  # noqa: BLE001
+        snap["errors"]["usdkrw"] = str(exc)
+    btc_row = upbit.get("KRW-BTC") or {}
+    if btc_row.get("trade_price") and snap.get("btc_usd") and snap.get("usdkrw"):
+        snap["kimp_pct"] = round((float(btc_row["trade_price"]) /
+                                   (snap["btc_usd"] * snap["usdkrw"]) - 1) * 100, 2)
+        snap["sources"].append("업비트")
+    elif btc_row.get("trade_price"):
+        snap["btc_krw"] = float(btc_row["trade_price"])
+    snap["source"] = " · ".join(dict.fromkeys(snap["sources"])) or None
+    return snap
+
+
 def _long_short() -> dict:
     url = "https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H"
     d = http_json(url, timeout=8)
@@ -1192,6 +1250,94 @@ def is_quiet_hours(when: datetime | None = None) -> bool:
     return hour >= QUIET_START_HOUR or hour < QUIET_END_HOUR
 
 
+def is_quiet_hours_for(conn, phone: str | None, when: datetime | None = None) -> bool:
+    """회원이 정한 조용 시간(기본 22:00–07:00 KST)인지 — 끈 회원·비회원은 False(지금처럼 발송)."""
+    window = db.member_quiet_window(conn, phone)
+    if not window:
+        return False
+    return db.in_quiet_window(window, (when or config.now_kst()).strftime("%H:%M"))
+
+
+def send_telegram_mirror(conn, member: dict | None, text: str, kind: str,
+                         reference: str | None = None, now: datetime | None = None) -> bool:
+    """텔레그램을 연결한 회원에게 같은 알림을 한 번 더 보낸다(설정 안 됐으면 조용히 건너뜀)."""
+    if not member:
+        return False
+    chat = str(member.get("telegram_chat_id") or "").strip()
+    if not chat:
+        return False
+    try:
+        import telegram_alerts
+
+        if not telegram_alerts.configured():
+            return False
+        result = telegram_alerts.send_message(chat, text)
+    except Exception as exc:  # noqa: BLE001 — 텔레그램 실패가 문자 발송을 막지 않는다
+        result = {"ok": False, "error": str(exc)}
+    ok = bool(result.get("ok"))
+    try:
+        db.log_delivery(
+            conn, channel="telegram", kind=kind, status="sent" if ok else "failed",
+            user_id=member.get("id"), phone=member.get("phone"), reference=reference,
+            detail=(text[:200] if ok else str(result.get("error") or "발송 실패")),
+            when=now, delivered_at=config.iso_kst(now) if ok else None,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return ok
+
+
+def dispatch_daily_digests(conn, now: datetime | None = None, send_fn=None) -> dict:
+    """하루 한 번 요약 모드 회원의 쌓인 알림을 아침(08:00 KST) 한 통으로 보낸다."""
+    now = now or config.now_kst()
+    result = {"ok": True, "sent": 0, "failed": 0, "groups": 0, "skipped": None}
+    if now.hour != db.DELIVERY_DIGEST_HOUR:
+        result["skipped"] = "not_window"
+        return result
+    since = config.iso_kst(now - timedelta(hours=48))
+    groups = db.queued_digest_groups(conn, since)
+    result["groups"] = len(groups)
+    # 48시간이 지나도록 보내지 못한 묶음은 '놓침'으로 남긴다(보낸 것처럼 바꾸지 않는다).
+    expired = conn.execute(
+        "UPDATE alert_deliveries SET status = 'missed',"
+        " detail = COALESCE(detail, '') || ' · 48시간 안에 보내지 못했습니다'"
+        " WHERE status = 'digest_queued' AND created_at < ?", (since,))
+    if expired.rowcount:
+        conn.commit()
+    if not groups:
+        return result
+    if send_fn is None:
+        import authflow
+
+        send_fn = authflow.send_sms_text
+    for group in groups:
+        items = group.get("items") or []
+        head = f"[ClareDEX 아침 요약] 밤사이 알림 {len(items)}건"
+        details = [str(i.get("detail") or "") for i in items if i.get("detail")]
+        body = _clip_sms(" · ".join(details[:3]), max(20, config.BREAKING_ALERT_MAX_BYTES - _sms_bytes(head) - 8))
+        message = f"{head} · {body}" if body else head
+        try:
+            sent = send_fn(group["phone"], message)
+        except Exception as exc:  # noqa: BLE001
+            sent = {"ok": False, "error": str(exc)}
+        if isinstance(sent, bool):
+            sent = {"ok": sent, "sent": sent}
+        ok = bool(isinstance(sent, dict) and sent.get("ok"))
+        db.mark_digest_sent(conn, group["ids"], "digest_sent" if ok else "failed",
+                            delivered_at=config.iso_kst(now))
+        db.log_delivery(conn, channel="sms", kind="digest",
+                        status="sent" if ok else "failed", phone=group["phone"],
+                        user_id=group.get("user_id"), reference=f"digest:{len(items)}",
+                        detail=message, when=now,
+                        delivered_at=config.iso_kst(now) if ok else None)
+        if ok:
+            result["sent"] += 1
+        else:
+            result["failed"] += 1
+    log(f"[아침 요약] {result['sent']}건 발송(묶음 {result['groups']} · 실패 {result['failed']})")
+    return result
+
+
 def format_alert_message(rule: dict, observed: float, when: datetime | None = None) -> str:
     """문자에 그대로 들어가는 1줄 경보."""
     metric = rule.get("metric") or ""
@@ -1223,7 +1369,7 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
     rules = db.list_active_alert_rules(conn)
     result: dict = {
         "ok": True, "checked": 0, "matched": 0, "sent": 0, "test_mode": 0,
-        "skipped_cooldown": 0, "skipped_quiet": 0, "failed": 0,
+        "skipped_cooldown": 0, "skipped_quiet": 0, "digest_queued": 0, "failed": 0,
         "missing_metrics": [], "triggers": [],
     }
     missing: set[str] = set()
@@ -1247,13 +1393,36 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
             continue
 
         message = format_alert_message(rule, observed, now)
-        # 야간 문자를 끈 회원은 그 시간대에 보내지 않는다 — 보낸 것처럼 기록하지 않고 사유를 남긴다.
-        if is_quiet_hours(now) and not db.member_sms_enabled(conn, rule["phone"]):
+        member = None
+        try:
+            if rule.get("user_id"):
+                member = db.get_user_by_id(conn, int(rule["user_id"]))
+        except Exception:  # noqa: BLE001
+            member = None
+        # 하루 한 번 요약 모드: 지금 보내지 않고 아침 묶음에 쌓아 둔다(버리지 않는다).
+        if db.member_delivery_mode(conn, rule["phone"]) == "daily_digest":
+            db.queue_digest_delivery(
+                conn, phone=rule["phone"], channel="sms", kind="market_alert",
+                reference=f"rule:{rule['id']}", detail=message,
+                user_id=(member or {}).get("id"), when=now,
+            )
+            db.mark_alert_rule_triggered(conn, int(rule["id"]), config.iso_kst(now))
+            result["digest_queued"] += 1
+            result["triggers"].append({
+                "rule_id": rule["id"], "phone": rule["phone"], "metric": metric,
+                "observed": observed, "status": "digest_queued", "message": message,
+            })
+            continue
+        # 조용 시간(기본 22:00–07:00 KST)을 정한 회원은 그 시간에 보내지 않고 사유를 남긴다.
+        if is_quiet_hours_for(conn, rule["phone"], now):
             result["skipped_quiet"] += 1
             db.log_alert_delivery(
                 conn, int(rule["id"]), rule["phone"], metric, observed, message,
                 "quiet_hours", config.iso_kst(now),
             )
+            db.log_delivery(conn, channel="sms", kind="market_alert", status="quiet_hours",
+                            phone=rule["phone"], user_id=(member or {}).get("id"),
+                            reference=f"rule:{rule['id']}", detail=message, when=now)
             result["triggers"].append({
                 "rule_id": rule["id"], "phone": rule["phone"], "metric": metric,
                 "observed": observed, "status": "quiet_hours", "message": message,
@@ -1281,6 +1450,13 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
             conn, int(rule["id"]), rule["phone"], metric, observed, message, status,
             config.iso_kst(now),
         )
+        db.log_delivery(conn, channel="sms", kind="market_alert", status=status,
+                        phone=rule["phone"], user_id=(member or {}).get("id"),
+                        reference=f"rule:{rule['id']}", detail=message, when=now,
+                        delivered_at=config.iso_kst(now) if status == "sent" else None)
+        if status == "sent":
+            send_telegram_mirror(conn, member, message, "market_alert",
+                                 f"rule:{rule['id']}", now)
         result["triggers"].append({
             "rule_id": rule["id"], "phone": rule["phone"], "metric": metric,
             "observed": observed, "status": status, "message": message,
@@ -1289,7 +1465,7 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
     log(
         f"[비상벨] 활성 규칙 {len(rules)}개 · 판정 {result['checked']}개 · 조건 도달 {result['matched']}개 "
         f"· 발송 {result['sent']}건(테스트 {result['test_mode']}) · 쿨다운 {result['skipped_cooldown']}건 "
-        f"· 야간 보류 {result['skipped_quiet']}건 · 실패 {result['failed']}건"
+        f"· 야간 보류 {result['skipped_quiet']}건 · 아침 묶음 {result['digest_queued']}건 · 실패 {result['failed']}건"
     )
     return result
 
@@ -1402,7 +1578,7 @@ def dispatch_breaking_news_alerts(conn, new_posts: list[dict], send_fn=None,
 
     result: dict = {
         "ok": True, "posts": 0, "members": 0, "matched": 0, "sent": 0,
-        "test_mode": 0, "quiet_hours": 0, "skipped_duplicate": 0,
+        "test_mode": 0, "quiet_hours": 0, "digest_queued": 0, "skipped_duplicate": 0,
         "skipped_threshold": 0, "skipped_watchlist": 0, "failed": 0, "triggers": [],
     }
 
@@ -1431,7 +1607,6 @@ def dispatch_breaking_news_alerts(conn, new_posts: list[dict], send_fn=None,
 
     members = db.list_alert_members(conn)
     result["members"] = len(members)
-    quiet = is_quiet_hours(now)
     for post in candidates:
         importance = str(post.get("importance")).upper()
         message = format_breaking_alert(post)
@@ -1453,13 +1628,29 @@ def dispatch_breaking_news_alerts(conn, new_posts: list[dict], send_fn=None,
             if db.breaking_alert_logged(conn, phone, post_id):
                 result["skipped_duplicate"] += 1
                 continue
+            # 하루 한 번 요약 모드: 아침 묶음에 쌓아 두고 지금은 보내지 않는다.
+            if db.normalize_delivery_mode(member.get("delivery_mode")) == "daily_digest":
+                db.queue_digest_delivery(
+                    conn, phone=phone, channel="sms", kind="breaking",
+                    reference=f"post:{post_id}", detail=message,
+                    user_id=member.get("id"), when=now,
+                )
+                result["digest_queued"] += 1
+                result["triggers"].append({
+                    "post_id": post_id, "phone": phone, "importance": importance,
+                    "status": "digest_queued", "message": message,
+                })
+                continue
             sms_enabled = member.get("sms_enabled")
             sms_enabled = True if sms_enabled is None else bool(int(sms_enabled))
-            if quiet and not sms_enabled:
+            if is_quiet_hours_for(conn, phone, now):
                 db.log_alert_delivery(
                     conn, None, phone, metric, None, message, "quiet_hours",
                     config.iso_kst(now), post_id=post_id, importance=importance,
                 )
+                db.log_delivery(conn, channel="sms", kind="breaking", status="quiet_hours",
+                                phone=phone, user_id=member.get("id"), reference=f"post:{post_id}",
+                                detail=message, when=now)
                 result["quiet_hours"] += 1
                 result["triggers"].append({
                     "post_id": post_id, "phone": phone, "importance": importance,
@@ -1484,6 +1675,12 @@ def dispatch_breaking_news_alerts(conn, new_posts: list[dict], send_fn=None,
                 conn, None, phone, metric, None, message, status,
                 config.iso_kst(now), post_id=post_id, importance=importance,
             )
+            db.log_delivery(conn, channel="sms", kind="breaking", status=status, phone=phone,
+                            user_id=member.get("id"), reference=f"post:{post_id}",
+                            detail=message, when=now,
+                            delivered_at=config.iso_kst(now) if status == "sent" else None)
+            if status == "sent":
+                send_telegram_mirror(conn, member, message, "breaking", f"post:{post_id}", now)
             result["triggers"].append({
                 "post_id": post_id, "phone": phone, "importance": importance,
                 "status": status, "message": message,
@@ -1491,7 +1688,7 @@ def dispatch_breaking_news_alerts(conn, new_posts: list[dict], send_fn=None,
     log(
         f"[속보 문자] S/A 글 {result['posts']}건 · 대상 회원 {result['members']}명 "
         f"· 조건 일치 {result['matched']}건 · 발송 {result['sent']}건(테스트 {result['test_mode']}) "
-        f"· 야간 보류 {result['quiet_hours']}건 · 중복 {result['skipped_duplicate']}건 "
+        f"· 야간 보류 {result['quiet_hours']}건 · 아침 묶음 {result['digest_queued']}건 · 중복 {result['skipped_duplicate']}건 "
         f"· 실패 {result['failed']}건"
     )
     return result

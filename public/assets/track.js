@@ -242,9 +242,29 @@
     stage(name, { title: String(label || "").slice(0, 200), once: true });
   }
 
+  /* PR #44 — 아침 브리핑 · 과거 반응 · 복기 · 텔레그램 연결 · 알림 끄기.
+     이름을 여기서 고정해, 다른 이름으로 쌓여 집계에서 빠지는 일을 막는다.
+       briefing_subscribe       아침 브리핑 알림 신청
+       briefing_open            아침 브리핑을 실제로 염
+       weekly_report_open       주간 리포트를 염
+       event_reaction_stats_view 과거 반응 통계를 염(발표 종류)
+       recap_open               발표 후 복기 카드를 염
+       telegram_connect_start   텔레그램 연결 링크를 만들기 시작
+       telegram_connect_complete 텔레그램 연결 완료
+       alert_opt_out            알림을 끔(조용 시간·알림 해제) */
+  var BRIEFING_EVENTS = ["briefing_subscribe", "briefing_open", "weekly_report_open",
+                         "event_reaction_stats_view", "recap_open", "telegram_connect_start",
+                         "telegram_connect_complete", "alert_opt_out"];
+  function briefingEvent(name, label) {
+    if (BRIEFING_EVENTS.indexOf(name) === -1) return;
+    stage(name, { title: String(label || "").slice(0, 200), once: true });
+  }
+
   window.ClareDEXTrack = { stage: stage, gate: gate, cta: cta, postEvent: postEvent, feature: feature,
+                           briefingEvent: briefingEvent,
                            postEvents: POST_EVENTS.slice(),
                            featureEvents: FEATURE_EVENTS.slice(),
+                           briefingEvents: BRIEFING_EVENTS.slice(),
                            attribution: attribution,
                            ctaEvents: CTA_EVENTS.slice(),
                            visitorId: visitorId, sessionId: sessionId,

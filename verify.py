@@ -316,6 +316,8 @@ def server_checks(port: int) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        env={**os.environ, "CLAREDEX_STATS_FETCH": "0",
+             "CLAREDEX_EVENT_REMINDERS": "0", "CLAREDEX_ALERT_OPS": "0"},
     )
     try:
         ready = False
@@ -419,6 +421,93 @@ def server_checks(port: int) -> None:
               and hasattr(db, "claim_due_event_reminders")
               and hasattr(db, "release_event_reminder"),
               "일정 10분 전 알림: 서버 45초 루프 + 선점으로 중복 발송 방지")
+
+        # --- PR #44 (P2-B): 아침 브리핑 · 주간 리포트 · 오늘 확인 3가지 · 과거 반응 · 복기 · 조용한 알림 · 단방향 봇
+        br_status, br_head, br_raw = http(base + "/briefing")
+        br_html = br_raw.decode("utf-8", "replace")
+        check(br_status == 200 and "text/html" in br_head.get("Content-Type", "")
+              and "오늘 확인할 항목" in br_html and "오늘 확인 3가지" in br_html
+              and "밤사이 확인된 공식 공시" in br_html and "발표 뒤 BTC는 어떻게 움직였나" in br_html
+              and "발표 후 복기" in br_html,
+              "GET /briefing: 오늘 확인할 항목 · 확인 3가지 · 과거 반응 · 복기 화면",
+              f"HTTP {br_status}")
+        b_status, _, b_raw = http(base + "/api/briefing")
+        b_data = json.loads(b_raw.decode("utf-8")) if b_status == 200 else {}
+        check(b_status == 200 and b_data.get("format_title") == "오늘 확인할 항목"
+              and len(b_data.get("notices") or []) == 3
+              and len(b_data.get("checklist", {}).get("items") or []) == 3
+              and len(b_data.get("indicators") or []) == 3,
+              "GET /api/briefing: 같은 포맷 · 3종 고지 · 확인 3칸 · 지표 3칸",
+              f"밤사이 {(b_data.get('overnight') or {}).get('count')}건")
+        w_status, _, w_raw = http(base + "/api/weekly-report")
+        w_data = json.loads(w_raw.decode("utf-8")) if w_status == 200 else {}
+        check(w_status == 200 and w_data.get("week", {}).get("start")
+              and "수익률" in (w_data.get("disclaimer") or "")
+              and "return" not in json.dumps(w_data),
+              "GET /api/weekly-report: 이번 주 공시·일정 + 다음 주 · 수익률 없음")
+        s_status, _, s_raw = http(base + "/api/calendar/reaction-stats")
+        s_data = json.loads(s_raw.decode("utf-8")) if s_status == 200 else {}
+        kinds = s_data.get("kinds") or []
+        check(s_status == 200 and len(kinds) == 3
+              and s_data.get("disclaimer") == "과거 사례이며 미래를 예측하지 않습니다."
+              and "산식" in (s_data.get("formula") or "")
+              and "표본" in (s_data.get("notice") or "")
+              and "라이선스" in (s_data.get("excluded") or "")
+              and all(k.get("window") and "stats" in k for k in kinds),
+              "GET /api/calendar/reaction-stats: CPI·FOMC·고용 · 표본/기간/산식 · 예측 금지 고지",
+              ", ".join(f"{k['kind']} {k['computed_count']}건" for k in kinds))
+        r_status, _, r_raw = http(base + "/api/recap")
+        r_data = json.loads(r_raw.decode("utf-8")) if r_status == 200 else {}
+        check(r_status == 200 and sorted(o.get("minutes") for o in r_data.get("offsets") or []) == [0, 10, 60, 1440]
+              and "단정하지 않습니다" in (r_data.get("disclaimer") or ""),
+              "GET /api/recap: T+10분·1시간·24시간 · 원인 단정 금지",
+              f"카드 {r_data.get('count')}장")
+        ck_status, _, ck_raw = http(base + "/api/briefing/checkin", method="POST", body={"item": "schedule"})
+        ck_data = json.loads(ck_raw.decode("utf-8")) if ck_raw else {}
+        check(ck_status == 401 and ck_data.get("code") == "login_required",
+              "오늘 확인 3가지: 로그인 없이는 저장하지 않음(401)", f"HTTP {ck_status}")
+        tg_status, _, tg_raw = http(base + "/api/me/telegram-link", method="POST", body={})
+        tg_data = json.loads(tg_raw.decode("utf-8")) if tg_raw else {}
+        check(tg_status == 401 and tg_data.get("code") == "login_required",
+              "텔레그램 연결: 로그인한 회원만 1회용 링크 발급(401)", f"HTTP {tg_status}")
+        brief_static = (config.PUBLIC_DIR / "briefing.html").read_text(encoding="utf-8")
+        track_static = (config.PUBLIC_DIR / "assets" / "track.js").read_text(encoding="utf-8")
+        admin_console = admin_console_html()
+        signup_page = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
+        check("오늘 확인할 항목" in brief_static and "배지로만 표시" in brief_static
+              and "과거 사례" in brief_static and "수익률" in brief_static
+              and "하루 한 번" in brief_static and "조용 시간" in brief_static,
+              "브리핑 화면: 확인 3가지·배지·과거 사례 고지·발송 방식·조용 시간")
+        check('id="briefTeaser"' in html and 'href="briefing"' in html
+              and 'data-delivery="daily_digest"' in html
+              and 'id="prefsTelegramBtn"' in html,
+              "메인: 아침 브리핑 진입점 · 알림 방식·텔레그램 연결 설정")
+        check('id="nextTelegramBtn"' in signup_page and "/api/me/telegram-link" in signup_page,
+              "가입 완료: 단방향 텔레그램 연결 버튼")
+        check('id="view-alerts"' in admin_console and "알림 발송 운영" in admin_console
+              and "/api/admin/alerts-ops" in server_src,
+              "어드민: 알림 발송 운영(발송 로그·묶음 대기·텔레그램 연결)")
+        check(all(name in track_static for name in (
+                  "briefing_subscribe", "briefing_open", "weekly_report_open", "event_reaction_stats_view",
+                  "recap_open", "telegram_connect_start", "telegram_connect_complete", "alert_opt_out"))
+              and all(db.is_valid_stage(name) for name in (
+                  "briefing_subscribe", "briefing_open", "weekly_report_open", "event_reaction_stats_view",
+                  "recap_open", "telegram_connect_start", "telegram_connect_complete", "alert_opt_out")),
+              "측정 이벤트 8종: track.js 등록 + db 단계 유효")
+        import briefing as _briefing  # noqa: E402
+        import telegram_alerts as _tg  # noqa: E402
+        history = _briefing.load_release_history()
+        check(len(history.get("releases") or []) >= 30
+              and {r["kind"] for r in history["releases"]} == {"cpi", "employment", "fomc"}
+              and all(r["source_url"].startswith("https://") for r in history["releases"]),
+              "공식 발표 이력: CPI·고용(BLS)·FOMC(Fed) 원문 링크 30건 이상",
+              f"{len(history.get('releases') or [])}건")
+        check(_tg.HELP_REPLY == "고객지원은 https://t.me/claredex_kr 입니다. 개별 투자 상담은 불가합니다.",
+              "단방향 봇: 자유 대화에 고정 안내 한 줄만")
+        check("start_alert_ops_loop" in server_src and "capture_recap_snapshots" in _briefing.__dict__
+              and hasattr(collector, "dispatch_daily_digests")
+              and hasattr(collector, "is_quiet_hours_for"),
+              "알림 운영 루프: 아침 요약·복기 기록·브리핑 발송·조용 시간")
 
         # --- PR #36: 첫 HTML 프리로드 (SSR)
         check("window.__CLAREDEX_PRELOAD__" in html, "첫 HTML 에 프리로드 데이터 주입")
@@ -3590,15 +3679,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261202v42' in index_html and 'app.js?v=20261202v42' in index_html
-          and 'track.js?v=20261202v42' in index_html
-          and 'push.js?v=20261202v42' in index_html
-          and 'style.css?v=20261202v42' in signup_html
-          and 'track.js?v=20261202v42' in signup_html
-          and 'push.js?v=20261202v42' in signup_html
-          and 'admin.css?v=20261202v42' in admin_html_cache
-          and 'app.js?v=20261202v42' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v42 (push.js 포함)")
+    check('style.css?v=20261202v44' in index_html and 'app.js?v=20261202v44' in index_html
+          and 'track.js?v=20261202v44' in index_html
+          and 'push.js?v=20261202v44' in index_html
+          and 'style.css?v=20261202v44' in signup_html
+          and 'track.js?v=20261202v44' in signup_html
+          and 'push.js?v=20261202v44' in signup_html
+          and 'admin.css?v=20261202v44' in admin_html_cache
+          and 'app.js?v=20261202v44' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v44 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")

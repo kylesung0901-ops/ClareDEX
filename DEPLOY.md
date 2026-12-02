@@ -131,6 +131,30 @@ docker exec claredex-v2 python naver_publish.py --check
 docker exec claredex-v2 python naver_publish.py --dry-run --limit 2
 ```
 
+### 3-2. 단방향 텔레그램 알림 봇 · 아침 브리핑 · 알림 운영 루프 (PR #44)
+
+`.env` 에 아래를 넣고 컨테이너를 재시작하면 회원이 웹에서 봇을 연결해 S/A 속보·아침 브리핑을 받습니다.
+**사용자 메시지에는 상담하지 않고 고정 안내 한 줄만 답합니다.**
+
+```env
+# BotFather 에서 만든 '알림 전용' 봇 (운영자 알림 봇과 별도 권장)
+CLAREDEX_TELEGRAM_ALERT_BOT_USERNAME=claredex_alert_bot
+CLAREDEX_TELEGRAM_ALERT_BOT_TOKEN=123456:AA...
+# 웹훅 경로 비밀값 — 비우면 웹훅을 받지 않고 5분 폴링만 한다
+CLAREDEX_TELEGRAM_WEBHOOK_SECRET=<임의의 긴 문자열>
+```
+
+- 웹훅 등록(HTTPS 가 준비된 뒤 한 번):
+  ```bash
+  curl -s "https://api.telegram.org/bot$CLAREDEX_TELEGRAM_ALERT_BOT_TOKEN/setWebhook" \
+       -d "url=https://www.claredex.com/api/telegram/webhook/$CLAREDEX_TELEGRAM_WEBHOOK_SECRET"
+  ```
+  웹훅을 등록하지 않아도 서버가 5분마다 `getUpdates` 로 밀린 `/start` 를 처리합니다.
+- 봇 사용자명·토큰이 없으면 `/api/me/telegram-link` 는 **503 `telegram_unconfigured`** 를 돌려주고 화면은 「설정 필요」를 그대로 보여 줍니다(가짜 링크를 만들지 않음).
+- 서버 프로세스의 **알림 운영 루프**(60초, `CLAREDEX_ALERT_OPS=0` 으로 끔)가 ① 하루 한 번 요약(08:00 KST) 발송 ② 발표 후 복기 스냅샷 기록 ③ 07:30 KST 아침 브리핑(텔레그램) ④ 5분마다 봇 업데이트 확인을 합니다. cron 과 무관하게 돌기 때문에 별도 등록은 필요 없습니다.
+- 발송 이력은 `/admin` 의 **알림 발송 운영** 탭(`GET /api/admin/alerts-ops`)에서 봅니다. 남은 아침 묶음·실패·조용 시간 보류를 한 표에서 확인합니다.
+- 과거 반응 통계는 외부 캔들 API(바이낸스 공개 데이터 미러 → OKX → 업비트)를 씁니다. 서버가 오프라인이거나 외부 호출을 막으려면 `CLAREDEX_STATS_FETCH=0` 으로 캐시(`data/reaction_stats_cache.json`)만 쓰게 합니다.
+
 ## 4. DNS 전환 (가비아)
 
 가비아 DNS 관리에서 아래처럼 바꾸면 이 서버로 트래픽이 온다.

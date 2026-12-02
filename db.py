@@ -66,7 +66,13 @@ CREATE TABLE IF NOT EXISTS users (
     -- 내 알림 설정: 화면에 보일 이름 · 야간(22:00–07:00 KST) 문자 수신 · 알림 등급(S_only / S_and_A)
     nickname        TEXT,
     sms_enabled     INTEGER NOT NULL DEFAULT 1,
-    alert_threshold TEXT NOT NULL DEFAULT 'S_only'
+    alert_threshold TEXT NOT NULL DEFAULT 'S_only',
+    -- P2-B(PR #44): 알림 발송 방식(instant 실시간 / daily_digest 일일 요약) · 조용 시간(KST) · 텔레그램 연결
+    delivery_mode     TEXT NOT NULL DEFAULT 'instant',
+    quiet_start       TEXT NOT NULL DEFAULT '22:00',
+    quiet_end         TEXT NOT NULL DEFAULT '07:00',
+    telegram_chat_id  TEXT,
+    briefing_subscribed INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
@@ -142,6 +148,63 @@ CREATE TABLE IF NOT EXISTS alert_logs (
 CREATE INDEX IF NOT EXISTS idx_alert_logs_rule ON alert_logs(rule_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_alert_logs_phone ON alert_logs(phone, created_at DESC);
 -- post_id 인덱스는 init_db 의 마이그레이션에서 만든다(예전 DB 에 컬럼이 아직 없기 때문).
+
+-- P2-B(PR #44) 단방향 텔레그램 봇 연결 토큰 — 회원이 만든 1회용 토큰으로 chat_id 를 연결한다.
+-- 토큰은 30분 뒤 만료되고, 한 번 연결되면 used_at 이 남아 다시 쓸 수 없다.
+CREATE TABLE IF NOT EXISTS telegram_links (
+    token      TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_telegram_links_user ON telegram_links(user_id, created_at DESC);
+
+-- 발송 로그(PR #44) — 문자·푸시·텔레그램으로 나간 모든 알림을 한 표에 남긴다.
+--   channel: sms | push | telegram · kind: breaking | market_alert | event_reminder | digest | briefing
+--   status: sent | test_mode | failed | quiet_hours | digest_queued | digest_sent | opt_out
+CREATE TABLE IF NOT EXISTS alert_deliveries (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER,
+    phone        TEXT,
+    channel      TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    reference    TEXT,
+    status       TEXT NOT NULL,
+    detail       TEXT,
+    created_at   TEXT NOT NULL,
+    delivered_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_alert_deliveries_created ON alert_deliveries(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_deliveries_status ON alert_deliveries(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_deliveries_phone ON alert_deliveries(phone, created_at DESC);
+
+-- '오늘 확인 3가지' 체크(PR #44) — 회원·날짜(KST)·항목 단위로 한 줄. 연속 일수는 이 표로 센다.
+CREATE TABLE IF NOT EXISTS briefing_checks (
+    user_id    INTEGER NOT NULL,
+    date_kst   TEXT NOT NULL,
+    item       TEXT NOT NULL,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, date_kst, item)
+);
+
+-- 발표 후 복기 스냅샷(PR #44) — 발표 시점 기준 T+10분·1시간·24시간 값.
+-- 실제로 기록한 값만 넣는다. 기록 시점을 놓쳤으면 status='missed' 로 남기고 값을 지어내지 않는다.
+CREATE TABLE IF NOT EXISTS recap_snapshots (
+    event_id       TEXT NOT NULL,
+    offset_minutes INTEGER NOT NULL,
+    captured_at    TEXT NOT NULL,
+    btc_usd        REAL,
+    eth_usd        REAL,
+    usdkrw         REAL,
+    kimp_pct       REAL,
+    source         TEXT,
+    status         TEXT NOT NULL DEFAULT 'recorded',
+    note           TEXT,
+    PRIMARY KEY (event_id, offset_minutes)
+);
 
 -- 공식 일정 알림 예약 (PR #42) — 공식 일정 카드의 "발표 10분 전 알림 예약".
 -- 같은 회원·같은 일정은 한 건만 남긴다(다시 예약하면 시각만 새로 맞춘다).
@@ -386,6 +449,12 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
             ("nickname", "ALTER TABLE users ADD COLUMN nickname TEXT"),
             ("sms_enabled", "ALTER TABLE users ADD COLUMN sms_enabled INTEGER NOT NULL DEFAULT 1"),
             ("alert_threshold", "ALTER TABLE users ADD COLUMN alert_threshold TEXT NOT NULL DEFAULT 'S_only'"),
+            # P2-B(PR #44): 발송 방식·조용 시간·텔레그램 연결. 기본값은 지금 동작(실시간 · 22:00–07:00 · 미연결).
+            ("delivery_mode", "ALTER TABLE users ADD COLUMN delivery_mode TEXT NOT NULL DEFAULT 'instant'"),
+            ("quiet_start", "ALTER TABLE users ADD COLUMN quiet_start TEXT NOT NULL DEFAULT '22:00'"),
+            ("quiet_end", "ALTER TABLE users ADD COLUMN quiet_end TEXT NOT NULL DEFAULT '07:00'"),
+            ("telegram_chat_id", "ALTER TABLE users ADD COLUMN telegram_chat_id TEXT"),
+            ("briefing_subscribed", "ALTER TABLE users ADD COLUMN briefing_subscribed INTEGER NOT NULL DEFAULT 0"),
         ):
             if column not in user_cols:
                 conn.execute(ddl)
@@ -1297,6 +1366,28 @@ def set_watchlist_by_id(conn: sqlite3.Connection, user_id: int, watchlist: list[
 # 관심종목은 기존 users.watchlist 컬럼을 그대로 쓴다(가입 화면과 같은 목록).
 ALERT_THRESHOLDS = ("S_only", "S_and_A")
 ALERT_THRESHOLD_LABELS = {"S_only": "S등급만", "S_and_A": "S+A등급"}
+# 알림 발송 방식(PR #44): instant = 조건 도달 즉시, daily_digest = 하루 한 번 아침 요약.
+# 일일 요약은 보낼 것을 버리지 않고 alert_deliveries 에 쌓아 두었다가 아침에 한 통으로 보낸다.
+DELIVERY_MODES = ("instant", "daily_digest")
+DELIVERY_MODE_LABELS = {"instant": "실시간", "daily_digest": "하루 한 번 요약"}
+DELIVERY_DIGEST_HOUR = 8  # daily_digest 발송 시각(KST) — 08:00~08:10 사이에 한 번
+DEFAULT_QUIET_START = "22:00"
+DEFAULT_QUIET_END = "07:00"
+
+
+def normalize_delivery_mode(value: Any, default: str = "instant") -> str:
+    raw = str(value or "").strip()
+    return raw if raw in DELIVERY_MODES else default
+
+
+def normalize_hhmm(value: Any, default: str) -> str:
+    """'22:00' 형식만 받는다. 모르는 값은 기본값(조용 시간 계산이 깨지지 않게)."""
+    raw = str(value or "").strip()
+    if len(raw) == 5 and raw[2] == ":" and raw[:2].isdigit() and raw[3:].isdigit():
+        hour, minute = int(raw[:2]), int(raw[3:])
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            return f"{hour:02d}:{minute:02d}"
+    return default
 
 
 def normalize_alert_threshold(value: Any, default: str = "S_only") -> str:
@@ -1314,14 +1405,27 @@ def member_preferences(user: dict[str, Any]) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             assets = []
     threshold = normalize_alert_threshold(user.get("alert_threshold"))
+    sms_enabled = bool(int(user.get("sms_enabled") if user.get("sms_enabled") is not None else 1))
+    delivery_mode = normalize_delivery_mode(user.get("delivery_mode"))
     return {
         "watchlist": [str(a) for a in assets if str(a).strip()],
-        "sms_enabled": bool(int(user.get("sms_enabled") if user.get("sms_enabled") is not None else 1)),
+        "sms_enabled": sms_enabled,
         "alert_threshold": threshold,
         "alert_threshold_label": ALERT_THRESHOLD_LABELS[threshold],
         "nickname": (user.get("nickname") or None),
+        # P2-B: 발송 방식 · 조용 시간. quiet.enabled 는 기존 '야간 알림 수신'을 끈 상태와 같은 뜻이다.
+        "delivery_mode": delivery_mode,
+        "delivery_mode_label": DELIVERY_MODE_LABELS[delivery_mode],
+        "quiet_hours": {
+            "enabled": not sms_enabled,
+            "start": normalize_hhmm(user.get("quiet_start"), DEFAULT_QUIET_START),
+            "end": normalize_hhmm(user.get("quiet_end"), DEFAULT_QUIET_END),
+        },
+        "telegram_linked": bool(str(user.get("telegram_chat_id") or "").strip()),
+        "briefing_subscribed": bool(int(user.get("briefing_subscribed") or 0)),
         "allowed_assets": list(config.WATCHLIST_ASSETS),
         "allowed_thresholds": list(ALERT_THRESHOLDS),
+        "allowed_delivery_modes": list(DELIVERY_MODES),
     }
 
 
@@ -1332,6 +1436,9 @@ def update_member_preferences(
     sms_enabled: bool | None = None,
     alert_threshold: str | None = None,
     nickname: str | None = None,
+    delivery_mode: str | None = None,
+    quiet_start: str | None = None,
+    quiet_end: str | None = None,
 ) -> dict[str, Any]:
     """보낸 항목만 바꿉니다(보내지 않은 설정은 그대로 둡니다).
 
@@ -1352,6 +1459,15 @@ def update_member_preferences(
         # 빈 문자열은 '지우기'로 본다(헤더는 이름, 그것도 없으면 회원 인증됨으로 보인다).
         sets.append("nickname = ?")
         params.append(str(nickname).strip() or None)
+    if delivery_mode is not None:
+        sets.append("delivery_mode = ?")
+        params.append(normalize_delivery_mode(delivery_mode))
+    if quiet_start is not None:
+        sets.append("quiet_start = ?")
+        params.append(normalize_hhmm(quiet_start, DEFAULT_QUIET_START))
+    if quiet_end is not None:
+        sets.append("quiet_end = ?")
+        params.append(normalize_hhmm(quiet_end, DEFAULT_QUIET_END))
     if sets:
         params.append(int(user_id))
         conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = ?", params)
@@ -1378,6 +1494,57 @@ def member_sms_enabled(conn: sqlite3.Connection, phone: str | None) -> bool:
         return bool(int(row[0]))
     except (TypeError, ValueError):
         return True
+
+
+def member_delivery_mode(conn: sqlite3.Connection, phone: str | None) -> str:
+    """회원의 발송 방식 — 회원이 아니면 지금 동작(실시간)."""
+    phone = (phone or "").strip()
+    if not phone:
+        return "instant"
+    try:
+        row = conn.execute(
+            "SELECT delivery_mode FROM users WHERE phone = ? ORDER BY id DESC LIMIT 1", (phone,)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return "instant"
+    if not row:
+        return "instant"
+    return normalize_delivery_mode(row[0])
+
+
+def member_quiet_window(conn: sqlite3.Connection, phone: str | None) -> tuple[str, str] | None:
+    """회원의 조용 시간(시작, 끝 HH:MM). 조용 시간을 끈 회원·비회원은 None(지금처럼 언제나 발송)."""
+    phone = (phone or "").strip()
+    if not phone:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT sms_enabled, quiet_start, quiet_end FROM users WHERE phone = ?"
+            " ORDER BY id DESC LIMIT 1", (phone,)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    if not row:
+        return None
+    try:
+        enabled = bool(int(row["sms_enabled"])) if row["sms_enabled"] is not None else True
+    except (TypeError, ValueError):
+        enabled = True
+    if enabled:  # 야간 수신을 켜 둔 회원(기본값)은 조용 시간이 없다
+        return None
+    start = normalize_hhmm(row["quiet_start"], DEFAULT_QUIET_START)
+    end = normalize_hhmm(row["quiet_end"], DEFAULT_QUIET_END)
+    return None if start == end else (start, end)
+
+
+def in_quiet_window(window: tuple[str, str] | None, hhmm: str) -> bool:
+    """HH:MM 이 조용 시간 안인가. 자정을 넘는 구간(22:00→07:00)도 처리한다."""
+    if not window:
+        return False
+    start, end = window
+    if start <= end:
+        return start <= hhmm < end
+    return hhmm >= start or hhmm < end
 
 
 # ---------------------------------------------------------------- 본인인증 OTP
@@ -2480,6 +2647,15 @@ MICRO_STAGE_RANK = {
     "watch_remove": 2,             # 내 종목 빼기(피드 탐색)
     "alert_rule_create": 4,        # 타점 비상벨 조건 저장(비상벨·일정 단계)
     "alert_rule_delete": 4,        # 타점 비상벨 조건 끄기(비상벨·일정 단계)
+    # PR #44 — 아침 브리핑 · 과거 반응 · 복기 · 텔레그램 연결
+    "briefing_subscribe": 4,          # 아침 브리핑 알림 신청(알림 단계)
+    "briefing_open": 2,               # 아침 브리핑을 실제로 엶
+    "weekly_report_open": 2,          # 주간 리포트를 엶
+    "event_reaction_stats_view": 2,   # 과거 반응 통계를 엶
+    "recap_open": 3,                  # 발표 후 복기 카드를 엶
+    "telegram_connect_start": 4,      # 텔레그램 연결 시작(알림 단계)
+    "telegram_connect_complete": 5,   # 텔레그램 연결 완료(가입 다음 단계)
+    "alert_opt_out": 1,               # 알림 끄기(설정을 되돌림)
 }
 MICRO_STAGE_LABELS = {
     "s_gate_hit": "가입 게이트 클릭",
@@ -2506,6 +2682,15 @@ MICRO_STAGE_LABELS = {
     "watch_remove": "내 종목 빼기",
     "alert_rule_create": "비상벨 조건 저장",
     "alert_rule_delete": "비상벨 조건 끄기",
+    # P2-B(PR #44) — 브리핑·과거 반응·복기·텔레그램 연결
+    "briefing_subscribe": "아침 브리핑 알림 신청",
+    "briefing_open": "아침 브리핑 열기",
+    "weekly_report_open": "주간 리포트 열기",
+    "event_reaction_stats_view": "과거 반응 통계 확인",
+    "recap_open": "발표 후 복기 카드 열기",
+    "telegram_connect_start": "텔레그램 연결 시작",
+    "telegram_connect_complete": "텔레그램 연결 완료",
+    "alert_opt_out": "알림 끄기",
 }
 MICRO_STAGE_SHORT = {
     "s_gate_hit": "게이트",
@@ -2532,6 +2717,14 @@ MICRO_STAGE_SHORT = {
     "watch_remove": "종목빼기",
     "alert_rule_create": "비상벨설정",
     "alert_rule_delete": "비상벨끄기",
+    "briefing_subscribe": "브리핑신청",
+    "briefing_open": "브리핑",
+    "weekly_report_open": "주간리포트",
+    "event_reaction_stats_view": "과거반응",
+    "recap_open": "복기카드",
+    "telegram_connect_start": "텔레그램시작",
+    "telegram_connect_complete": "텔레그램연결",
+    "alert_opt_out": "알림끄기",
 }
 # 여정(breadcrumb)에 한 줄로 남기는 세부 단계. 체류 시간은 여정을 어지럽히므로 남기지 않는다.
 JOURNEY_MICRO_STAGES = (
@@ -2541,6 +2734,8 @@ JOURNEY_MICRO_STAGES = (
     "derivatives_panel_view", "exchange_notice_view", "calendar_subscribe_ics",
     "event_reminder_set", "watch_add", "watch_remove",
     "alert_rule_create", "alert_rule_delete",
+    "briefing_subscribe", "briefing_open", "weekly_report_open", "event_reaction_stats_view",
+    "recap_open", "telegram_connect_start", "telegram_connect_complete", "alert_opt_out",
     "signup_phone_start", "signup_otp_sent",
 )
 # 가입 화면 안에서 '어디서 빠지는지'를 세는 세부 단계 순서(위→아래).
@@ -3706,6 +3901,308 @@ def lead_counts(conn: sqlite3.Connection) -> dict[str, Any]:
         by_kind[str(row["kind"])] = by_kind.get(str(row["kind"]), 0) + int(row["n"] or 0)
         by_status[str(row["status"])] = by_status.get(str(row["status"]), 0) + int(row["n"] or 0)
     return {"total": sum(by_kind.values()), "by_kind": by_kind, "by_status": by_status}
+
+
+# ---------------------------------------------------------------- P2-B(PR #44)
+# 단방향 텔레그램 봇 연결 · 발송 로그 · 오늘 확인 3가지 · 발표 후 복기 스냅샷
+
+TELEGRAM_LINK_TTL_MINUTES = 30
+BRIEFING_CHECK_ITEMS = ("schedule", "filings", "indicators")
+
+
+def create_telegram_link(conn: sqlite3.Connection, user_id: int, token: str,
+                         ttl_minutes: int = TELEGRAM_LINK_TTL_MINUTES,
+                         now: datetime | None = None) -> dict[str, Any]:
+    """회원 1명의 1회용 연결 토큰을 만든다. 같은 회원의 이전 토큰은 지운다(링크 하나만 살아 있게)."""
+    now = now or config.now_kst()
+    expires = now + timedelta(minutes=max(5, int(ttl_minutes)))
+    conn.execute("DELETE FROM telegram_links WHERE user_id = ? AND used_at IS NULL", (int(user_id),))
+    conn.execute(
+        "INSERT INTO telegram_links (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+        (str(token), int(user_id), config.iso_kst(now), config.iso_kst(expires)),
+    )
+    conn.commit()
+    return {"token": str(token), "expires_at": config.iso_kst(expires)}
+
+
+def get_telegram_link(conn: sqlite3.Connection, token: str,
+                      now: datetime | None = None) -> dict[str, Any] | None:
+    """토큰 1건 — 만료·사용 여부를 함께 돌려준다(판정은 호출한 쪽이 한다)."""
+    row = conn.execute("SELECT * FROM telegram_links WHERE token = ?", (str(token or ""),)).fetchone()
+    if not row:
+        return None
+    now = now or config.now_kst()
+    item = dict(row)
+    item["expired"] = str(item.get("expires_at") or "") < config.iso_kst(now)
+    item["used"] = bool(item.get("used_at"))
+    return item
+
+
+def mark_telegram_link_used(conn: sqlite3.Connection, token: str,
+                            now: datetime | None = None) -> None:
+    conn.execute(
+        "UPDATE telegram_links SET used_at = ? WHERE token = ?",
+        (config.iso_kst(now), str(token)),
+    )
+    conn.commit()
+
+
+def set_telegram_chat(conn: sqlite3.Connection, user_id: int, chat_id: str) -> dict[str, Any] | None:
+    """회원의 텔레그램 chat_id 를 연결한다. 같은 chat_id 는 한 회원에게만 붙는다."""
+    chat = str(chat_id or "").strip()
+    if not chat:
+        return None
+    conn.execute("UPDATE users SET telegram_chat_id = NULL WHERE telegram_chat_id = ? AND id <> ?",
+                 (chat, int(user_id)))
+    conn.execute("UPDATE users SET telegram_chat_id = ? WHERE id = ?", (chat, int(user_id)))
+    conn.commit()
+    return get_user_by_id(conn, int(user_id))
+
+
+def get_telegram_chat(conn: sqlite3.Connection, user_id: int) -> str | None:
+    row = conn.execute("SELECT telegram_chat_id FROM users WHERE id = ?", (int(user_id),)).fetchone()
+    chat = str((row["telegram_chat_id"] if row else "") or "").strip()
+    return chat or None
+
+
+def clear_telegram_chat(conn: sqlite3.Connection, user_id: int) -> None:
+    conn.execute("UPDATE users SET telegram_chat_id = NULL WHERE id = ?", (int(user_id),))
+    conn.commit()
+
+
+def telegram_linked_count(conn: sqlite3.Connection) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM users WHERE telegram_chat_id IS NOT NULL AND TRIM(telegram_chat_id) <> ''"
+    ).fetchone()
+    return int(row["n"] or 0) if row else 0
+
+
+# ---------------------------------------------------------------- 발송 로그
+ALERT_DELIVERY_STATUSES = ("sent", "test_mode", "failed", "quiet_hours",
+                           "digest_queued", "digest_sent", "opt_out", "missed")
+
+
+def log_delivery(conn: sqlite3.Connection, *, channel: str, kind: str, status: str,
+                 phone: str | None = None, user_id: int | None = None,
+                 reference: str | None = None, detail: str | None = None,
+                 delivered_at: str | None = None,
+                 when: datetime | None = None) -> int:
+    """문자·푸시·텔레그램으로 나간(또는 보류된) 알림 1건을 alert_deliveries 에 남긴다."""
+    cur = conn.execute(
+        """INSERT INTO alert_deliveries
+               (user_id, phone, channel, kind, reference, status, detail, created_at, delivered_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (int(user_id) if user_id is not None else None, (phone or None),
+         str(channel), str(kind), reference, str(status), (detail or "")[:400],
+         config.iso_kst(when), delivered_at),
+    )
+    conn.commit()
+    return int(cur.lastrowid or 0)
+
+
+def queue_digest_delivery(conn: sqlite3.Connection, *, phone: str, channel: str, kind: str,
+                          reference: str | None = None, detail: str | None = None,
+                          user_id: int | None = None,
+                          when: datetime | None = None) -> int:
+    """daily_digest 회원에게 보낼 알림을 아침 묶음으로 쌓아 둔다(버리지 않는다)."""
+    return log_delivery(conn, channel=channel, kind=kind, status="digest_queued",
+                        phone=phone, user_id=user_id, reference=reference,
+                        detail=detail, when=when)
+
+
+def queued_digest_groups(conn: sqlite3.Connection, since_iso: str) -> list[dict[str, Any]]:
+    """아직 보내지 않은 아침 묶음 — 번호별로 묶고 최근 24시간 것만(오래된 것은 한 번만 보내고 정리)."""
+    rows = conn.execute(
+        "SELECT * FROM alert_deliveries WHERE status = 'digest_queued' AND created_at >= ?"
+        " ORDER BY id", (since_iso,)
+    ).fetchall()
+    groups: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        phone = str(row["phone"] or "")
+        if not phone:
+            continue
+        group = groups.setdefault(phone, {"phone": phone, "ids": [], "items": [], "user_id": row["user_id"]})
+        group["ids"].append(int(row["id"]))
+        group["items"].append({
+            "id": int(row["id"]), "channel": row["channel"], "kind": row["kind"],
+            "reference": row["reference"], "detail": row["detail"],
+            "created_at": row["created_at"],
+        })
+    return list(groups.values())
+
+
+def mark_digest_sent(conn: sqlite3.Connection, ids: list[int], status: str = "digest_sent",
+                     delivered_at: str | None = None) -> int:
+    if not ids:
+        return 0
+    placeholders = ",".join("?" for _ in ids)
+    cur = conn.execute(
+        f"UPDATE alert_deliveries SET status = ?, delivered_at = ? WHERE id IN ({placeholders})",
+        [status, delivered_at or config.iso_kst(), *[int(i) for i in ids]],
+    )
+    conn.commit()
+    return int(cur.rowcount or 0)
+
+
+def delivery_ops(conn: sqlite3.Connection, hours: int = 24, limit: int = 20) -> dict[str, Any]:
+    """어드민 '알림 발송 운영' — 최근 구간의 채널·상태별 건수와 최근 발송 이력."""
+    since = config.iso_kst(config.now_kst() - timedelta(hours=max(1, int(hours))))
+    by_status: dict[str, int] = {}
+    by_channel: dict[str, int] = {}
+    by_kind: dict[str, int] = {}
+    for row in conn.execute(
+        "SELECT channel, kind, status, COUNT(*) AS n FROM alert_deliveries"
+        " WHERE created_at >= ? GROUP BY channel, kind, status", (since,)
+    ).fetchall():
+        n = int(row["n"] or 0)
+        by_status[str(row["status"])] = by_status.get(str(row["status"]), 0) + n
+        by_channel[str(row["channel"])] = by_channel.get(str(row["channel"]), 0) + n
+        by_kind[str(row["kind"])] = by_kind.get(str(row["kind"]), 0) + n
+    recent = [dict(r) for r in conn.execute(
+        "SELECT * FROM alert_deliveries ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
+    ).fetchall()]
+    modes = {m: 0 for m in DELIVERY_MODES}
+    for row in conn.execute("SELECT delivery_mode, COUNT(*) AS n FROM users GROUP BY delivery_mode").fetchall():
+        modes[normalize_delivery_mode(row["delivery_mode"])] = int(row["n"] or 0)
+    queued = conn.execute(
+        "SELECT COUNT(*) AS n FROM alert_deliveries WHERE status = 'digest_queued'"
+    ).fetchone()
+    return {
+        "ok": True, "window_hours": int(hours), "generated_at": config.iso_kst(),
+        "by_status": by_status, "by_channel": by_channel, "by_kind": by_kind,
+        "recent": recent,
+        "members_by_mode": modes,
+        "member_modes": {k: DELIVERY_MODE_LABELS[k] for k in DELIVERY_MODES},
+        "digest_queued": int(queued["n"] or 0) if queued else 0,
+        "telegram_linked": telegram_linked_count(conn),
+        "digest_hour": DELIVERY_DIGEST_HOUR,
+    }
+
+
+# ---------------------------------------------------------------- 오늘 확인 3가지
+
+def briefing_checks(conn: sqlite3.Connection, user_id: int, day: str) -> dict[str, bool]:
+    rows = conn.execute(
+        "SELECT item FROM briefing_checks WHERE user_id = ? AND date_kst = ?", (int(user_id), str(day))
+    ).fetchall()
+    done = {str(r["item"]) for r in rows}
+    return {item: (item in done) for item in BRIEFING_CHECK_ITEMS}
+
+
+def set_briefing_check(conn: sqlite3.Connection, user_id: int, day: str, item: str,
+                       checked: bool = True, now: datetime | None = None) -> dict[str, Any]:
+    """한 칸을 체크/해제한다. 항목 이름이 맞지 않으면 ValueError."""
+    if item not in BRIEFING_CHECK_ITEMS:
+        raise ValueError(f"item 은 {', '.join(BRIEFING_CHECK_ITEMS)} 중 하나여야 합니다.")
+    if checked:
+        conn.execute(
+            "INSERT OR REPLACE INTO briefing_checks (user_id, date_kst, item, checked_at) VALUES (?, ?, ?, ?)",
+            (int(user_id), str(day), str(item), config.iso_kst(now)),
+        )
+    else:
+        conn.execute(
+            "DELETE FROM briefing_checks WHERE user_id = ? AND date_kst = ? AND item = ?",
+            (int(user_id), str(day), str(item)),
+        )
+    conn.commit()
+    return briefing_checks(conn, int(user_id), str(day))
+
+
+def set_briefing_subscription(conn: sqlite3.Connection, user_id: int, subscribed: bool) -> dict[str, Any]:
+    conn.execute("UPDATE users SET briefing_subscribed = ? WHERE id = ?",
+                 (1 if subscribed else 0, int(user_id)))
+    conn.commit()
+    return get_user_by_id(conn, int(user_id)) or {}
+
+
+def briefing_subscribers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """아침 브리핑을 받기로 한 회원 중 텔레그램이 연결된 사람 — 하루 한 번 보낼 대상."""
+    rows = conn.execute(
+        "SELECT id, phone, telegram_chat_id, delivery_mode FROM users"
+        " WHERE briefing_subscribed = 1 AND telegram_chat_id IS NOT NULL"
+        "   AND TRIM(telegram_chat_id) <> '' AND status = 'active'"
+        " ORDER BY id"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def briefing_streak(conn: sqlite3.Connection, user_id: int,
+                    day: str | None = None) -> int:
+    """오늘(또는 어제)부터 거슬러 올라가며 하루라도 체크한 날이 며칠 이어졌는지.
+
+    오늘 아직 체크하지 않았어도 어제까지의 연속 일수는 유지된다(하루가 시작됐다고 끊지 않는다).
+    """
+    today = datetime.strptime(day or config.iso_kst()[:10], "%Y-%m-%d").date()
+    rows = conn.execute(
+        "SELECT DISTINCT date_kst FROM briefing_checks WHERE user_id = ? ORDER BY date_kst DESC LIMIT 400",
+        (int(user_id),),
+    ).fetchall()
+    days = {str(r["date_kst"]) for r in rows}
+    if not days:
+        return 0
+    cursor = today if today.isoformat() in days else today - timedelta(days=1)
+    streak = 0
+    while cursor.isoformat() in days:
+        streak += 1
+        cursor -= timedelta(days=1)
+    return streak
+
+
+# ---------------------------------------------------------------- 발표 후 복기 스냅샷
+RECAP_OFFSETS = (10, 60, 1440)
+
+
+def upsert_recap_snapshot(conn: sqlite3.Connection, event_id: str, offset_minutes: int, *,
+                          captured_at: str, btc_usd: float | None = None,
+                          eth_usd: float | None = None, usdkrw: float | None = None,
+                          kimp_pct: float | None = None, source: str | None = None,
+                          status: str = "recorded", note: str | None = None) -> dict[str, Any]:
+    conn.execute(
+        """INSERT INTO recap_snapshots
+               (event_id, offset_minutes, captured_at, btc_usd, eth_usd, usdkrw, kimp_pct,
+                source, status, note)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(event_id, offset_minutes) DO UPDATE SET
+                   captured_at = excluded.captured_at, btc_usd = excluded.btc_usd,
+                   eth_usd = excluded.eth_usd, usdkrw = excluded.usdkrw,
+                   kimp_pct = excluded.kimp_pct, source = excluded.source,
+                   status = excluded.status, note = excluded.note""",
+        (str(event_id), int(offset_minutes), str(captured_at), btc_usd, eth_usd, usdkrw,
+         kimp_pct, source, status, note),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT * FROM recap_snapshots WHERE event_id = ? AND offset_minutes = ?",
+        (str(event_id), int(offset_minutes)),
+    ).fetchone()
+    return dict(row) if row else {}
+
+
+def list_recap_snapshots(conn: sqlite3.Connection,
+                         event_ids: list[str] | None = None) -> dict[str, list[dict[str, Any]]]:
+    if event_ids is None:
+        rows = conn.execute(
+            "SELECT * FROM recap_snapshots ORDER BY event_id, offset_minutes"
+        ).fetchall()
+    elif not event_ids:
+        return {}
+    else:
+        placeholders = ",".join("?" for _ in event_ids)
+        rows = conn.execute(
+            f"SELECT * FROM recap_snapshots WHERE event_id IN ({placeholders})"
+            " ORDER BY event_id, offset_minutes", list(event_ids)
+        ).fetchall()
+    out: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        out.setdefault(str(row["event_id"]), []).append(dict(row))
+    return out
+
+
+def recap_recorded_offsets(conn: sqlite3.Connection, event_id: str) -> set[int]:
+    rows = conn.execute(
+        "SELECT offset_minutes FROM recap_snapshots WHERE event_id = ?", (str(event_id),)
+    ).fetchall()
+    return {int(r["offset_minutes"]) for r in rows}
 
 
 if __name__ == "__main__":

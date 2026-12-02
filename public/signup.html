@@ -27,9 +27,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261202v42">
-<script src="assets/track.js?v=20261202v42" defer></script>
-<script src="assets/push.js?v=20261202v42" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261202v44">
+<script src="assets/track.js?v=20261202v44" defer></script>
+<script src="assets/push.js?v=20261202v44" defer></script>
 </head>
 <body>
 
@@ -275,10 +275,10 @@
             <li class="next-step" data-step="telegram">
               <span class="next-step-no" aria-hidden="true">3</span>
               <div class="next-step-body">
-                <b>텔레그램 실시간 속보</b>
-                <span>웹 푸시가 막힌 환경에서도 같은 속보를 받습니다.</span>
+                <b>텔레그램 알림 연결</b>
+                <span id="nextTelegramState">S등급 속보와 아침 브리핑을 텔레그램으로도 받습니다.</span>
               </div>
-              <a class="btn btn-ghost btn-sm" href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener" data-cta="signup_telegram">열기</a>
+              <button class="btn btn-ghost btn-sm" id="nextTelegramBtn" type="button" data-cta="signup_telegram_connect">연결</button>
             </li>
             <li class="next-step" data-step="inquiry">
               <span class="next-step-no" aria-hidden="true">4</span>
@@ -291,7 +291,7 @@
           </ol>
         </div>
 
-        <a class="btn btn-gold btn-block" href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener">텔레그램 채널 열기 ↗</a>
+        <a class="btn btn-gold btn-block" href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener" data-cta="signup_channel">텔레그램 채널 열기 ↗</a>
         <a class="btn btn-ghost btn-block" href="./#breaking" style="margin-top:8px;padding:12px;font-size:13.5px">내 관심자산 속보 보러가기 →</a>
         <p class="auth-fine" id="successMeta" style="margin-top:16px"></p>
       </div>
@@ -1137,6 +1137,35 @@
   if (nextSteps) nextSteps.addEventListener("click", (e) => {
     const link = e.target && e.target.closest && e.target.closest("a[data-cta]");
     if (link) trackCta("cta_click", "signup_next_" + String(link.dataset.cta || "").replace(/^signup_/, ""));
+  });
+
+  /* 완료 화면 ③ 텔레그램 단방향 연결 (PR #44) — 30분·1회용 딥링크를 받아 새 창으로 연다. */
+  const nextTelegramEl = $("#nextTelegramBtn");
+  if (nextTelegramEl) nextTelegramEl.addEventListener("click", async () => {
+    trackCta("cta_click", "signup_next_telegram");
+    if (window.ClareDEXTrack) window.ClareDEXTrack.briefingEvent("telegram_connect_start", "signup");
+    nextTelegramEl.disabled = true;
+    nextTelegramEl.textContent = "링크 만드는 중…";
+    try {
+      const res = await fetch("/api/me/telegram-link", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}"
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        $("#nextTelegramState").textContent = data.error || "연결 링크를 만들지 못했습니다. 고객지원으로 문의해 주세요.";
+        nextTelegramEl.disabled = false;
+        nextTelegramEl.textContent = "다시 시도";
+        return;
+      }
+      window.open(data.deep_link, "_blank", "noopener");
+      $("#nextTelegramState").textContent = "텔레그램에서 '시작'을 누르면 연결됩니다. 링크는 30분간 한 번만 쓸 수 있습니다.";
+      nextTelegramEl.textContent = "링크 다시 열기";
+      nextTelegramEl.disabled = false;
+    } catch (err) {
+      $("#nextTelegramState").textContent = "네트워크가 끊겨 연결 링크를 만들지 못했습니다.";
+      nextTelegramEl.disabled = false;
+      nextTelegramEl.textContent = "다시 시도";
+    }
   });
   const successPushTestEl = $("#successPushTestBtn");
   if (successPushTestEl) successPushTestEl.addEventListener("click", sendPushTest);

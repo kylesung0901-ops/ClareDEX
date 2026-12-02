@@ -35,6 +35,7 @@
     leads: { title: "문의 · Pro 리드", eyebrow: "Leads" },
     editorial: { title: "카피 · 오늘의 한 장", eyebrow: "Editorial" },
     system: { title: "수집기 · 시스템", eyebrow: "Collector" },
+    alerts: { title: "알림 발송 운영", eyebrow: "Alerts" },
     blog: { title: "네이버 블로그 초안", eyebrow: "Blog desk" },
     security: { title: "보안 · 설정", eyebrow: "Security" }
   };
@@ -186,6 +187,7 @@
     else if (name === "leads") loadLeads();
     else if (name === "editorial") loadEditorial();
     else if (name === "system") loadSystem();
+    else if (name === "alerts") loadAlertsOps();
     else if (name === "blog") loadDrafts();
     else if (name === "security") loadSecurity();
   }
@@ -1155,6 +1157,71 @@
     if (v === "no-key") return { kind: "muted", label: "키 없음" };
     if (v.startsWith("fail")) return { kind: "signal", label: "실패" };
     return { kind: "muted", label: v.slice(0, 30) };
+  }
+
+  /* ------------------------------------------------ 알림 발송 운영 (PR #44) */
+  async function loadAlertsOps() {
+    let data;
+    try { ({ data } = await api("admin/alerts-ops?hours=24")); }
+    catch (e) {
+      if (e instanceof AuthError || e instanceof StaticMode) return;
+      toast("알림 발송 운영을 불러오지 못했습니다.", "err");
+      return;
+    }
+    renderAlertsOps(data);
+  }
+
+  function renderAlertsOps(d) {
+    const statusLabels = { sent: "발송", test_mode: "테스트", failed: "실패", quiet_hours: "조용 시간 보류",
+                           digest_queued: "아침 묶음 대기", digest_sent: "아침 묶음 발송", opt_out: "수신 거부", missed: "놓침" };
+    const channelLabels = { sms: "문자", push: "푸시", telegram: "텔레그램" };
+    const kindLabels = { breaking: "속보", market_alert: "비상벨", event_reminder: "일정 알림",
+                         digest: "아침 요약", briefing: "아침 브리핑", link: "텔레그램 연결" };
+    $("#alertsOpsStamp").textContent = fmtDate(d.generated_at);
+    $("#alertsOpsWindow").textContent = "최근 " + (d.window_hours || 24) + "시간";
+    const stats = $("#alertsOpsStats");
+    if (stats) {
+      const by = d.by_status || {};
+      stats.innerHTML = [
+        ["발송", by.sent || 0], ["실패", by.failed || 0],
+        ["조용 시간 보류", by.quiet_hours || 0], ["아침 묶음 대기", d.digest_queued || 0]
+      ].map(([label, value]) => `<div class="collect-stat"><span>${esc(label)}</span><b>${num(value)}</b></div>`).join("");
+    }
+    const queued = $("#alertsOpsQueued");
+    if (queued) {
+      const modes = d.members_by_mode || {};
+      queued.textContent = "하루 한 번 요약 회원 " + num(modes.daily_digest || 0) + "명 · 실시간 회원 " + num(modes.instant || 0)
+        + "명 · 아침 발송 시각 " + String(d.digest_hour ?? 8) + ":00 KST";
+    }
+    const bd = $("#alertsOpsBreakdown");
+    if (bd) {
+      const byChannel = d.by_channel || {};
+      const byKind = d.by_kind || {};
+      const parts = [];
+      Object.keys(channelLabels).forEach((key) => parts.push([channelLabels[key], byChannel[key] || 0]));
+      Object.keys(kindLabels).forEach((key) => parts.push([kindLabels[key], byKind[key] || 0]));
+      bd.innerHTML = parts.map(([label, value]) => `<div class="collect-stat"><span>${esc(label)}</span><b>${num(value)}</b></div>`).join("");
+    }
+    const members = $("#alertsOpsMembers");
+    if (members) {
+      members.textContent = "텔레그램 연결 " + num(d.telegram_linked || 0) + "명 · 아침 브리핑 신청 "
+        + num(d.briefing_subscribers || 0) + "명 · 봇 " + (d.telegram_configured ? "설정됨" : "미설정");
+    }
+    const tbody = $("#alertsOpsTable") && $("#alertsOpsTable").querySelector("tbody");
+    if (!tbody) return;
+    const rows = d.recent || [];
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="muted">최근 발송 기록이 없습니다.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map((r) => `<tr>
+      <td class="num">${esc(fmtDate(r.created_at))}</td>
+      <td>${esc(channelLabels[r.channel] || r.channel)}</td>
+      <td>${esc(kindLabels[r.kind] || r.kind)}</td>
+      <td><span class="badge ${r.status === "sent" || r.status === "digest_sent" ? "ok" : (r.status === "failed" ? "signal" : "muted")}">${esc(statusLabels[r.status] || r.status)}</span></td>
+      <td class="num">${esc(r.phone || (r.user_id ? "회원 #" + r.user_id : "—"))}</td>
+      <td><span class="cell-title">${esc(r.detail || "—")}</span></td>
+    </tr>`).join("");
   }
 
   async function loadSystem() {
