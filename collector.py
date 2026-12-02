@@ -700,6 +700,7 @@ def parse_binance_articles(articles: object, catalog: int = 0) -> list[dict]:
 def fetch_binance_notices(per_catalog: int = 20, detail_limit: int = BINANCE_DETAIL_LIMIT) -> list[dict]:
     """바이낸스 공지 — 신규 상장(48)·상장폐지(161)·점검·네트워크(157) 카탈로그만 본다."""
     candidates: list[dict] = []
+    seen_codes: set[str] = set()
     for catalog in config.BINANCE_NOTICE_CATALOGS:
         url = (f"{config.BINANCE_ARTICLE_LIST_API}?catalogId={catalog}"
                f"&pageNo=1&pageSize={per_catalog}")
@@ -709,12 +710,21 @@ def fetch_binance_notices(per_catalog: int = 20, detail_limit: int = BINANCE_DET
             log(f"[바이낸스] 카탈로그 {catalog} 실패: {exc}")
             continue
         articles = ((data or {}).get("data") or {}).get("articles") or []  # type: ignore[union-attr]
-        candidates.extend(parse_binance_articles(articles, catalog))
+        for item in parse_binance_articles(articles, catalog):
+            if item["code"] in seen_codes:      # 같은 공지가 여러 카탈로그에 올라온다
+                continue
+            seen_codes.add(item["code"])
+            candidates.append(item)
     candidates.sort(key=lambda c: c["published_kst"] or datetime.min.replace(tzinfo=config.KST),
                     reverse=True)
-    # 본문은 시장 영향이 큰 공지만 읽는다(요청 수 제한).
-    picked = [c for c in candidates
-              if content.exchange_notice_kind(c["title"], c.get("category") or "")][:detail_limit]
+    # 본문·게시 시각은 시장 영향이 큰 공지만 읽는다(요청 수 제한).
+    # 제목에 날짜가 없는 공지(대부분 가장 최근 글)는 날짜 있는 것보다 뒤로 밀리므로 먼저 상세를 읽어
+    # 실제 게시 시각·수치를 받아 온다 — '공지 시각 미확인' 글을 만들지 않는다.
+    matching = [c for c in candidates
+                if content.exchange_notice_kind(c["title"], c.get("category") or "")]
+    undated = [c for c in matching if not c["published_kst"]][:detail_limit]
+    dated = [c for c in matching if c["published_kst"]][:detail_limit]
+    picked = undated + dated
     for item in picked:
         item["source_text"] = fetch_binance_notice_body(item["code"], item)
         time.sleep(0.15)

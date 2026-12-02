@@ -1077,15 +1077,18 @@ EXCHANGE_KIND_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 # 끝난 점검·종료된 공지는 타임라인에서 제외한다.
-EXCHANGE_HARD_SKIP = ("(완료", "완료)", "점검 완료", "종료)", "(종료")
+EXCHANGE_HARD_SKIP = ("(완료", "완료)", "점검 완료", "종료)", "(종료",
+                      "has completed", "(completed", "completed)", "is complete")
 # 홍보성 문구 — 시장 이벤트 키워드가 하나도 없을 때만 의미가 있다.
 EXCHANGE_SOFT_SKIP = ("이벤트", "에어드랍", "경품", "미션", "챌린지", "프로모션", "수수료 할인",
                       "event", "airdrop", "promotion", "campaign", "quiz", "learn & earn", "reward")
 
 
-TICKER_PAREN_RE = re.compile(r"\(([A-Z][A-Z0-9]{1,9})\)")
+TICKER_PAREN_RE = re.compile(r"\(([A-Z0-9][A-Z0-9]{1,9})\)")
 # 자산이 아니라 시간대·기술 약어인 괄호 표기.
-EXCHANGE_NON_ASSET_TOKENS = {"UTC", "GMT", "KST", "API", "FAQ", "SEO", "VASP", "IOS", "ANDROID"}
+EXCHANGE_NON_ASSET_TOKENS = {"UTC", "GMT", "KST", "API", "FAQ", "SEO", "VASP", "IOS", "ANDROID",
+                            "BEP20", "BEP2", "ERC20", "TRC20", "SPL"}
+TIME_IN_TEXT_RE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|\d{1,2}/\d{1,2}")
 USDT_PAIR_RE = re.compile(r"\b([A-Z0-9]{2,10}USDT)\b")
 KR_TIME_RE = re.compile(r"\d{1,2}/\d{1,2}(?:\s*\d{1,2}:\d{2})?")
 ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -1098,7 +1101,7 @@ def exchange_notice_kind(title: str, category: str = "") -> str | None:
     lowered = text.lower()
     if not text:
         return None
-    if any(mark in text for mark in EXCHANGE_HARD_SKIP):
+    if any(mark.lower() in lowered for mark in EXCHANGE_HARD_SKIP):
         return None
     if any(word in _clean(category) for word in ("이벤트", "Event")):
         return None
@@ -1142,6 +1145,12 @@ def exchange_key_numbers(title: str, source_text: str = "") -> list[str]:
             token = match.group(0).strip()
             if token and token not in found:
                 found.append(token)
+    if not found:
+        # 본문에서 일시가 적힌 문장을 먼저 본다(입출금 중단·재개 시각이 사건의 핵심이다).
+        for sentence in split_sentences(source_text):
+            if TIME_IN_TEXT_RE.search(sentence):
+                found.append(_short(sentence, 170))
+                break
     if not found:
         found = fact_sentences(source_text, 1)
     return found[:3]
