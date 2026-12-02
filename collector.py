@@ -40,6 +40,9 @@ import content  # noqa: E402
 import db  # noqa: E402
 import thumbnail  # noqa: E402
 
+# 공포탐욕 직전 상태 — 매일 같은 구간에서 속보를 다시 올리지 않기 위한 기록(JSON 한 줄).
+FNG_STATE_PATH = config.DATA_DIR / "fng_state.json"
+
 
 class FetchError(RuntimeError):
     pass
@@ -784,8 +787,11 @@ def _long_short() -> dict:
 
 
 def _fng() -> dict:
-    d = http_json("https://api.alternative.me/fng/?limit=1", timeout=8)
-    row = d["data"][0]  # type: ignore[index]
+    # limit=2: 오늘 지수 + 전일 지수. 구간(15 이하 / 75 이상)이 바뀐 날만 속보를 만들기 위한
+    # 직전 값으로 쓴다(매일 같은 구간에서 같은 속보를 다시 올리지 않는다).
+    d = http_json("https://api.alternative.me/fng/?limit=2", timeout=8)
+    rows = d["data"]  # type: ignore[index]
+    row = rows[0]
     labels = {
         "Extreme Fear": "극단적 공포",
         "Fear": "공포",
@@ -794,7 +800,7 @@ def _fng() -> dict:
         "Extreme Greed": "극단적 탐욕",
     }
     ts = datetime.fromtimestamp(int(row["timestamp"]), tz=timezone.utc).astimezone(config.KST)
-    return {
+    out = {
         "value": int(row["value"]),
         "label_en": row["value_classification"],
         "label": labels.get(row["value_classification"], row["value_classification"]),
@@ -802,6 +808,15 @@ def _fng() -> dict:
         "url": "https://api.alternative.me/fng/?limit=1",
         "as_of": config.iso_kst(ts),
     }
+    if len(rows) > 1:
+        try:
+            prev = rows[1]
+            pts = datetime.fromtimestamp(int(prev["timestamp"]), tz=timezone.utc).astimezone(config.KST)
+            out["prev_value"] = int(prev["value"])
+            out["prev_as_of"] = config.iso_kst(pts)
+        except Exception:  # noqa: BLE001 — 전일 값이 없어도 오늘 지수는 발행한다
+            pass
+    return out
 
 
 def _usdkrw() -> dict:
@@ -927,7 +942,7 @@ def collect_market() -> dict:
     try:
         fng = _fng()
         values["fear_greed"] = fng["value"]
-        items.append({
+        fng_item = {
             "key": "fear_greed",
             "label": "공포탐욕",
             "value": fng["value"],
@@ -935,7 +950,11 @@ def collect_market() -> dict:
             "source": fng["source"],
             "source_url": fng["url"],
             "as_of": fng["as_of"],
-        })
+        }
+        if fng.get("prev_value") is not None:
+            fng_item["prev_value"] = fng["prev_value"]
+            fng_item["prev_as_of"] = fng.get("prev_as_of")
+        items.append(fng_item)
     except Exception as exc:  # noqa: BLE001
         errors["fear_greed"] = str(exc)
         log(f"[공포탐욕] 실패: {exc}")
@@ -1403,12 +1422,161 @@ def store_posts(conn, posts: list[dict], max_new: int | None = None) -> tuple[li
     return new_posts, duplicates, deferred
 
 
+def _fng_item(payload: dict | None) -> dict | None:
+    """collect_market() 결과에서 공포탐욕 item 만 꺼낸다."""
+    for item in (payload or {}).get("items") or []:
+        if isinstance(item, dict) and item.get("key") == "fear_greed":
+            return item
+    return None
+
+
+def fng_band(value: object) -> str:
+    """공포탐욕 구간 — fear(15 이하) · greed(75 이상) · neutral(그 사이)."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return ""
+    if number <= content.SHOCK_FNG_LOW:
+        return "fear"
+    if number >= content.SHOCK_FNG_HIGH:
+        return "greed"
+    return "neutral"
+
+
+FNG_BAND_LABELS = {"fear": "극단적 공포 구간(15 이하)", "greed": "극단적 탐욕 구간(75 이상)",
+                   "neutral": "중립 구간(16~74)"}
+
+# 공포탐욕이 구간에서 **벗어난** 날의 속보 — 시장_shock_signals 는 기준선을 넘은 값만 보므로,
+# '15 이하 → 16 이상' 처럼 기준선을 빠져나오는 순간은 여기서 따로 만든다.
+FNG_EXIT_RULES = {
+    "exit_fear": {"id": "fng_fear_exit", "kind": "fng", "item": "fear_greed", "field": "value",
+                  "op": ">=", "threshold": content.SHOCK_FNG_LOW + 1,
+                  "suffix": "극단적 공포 구간 이탈",
+                  "conclusion_phrase": "극단적 공포 구간(15 이하)을 벗어났"},
+    "exit_greed": {"id": "fng_greed_exit", "kind": "fng", "item": "fear_greed", "field": "value",
+                   "op": "<=", "threshold": content.SHOCK_FNG_HIGH - 1,
+                   "suffix": "극단적 탐욕 구간 이탈",
+                   "conclusion_phrase": "극단적 탐욕 구간(75 이상)을 벗어났"},
+}
+
+
+def load_fng_state() -> dict:
+    """직전에 관측한 공포탐욕 상태(value · 지수 날짜 · 구간 · 그 이전 상태)."""
+    try:
+        data = json.loads(FNG_STATE_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001 — 상태 파일이 없거나 깨져도 수집은 계속한다
+        return {}
+
+
+def save_fng_state(value: float, day: str, band: str, prev: dict | None = None) -> None:
+    """관측 상태를 원자적으로 남긴다(다음 실행이 '구간이 바뀌었나'를 판단하는 근거)."""
+    payload = {"value": int(round(float(value))), "day": day, "band": band,
+               "observed_at": config.iso_kst(), "prev": prev or {}}
+    try:
+        FNG_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = FNG_STATE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(FNG_STATE_PATH)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[공포탐욕] 상태 저장 실패: {exc}")
+
+
+def fng_baseline(item: dict | None) -> tuple[str, str]:
+    """직전 구간과 그 근거 — 상태 파일 → 전일 지수(API) 순서. 모르면 ("", "")."""
+    item = item or {}
+    day = content.daily_index_day(item.get("as_of")) or ""
+    state = load_fng_state()
+    state_day = str(state.get("day") or "")
+    if state and state.get("band"):
+        if day and state_day and state_day >= day:
+            # 같은 지수를 이미 오늘 봤다 → 그 직전 기록이 기준이다.
+            prev = state.get("prev") or {}
+            if prev.get("band"):
+                return str(prev["band"]), f"직전 지수 {int(prev.get('value'))} ({prev.get('day')})"
+            return "", ""
+        return str(state["band"]), f"직전 관측 {int(state.get('value'))} ({state_day})"
+    prev_value = item.get("prev_value")
+    if isinstance(prev_value, (int, float)) and not isinstance(prev_value, bool):
+        return fng_band(prev_value), f"전일 지수 {int(prev_value)}"
+    return "", ""
+
+
+def fng_transition(item: dict | None) -> tuple[str, str]:
+    """(변화, 설명) — enter_fear · exit_fear · enter_greed · exit_greed · hold · ""(직전 미상)."""
+    item = item or {}
+    band = fng_band(item.get("value"))
+    if not band:
+        return "", "지수 없음"
+    prev, how = fng_baseline(item)
+    if not prev:
+        return "", "직전 상태 미상"
+    if prev == band:
+        return "hold", f"{FNG_BAND_LABELS[band]} 유지 · {how}"
+    if band == "fear":
+        return "enter_fear", f"{FNG_BAND_LABELS['fear']} 진입 · {how}"
+    if band == "greed":
+        return "enter_greed", f"{FNG_BAND_LABELS['greed']} 진입 · {how}"
+    return f"exit_{prev}", f"{FNG_BAND_LABELS[prev]} 이탈 · {how}"
+
+
+def record_fng_observation(payload: dict | None, conn=None) -> dict:
+    """이번 실행에서 본 지수를 상태로 남긴다(지수 날짜가 바뀌면 이전 값을 prev 로 보존).
+
+    구간 이동 글을 만들어야 하는 날인데 그 글이 아직 DB 에 없으면(발행 상한으로 밀렸거나 저장 실패)
+    상태를 넘기지 않는다 — 다음 실행이 같은 이동을 다시 시도한다.
+    """
+    item = _fng_item(payload)
+    if not item:
+        return {}
+    value = item.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return {}
+    day = content.daily_index_day(item.get("as_of")) or ""
+    band = fng_band(value)
+    change, _ = fng_transition(item)
+    due_rule = {"enter_fear": "fng_fear", "enter_greed": "fng_greed",
+                "exit_fear": "fng_fear_exit", "exit_greed": "fng_greed_exit"}.get(change)
+    if conn is not None and due_rule:
+        try:
+            saved = db.shock_post_exists(conn, day, due_rule, title_prefix="공포탐욕지수")
+        except Exception:  # noqa: BLE001
+            saved = True  # 확인 실패로 상태를 멈춰 영원히 재시도하지는 않는다
+        if not saved:
+            log("[공포탐욕] 구간 이동 글이 아직 저장되지 않아 상태를 넘기지 않습니다(다음 실행 재시도)")
+            return {}
+    state = load_fng_state()
+    state_day = str(state.get("day") or "")
+    if state and state_day == day and day:
+        save_fng_state(float(value), day, band, prev=state.get("prev") or {})
+    else:
+        prev = {"value": state.get("value"), "day": state_day, "band": state.get("band")} if state else {}
+        save_fng_state(float(value), day, band, prev=prev)
+    return {"value": int(round(float(value))), "day": day, "band": band}
+
+
+def fng_exit_signals(payload: dict | None) -> list[dict]:
+    """구간을 벗어난 날에만 만드는 '구간 이동' 신호 1건(없으면 빈 목록)."""
+    item = _fng_item(payload)
+    if not item:
+        return []
+    change, why = fng_transition(item)
+    rule = FNG_EXIT_RULES.get(change)
+    value = item.get("value")
+    if not rule or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return []
+    return [{"rule": rule, "item": item, "observed": float(value),
+             "values": (payload or {}).get("values") or {}, "detail": why}]
+
+
 def filter_shock_signals(conn, signals: list[dict], today: str | None = None) -> tuple[list[dict], str]:
     """발행할 급변 신호만 남긴다.
 
     · 공포탐욕지수는 하루 1번(UTC 00:00 = KST 09:00) 갱신되는 지표다. '오늘(KST)' 지수가
       아니면 발행하지 않는다. 자정 직후 실행이 전날 09:00 지수를 오늘 글로 올려
       15시간 빠른 시각이 되던 문제와, 같은 지수를 두 날짜로 중복 발행하던 문제를 함께 막는다.
+    · 공포탐욕은 **구간(15 이하 · 75 이상)이 바뀐 날만** 속보를 만든다. 같은 구간이 이어지는
+      날에 같은 속보를 매일 다시 올리지 않는다(구간 이동 글은 fng_exit_signals 가 따로 만든다).
     · 같은 날 같은 조건의 글(예전 키 형식 포함)이 이미 있으면 건너뛴다.
 
     돌려주는 값: (남길 신호, 건너뛴 이유 요약)
@@ -1423,6 +1591,10 @@ def filter_shock_signals(conn, signals: list[dict], today: str | None = None) ->
             index_day = content.daily_index_day(item.get("as_of"))
             if index_day != day:
                 skipped.append(f"{rule.get('id')}(지수 {index_day or '?'} · 오늘 갱신 전)")
+                continue
+            change, why = fng_transition(item)
+            if change == "hold":
+                skipped.append(f"{rule.get('id')}({why})")
                 continue
             try:
                 if db.shock_post_exists(conn, index_day, str(rule.get("id")),
@@ -1527,6 +1699,8 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         if market_payload:
             try:
                 shock_signals = content.market_shock_signals(market_payload)
+                # 공포탐욕: 구간을 벗어난 날은 기준선 신호가 아니라 '이탈' 글을 만든다.
+                shock_signals = shock_signals + fng_exit_signals(market_payload)
                 kept, skipped = filter_shock_signals(conn, shock_signals)
                 for signal in kept:
                     posts.append(content.market_shock_post(signal, verified_at))
@@ -1553,6 +1727,14 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     if max_new is not None:
         posts = list(reversed(posts))
     new_posts, duplicates, deferred = store_posts(conn, posts, max_new=max_new)
+
+    # 공포탐욕 직전 상태를 넘긴다 — 내일 같은 구간이면 속보를 다시 올리지 않는다.
+    # (구간 이동 글이 저장되지 않았으면 상태를 넘기지 않아 다음 실행이 다시 시도한다)
+    if market_payload:
+        try:
+            record_fng_observation(market_payload, conn=conn)
+        except Exception as exc:  # noqa: BLE001
+            log(f"[공포탐욕] 상태 갱신 실패: {exc}")
 
     # 초안(draft)으로 보류한 글은 문자·푸시·SNS 로 내보내지 않는다 — 공개된 글만 나간다.
     published_posts = [p for p in new_posts if p.get("status") != "draft"]

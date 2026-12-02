@@ -27,11 +27,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261201v37">
-<script src="assets/track.js?v=20261201v37" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261202v40">
+<script src="assets/track.js?v=20261202v40" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261201v37" defer></script>
-<script src="assets/app.js?v=20261201v37" defer></script>
+<script src="assets/push.js?v=20261202v40" defer></script>
+<script src="assets/app.js?v=20261202v40" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -110,7 +110,7 @@
     <div class="hero-cta" id="heroCta" role="group" aria-label="시작하기">
       <a class="btn btn-gold hero-cta-main" id="heroSignup" href="signup.html?cta_id=hero_signup" data-cta="hero_signup">내 종목 S등급 푸시 받기 <span aria-hidden="true">→</span></a>
       <a class="hero-cta-alt" id="heroTelegram" href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener" data-cta="hero_telegram">텔레그램 실시간 속보</a>
-      <a class="hero-cta-alt" id="heroInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="hero_inquiry">1:1 문의 · 설정 요청</a>
+      <a class="hero-cta-alt" id="heroInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="hero_inquiry">고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)</a>
       <button class="hero-cta-alt hero-cta-pro" id="heroPro" type="button" data-cta="hero_pro" aria-haspopup="dialog" aria-controls="proScrim">Pro 대기 신청</button>
     </div>
     <p class="hero-cta-fine">가입은 휴대폰 인증 한 번 · 광고 전화 없음 · 언제든 해지</p>
@@ -293,7 +293,7 @@
       <h3 class="next-title" id="cdTitle">공식 일정 불러오는 중</h3>
       <div class="next-row">
         <p class="next-org" id="cdOrg">기관 공식 일정 확인 중</p>
-        <p class="next-clock" id="cdClock">D-00 00:00:00</p>
+        <p class="next-clock" id="cdClock">—</p>
       </div>
       <p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span><a id="cdWatch" href="signup.html?watch=FOMC">이 일정 발표 알림 받기 →</a></p>
       <p class="next-sub"><span id="cdNote">공식 일정 원문에서 확인한 시각입니다.</span> <a id="cdLink" href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener">공식 일정 ↗</a></p><!--/ssr:calendar-next-->
@@ -329,6 +329,7 @@
           <li>개인 텔레그램 봇 · 카카오 알림톡</li>
         </ul>
         <p class="plan-fine">가격과 출시 일정은 확정되는 대로 공지합니다. 무료 회원은 계속 무료입니다.</p>
+        <p class="compliance-notice">웨일파트너스(유사투자자문업 신고 준비 중 · 정식 금융투자업자 아님) · 1:1 개별 투자상담 및 자금운용 불가 · 원금 손실 가능하며 투자 판단과 손실은 투자자 본인에게 귀속됩니다.</p>
       </div>
     </div>
 
@@ -336,8 +337,9 @@
     <div class="sim" id="simBell" aria-labelledby="simTitle">
       <div class="sim-head">
         <p class="sim-eyebrow">3-SECOND ALERT SIMULATOR</p>
-        <h3 id="simTitle">3초 비상벨, 실제로 이렇게 옵니다</h3>
-        <p class="sim-sub">트리거를 눌러 지금 받게 될 잠금화면 푸시를 미리 확인하세요. 조건 판정에서 발송까지 3초.</p>
+        <h3 id="simTitle">3초 비상벨, 이런 모양으로 옵니다 <span class="sim-sample" id="simSampleBadge">[예시]</span></h3>
+        <p class="sim-sub">트리거를 눌러 실제로 도착하는 잠금화면 푸시의 모양을 미리 확인하세요. 조건 판정에서 발송까지 3초.</p>
+        <p class="sim-disclaimer" id="simDisclaimer">실제 시세가 아닌 예시 화면입니다. 지금 시세는 상단 지표에서 확인하세요.</p>
       </div>
 
       <div class="sim-body">
@@ -398,6 +400,9 @@
       <a href="https://dart.fss.or.kr/" target="_blank" rel="noopener">DART</a>
       <a href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener">텔레그램</a>
       <a href="signup.html">무료 가입</a>
+    </p>
+    <p class="compliance-notice" id="complianceNotice">
+      웨일파트너스(유사투자자문업 신고 준비 중 · 정식 금융투자업자 아님) · 1:1 개별 투자상담 및 자금운용 불가 · 원금 손실 가능하며 투자 판단과 손실은 투자자 본인에게 귀속됩니다.
     </p>
     <p class="compliance">
       클레어덱스가 제공하는 모든 정보는 공식 원문을 확인해 요약한 참고 자료이며, 특정 종목·자산의 매수·매도 권유 또는 수익 보장이 아닙니다.
@@ -472,9 +477,9 @@
       </div>
     </div>
 
-    <!-- 상세 하단 고정: 해석이 궁금하면 바로 사람에게, 받아보고 싶으면 바로 가입으로 -->
+    <!-- 상세 하단 고정: 문의는 고객지원(투자 상담 불가)으로, 받아보고 싶으면 바로 가입으로 -->
     <div class="detail-cta-row" id="detailCtaRow">
-      <a class="detail-cta-inquiry" id="detailInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="detail_inquiry">1:1 문의 · 이 발표 해석 물어보기</a>
+      <a class="detail-cta-inquiry" id="detailInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="detail_inquiry">고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)</a>
       <a class="detail-cta-signup" id="detailSignup" href="signup.html?cta_id=detail_signup">내 종목 푸시 받기</a>
     </div>
   </div>
@@ -640,7 +645,7 @@
     <div class="lead-done" id="proDone" hidden>
       <p class="lead-done-title">명단에 올렸습니다 ✓</p>
       <p class="lead-done-text" id="proDoneText">출시 준비가 끝나면 이 번호로 먼저 알려드립니다.</p>
-      <a class="btn btn-ghost btn-block" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="pro_telegram">지금 바로 물어보기 · 텔레그램 1:1 문의 t.me/claredex_kr ↗</a>
+      <a class="btn btn-ghost btn-block" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="pro_telegram">고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)</a>
       <button class="lead-again" id="proAgain" type="button">다시 닫기</button>
     </div>
 
@@ -1632,6 +1637,24 @@
   }
 
   /* ------------------------------------------------ 3초 비상벨 시뮬레이터 */
+  /* [예시] 화면 — 실제로 발송된 알림이 아니다. 김프 카드만 프리로드된 현재 BTC 시세를
+     참고값으로 붙여, 지금 시장과 동떨어진 숫자로 보이지 않게 한다. */
+  function simKimpBody() {
+    try {
+      const t = (PRELOAD && PRELOAD.ticker) || null;
+      const v = (t && t.values) || {};
+      const btc = Number(v.btc_krw), kimp = Number(v.kimchi_premium);
+      const btcUsd = Number(v.btc_usd), fx = Number(v.usdkrw);
+      if (!isFinite(btc) || btc <= 0) return null;
+      const krw = (n) => Math.round(n).toLocaleString("ko-KR") + "원";
+      const bits = ["지금 BTC " + krw(btc)];
+      if (isFinite(btcUsd) && isFinite(fx) && btcUsd > 0 && fx > 0) {
+        bits.push("해외 환산 " + krw(btcUsd * fx));
+      }
+      if (isFinite(kimp)) bits.push("김프 " + (kimp > 0 ? "+" : "") + kimp.toFixed(2) + "%");
+      return bits.join(" · ") + ". 김프가 +3.50%를 넘는 순간 이런 푸시가 갑니다.";
+    } catch (e) { return null; }
+  }
   const SIM = {
     kimp: {
       tab: "simTabKimp",
@@ -1672,7 +1695,7 @@
     if (clock) clock.textContent = hm(new Date().toISOString());
     const set = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
     set("#simNotiTitle", d.title);
-    set("#simNotiBody", d.body);
+    set("#simNotiBody", (key === "kimp" && simKimpBody()) || d.body);
     set("#simNotiFoot", d.foot);
     const cta = $("#simCta");
     if (cta) cta.href = d.cta;
@@ -3113,7 +3136,7 @@
   /* 문의 링크를 실제로 열 때도 같은 문맥을 한 번 더 남긴다(새 탭으로 나가면 이 페이지의 이벤트만 남는다) */
   if (heroTelegram) heroTelegram.addEventListener("auxclick", () => ctaTrack("hero_cta_click", "hero_telegram"));
 
-  /* 상세 모달 하단 고정 CTA — 해석 질문과 가입을 한 줄에 둔다 */
+  /* 상세 모달 하단 고정 CTA — 고객지원과 가입을 한 줄에 둔다 */
   const detailInquiry = $("#detailInquiry");
   if (detailInquiry) detailInquiry.addEventListener("click", () => {
     const ctx = leadContext();

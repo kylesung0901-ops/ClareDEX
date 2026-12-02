@@ -694,6 +694,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
   margin: 24px 0 0; font-size: 11px; color: #8b8f98; line-height: 1.9;
 }
 .compliance strong { color: #6b7078; font-weight: 600; }
+/* 유사투자자문업 3종 고지 — 푸터·가입 완료·Pro 카드에서 눈에 띄게 (P0) */
+.compliance-notice {
+  margin: 22px 0 0; padding: 11px 13px;
+  font-size: 11.5px; font-weight: 600; line-height: 1.75; color: #5c4a16;
+  background: rgba(242, 201, 76, 0.1);
+  border: 1px solid rgba(154, 123, 34, 0.28); border-left: 3px solid rgba(154, 123, 34, 0.7);
+  border-radius: 8px; letter-spacing: -0.005em; word-break: keep-all;
+}
+.plan-col.pro .compliance-notice { margin: 14px 0 0; font-size: 11px; }
 .footer-bottom {
   display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
   margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line);
@@ -1947,6 +1956,15 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
 }
 .sim-head h3 { margin: 9px 0 6px; font-size: 19px; font-weight: 700; letter-spacing: -.02em; color: #fff; }
 .sim-sub { margin: 0; font-size: 12.5px; line-height: 1.7; color: rgba(226, 232, 240, 0.62); }
+.sim-sample {
+  display: inline-block; vertical-align: 2px; margin-left: 7px; padding: 1px 6px;
+  border-radius: 5px; border: 1px solid rgba(248, 113, 113, 0.5);
+  background: rgba(248, 113, 113, 0.14);
+  font-size: 9px; font-weight: 800; letter-spacing: 0; color: #fca5a5;
+}
+.sim-disclaimer {
+  margin: 8px 0 0; font-size: 11px; line-height: 1.6; color: rgba(226, 232, 240, 0.55);
+}
 .sim-body {
   display: grid; grid-template-columns: minmax(0, 1fr) 262px;
   gap: 22px; align-items: start; margin-top: 20px;
@@ -2516,6 +2534,8 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
 .hero-cta-alt:hover { border-color: var(--gold-champagne); background: #fffdf6; transform: translateY(-1px); }
 .hero-cta-alt:focus-visible { outline: 2px solid rgba(212, 175, 95, .7); outline-offset: 2px; }
 .hero-cta-pro { border-style: dashed; border-color: var(--gold-hairline); color: var(--gold-deep); }
+/* 고객지원 버튼은 문구가 길어 두 줄까지 허용한다(줄 높이만 줄여 CTA 높이를 맞춘다) */
+.hero-inquiry, #heroInquiry { line-height: 1.35; text-align: center; }
 .hero-cta-fine { margin: 12px 0 0; font-size: 11.5px; color: var(--faint); }
 @media (max-width: 560px) {
   .hero-cta { flex-direction: column; align-items: stretch; gap: 7px; }
@@ -2552,6 +2572,7 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
 }
 .detail-cta-inquiry {
   border: 1px solid rgba(255, 255, 255, .22); color: #e8eef8; background: rgba(255, 255, 255, .05);
+  font-size: 11.5px; line-height: 1.35;
 }
 .detail-cta-inquiry:hover { border-color: rgba(242, 201, 76, .6); color: #f8e6a6; }
 .detail-cta-signup { background: var(--gold); color: #0b1120; }
