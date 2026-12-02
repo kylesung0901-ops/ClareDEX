@@ -27,11 +27,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261202v42">
-<script src="assets/track.js?v=20261202v42" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261202v44">
+<script src="assets/track.js?v=20261202v44" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261202v42" defer></script>
-<script src="assets/app.js?v=20261202v42" defer></script>
+<script src="assets/push.js?v=20261202v44" defer></script>
+<script src="assets/app.js?v=20261202v44" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -78,6 +78,7 @@
     <nav class="main-nav" aria-label="주요 메뉴">
       <a href="#breaking">실시간 속보</a>
       <a href="#calendar">공식 일정</a>
+      <a href="briefing" id="navBriefing">아침 브리핑</a>
       <a href="#plans">Pro 안내</a>
     </nav>
     <div class="header-actions">
@@ -361,6 +362,19 @@
     <ul class="event-list" id="eventList"><!--ssr:calendar-list-->
       <li class="event-empty">공식 일정을 불러오는 중입니다…</li><!--/ssr:calendar-list-->
     </ul>
+  </section>
+
+  <!-- 아침 브리핑 진입점 (PR #44): 밤사이 공시·오늘 일정·지표 3칸을 한 화면으로 -->
+  <section class="brief-teaser" id="briefTeaser" aria-labelledby="briefTeaserTitle">
+    <div class="brief-teaser-head">
+      <p class="section-label" id="briefTeaserTitle">아침 브리핑 · 오늘 확인할 항목</p>
+      <a class="brief-teaser-link" href="briefing" data-cta="home_briefing">오늘 브리핑 보기 →</a>
+    </div>
+    <p class="brief-teaser-lead">밤사이 확인된 공식 공시 · 오늘 일정 D-day · 김프·공포탐욕·펀딩비 · 내 관심자산을 같은 형식으로 정리합니다.</p>
+    <ul class="brief-teaser-list" id="briefTeaserList">
+      <li>브리핑을 불러오는 중입니다…</li>
+    </ul>
+    <p class="brief-teaser-foot">모든 회원에게 같은 정보 요약 · 개별 투자 조언 아님 · 과거 사례는 미래를 예측하지 않습니다</p>
   </section>
 
   <!-- 무료 vs Pro -->
@@ -653,14 +667,40 @@
       </div>
 
       <div class="prefs-block">
+        <p class="prefs-label">알림 방식</p>
+        <div class="prefs-seg prefs-seg-mode" role="radiogroup" aria-label="알림 발송 방식">
+          <button class="prefs-seg-btn" type="button" role="radio" data-delivery="instant" aria-checked="true">
+            <b>실시간</b><em>조건 도달 즉시</em>
+          </button>
+          <button class="prefs-seg-btn" type="button" role="radio" data-delivery="daily_digest" aria-checked="false">
+            <b>하루 한 번</b><em>아침 08:00 요약</em>
+          </button>
+        </div>
+        <p class="prefs-hint">하루 한 번을 고르면 밤사이 알림을 버리지 않고 아침 한 통으로 모아 보냅니다.</p>
+      </div>
+
+      <div class="prefs-block">
         <label class="prefs-toggle" for="prefsSms">
           <input class="prefs-toggle-input" id="prefsSms" type="checkbox" checked>
           <span class="prefs-switch" aria-hidden="true"><span class="prefs-switch-dot"></span></span>
           <span class="prefs-toggle-text">
             <b>야간 알림 수신</b>
-            <em>22:00–07:00 KST에도 푸시·SMS로 받습니다. 끄면 그 시간에는 다음 날 아침에 보냅니다.</em>
+            <em>22:00–07:00 KST에도 푸시·SMS·텔레그램으로 받습니다. 끄면 그 시간에는 아침에 모아 보냅니다.</em>
           </span>
         </label>
+        <div class="prefs-quiet-row" id="prefsQuietRow">
+          <span>조용 시간</span>
+          <input class="prefs-quiet-time" id="prefsQuietStart" type="time" value="22:00" aria-label="조용 시간 시작" disabled>
+          <span>~</span>
+          <input class="prefs-quiet-time" id="prefsQuietEnd" type="time" value="07:00" aria-label="조용 시간 끝" disabled>
+          <span class="prefs-quiet-note">KST</span>
+        </div>
+      </div>
+
+      <div class="prefs-block">
+        <p class="prefs-label">텔레그램 알림</p>
+        <p class="prefs-hint" id="prefsTelegramState">연결하면 S등급 속보와 아침 브리핑이 이 대화로 옵니다. 개별 투자 상담은 하지 않습니다.</p>
+        <button class="btn btn-ghost btn-sm" id="prefsTelegramBtn" type="button">텔레그램 연결 열기 ↗</button>
       </div>
 
       <div class="prefs-block prefs-push-block">
@@ -2674,7 +2714,8 @@
     { key: "코스피", sub: "국내 대형주" }
   ];
   const PREFS_MAX = 6;                 // 화면 상한 — 이미 담아 둔 것이 더 많으면 그대로 보존한다
-  const prefsState = { assets: [], threshold: "S_only", sms: true, nickname: "" };
+  const prefsState = { assets: [], threshold: "S_only", sms: true, nickname: "",
+                       delivery: "instant", quietStart: "22:00", quietEnd: "07:00", telegram: false };
   let prefsBusy = false;
   let prefsOpenOnce = false;
   let prefsReturn = null;
@@ -2711,9 +2752,35 @@
   }
 
   function renderPrefsSeg() {
-    $$(".prefs-seg-btn").forEach((btn) => {
+    $$(".prefs-seg-btn[data-threshold]").forEach((btn) => {
       btn.setAttribute("aria-checked", String(btn.dataset.threshold === prefsState.threshold));
     });
+    $$(".prefs-seg-btn[data-delivery]").forEach((btn) => {
+      btn.setAttribute("aria-checked", String(btn.dataset.delivery === prefsState.delivery));
+    });
+  }
+
+  function renderPrefsQuiet() {
+    const start = $("#prefsQuietStart");
+    const end = $("#prefsQuietEnd");
+    if (start) { start.value = prefsState.quietStart; start.disabled = prefsState.sms; }
+    if (end) { end.value = prefsState.quietEnd; end.disabled = prefsState.sms; }
+    const row = $("#prefsQuietRow");
+    if (row) row.classList.toggle("is-off", prefsState.sms);
+  }
+
+  function renderPrefsTelegram() {
+    const state = $("#prefsTelegramState");
+    const btn = $("#prefsTelegramBtn");
+    if (state) {
+      state.textContent = prefsState.telegram
+        ? "텔레그램이 연결되어 있습니다. S등급 속보와 아침 브리핑이 이 대화로 옵니다."
+        : "연결하면 S등급 속보와 아침 브리핑이 이 대화로 옵니다. 개별 투자 상담은 하지 않습니다.";
+    }
+    if (btn) {
+      btn.textContent = prefsState.telegram ? "연결됨 ✓" : "텔레그램 연결 열기 ↗";
+      btn.disabled = !!prefsState.telegram;
+    }
   }
 
   function applyPrefs(prefs) {
@@ -2721,12 +2788,43 @@
     prefsState.threshold = prefs.alert_threshold === "S_and_A" ? "S_and_A" : "S_only";
     prefsState.sms = prefs.sms_enabled !== false;
     prefsState.nickname = prefs.nickname || "";
+    prefsState.delivery = prefs.delivery_mode === "daily_digest" ? "daily_digest" : "instant";
+    const quiet = prefs.quiet_hours || {};
+    prefsState.quietStart = quiet.start || "22:00";
+    prefsState.quietEnd = quiet.end || "07:00";
+    if (prefs.telegram_linked && !prefsState.telegram) {
+      try { window.ClareDEXTrack && window.ClareDEXTrack.briefingEvent("telegram_connect_complete", "telegram"); } catch (e) {}
+    }
+    prefsState.telegram = !!prefs.telegram_linked;
     renderPrefsChips();
     renderPrefsSeg();
     const sms = $("#prefsSms");
     if (sms) sms.checked = prefsState.sms;
     const nick = $("#prefsNickname");
     if (nick) nick.value = prefsState.nickname;
+    renderPrefsQuiet();
+    renderPrefsTelegram();
+  }
+
+  /* 텔레그램 단방향 봇 연결 (PR #44) — 30분·1회용 딥링크를 받아 새 창으로 연다. */
+  async function connectTelegram() {
+    const btn = $("#prefsTelegramBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "링크 만드는 중…"; }
+    try {
+      try { window.ClareDEXTrack && window.ClareDEXTrack.briefingEvent("telegram_connect_start", "telegram"); } catch (e) {}
+      const res = await fetch("/api/me/telegram-link", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showToast(data.error || "텔레그램 연결 링크를 만들지 못했습니다.");
+        if (btn) { btn.disabled = false; btn.textContent = "텔레그램 연결 열기 ↗"; }
+        return;
+      }
+      window.open(data.deep_link, "_blank", "noopener");
+      prefsMsg("텔레그램에서 '시작'을 누르면 연결됩니다. 링크는 30분간 한 번만 쓸 수 있습니다.", true);
+      if (btn) { btn.disabled = false; btn.textContent = "텔레그램 연결 열기 ↗"; }
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = "텔레그램 연결 열기 ↗"; }
+    }
   }
 
   function prefsMsg(text, ok) {
@@ -2945,6 +3043,12 @@
       watchlist: prefsState.assets.slice(),
       alert_threshold: prefsState.threshold,
       sms_enabled: !!($("#prefsSms") || {}).checked,
+      delivery_mode: prefsState.delivery,
+      quiet_hours: {
+        enabled: !($("#prefsSms") || {}).checked,
+        start: ($("#prefsQuietStart") || {}).value || prefsState.quietStart,
+        end: ($("#prefsQuietEnd") || {}).value || prefsState.quietEnd
+      },
       nickname: nickEl ? nickEl.value.trim() : prefsState.nickname
     };
     prefsBusy = true;
@@ -3014,10 +3118,25 @@
   if (prefsSaveEl) prefsSaveEl.addEventListener("click", savePrefs);
   $$(".prefs-seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (btn.dataset.delivery) {
+        prefsState.delivery = btn.dataset.delivery === "daily_digest" ? "daily_digest" : "instant";
+        renderPrefsSeg();
+        return;
+      }
       prefsState.threshold = btn.dataset.threshold === "S_and_A" ? "S_and_A" : "S_only";
       renderPrefsSeg();
     });
   });
+  const prefsSmsEl = $("#prefsSms");
+  if (prefsSmsEl) prefsSmsEl.addEventListener("change", () => {
+    prefsState.sms = !!prefsSmsEl.checked;
+    renderPrefsQuiet();
+    if (!prefsState.sms) {
+      try { window.ClareDEXTrack && window.ClareDEXTrack.briefingEvent("alert_opt_out", "quiet_hours"); } catch (e) {}
+    }
+  });
+  const prefsTelegramEl = $("#prefsTelegramBtn");
+  if (prefsTelegramEl) prefsTelegramEl.addEventListener("click", connectTelegram);
   const prefsNickEl = $("#prefsNickname");
   if (prefsNickEl) prefsNickEl.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); savePrefs(); } });
   document.addEventListener("keydown", (e) => {
@@ -3753,6 +3872,34 @@
   });
   setInterval(tickClock, 1000);
   setInterval(tickCountdowns, 1000);
+})();
+</script>
+<!-- 아침 브리핑 티저 (PR #44) — 첫 화면에서 바로 '오늘 확인할 항목' 3줄을 보여 준다 -->
+<script>
+(function () {
+  "use strict";
+  var list = document.getElementById("briefTeaserList");
+  if (!list || !window.fetch) return;
+  fetch("/api/briefing", { headers: { "Accept": "application/json" } })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      if (!data || !data.ok) return;
+      var lines = [];
+      var over = data.overnight || {};
+      lines.push("밤사이 공식 공시 " + (over.count || 0) + "건" +
+        ((over.items || []).length ? " · " + over.items[0].title : ""));
+      var ev = (data.today_events || [])[0] || null;
+      lines.push(ev ? ("오늘 일정 · " + ev.title + " " + String(ev.datetime_kst).slice(11, 16) + " KST")
+                    : "오늘 일정 · 예정된 공식 일정 없음");
+      lines.push("지표 3칸 · " + (data.indicators || []).map(function (i) { return i.label + " " + i.display; }).join(" · "));
+      list.innerHTML = "";
+      lines.forEach(function (text) {
+        var li = document.createElement("li");
+        li.textContent = text;
+        list.appendChild(li);
+      });
+    })
+    .catch(function () { /* 티저는 실패해도 첫 화면을 막지 않는다 */ });
 })();
 </script>
 </body>

@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘 확인할 항목 · 아침 브리핑 · 클레어덱스</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1120'/%3E%3Crect x='11' y='11' width='10' height='10' rx='1.5' transform='rotate(45 16 16)' fill='%23f2c94c'/%3E%3C/svg%3E">
+<meta name="description" content="밤사이 확인된 공식 공시, 오늘 일정 D-day, 김프·공포탐욕·펀딩비, 내 관심자산 요약. 모든 회원에게 같은 형식으로 보내는 정보 요약이며 개별 투자 조언이 아닙니다.">
+<meta name="robots" content="index, follow">
+<meta property="og:title" content="오늘 확인할 항목 · 아침 브리핑 · 클레어덱스">
+<meta property="og:description" content="밤사이 공식 공시 · 오늘 일정 · 지표 3칸 · 내 관심자산. 과거 사례이며 미래를 예측하지 않습니다.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://www.claredex.com/briefing">
+<meta property="og:site_name" content="클레어덱스">
+<meta property="og:locale" content="ko_KR">
+<link rel="canonical" href="https://www.claredex.com/briefing">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css?v=20261202v44">
+<script src="assets/track.js?v=20261202v44" defer></script>
+</head>
+<body class="briefing-page">
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="./" aria-label="클레어덱스 홈">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">CLAREDEX</span>
+    </a>
+    <nav class="main-nav" aria-label="주요 메뉴">
+      <a href="./#breaking">실시간 속보</a>
+      <a href="./#calendar">공식 일정</a>
+      <a href="./briefing" aria-current="page">아침 브리핑</a>
+    </nav>
+    <div class="header-actions">
+      <a class="link-quiet" id="homeLink" href="./">속보 보러가기</a>
+      <a class="btn btn-gold btn-sm" href="signup.html">무료 가입</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap briefing-main">
+  <section class="brief-hero" aria-labelledby="briefTitle">
+    <p class="eyebrow" id="briefEyebrow">MORNING BRIEF · KST</p>
+    <h1 id="briefTitle">오늘 확인할 항목</h1>
+    <p class="brief-date" id="briefDate">불러오는 중…</p>
+    <p class="brief-lead" id="briefLead">밤사이 확인된 공식 공시 · 오늘 일정 · 지표 3칸을 같은 형식으로 정리합니다.</p>
+    <div class="brief-actions">
+      <button class="btn btn-gold" id="subscribeBtn" type="button">아침 브리핑 받기</button>
+      <a class="btn btn-ghost" href="./#calendar">공식 일정 보기</a>
+      <button class="link-quiet link-button" id="alertsJumpBtn" type="button">알림 방식 바꾸기</button>
+    </div>
+    <p class="brief-fine" id="subscribeState">신청하면 매일 아침 텔레그램으로 한 통 보내 드립니다. 개별 투자 상담은 하지 않습니다.</p>
+  </section>
+
+  <!-- 오늘 확인 3가지 -->
+  <section class="brief-card" id="checklistCard" aria-labelledby="checklistTitle">
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="checklistTitle">오늘 확인 3가지</p>
+        <p class="brief-card-sub">세 칸을 확인하면 오늘 기록이 남습니다. 배지로만 표시하고 혜택·거래 유도는 없습니다.</p>
+      </div>
+      <span class="streak-badge" id="streakBadge" hidden>—</span>
+    </div>
+    <div class="check-grid" id="checkGrid" role="group" aria-label="오늘 확인 3가지 체크">
+      <button class="check-item" type="button" data-item="schedule" aria-pressed="false">
+        <span class="check-mark" aria-hidden="true">○</span>
+        <b>오늘의 일정</b>
+        <em data-detail>—</em>
+      </button>
+      <button class="check-item" type="button" data-item="filings" aria-pressed="false">
+        <span class="check-mark" aria-hidden="true">○</span>
+        <b>내 종목 공시</b>
+        <em data-detail>—</em>
+      </button>
+      <button class="check-item" type="button" data-item="indicators" aria-pressed="false">
+        <span class="check-mark" aria-hidden="true">○</span>
+        <b>지표 3칸</b>
+        <em data-detail>—</em>
+      </button>
+    </div>
+    <p class="brief-note" id="checkNote">로그인하면 확인 기록과 연속 일수가 저장됩니다.</p>
+  </section>
+
+  <!-- 밤사이 공시 -->
+  <section class="brief-card" id="overnightCard" aria-labelledby="overnightTitle">
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="overnightTitle">밤사이 확인된 공식 공시</p>
+        <p class="brief-card-sub" id="overnightWindow">최근 18시간 · 원문과 확인 시각이 있는 글만</p>
+      </div>
+      <span class="brief-count" id="overnightCount">—</span>
+    </div>
+    <ul class="brief-list" id="overnightList">
+      <li class="brief-empty">확인 중입니다.</li>
+    </ul>
+  </section>
+
+  <!-- 오늘 일정 -->
+  <section class="brief-card" id="eventsCard" aria-labelledby="eventsTitle">
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="eventsTitle">오늘의 일정 · D-day</p>
+        <p class="brief-card-sub">기관 공식 일정 페이지에서 확인한 KST 시각입니다.</p>
+      </div>
+      <span class="brief-count" id="eventsCount">—</span>
+    </div>
+    <div class="event-rows" id="eventRows">
+      <p class="brief-empty">확인 중입니다.</p>
+    </div>
+    <div class="next-events" id="nextEvents" hidden>
+      <p class="next-events-head">다음 일정</p>
+      <ul id="nextEventList"></ul>
+    </div>
+  </section>
+
+  <!-- 지표 3칸 -->
+  <section class="brief-card" id="indicatorsCard" aria-labelledby="indicatorsTitle">
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="indicatorsTitle">지표 3칸</p>
+        <p class="brief-card-sub">김프 · 공포탐욕 · 펀딩비 — 지금 값과 출처, 확인 시각.</p>
+      </div>
+    </div>
+    <div class="indicator-grid" id="indicatorGrid">
+      <div class="indicator-cell"><p class="ind-label">김치프리미엄</p><p class="ind-value">—</p></div>
+      <div class="indicator-cell"><p class="ind-label">공포탐욕지수</p><p class="ind-value">—</p></div>
+      <div class="indicator-cell"><p class="ind-label">BTC 펀딩비</p><p class="ind-value">—</p></div>
+    </div>
+  </section>
+
+  <!-- 내 관심자산 -->
+  <section class="brief-card" id="watchCard" aria-labelledby="watchTitle">
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="watchTitle">내 관심자산</p>
+        <p class="brief-card-sub" id="watchSub">로그인하면 내 종목만 따로 정리해 보여 드립니다.</p>
+      </div>
+    </div>
+    <ul class="watch-brief-list" id="watchList"><li class="brief-empty">로그인 후 확인할 수 있습니다.</li></ul>
+  </section>
+
+  <!-- 주간 리포트 -->
+  <section class="brief-card" id="weeklyCard" aria-labelledby="weeklyTitle">
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="weeklyTitle">주간 리포트</p>
+        <p class="brief-card-sub" id="weeklySub">이번 주 확인된 공식 원문 · 일정 결과 · 다음 주 일정. 수익률은 표시하지 않습니다.</p>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="weeklyBtn" type="button">이번 주 정리 보기</button>
+    </div>
+    <div id="weeklyBody" class="weekly-body" hidden></div>
+  </section>
+
+  <!-- 과거 반응 통계 -->
+  <section class="brief-card" id="statsCard" aria-labelledby="statsTitle">
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="statsTitle">발표 뒤 BTC는 어떻게 움직였나</p>
+        <p class="brief-card-sub">공식 발표 이력 + 공개 캔들로 계산한 과거 변동입니다. 방향을 예측하지 않습니다.</p>
+      </div>
+      <div class="stat-tabs" id="statTabs" role="tablist" aria-label="발표 종류">
+        <button class="stat-tab" type="button" role="tab" data-kind="cpi" aria-selected="true">CPI</button>
+        <button class="stat-tab" type="button" role="tab" data-kind="fomc" aria-selected="false">FOMC</button>
+        <button class="stat-tab" type="button" role="tab" data-kind="employment" aria-selected="false">고용보고서</button>
+      </div>
+    </div>
+    <div class="stat-summary" id="statSummary">
+      <div class="stat-block"><p class="stat-label">1시간 뒤</p><p class="stat-main">—</p><p class="stat-sub">—</p></div>
+      <div class="stat-block"><p class="stat-label">24시간 뒤</p><p class="stat-main">—</p><p class="stat-sub">—</p></div>
+    </div>
+    <p class="stat-sample-line" id="statSampleLine">—</p>
+    <div class="stat-table-wrap">
+      <table class="stat-table" id="statTable">
+        <thead><tr><th scope="col">발표</th><th scope="col">1시간</th><th scope="col">24시간</th><th scope="col">기준</th></tr></thead>
+        <tbody><tr><td colspan="4" class="brief-empty">계산 중입니다.</td></tr></tbody>
+      </table>
+    </div>
+    <p class="stat-formula" id="statFormula">—</p>
+    <p class="stat-notice" id="statNotice">과거 사례이며 미래를 예측하지 않습니다.</p>
+  </section>
+
+  <!-- 발표 후 복기 -->
+  <section class="brief-card" id="recapCard" aria-labelledby="recapTitle">
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="recapTitle">발표 후 복기</p>
+        <p class="brief-card-sub">발표 시각 기준 T+10분·1시간·24시간에 실제로 기록한 값만 보여 줍니다.</p>
+      </div>
+    </div>
+    <div class="recap-list" id="recapList"><p class="brief-empty">확인 중입니다.</p></div>
+  </section>
+
+  <!-- 알림 방식 -->
+  <section class="brief-card" id="alertsCard" aria-labelledby="alertsTitle">
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="alertsTitle">알림 방식</p>
+        <p class="brief-card-sub">실시간으로 받거나, 하루 한 번 아침에 모아 받을 수 있습니다. 조용 시간에는 보내지 않습니다.</p>
+      </div>
+    </div>
+    <div class="alerts-grid">
+      <div class="alerts-block">
+        <p class="alerts-label">발송 방식</p>
+        <div class="mode-seg" role="radiogroup" aria-label="발송 방식">
+          <button class="mode-btn" type="button" role="radio" data-mode="instant" aria-checked="true">
+            <b>실시간</b><em>조건 도달 즉시</em>
+          </button>
+          <button class="mode-btn" type="button" role="radio" data-mode="daily_digest" aria-checked="false">
+            <b>하루 한 번</b><em>아침 08:00 요약</em>
+          </button>
+        </div>
+      </div>
+      <div class="alerts-block">
+        <p class="alerts-label">조용 시간 (KST)</p>
+        <label class="quiet-toggle" for="quietEnabled">
+          <input type="checkbox" id="quietEnabled">
+          <span>이 시간에는 보내지 않기</span>
+        </label>
+        <div class="quiet-row">
+          <input class="quiet-time" id="quietStart" type="time" value="22:00" aria-label="조용 시간 시작">
+          <span>~</span>
+          <input class="quiet-time" id="quietEnd" type="time" value="07:00" aria-label="조용 시간 끝">
+        </div>
+      </div>
+      <div class="alerts-block">
+        <p class="alerts-label">텔레그램 연결</p>
+        <p class="alerts-hint" id="telegramState">로그인하면 이 대화로 속보를 받을 수 있습니다.</p>
+        <a class="btn btn-ghost btn-sm" id="telegramBtn" href="#" hidden target="_blank" rel="noopener">텔레그램 연결 열기 ↗</a>
+        <p class="alerts-hint" id="telegramHelp">질문·상담은 <a href="https://t.me/claredex_kr" target="_blank" rel="noopener">고객지원</a>으로. 개별 투자 상담은 불가합니다.</p>
+      </div>
+    </div>
+    <div class="alerts-save-row">
+      <button class="btn btn-gold btn-sm" id="alertsSave" type="button">알림 방식 저장</button>
+      <span class="alerts-msg" id="alertsMsg" role="status"></span>
+    </div>
+  </section>
+
+  <section class="brief-notices" aria-label="고지">
+    <ul id="noticeList">
+      <li>웨일파트너스는 유사투자자문업 신고를 준비 중이며 정식 금융투자업자가 아닙니다.</li>
+      <li>1:1 개별 투자상담과 자금운용(일임)은 제공하지 않습니다.</li>
+      <li>원금 손실이 발생할 수 있으며 투자 판단과 손실은 투자자 본인에게 귀속됩니다.</li>
+    </ul>
+    <p class="brief-fine">과거 반응 통계는 과거 사례이며 미래를 예측하지 않습니다. 수익률·성과 수치는 표시하지 않습니다.</p>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <p class="footer-brand"><span class="brand-mark" aria-hidden="true"></span> CLAREDEX</p>
+    <p class="footer-line">공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만.</p>
+    <div class="footer-bottom">
+      <span>© 2026 웨일파트너스 · 클레어덱스</span>
+      <span>문의: AdminContact@claredex.com</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+  var T = window.ClareDEXTrack || null;
+  function track(name, label, once) {
+    try { if (T) T.stage(name, { title: label || "", once: once !== false }); } catch (e) {}
+  }
+  function $(sel) { return document.querySelector(sel); }
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+  function pct(v) {
+    if (v === null || v === undefined || isNaN(v)) return "—";
+    return (v > 0 ? "+" : "") + Number(v).toFixed(2) + "%";
+  }
+  function signed(v, digits) {
+    if (v === null || v === undefined || isNaN(v)) return "—";
+    return (v > 0 ? "+" : "") + Number(v).toFixed(digits === undefined ? 2 : digits);
+  }
+  function when(iso) {
+    if (!iso) return "—";
+    return String(iso).slice(5, 16).replace("T", " ");
+  }
+  function getJSON(url, opts) {
+    return fetch(url, Object.assign({ headers: { "Accept": "application/json" } }, opts || {}))
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .catch(function () { return { status: 0, body: { ok: false } }; });
+  }
+  function postJSON(url, body) {
+    return getJSON(url, { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" },
+                          body: JSON.stringify(body || {}) });
+  }
+
+  var state = { member: false, subscribed: false, deliveryMode: "instant", telegramLinked: false };
+
+  /* ---------------------------------------------------------- 브리핑 */
+  function renderBriefing(data) {
+    if (!data || !data.ok) return;
+    $("#briefDate").textContent = data.date_kst + " · " + String(data.generated_at).slice(11, 16) + " KST 기준";
+    var over = data.overnight || {};
+    $("#overnightWindow").textContent = "최근 18시간(" + when(over.since) + "~) · 원문과 확인 시각이 있는 글만";
+    $("#overnightCount").textContent = (over.count || 0) + "건";
+    var list = $("#overnightList");
+    list.innerHTML = "";
+    if (!(over.items || []).length) {
+      list.appendChild(el("li", "brief-empty", "밤사이 확인된 공식 공시가 없습니다. 0건이라고 그대로 알립니다."));
+    } else {
+      over.items.forEach(function (item) {
+        var li = el("li", "brief-item");
+        var b = el("b", "", item.title || "");
+        li.appendChild(b);
+        var meta = el("span", "brief-meta", (item.source_name || "출처 확인") + " · " + when(item.verified_at || item.created_at) + " KST · " + (item.importance || "B") + "등급");
+        li.appendChild(meta);
+        if (item.permalink) {
+          var a = el("a", "brief-link", "3초 결론 보기 →");
+          a.href = item.permalink;
+          li.appendChild(a);
+        }
+        list.appendChild(li);
+      });
+    }
+
+    var events = data.today_events || [];
+    $("#eventsCount").textContent = events.length ? events.length + "건" : "0건";
+    var rows = $("#eventRows");
+    rows.innerHTML = "";
+    if (!events.length) {
+      rows.appendChild(el("p", "brief-empty", "오늘 예정된 공식 일정이 없습니다."));
+    } else {
+      events.forEach(function (ev) {
+        var card = el("article", "event-row");
+        var head = el("div", "event-row-head");
+        head.appendChild(el("span", "event-grade grade-" + (ev.importance || "A"), (ev.importance || "A") + "등급"));
+        head.appendChild(el("h3", "", ev.title));
+        head.appendChild(el("span", "event-time", String(ev.datetime_kst).slice(11, 16) + " KST"));
+        card.appendChild(head);
+        card.appendChild(el("p", "event-org", (ev.org || "") + (ev.local_time ? " · " + ev.local_time : "")));
+        if ((ev.checklist || []).length) {
+          var ol = el("ol", "event-checklist");
+          ev.checklist.forEach(function (c) { ol.appendChild(el("li", "", c)); });
+          card.appendChild(ol);
+        }
+        if (ev.source_url) {
+          var a = el("a", "brief-link", "공식 일정 원문 ↗");
+          a.href = ev.source_url; a.target = "_blank"; a.rel = "noopener";
+          card.appendChild(a);
+        }
+        rows.appendChild(card);
+      });
+    }
+    var next = data.upcoming_events || [];
+    if (next.length) {
+      $("#nextEvents").hidden = false;
+      var nl = $("#nextEventList");
+      nl.innerHTML = "";
+      next.forEach(function (ev) {
+        var li = el("li", "");
+        li.textContent = (ev.dday === 0 ? "D-day" : "D-" + ev.dday) + " · " + ev.title + " · " + when(ev.datetime_kst) + " KST";
+        nl.appendChild(li);
+      });
+    }
+
+    var grid = $("#indicatorGrid");
+    grid.innerHTML = "";
+    (data.indicators || []).forEach(function (ind) {
+      var cell = el("div", "indicator-cell");
+      cell.appendChild(el("p", "ind-label", ind.label));
+      cell.appendChild(el("p", "ind-value", ind.display || "—"));
+      cell.appendChild(el("p", "ind-meta", (ind.source || "출처 확인 중") + (ind.as_of ? " · " + when(ind.as_of) : "")));
+      grid.appendChild(cell);
+    });
+
+    var watch = data.watch || {};
+    var wl = $("#watchList");
+    wl.innerHTML = "";
+    if (!watch.member) {
+      $("#watchSub").textContent = "로그인하면 내 종목만 따로 정리해 보여 드립니다.";
+      var login = el("li", "brief-empty");
+      login.innerHTML = '로그인하면 내 관심자산 요약이 여기에 표시됩니다. <a href="./?login=1">로그인</a> · <a href="signup.html">무료 가입</a>';
+      wl.appendChild(login);
+    } else if (!(watch.assets || []).length) {
+      wl.appendChild(el("li", "brief-empty", "저장된 관심자산이 없습니다. 가입 화면에서 종목을 고르면 여기에 정리됩니다."));
+    } else {
+      $("#watchSub").textContent = watch.note || "";
+      watch.assets.forEach(function (asset) {
+        var li = el("li", "watch-brief-row");
+        li.appendChild(el("b", "", asset.asset));
+        var parts = ["오늘 공식 원문 " + asset.official_posts + "건"];
+        if (asset.price) parts.push(asset.price + (asset.change_pct !== undefined && asset.change_pct !== null ? " (" + signed(asset.change_pct) + "%)" : ""));
+        li.appendChild(el("span", "brief-meta", parts.join(" · ")));
+        wl.appendChild(li);
+      });
+    }
+
+    var check = data.checklist || {};
+    $("#streakBadge").hidden = false;
+    $("#streakBadge").textContent = "연속 확인 " + (check.streak_badge || "시작");
+    (check.items || []).forEach(function (item) {
+      var btn = document.querySelector('.check-item[data-item="' + item.item + '"]');
+      if (!btn) return;
+      btn.setAttribute("aria-pressed", item.checked ? "true" : "false");
+      btn.classList.toggle("is-checked", !!item.checked);
+      btn.querySelector(".check-mark").textContent = item.checked ? "●" : "○";
+      btn.querySelector("[data-detail]").textContent = item.detail || "";
+    });
+    if (!state.member) {
+      $("#checkNote").textContent = "로그인하면 확인 기록과 연속 일수가 저장됩니다. 지금은 화면에서만 표시됩니다.";
+    } else {
+      $("#checkNote").textContent = check.note || "";
+    }
+    state.subscribed = !!data.briefing_subscribed;
+    paintSubscribe();
+    if ((data.notices || []).length) {
+      var nl2 = $("#noticeList");
+      nl2.innerHTML = "";
+      data.notices.forEach(function (n) { nl2.appendChild(el("li", "", n)); });
+    }
+  }
+
+  function paintSubscribe() {
+    var btn = $("#subscribeBtn");
+    if (state.subscribed) {
+      btn.textContent = "아침 브리핑 신청됨 · 해제";
+      btn.classList.add("is-on");
+      $("#subscribeState").textContent = "매일 아침 텔레그램으로 한 통 보내 드립니다. 텔레그램을 연결하지 않으면 웹에서만 볼 수 있습니다.";
+    } else {
+      btn.textContent = "아침 브리핑 받기";
+      btn.classList.remove("is-on");
+      $("#subscribeState").textContent = "신청하면 매일 아침 텔레그램으로 한 통 보내 드립니다. 개별 투자 상담은 하지 않습니다.";
+    }
+  }
+
+  function loadBriefing() {
+    return getJSON("/api/briefing").then(function (res) {
+      if (res.status === 200) renderBriefing(res.body);
+      return res.body;
+    });
+  }
+
+  /* ---------------------------------------------------------- 주간 리포트 */
+  function renderWeekly(data) {
+    var body = $("#weeklyBody");
+    body.innerHTML = "";
+    if (!data || !data.ok) { body.appendChild(el("p", "brief-empty", "주간 리포트를 불러오지 못했습니다.")); return; }
+    $("#weeklySub").textContent = data.week.label + " · 확인된 공식 원문 " + data.filings.total + "건 · 수익률은 표시하지 않습니다.";
+    var f = data.filings || {};
+    var head = el("p", "weekly-count", "이번 주 확인 " + (f.total || 0) + "건");
+    body.appendChild(head);
+    if ((f.top || []).length) {
+      var ul = el("ul", "brief-list");
+      f.top.forEach(function (p) {
+        var li = el("li", "brief-item");
+        li.appendChild(el("b", "", p.title));
+        li.appendChild(el("span", "brief-meta", (p.source_name || "") + " · " + when(p.verified_at || p.created_at) + " KST"));
+        ul.appendChild(li);
+      });
+      body.appendChild(ul);
+    } else {
+      body.appendChild(el("p", "brief-empty", "이번 주 확인된 공식 원문이 아직 없습니다."));
+    }
+    var evs = data.events || [];
+    body.appendChild(el("p", "weekly-title", "이번 주 일정"));
+    if (!evs.length) body.appendChild(el("p", "brief-empty", "이번 주에 지난 공식 일정이 없습니다."));
+    else {
+      var ul2 = el("ul", "brief-list");
+      evs.forEach(function (ev) {
+        var li = el("li", "brief-item");
+        li.appendChild(el("b", "", ev.title));
+        li.appendChild(el("span", "brief-meta", when(ev.datetime_kst) + " KST · " + (ev.status || "")));
+        ul2.appendChild(li);
+      });
+      body.appendChild(ul2);
+    }
+    var next = (data.next_week || {}).items || [];
+    body.appendChild(el("p", "weekly-title", "다음 주 일정"));
+    if (!next.length) body.appendChild(el("p", "brief-empty", "다음 주 일정이 아직 등록되지 않았습니다."));
+    else {
+      var ul3 = el("ul", "brief-list");
+      next.forEach(function (ev) {
+        var li = el("li", "brief-item");
+        li.appendChild(el("b", "", ev.title));
+        li.appendChild(el("span", "brief-meta", "D-" + ev.dday + " · " + when(ev.datetime_kst) + " KST"));
+        ul3.appendChild(li);
+      });
+      body.appendChild(ul3);
+    }
+  }
+
+  /* ---------------------------------------------------------- 과거 반응 */
+  var statsCache = null;
+  function renderStats(kind) {
+    if (!statsCache || !statsCache.ok) return;
+    var item = (statsCache.kinds || []).filter(function (k) { return k.kind === kind; })[0];
+    if (!item) return;
+    var h1 = item.stats.h1, h24 = item.stats.h24;
+    var summary = $("#statSummary");
+    summary.innerHTML = "";
+    [["1시간 뒤", h1], ["24시간 뒤", h24]].forEach(function (pair) {
+      var block = el("div", "stat-block");
+      block.appendChild(el("p", "stat-label", pair[0]));
+      block.appendChild(el("p", "stat-main", "중앙값 " + pct(pair[1].median)));
+      block.appendChild(el("p", "stat-sub", "범위 " + pct(pair[1].min) + " ~ " + pct(pair[1].max) + " · 상승 " + pair[1].up + "회 · 하락 " + pair[1].down + "회"));
+      summary.appendChild(block);
+    });
+    $("#statSampleLine").textContent = item.label + " · 표본 " + (h1.n || 0) + "회 (" + (item.window.from || "—") + " ~ " + (item.window.to || "—") + ") · 미집계 " + item.uncomputed_count + "건 제외";
+    var tbody = $("#statTable").querySelector("tbody");
+    tbody.innerHTML = "";
+    (item.samples || []).slice().reverse().forEach(function (s) {
+      var tr = document.createElement("tr");
+      var td1 = el("td", "", String(s.released_at).slice(0, 10));
+      var td2 = el("td", "", pct(s.btc_1h_pct));
+      var td3 = el("td", "", pct(s.btc_24h_pct));
+      var td4 = el("td", "stat-basis", s.basis ? s.basis + " 봉" : (s.status === "failed" ? "미집계" : "계산 중"));
+      [td2, td3].forEach(function (td) {
+        var v = parseFloat(String(td.textContent));
+        if (!isNaN(v)) td.className = v > 0 ? "up" : (v < 0 ? "down" : "");
+      });
+      tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
+      tbody.appendChild(tr);
+    });
+    $("#statFormula").textContent = statsCache.formula + " 출처 · " + statsCache.source + " · " + statsCache.excluded;
+    $("#statNotice").textContent = statsCache.notice || "과거 사례이며 미래를 예측하지 않습니다.";
+  }
+
+  function loadStats() {
+    return getJSON("/api/calendar/reaction-stats").then(function (res) {
+      if (res.status === 200) { statsCache = res.body; renderStats(currentKind); }
+      return res.body;
+    });
+  }
+  var currentKind = "cpi";
+
+  /* ---------------------------------------------------------- 복기 */
+  function renderRecap(data) {
+    var box = $("#recapList");
+    box.innerHTML = "";
+    if (!data || !data.ok || !(data.cards || []).length) {
+      box.appendChild(el("p", "brief-empty", "아직 복기할 발표가 없습니다. 발표 시각이 지나면 자동으로 기록합니다."));
+      return;
+    }
+    data.cards.forEach(function (card) {
+      var wrap = el("article", "recap-card");
+      var head = el("div", "recap-head");
+      head.appendChild(el("span", "recap-date", String(card.released_at).slice(5, 10) + " " + String(card.released_at).slice(11, 16)));
+      head.appendChild(el("h3", "", card.title));
+      wrap.appendChild(head);
+      var table = el("table", "recap-table");
+      var thead = document.createElement("thead");
+      var hr = document.createElement("tr");
+      ["시점", "BTC", "ETH", "원달러", "김프"].forEach(function (t) { hr.appendChild(el("th", "", t)); });
+      thead.appendChild(hr);
+      table.appendChild(thead);
+      var tbody = document.createElement("tbody");
+      (card.offsets || []).forEach(function (o) {
+        var tr = document.createElement("tr");
+        tr.appendChild(el("td", "", o.label));
+        if (o.status === "missing" || o.status === "missed") {
+          var td = el("td", "stat-basis", "미기록");
+          td.colSpan = 4;
+          tr.appendChild(td);
+        } else {
+          tr.appendChild(el("td", o.btc_pct > 0 ? "up" : (o.btc_pct < 0 ? "down" : ""), o.offset_minutes === 0 ? (o.btc_usd ? "$" + Number(o.btc_usd).toFixed(0) : "—") : pct(o.btc_pct)));
+          tr.appendChild(el("td", o.eth_pct > 0 ? "up" : (o.eth_pct < 0 ? "down" : ""), o.offset_minutes === 0 ? (o.eth_usd ? "$" + Number(o.eth_usd).toFixed(0) : "—") : pct(o.eth_pct)));
+          tr.appendChild(el("td", "", o.offset_minutes === 0 ? (o.usdkrw ? Number(o.usdkrw).toFixed(1) + "원" : "—") : (o.fx_pct === undefined ? "—" : pct(o.fx_pct))));
+          tr.appendChild(el("td", "", o.offset_minutes === 0 ? (o.kimp_pct === undefined || o.kimp_pct === null ? "—" : signed(o.kimp_pct) + "%") : (o.kimp_delta_pp === undefined || o.kimp_delta_pp === null ? "—" : signed(o.kimp_delta_pp) + "%p")));
+        }
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      if (card.post && (card.post.key_numbers || []).length) {
+        var kn = el("p", "recap-numbers", "원문 핵심 수치 · " + card.post.key_numbers.join(" · "));
+        wrap.appendChild(kn);
+      }
+      if (card.post) {
+        var a = el("a", "brief-link", "원문 글 · " + card.post.title);
+        a.href = card.post.permalink || "#";
+        wrap.appendChild(a);
+      }
+      wrap.appendChild(el("p", "brief-note", card.note + (card.recorded_count ? " · 기록 " + card.recorded_count + "/4" : "")));
+      box.appendChild(wrap);
+    });
+  }
+
+  /* ---------------------------------------------------------- 로그인·설정 */
+  function loadMember() {
+    return getJSON("/api/me/preferences").then(function (res) {
+      if (res.status !== 200) { state.member = false; shapeGuest(); return; }
+      state.member = true;
+      var p = res.body.preferences || {};
+      state.deliveryMode = p.delivery_mode || "instant";
+      state.telegramLinked = !!p.telegram_linked;
+      state.subscribed = !!p.briefing_subscribed;
+      paintPrefs(p);
+    });
+  }
+
+  function paintPrefs(p) {
+    document.querySelectorAll(".mode-btn").forEach(function (btn) {
+      btn.setAttribute("aria-checked", btn.getAttribute("data-mode") === state.deliveryMode ? "true" : "false");
+    });
+    var q = p.quiet_hours || {};
+    $("#quietEnabled").checked = !!q.enabled;
+    if (q.start) $("#quietStart").value = q.start;
+    if (q.end) $("#quietEnd").value = q.end;
+    $("#quietStart").disabled = !q.enabled;
+    $("#quietEnd").disabled = !q.enabled;
+    $("#telegramState").textContent = state.telegramLinked
+      ? "텔레그램이 연결되어 있습니다. S등급 속보와 아침 브리핑이 이 대화로 옵니다."
+      : "텔레그램을 연결하면 이 대화로 속보가 도착합니다. 링크는 30분간 한 번만 쓸 수 있습니다.";
+    $("#telegramBtn").hidden = state.telegramLinked;
+  }
+
+  function shapeGuest() {
+    $("#telegramState").textContent = "로그인하면 이 대화로 속보를 받을 수 있습니다.";
+    $("#telegramBtn").hidden = true;
+    $("#alertsSave").disabled = true;
+  }
+
+  function saveAlerts() {
+    if (!state.member) return;
+    var quietEnabled = $("#quietEnabled").checked;
+    var body = {
+      delivery_mode: state.deliveryMode,
+      quiet_hours: { enabled: quietEnabled, start: $("#quietStart").value || "22:00", end: $("#quietEnd").value || "07:00" }
+    };
+    postJSON("/api/me/preferences", body).then(function (res) {
+      var msg = $("#alertsMsg");
+      if (res.status === 200) {
+        msg.textContent = "저장했습니다.";
+        paintPrefs(res.body.preferences || {});
+        if (quietEnabled) track("alert_opt_out", "quiet_hours", false);
+      } else {
+        msg.textContent = (res.body && res.body.error) || "저장하지 못했습니다.";
+      }
+    });
+  }
+
+  function connectTelegram() {
+    if (!state.member) { location.href = "./?login=1"; return; }
+    track("telegram_connect_start", "telegram", false);
+    postJSON("/api/me/telegram-link", {}).then(function (res) {
+      var msg = $("#alertsMsg");
+      if (res.status === 200 && res.body.ok) {
+        $("#telegramBtn").href = res.body.deep_link;
+        $("#telegramBtn").hidden = false;
+        $("#telegramBtn").textContent = "텔레그램 연결 열기 ↗ (30분 유효)";
+        msg.textContent = "텔레그램 앱에서 링크를 열고 '시작'을 누르면 연결됩니다.";
+        window.open(res.body.deep_link, "_blank", "noopener");
+      } else {
+        msg.textContent = (res.body && res.body.error) || "텔레그램 연결 링크를 만들지 못했습니다.";
+      }
+    });
+  }
+
+  /* ---------------------------------------------------------- 이벤트 */
+  document.querySelectorAll(".check-item").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!state.member) {
+        $("#checkNote").textContent = "로그인하면 확인 기록과 연속 일수가 저장됩니다.";
+        return;
+      }
+      var item = btn.getAttribute("data-item");
+      var next = btn.getAttribute("aria-pressed") !== "true";
+      postJSON("/api/briefing/checkin", { item: item, checked: next }).then(function (res) {
+        if (res.status !== 200) return;
+        var checks = res.body.checks || {};
+        Object.keys(checks).forEach(function (key) {
+          var b = document.querySelector('.check-item[data-item="' + key + '"]');
+          if (!b) return;
+          b.setAttribute("aria-pressed", checks[key] ? "true" : "false");
+          b.classList.toggle("is-checked", !!checks[key]);
+          b.querySelector(".check-mark").textContent = checks[key] ? "●" : "○";
+        });
+        $("#streakBadge").textContent = "연속 확인 " + (res.body.streak_badge || "시작");
+      });
+    });
+  });
+
+  $("#alertsJumpBtn").addEventListener("click", function () {
+    var card = $("#alertsCard");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
+  document.querySelectorAll(".mode-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.deliveryMode = btn.getAttribute("data-mode");
+      document.querySelectorAll(".mode-btn").forEach(function (b) {
+        b.setAttribute("aria-checked", b === btn ? "true" : "false");
+      });
+    });
+  });
+  $("#quietEnabled").addEventListener("change", function () {
+    $("#quietStart").disabled = !this.checked;
+    $("#quietEnd").disabled = !this.checked;
+  });
+  $("#alertsSave").addEventListener("click", saveAlerts);
+  $("#telegramBtn").addEventListener("click", function (e) {
+    if (!$("#telegramBtn").href || $("#telegramBtn").href === "#") {
+      e.preventDefault();
+      connectTelegram();
+    }
+  });
+
+  $("#subscribeBtn").addEventListener("click", function () {
+    if (!state.member) { location.href = "./?login=1"; return; }
+    var next = !state.subscribed;
+    postJSON("/api/briefing/subscribe", { subscribed: next }).then(function (res) {
+      if (res.status !== 200) return;
+      state.subscribed = !!res.body.subscribed;
+      paintSubscribe();
+      if (next) track("briefing_subscribe", "morning", false);
+      $("#subscribeState").textContent = res.body.message || "";
+    });
+  });
+
+  $("#weeklyBtn").addEventListener("click", function () {
+    var body = $("#weeklyBody");
+    if (!body.hidden) { body.hidden = true; return; }
+    body.hidden = false;
+    track("weekly_report_open", "weekly", false);
+    getJSON("/api/weekly-report").then(function (res) { renderWeekly(res.body); });
+  });
+
+  document.querySelectorAll(".stat-tab").forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      document.querySelectorAll(".stat-tab").forEach(function (t) {
+        t.setAttribute("aria-selected", t === tab ? "true" : "false");
+      });
+      currentKind = tab.getAttribute("data-kind");
+      track("event_reaction_stats_view", currentKind, false);
+      if (statsCache) renderStats(currentKind); else loadStats();
+    });
+  });
+
+  /* ---------------------------------------------------------- 시작 */
+  state.member = false;
+  Promise.all([loadMember(), loadBriefing()]).then(function () {
+    state.member = state.member || false;
+    if (!state.member) shapeGuest();
+    paintSubscribe();
+    loadBriefing();
+  });
+  loadStats();
+  getJSON("/api/recap").then(function (res) {
+    if (res.status === 200) { renderRecap(res.body); track("recap_open", "recap", true); }
+  });
+  track("briefing_open", "morning", false);
+})();
+</script>
+</body>
+</html>

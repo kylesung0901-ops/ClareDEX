@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261202v42">
+<link rel="stylesheet" href="admin.css?v=20261202v44">
 </head>
 <body>
 
@@ -72,6 +72,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5"/><path d="M12 7.5V12l3 2"/><path d="M20.5 3.5v4h-4"/></svg>
         수집기 · 시스템
         <span class="dot" id="navCollector"></span>
+      </a>
+      <a class="nav-item" href="#alerts" data-nav="alerts">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="M6 9.5a6 6 0 0 1 12 0c0 4.2 1.4 5.6 2 6.5H4c.6-.9 2-2.3 2-6.5z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+        알림 발송 운영
       </a>
       <a class="nav-item" href="#security" data-nav="security">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="M12 3.5 19 6v5.5c0 4.2-2.8 7.4-7 9-4.2-1.6-7-4.8-7-9V6z"/><path d="M9.3 12.1l1.9 1.9 3.6-3.7"/></svg>
@@ -584,6 +588,39 @@
         </div>
       </section>
 
+      <!-- ------------------------------------------------------------ 알림 발송 운영 (PR #44) -->
+      <section class="view" id="view-alerts" hidden>
+        <div class="page-head">
+          <div>
+            <h2>알림 발송 운영</h2>
+            <p>문자·푸시·텔레그램으로 나간 알림과 보류·묶음 대기 건수를 한 표에서 봅니다. 개별 회원의 알림 내용은 최근 이력에만 표시됩니다.</p>
+          </div>
+          <div class="page-actions">
+            <span class="badge muted" id="alertsOpsStamp">확인 중…</span>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><h3>발송 요약</h3><span class="meta" id="alertsOpsWindow">최근 24시간</span></div>
+            <div class="collect-stats" id="alertsOpsStats"></div>
+            <p class="hint" id="alertsOpsQueued">아침 묶음 대기 —</p>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>채널 · 종류</h3><span class="meta">최근 구간</span></div>
+            <div class="collect-stats" id="alertsOpsBreakdown"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>최근 발송 이력</h3><span class="meta" id="alertsOpsMembers">—</span></div>
+          <div style="overflow-x:auto">
+            <table class="data" id="alertsOpsTable">
+              <thead><tr><th>시각</th><th>채널</th><th>종류</th><th>상태</th><th>번호</th><th>내용</th></tr></thead>
+              <tbody><tr><td colspan="6">불러오는 중…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- ------------------------------------------------------------ 네이버 블로그 -->
       <section class="view" id="view-blog" hidden>
         <div class="page-head">
@@ -724,6 +761,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261202v42"></script>
+<script src="app.js?v=20261202v44"></script>
 </body>
 </html>

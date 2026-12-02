@@ -35,6 +35,11 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | `ADMIN_TELEGRAM_BOT_TOKEN` | 없음 | 운영자 개인 알림 봇 토큰(`@kylesungplan_bot`). 없으면 `TELEGRAM_BOT_TOKEN` 을 대신 씁니다. |
 | `ADMIN_TELEGRAM_CHAT_ID` | 없음 | 운영자 개인 chat id. **이 값이 없으면 알림을 보내지 않습니다** — 공개 채널(`TELEGRAM_CHANNEL_ID`)로 잘못 나가는 일을 막습니다. |
 | `CLAREDEX_SESSION_SECRET` | 자동 생성 | 회원 세션 쿠키 서명 키. 없으면 `data/session_secret` 에 만들어 두고 재사용합니다(볼륨에 보존). |
+| `CLAREDEX_TELEGRAM_ALERT_BOT_USERNAME` | 없음 | **회원용 단방향 알림 봇** 사용자명. 없으면 연결 링크를 만들지 않습니다(503 `telegram_unconfigured`). |
+| `CLAREDEX_TELEGRAM_ALERT_BOT_TOKEN` | 없음 | 위 봇의 BotFather 토큰. |
+| `CLAREDEX_TELEGRAM_WEBHOOK_SECRET` | 없음 | `/api/telegram/webhook/<secret>` 경로 비밀값. 없으면 웹훅 없이 5분 폴링만 합니다. |
+| `CLAREDEX_STATS_FETCH` | `1` | `0` 이면 과거 반응 통계를 외부 캔들 API 없이 캐시로만 계산합니다(오프라인·검증용). |
+| `CLAREDEX_ALERT_OPS` | `1` | `0` 이면 알림 운영 루프(아침 요약·복기 기록·아침 브리핑·봇 폴링)를 띄우지 않습니다(테스트용). |
 
 회원은 **휴대폰 번호 + 비밀번호(4자 이상)** 로 다시 로그인합니다. 로그인에는 문자를 보내지 않아 비용이 0원이고, 성공하면 서명된 `claredex_member_session` 쿠키(`HttpOnly; SameSite=Lax`)로 **30일 동안** 로그인 상태가 유지됩니다.
 비밀번호는 **선택 사항**입니다 — 가입은 ① 관심자산 1탭 → ② 휴대폰 번호 → ③ 인증번호 6자리, 세 번이면 끝나고 이메일·성함·비밀번호는 접힌 ‘선택 입력’에 있습니다. 비워 두면 이 기기에서 30일 유지되고, 다른 기기에서는 문자 인증으로 로그인하며 나중에 비밀번호를 설정할 수 있습니다(`POST /api/login` 은 `password_not_set` 409 로 안내).
@@ -144,6 +149,17 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/api/event-reminders` | **PR #42** 로그인 회원의 일정 알림 예약 목록(쿠키 없으면 401 `login_required`) |
 | POST | `/api/event-reminders` | `{event_id}` → 발표 10분 전 알림 예약 저장(회원·일정 단위 1건 · 지난 일정 400 `event_passed` · 최대 20개) |
 | DELETE | `/api/event-reminders/<event_id>` | 예약 취소 |
+| GET | `/briefing` | **PR #44** 아침 브리핑 화면 — 오늘 확인할 항목 · 오늘 확인 3가지 · 밤사이 공시 · 지표 3칸 · 내 관심자산 · 주간 리포트 · 과거 반응 · 복기 · 알림 방식 |
+| GET | `/api/briefing` | **PR #44** 모든 회원에게 같은 형식의 정보 요약(`format_title="오늘 확인할 항목"`) — 밤사이 공식 공시 · 오늘 일정 D-day · 김프/공포탐욕/펀딩비 · 내 관심자산(로그인 시) · 확인 3가지 체크/연속 일수 · 유사투자자문업 3종 고지. 개별 조언·매매 제안 없음 |
+| POST | `/api/briefing/checkin` | `{item: schedule\|filings\|indicators, checked?}` → 오늘 확인 3가지 기록 + `streak`·`streak_badge`(배지만, 혜택 없음) · 쿠키 없으면 401 |
+| POST | `/api/briefing/subscribe` | `{subscribed}` → 아침 브리핑 신청/해제(텔레그램 연결 시 매일 07:30 KST 발송) · 쿠키 없으면 401 |
+| GET | `/api/weekly-report` | **PR #44** 주간 리포트 — 이번 주 확인된 공식 원문 건수·분류·일정 상태 · 다음 주 일정. **수익률은 표시하지 않는다** |
+| GET | `/api/calendar/reaction-stats?kind=cpi\|fomc\|employment` | **PR #44** 공식 발표 이력 + 공개 캔들(바이낸스 미러 → OKX → 업비트)로 발표 뒤 BTC 1시간·24시간 변동의 중앙값·범위·상승/하락 횟수. 표본 수·기간·산식·`"과거 사례이며 미래를 예측하지 않습니다"` 고지 · 주식 지수는 라이선스로 제외 · 실패한 발표는 `미집계` |
+| GET | `/api/recap` | **PR #44** 발표 후 복기 카드 — S등급 발표의 T+0·10분·1시간·24시간 BTC·ETH·원달러·김프 변화(기록·공개 캔들로 계산한 실제 값만) + 원문 핵심 수치. 기록을 놓치면 `미기록`(값을 지어내지 않음) · `"같은 시간대에 이렇게 움직였다"`까지만 |
+| POST | `/api/me/telegram-link` | **PR #44** 단방향 텔레그램 봇 1회용 연결 링크 `t.me/<bot>?start=<token>`(30분·1회용) · 쿠키 없으면 401 · 봇 미설정 503 `telegram_unconfigured` |
+| GET | `/api/me/telegram` | 텔레그램 연결 상태(로그인 필요) |
+| POST | `/api/telegram/webhook/<secret>` | 봇 웹훅 — `/start <token>`이면 `telegram_chat_id` 연결, 그 밖의 메시지는 `고객지원은 https://t.me/claredex_kr 입니다. 개별 투자 상담은 불가합니다.` 한 줄만 응답 |
+| GET | `/api/admin/alerts-ops?hours=24` | **PR #44** 알림 발송 운영 — 채널·상태·종류별 건수, 아침 묶음 대기, 회원 발송 방식 분포, 텔레그램 연결·브리핑 신청 수, 최근 발송 이력(운영자 전용) |
 | GET | `/api/stats` | 오늘(KST 자정 기준)·최근 확인 건수, 전체 글 수 |
 | GET | `/api/auth/channels` | 본인인증 발송 채널 상태(SMTP/Resend·SMS 설정 여부, 샌드박스 여부) |
 | POST | `/api/auth/send-email-otp` | `{email}` → 6자리 인증번호 발송(5분 유효, 30초 재발송 대기) |
@@ -385,6 +401,18 @@ python3 insights_collector.py status              # 본 글 수·마지막 확�
 - **공식 일정 허브 (P2-A ③)** — `GET /api/calendar.ics` 가 일정을 **RFC 5545 ICS**(UTC DTSTART·`TRIGGER:-PT10M` VALARM·원문 링크·확인 3가지)로 내려 주어 구글·애플 캘린더에 그대로 구독할 수 있습니다(정적 호스팅 폴백 `public/data/calendar.ics`). 각 일정 카드에는 **발표 전 확인할 3가지**(기관 발표문에 담기는 항목 — 예: 비농업 고용자 수·실업률·시간당 임금)와 **발표 10분 전 알림 예약** 버튼이 붙습니다. 예약은 로그인 회원의 `event_reminders`(회원·일정 1건, 최대 20개)에 저장되고, **서버 프로세스가 45초마다**(`start_event_reminder_loop`, `CLAREDEX_EVENT_REMINDERS=0` 으로 끔) 그리고 `collector.py --alerts-only` cron 이 돌 때 예약을 확인해 발표 10분 전에 **웹 푸시**로 보냅니다(문자 비용 없음). `claim_due_event_reminders` 선점 기록으로 두 경로가 겹쳐도 한 번만 갑니다. 비로그인은 가입 화면으로 연결됩니다.
 - **계측** — `track.js` 에 `derivatives_panel_view · exchange_notice_view · calendar_subscribe_ics · event_reminder_set · watch_add · watch_remove · alert_rule_create · alert_rule_delete` 8종을 등록하고 `db.MICRO_STAGE_*`·여정에 같은 이름을 넣어 어드민 방문자 화면에서 그대로 집계됩니다.
 - **검증** — `tests/test_g2_p2a_derivatives_radar_ics.py` 28개 + `verify.py` 633/633. 스크린샷 `browser/g2-mobile-hero-v42.png`(390×844 첫 화면) · `browser/p2a-derivatives-v42.png`(파생지표 센터).
+
+## P2-B (PR #44) — 아침 브리핑 · 주간 리포트 · 오늘 확인 3가지 · 과거 반응 · 복기 · 조용한 알림 · 단방향 봇
+
+- **아침 브리핑 (`/briefing`)** — 모든 회원에게 **같은 형식**의 「오늘 확인할 항목」을 보여줍니다: 밤사이(최근 18시간) 확인된 공식 공시 건수·목록(0건이면 0건이라고 그대로) · 오늘 일정 D-day(발표 전 확인할 3가지·원문 링크) · 지표 3칸(김프·공포탐욕·펀딩비, 지금 값·출처·확인 시각) · 내 관심자산(로그인 시, 오늘 확인된 원문 건수와 업비트 현재가) · 유사투자자문업 3종 고지. **개별 조언·매매 제안은 넣지 않습니다.**
+- **오늘 확인 3가지** — 오늘의 일정 · 내 종목 공시 · 지표 3칸을 체크하면 `briefing_checks` 에 회원·날짜별로 남고, **연속 확인 일수**를 배지로만 보여 줍니다(포인트·혜택·거래 유도 없음). 로그인하지 않으면 화면에서만 표시됩니다.
+- **주간 리포트 (`GET /api/weekly-report`)** — 이번 주 확인된 공식 원문 건수·분류·상위 글, 이번 주 일정 상태(발표 예정/지남/복기 기록 있음), 다음 주 일정. **수익률·성과 수치는 계산하지도 표시하지도 않습니다.**
+- **과거 반응 통계 (`GET /api/calendar/reaction-stats`)** — `release_history.json` 에 담은 **BLS 보도자료 아카이브·연준 FOMC 일정의 실제 발표일**(CPI·고용보고서·FOMC, 2024~2026) + **공개 캔들**(바이낸스 공개 데이터 미러 → OKX → 업비트 폴백)로 발표 뒤 BTC 1시간·24시간 변동의 **중앙값·범위·상승/하락 횟수**를 계산합니다. 응답에는 **표본 수·기간·산식**과 「과거 사례이며 미래를 예측하지 않습니다」가 항상 함께 나가고, 방향 예측 문구는 쓰지 않습니다. **주식 지수(나스닥·S&P 500)는 데이터 라이선스 문제로 제외**했고, 캔들을 못 받은 발표는 값을 지어내지 않고 `미집계`로 셉니다. 계산 결과는 `data/reaction_stats_cache.json` 에 발표 단위로 캐시됩니다(`CLAREDEX_STATS_FETCH=0` 이면 캐시만 사용).
+- **발표 후 복기 (`GET /api/recap`)** — S등급 발표(일정 + CPI·고용·FOMC)의 **T+0·10분·1시간·24시간** BTC·ETH·원달러·김프를 기록해 카드로 보여 줍니다. 과거 발표는 **공개 1분/1시간 캔들로 실제 값을 다시 계산**하고(원달러·김프는 당시 실시간 값이 없어 비움), 앞으로의 발표는 서버 루프가 발표 시각에 맞춰 **지금 시세로 기록**합니다. 기록 시점을 놓치면 `미기록`으로 남기고 값을 지어내지 않으며, 문구는 **「같은 시간대에 이렇게 움직였다」까지만** — 발표를 원인으로 단정하지 않습니다. 원문 글의 핵심 수치가 있으면 함께 붙입니다.
+- **조용한 알림** — 회원 설정에 `delivery_mode`(**instant 실시간 / daily_digest 하루 한 번 아침 08:00 요약**)와 **회원별 조용 시간**(기본 22:00–07:00 KST, 시작·끝 직접 지정)을 추가했습니다. `daily_digest` 회원의 비상벨·속보는 버리지 않고 `alert_deliveries` 에 `digest_queued` 로 쌓아 두었다가 아침 한 통으로 보내고, 조용 시간에는 보내지 않고 사유를 남깁니다. 문자·푸시·텔레그램 발송은 모두 `alert_deliveries` 에 남고 **`/admin` 알림 발송 운영** 탭에서 채널·상태·종류별 건수, 아침 묶음 대기, 회원 발송 방식 분포, 최근 이력을 봅니다.
+- **단방향 텔레그램 봇** — 가입 완료 화면과 내 알림 설정에서 `POST /api/me/telegram-link` 로 **30분·1회용 딥링크**(`t.me/<bot>?start=<token>`)를 받아 봇을 열면 `telegram_chat_id` 가 회원에게 연결됩니다. 이후 사용자가 봇에 무슨 말을 보내든 **「고객지원은 https://t.me/claredex_kr 입니다. 개별 투자 상담은 불가합니다.」 한 줄만** 고정 응답합니다(양방향 상담 없음). 웹훅(`POST /api/telegram/webhook/<secret>`)과 5분 폴링을 모두 지원하고, 연결된 회원에게는 S/A 속보·비상벨을 텔레그램으로도 보내며 아침 브리핑 신청자는 매일 07:30 KST 에 브리핑을 받습니다. 봇 토큰이 없으면 링크를 만들지 않고 「설정 필요」를 그대로 알립니다.
+- **계측** — `track.js` 에 `briefing_subscribe · briefing_open · weekly_report_open · event_reaction_stats_view · recap_open · telegram_connect_start · telegram_connect_complete · alert_opt_out` 8종 등록 + `db.MICRO_STAGE_*`·여정 반영.
+- **검증** — `tests/test_p2b_briefing_stats_recap_bot.py` 30개 + 전체 `pytest` 512개 + `verify.py` 649/649. 스크린샷 `browser/p2b-briefing-stats-v44.png`(전체) · `browser/p2b-stats-v44.png`(과거 반응) · `browser/p2b-recap-v44.png`(복기) · `browser/p2b-briefing-mobile-v44.png`(390×844).
 
 ## 화면
 
