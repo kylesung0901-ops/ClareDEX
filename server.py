@@ -4088,6 +4088,37 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"ok": True, "warning": warning, **settings})
 
 
+# ---------------------------------------------------------------- 일정 알림 발송 루프 (PR #42)
+# 공식 일정 '발표 10분 전' 예약은 cron 주기(10~15분)만으로는 제때 보내기 어렵다.
+# 서버 프로세스가 45초마다 예약을 확인해 웹 푸시로 보낸다(문자 발송 없음).
+# db.claim_due_event_reminders 로 선점하므로 collector.py --alerts-only cron 과 겹쳐도 한 번만 간다.
+EVENT_REMINDER_TICK_SECONDS = 45.0
+
+
+def start_event_reminder_loop(interval: float = EVENT_REMINDER_TICK_SECONDS):
+    """예약 발송 데몬 스레드. CLAREDEX_EVENT_REMINDERS=0 이면 켜지 않는다(테스트용)."""
+    flag = str(os.environ.get("CLAREDEX_EVENT_REMINDERS", "1")).strip().lower()
+    if flag in ("0", "false", "no", "off"):
+        return None
+
+    def loop() -> None:
+        import collector
+
+        while True:
+            try:
+                with db.session() as conn:
+                    result = collector.dispatch_event_reminders(conn)
+                if result.get("sent"):
+                    print(f"[일정 알림] {result['sent']}건 발송")
+            except Exception as exc:  # noqa: BLE001 — 루프는 어떤 오류에도 멈추지 않는다
+                print(f"[일정 알림] 확인 실패: {exc}")
+            time.sleep(max(5.0, float(interval)))
+
+    thread = threading.Thread(target=loop, name="claredex-event-reminders", daemon=True)
+    thread.start()
+    return thread
+
+
 def serve(port: int = 8000, host: str = "0.0.0.0") -> ThreadingHTTPServer:
     source = admin_password_source()
     if source == "default":
@@ -4111,6 +4142,7 @@ def main() -> int:
     parser.add_argument("--host", default="0.0.0.0")
     args = parser.parse_args()
     httpd = serve(port=args.port, host=args.host)
+    start_event_reminder_loop()
     print(f"ClareDEX v2 · http://localhost:{args.port}  (Ctrl+C 로 종료)")
     try:
         httpd.serve_forever()

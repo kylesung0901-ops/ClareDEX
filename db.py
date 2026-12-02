@@ -1810,6 +1810,36 @@ def due_event_reminders(conn: sqlite3.Connection, now: datetime | None = None) -
     return due
 
 
+def claim_due_event_reminders(conn: sqlite3.Connection,
+                              now: datetime | None = None) -> list[dict[str, Any]]:
+    """발송할 예약을 원자적으로 '선점'한다(서버 스레드·cron 이 동시에 돌아도 한 번만).
+
+    선점한 행은 sent_at 에 `claim:<시각>` 을 넣어 다른 경로가 건너뛰게 하고,
+    발송에 실패하면 release_event_reminder() 로 되돌려 다음 차례에 다시 시도한다.
+    """
+    now = now or config.now_kst()
+    stamp = config.iso_kst(now)
+    claimed: list[dict[str, Any]] = []
+    for item in due_event_reminders(conn, now):
+        cur = conn.execute(
+            "UPDATE event_reminders SET sent_at = ? WHERE id = ? AND sent_at IS NULL",
+            (f"claim:{stamp}", int(item["id"])),
+        )
+        conn.commit()
+        if cur.rowcount:
+            claimed.append(item)
+    return claimed
+
+
+def release_event_reminder(conn: sqlite3.Connection, reminder_id: int) -> None:
+    """선점만 하고 보내지 못한 예약을 다시 대기 상태로 돌린다."""
+    conn.execute(
+        "UPDATE event_reminders SET sent_at = NULL WHERE id = ? AND sent_at LIKE 'claim:%'",
+        (int(reminder_id),),
+    )
+    conn.commit()
+
+
 def mark_event_reminder_sent(conn: sqlite3.Connection, reminder_id: int,
                              when: str | None = None) -> None:
     conn.execute(

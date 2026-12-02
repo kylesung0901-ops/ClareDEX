@@ -338,6 +338,49 @@ class ReminderDbTest(unittest.TestCase):
             self.assertEqual(db.delete_event_reminder(conn, "01012345678", "fomc-2026-12"), 1)
             self.assertEqual(db.count_event_reminders(conn, "01012345678"), 0)
 
+    def test_claim_is_single_winner(self) -> None:
+        from datetime import datetime, timedelta
+
+        now = datetime(2026, 12, 10, 3, 52, tzinfo=config.KST)
+        with db.session() as conn:
+            db.upsert_event_reminder(conn, "01012345678", "evt", "일정",
+                                     (now + timedelta(minutes=8)).isoformat(), lead_minutes=10)
+            first = db.claim_due_event_reminders(conn, now)
+            second = db.claim_due_event_reminders(conn, now)
+            self.assertEqual(len(first), 1)
+            self.assertEqual(second, [])          # 다른 경로(서버 스레드·cron)는 같은 예약을 가져가지 않는다
+            db.release_event_reminder(conn, int(first[0]["id"]))
+            self.assertEqual(len(db.claim_due_event_reminders(conn, now)), 1)  # 실패하면 다시 대기
+
+    def test_dispatch_sends_push_and_marks_sent(self) -> None:
+        from datetime import datetime, timedelta
+
+        now = datetime(2026, 12, 10, 3, 52, tzinfo=config.KST)
+        with db.session() as conn:
+            db.upsert_event_reminder(conn, "010-1234-5678", "fomc", "FOMC 회의",
+                                     (now + timedelta(minutes=8)).isoformat(), lead_minutes=10)
+            db.save_push_subscription(conn, "https://push.example/abc", "p256", "auth",
+                                      user_phone="010-1234-5678")
+            sent: list[dict] = []
+            result = collector.dispatch_event_reminders(
+                conn, now, send_fn=lambda sub, payload: sent.append(payload) or {"ok": True, "status": 201})
+            self.assertEqual(result["sent"], 1)
+            self.assertEqual(len(sent), 1)
+            self.assertIn("10분 뒤", sent[0]["title"])
+            self.assertEqual(db.due_event_reminders(conn, now), [])
+            self.assertIsNotNone(db.get_event_reminder(conn, "010-1234-5678", "fomc")["sent_at"])
+
+    def test_dispatch_without_subscription_releases(self) -> None:
+        from datetime import datetime, timedelta
+
+        now = datetime(2026, 12, 10, 3, 52, tzinfo=config.KST)
+        with db.session() as conn:
+            db.upsert_event_reminder(conn, "01012345678", "fomc", "FOMC",
+                                     (now + timedelta(minutes=8)).isoformat(), lead_minutes=10)
+            result = collector.dispatch_event_reminders(conn, now)
+            self.assertEqual(result["no_subscription"], 1)
+            self.assertEqual(len(db.due_event_reminders(conn, now)), 1)   # 푸시를 켜면 그때 보낸다
+
     def test_due_window(self) -> None:
         from datetime import datetime, timedelta, timezone
 
@@ -353,6 +396,22 @@ class ReminderDbTest(unittest.TestCase):
             db.mark_event_reminder_sent(conn, int(due[0]["id"]), config.iso_kst(now))
             self.assertEqual(db.due_event_reminders(conn, now), [])
             self.assertTrue(timezone.utc)
+
+
+class ReminderLoopTest(unittest.TestCase):
+    """서버 프로세스가 예약을 주기적으로 확인한다 — cron 주기와 무관하게 10분 전 발송."""
+
+    def test_loop_runs_dispatch(self) -> None:
+        calls: list[int] = []
+        fake = lambda conn, now=None, send_fn=None: calls.append(1) or {}  # noqa: E731
+        with mock.patch.object(collector, "dispatch_event_reminders", side_effect=fake):
+            thread = server.start_event_reminder_loop(interval=5)
+            self.assertIsNotNone(thread)
+            for _ in range(30):
+                if calls:
+                    break
+                time.sleep(0.05)
+        self.assertTrue(calls)
 
 
 class StaticMarkupTest(unittest.TestCase):

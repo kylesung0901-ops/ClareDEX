@@ -411,6 +411,14 @@ def server_checks(port: int) -> None:
               and "signup.html" in (rem_data.get("signup_url") or ""),
               "일정 알림 예약: 비로그인 401 · 가입 화면 연결",
               f"HTTP {rem_status}")
+        server_src = (config.BASE_DIR / "server.py").read_text(encoding="utf-8")
+        collector_src = (config.BASE_DIR / "collector.py").read_text(encoding="utf-8")
+        check("start_event_reminder_loop" in server_src
+              and "EVENT_REMINDER_TICK_SECONDS" in server_src
+              and "claim_due_event_reminders" in collector_src
+              and hasattr(db, "claim_due_event_reminders")
+              and hasattr(db, "release_event_reminder"),
+              "일정 10분 전 알림: 서버 45초 루프 + 선점으로 중복 발송 방지")
 
         # --- PR #36: 첫 HTML 프리로드 (SSR)
         check("window.__CLAREDEX_PRELOAD__" in html, "첫 HTML 에 프리로드 데이터 주입")
