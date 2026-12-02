@@ -4346,12 +4346,17 @@ def start_alert_ops_loop(interval: float = ALERT_OPS_TICK_SECONDS):
 
 
 def warm_reaction_stats() -> threading.Thread:
-    """과거 반응 통계를 백그라운드에서 미리 계산해 첫 화면이 기다리지 않게 한다."""
+    """과거 반응 통계·복기 카드를 백그라운드에서 미리 계산해 첫 화면이 기다리지 않게 한다."""
     def worker() -> None:
         try:
             briefing.reaction_stats()
         except Exception as exc:  # noqa: BLE001
             print(f"[반응 통계] 미리 계산 건너뜀: {exc}")
+        try:
+            with db.session() as conn:
+                briefing.build_recap(conn)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[복기 카드] 미리 계산 건너뜀: {exc}")
 
     thread = threading.Thread(target=worker, name="claredex-reaction-stats", daemon=True)
     thread.start()
