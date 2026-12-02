@@ -185,6 +185,10 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
 
     seo_title = content.seo_title_for(post)
     keywords = content.keywords_for(post)
+    # 글 단위 고유 주소(/p/<id>) — 블로그에서 우리 글로 오는 링크는 해시 주소가 아니라 이 글 주소로 보낸다.
+    web_link = utm.tag_url(config.WEB_URL, "naver_blog")
+    if post.get("id"):
+        web_link = utm.tag_url(f"{config.PUBLIC_BASE_URL.rstrip('/')}/p/{int(post['id'])}", "naver_blog")
     telegram_cta, web_cta, sim = pick_cta(post, recent)
 
     image_abs = f"{config.PUBLIC_BASE_URL}{post.get('image_path') or ''}"
@@ -227,7 +231,7 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
         f'<p {LINK_P}><a href="{config.TELEGRAM_URL}" target="_blank" rel="noopener">텔레그램 속보 채널 열기 ↗</a></p>'
         f"<h2 {H2}>클레어덱스에서 더 깊이 보기</h2>"
         f"<p {P}>{web_cta}</p>"
-        f'<p {LINK_P}><a href="{utm.tag_url(config.WEB_URL, "naver_blog")}" target="_blank" rel="noopener">클레어덱스 인사이트에서 더 보기 ↗</a></p>'
+        f'<p {LINK_P}><a href="{web_link}" target="_blank" rel="noopener">클레어덱스 인사이트에서 더 보기 ↗</a></p>'
         f"{content.COMPLIANCE_HTML}"
         "</div>"
     )
@@ -256,7 +260,7 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
             "[클레어덱스 더 깊은 인사이트]",
             web_cta,
             "",
-            utm.tag_url(config.WEB_URL, "naver_blog"),
+            web_link,
             "",
             f"{config.DISCLAIMER}",
         ]

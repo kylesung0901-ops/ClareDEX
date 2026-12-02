@@ -2188,3 +2188,366 @@ def build_flowchart(post: dict) -> dict:
         text = _clean(texts[idx]) if idx < len(texts) else ""
         steps.append({"n": idx + 1, "label": label, "text": text or "원문에서 확인한 내용을 정리 중입니다."})
     return {"kind": family, "badge": _clean(badge), "aha": _clean(aha), "steps": steps}
+
+
+# ---------------------------------------------------------------- 글 고유 주소 (PR #41)
+# 검색·공유가 해시(#post-<id>)에 묶이지 않도록 글마다 서버 렌더링 주소를 준다.
+#   · /p/<id>            — 대표(정규) 주소. sitemap·canonical·공유 모두 이 주소를 쓴다.
+#   · /p/<id>-<slug>     — 같은 글의 읽기 쉬운 주소(슬러그는 무시하고 같은 글로 연다).
+PERMALINK_PREFIX = "/p/"
+
+
+def permalink_path(post: dict | None) -> str:
+    """글의 정규 경로 — `/p/<id>`. 글 번호가 없으면 빈 문자열."""
+    try:
+        post_id = int((post or {}).get("id"))
+    except (TypeError, ValueError):
+        return ""
+    return f"{PERMALINK_PREFIX}{post_id}"
+
+
+def permalink_url(post: dict | None) -> str:
+    """글의 정규 절대 주소 — 공유·SNS·sitemap 이 같은 값을 쓴다."""
+    path = permalink_path(post)
+    return f"{config.PUBLIC_BASE_URL}{path}" if path else ""
+
+
+def permalink_slug(post: dict | None, limit: int = 40) -> str:
+    """제목에서 읽기 쉬운 슬러그를 만든다(주소에 붙여도 같은 글로 열린다).
+
+    한글은 그대로 두고 주소에서 의미가 없는 문자만 덜어 낸다.
+    """
+    title = _clean((post or {}).get("title"))
+    slug = re.sub(r"[^0-9A-Za-z가-힣]+", "-", title).strip("-")
+    return _short(slug, limit).strip("-")
+
+
+def post_delay_minutes(post: dict | None) -> float | None:
+    """원문 발표 시각 → 게시 시각 지연(분). 두 시각이 모두 확인된 글만 계산한다.
+
+    추측하지 않는다: 한쪽이라도 없거나 시각을 읽지 못하면 None.
+    """
+    post = post or {}
+    published = _parse_iso_any(post.get("published_at"))
+    created = _parse_iso_any(post.get("created_at"))
+    if not published or not created:
+        return None
+    return round((created - published).total_seconds() / 60.0, 1)
+
+
+def _parse_iso_any(value: object):
+    from datetime import datetime
+
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+# ---------------------------------------------------------------- 국내 공시 유형 (PR #41)
+# '오늘 국내 공시 N건' 요약은 공시 제목(원문 공시명)만으로 유형을 나눈다 — 지어내지 않는다.
+KR_FILING_TYPES: tuple[tuple[str, str], ...] = (
+    ("buyback", "자사주"),
+    ("rights", "유상증자·CB"),
+    ("contract", "수주·공급계약"),
+    ("earnings", "실적"),
+    ("control", "지배구조·M&A"),
+    ("risk", "상장·감사 리스크"),
+    ("other", "기타"),
+)
+KR_FILING_LABELS = dict(KR_FILING_TYPES)
+KR_FILING_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("risk", ("상장폐지", "관리종목", "감사의견", "횡령", "배임", "회생절차", "파산", "부도")),
+    ("buyback", ("자기주식", "자사주", "주식소각", "주식 소각", "소각결정")),
+    ("rights", ("유상증자", "무상증자", "전환사채", "신주인수권", "교환사채", "제3자배정", "주식발행")),
+    ("contract", ("단일판매", "공급계약", "수주", "판매·공급계약")),
+    ("earnings", ("잠정", "실적", "영업(잠정)", "매출액또는손익구조")),
+    ("control", ("최대주주", "합병", "분할", "영업양수", "영업양도", "주식교환", "지분변동")),
+)
+
+
+def kr_filing_type(title: str | None) -> str:
+    """공시 제목 → 유형 키(KR_FILING_TYPES). 어디에도 맞지 않으면 'other'."""
+    text = _clean(title)
+    if not text:
+        return "other"
+    for key, keywords in KR_FILING_RULES:
+        if any(word in text for word in keywords):
+            return key
+    return "other"
+
+
+def kr_filing_type_label(key: str) -> str:
+    return KR_FILING_LABELS.get(str(key or ""), KR_FILING_LABELS["other"])
+
+
+# ---------------------------------------------------------------- 3초 결론 백필 (PR #41)
+# 품질 엔진(PR #37) 이전에 쌓인 글은 conclusion 이 비어 있다. 저장된 제목·요약·원문 시각만으로
+# 결론·핵심 수치·영향 자산을 다시 세운다. 원문에 없는 사건·수치·전망은 만들지 않는다.
+
+# '확인할 항목' 같은 안내문은 사건 문장이 아니다(결론으로 쓰지 않는다).
+_BACKFILL_META_RE = re.compile(
+    r"(확인할 항목|원문에서 확인이 필요|원문에서 확인하세요|참고 자료|확인 포인트|비교할 대상)", re.I
+)
+_KEYWORD_SENTENCE_RE = re.compile(
+    r"(발표|공개|공지|안내|제출|결정|체결|진입|이탈|돌파|급락|급등|상승|하락|기록|확정|개시|중단|철회|선정)", re.I
+)
+# 단위가 없어도 사건을 보여 주는 수치 — 지수·금리·환율 값.
+_INDEX_VALUE_RE = re.compile(
+    r"(?:지수|지표|금리|환율|김프|김치프리미엄|프리미엄|종가|가격|비율)\s*[:：]?\s*-?\d", re.I
+)
+# 자산 이름이 아니지만 대문자 약어라 종목처럼 보이는 말.
+_TICKER_DENY = {"DART", "SEC", "FOMC", "CPI", "PCE", "GDP", "IPO", "ETF", "SOFR", "BEA", "BLS", "DOL"}
+
+
+def _backfill_conclusion_sentence(post: dict) -> str:
+    """저장된 요약에서 '사건을 말하는 첫 문장'을 고른다. 없으면 빈 문자열."""
+    title = _clean(post.get("title"))
+    for line in [str(x) for x in (post.get("summary_lines") or [])]:
+        text = _clean(line)
+        if len(text) < 20 or len(text) > 200:
+            continue
+        if boilerplate_hits(text) or _BACKFILL_META_RE.search(text):
+            continue
+        if text.startswith("원문 제목:") or text.startswith("접수번호"):
+            continue
+        if not (text.endswith(("다.", "다", "습니다.", "입니다.", "습니다", "입니다"))):
+            continue
+        if HIGH_SIGNAL_NUM_RE.search(text) or _INDEX_VALUE_RE.search(text) or _KEYWORD_SENTENCE_RE.search(text):
+            return text if text.endswith((".", "다", "요")) else text + "."
+    return ""
+
+
+def _backfill_source_conclusion(post: dict) -> str:
+    """출처 유형(SEC·DART·연준)에서 결론 문장을 다시 세운다 — 제목·발표 시각만 쓴다."""
+    title = _clean(post.get("title"))
+    source = _clean(post.get("source_name"))
+    category = str(post.get("category") or "")
+    published = _parse_iso_any(post.get("published_at"))
+    published_label = config.fmt_kst(published, "%Y-%m-%d %H:%M") if published else ""
+    stamp = f"{published_label} KST에 " if published_label else ""
+
+    if "SEC" in source:
+        match = re.match(r"^(?P<who>[^,]+),\s*(?P<rest>.+?)\s*\((?P<date>\d{4}-\d{2}-\d{2})\)\s*$", title)
+        if match:
+            who = match.group("who").strip()
+            rest = re.sub(r"\s*제출$", "", match.group("rest").strip()).strip()
+            day = match.group("date")
+            if not rest:
+                return ""
+            return (f"{who}{josa_iga(who)} {day} 미 SEC에 "
+                    f"{rest}{josa_eul(rest)} 제출했습니다.")
+        return ""
+    if category == "kr-stock" or "DART" in source.upper() or "전자공시" in source:
+        match = re.match(r"^(?P<who>[^,]+),\s*(?P<report>.+)$", title)
+        if match:
+            who = match.group("who").strip()
+            report = re.sub(r"\s*\(\d{4}-\d{2}-\d{2}\)\s*$", "", match.group("report")).strip()
+            if not report:
+                return ""
+            return (f"{who}{josa_iga(who)} {stamp}금융감독원 전자공시(DART)에 "
+                    f"「{report}」 공시를 제출했습니다.")
+        return ""
+    if "연준" in source or "Fed" in source:
+        if not title:
+            return ""
+        return f"미 연방준비제도(Fed)가 {stamp}「{title}」 보도자료를 공개했습니다."
+    return ""
+
+
+def _backfill_numbers(post: dict, conclusion: str) -> list[str]:
+    """요약·제목에서 사건을 보여 주는 수치 문장을 고른다(결론 문장은 뺀다)."""
+    picked: list[str] = []
+    seen: set[str] = {normalize_sentence(conclusion)}
+    for line in [str(x) for x in (post.get("summary_lines") or [])]:
+        text = _clean(line)
+        if not text or len(text) > 200:
+            continue
+        if normalize_sentence(text) in seen or boilerplate_hits(text):
+            continue
+        if _BACKFILL_META_RE.search(text) or text.startswith("원문 제목:") or text.startswith("접수번호"):
+            continue
+        if not (HIGH_SIGNAL_NUM_RE.search(text) or _INDEX_VALUE_RE.search(text)):
+            continue
+        seen.add(normalize_sentence(text))
+        picked.append(text if text.endswith((".", "다", "요")) else _short(text, 150))
+        if len(picked) >= 2:
+            return picked
+    if picked:
+        return picked
+    # 문장 단위 수치가 없으면 단위가 붙은 숫자 토큰만 남긴다(연도·날짜·접수번호는 '핵심 수치'가 아니다).
+    tokens = [n.strip() for n in extract_numbers(title_and_summary(post), limit=8)]
+    comma_amount = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
+    unit_re = re.compile(r"(%|퍼센트|bp|포인트|원|달러|조|억|만|배|건|명|개)")
+    keep: list[str] = []
+    for token in tokens:
+        if re.fullmatch(r"(?:19|20)\d{2}", token):
+            continue
+        if unit_re.search(token) or comma_amount.fullmatch(token):
+            keep.append(token)
+    return keep[:3]
+
+
+def title_and_summary(post: dict) -> str:
+    return " ".join([str(post.get("title") or "")] + [str(x) for x in (post.get("summary_lines") or [])])
+
+
+# 영향 자산을 읽을 때 쓰는 이름 목록 — 사이트가 쓰는 표기 그대로만 인정한다.
+ASSET_VOCABULARY: tuple[str, ...] = tuple(dict.fromkeys(
+    list(config.WATCHLIST_ASSETS)
+    + ["나스닥", "코스피", "코스닥", "달러", "미 국채금리", "미 국채 10년물", "국채",
+       "비트코인", "이더리움", "은행주", "미국 은행주", "금융지주", "회사채", "반도체",
+       "모기지", "카드·캐피탈", "단기 자금시장(SOFR)", "단기 자금시장", "위험자산"]
+))
+
+
+def _backfill_assets(post: dict) -> list[str]:
+    """제목·요약·해석·태그에 실제로 적힌 자산 이름만 모은다(추측 금지)."""
+    category = str(post.get("category") or "")
+    topic = str(post.get("topic") or "")
+    assets: list[str] = []
+    source = str(post.get("source_name") or "")
+    if topic in FED_ASSETS and ("연준" in source or "연방준비제도" in source or "Fed" in source):
+        assets += list(FED_ASSETS[topic])
+    tags = [str(t) for t in (post.get("tags") or []) if str(t).strip()]
+    for tag in tags:
+        if tag in ASSET_VOCABULARY or tag in config.WATCHLIST_ASSETS:
+            assets.append(tag)
+    text = " ".join([str(post.get("title") or ""), " ".join(str(x) for x in (post.get("summary_lines") or [])),
+                     str(post.get("market_impact") or "")])
+    for ticker in re.findall(r"\(([A-Z]{2,5})\)", text):
+        if ticker not in _TICKER_DENY:
+            assets.append(ticker)
+    for name in ASSET_VOCABULARY:
+        # 한 글자 이름은 다른 낱말(금융·금리)에 섞여 들어가므로 두 글자 이상만 본다.
+        if len(name) > 1 and name in text:
+            assets.append(name)
+    if category == "kr-stock":
+        for name in ("삼성전자", "SK하이닉스"):
+            if name in text:
+                assets.append(name)
+    out: list[str] = []
+    for asset in assets:
+        asset = _clean(asset)
+        if not asset or asset in out:
+            continue
+        # '미 국채'와 '국채'처럼 같은 대상을 두 번 세지 않는다.
+        if any(asset in kept or kept in asset for kept in out):
+            continue
+        out.append(asset)
+    return out[:4]
+
+
+def build_backfill_conclusion(post: dict) -> dict | None:
+    """기존 글 1건 → {conclusion, key_numbers, affected_assets} 또는 None.
+
+    실제 사건·수치가 저장된 값에서 확인되지 않으면 None 을 돌려 아무것도 바꾸지 않는다.
+    """
+    if not isinstance(post, dict):
+        return None
+    title = _clean(post.get("title"))
+    if len(title) < 8:
+        return None
+    conclusion = _backfill_source_conclusion(post) or _backfill_conclusion_sentence(post)
+    if not conclusion:
+        return None
+    if boilerplate_hits(conclusion):
+        return None
+    numbers = _backfill_numbers(post, conclusion)
+    assets = _backfill_assets(post)
+    return {"conclusion": _short(conclusion, 220), "key_numbers": numbers, "affected_assets": assets}
+
+
+BACKFILL_MARKER_KEY = "migration:conclusion_backfill_v41"
+
+
+def backfill_existing_posts(conn=None, *, force: bool = False) -> dict:
+    """conclusion 이 빈 기존 글을 3초 결론·핵심 수치·영향 자산으로 채운다(멱등).
+
+    - 이미 채워진 글은 건드리지 않는다.
+    - 품질 점수·경고는 채운 뒤 같은 엔진(evaluate_quality)으로 다시 계산한다.
+    - DB 마다 한 번만 돈다(표식). force=True 면 다시 훑되 채워진 글은 그대로 둔다.
+    """
+    import db  # 순환 임포트 방지: 호출 시점에만 가져온다
+
+    if conn is None:
+        with db.session() as owned:
+            return backfill_existing_posts(owned, force=force)
+
+    stats = {"considered": 0, "filled": 0, "skipped": 0, "errors": 0, "ran": False}
+    if not force:
+        row = conn.execute("SELECT value FROM site_settings WHERE key = ?",
+                           (BACKFILL_MARKER_KEY,)).fetchone()
+        if row and str(row["value"] or "").strip():
+            return stats
+
+    rows = conn.execute(
+        "SELECT id, title, category, source_name, source_url, topic, summary_lines, "
+        "market_impact, tags, published_at, verified_at, created_at, conclusion, key_numbers, "
+        "affected_assets FROM posts WHERE conclusion IS NULL OR TRIM(conclusion) = ''"
+    ).fetchall()
+    stats["considered"] = len(rows)
+    stats["ran"] = True
+    filled_ids: list[int] = []
+    for row in rows:
+        post = dict(row)
+        try:
+            post["summary_lines"] = json.loads(post.get("summary_lines") or "[]")
+            post["tags"] = json.loads(post.get("tags") or "[]")
+        except Exception:  # noqa: BLE001 — 깨진 JSON 은 백필 대상에서 뺀다
+            stats["skipped"] += 1
+            continue
+        try:
+            built = build_backfill_conclusion(post)
+        except Exception:  # noqa: BLE001 — 한 건 실패가 나머지를 막지 않는다
+            stats["errors"] += 1
+            continue
+        if not built:
+            stats["skipped"] += 1
+            continue
+        conn.execute(
+            "UPDATE posts SET conclusion = ?, key_numbers = ?, affected_assets = ? WHERE id = ?",
+            (built["conclusion"],
+             json.dumps(built["key_numbers"], ensure_ascii=False),
+             json.dumps(built["affected_assets"], ensure_ascii=False),
+             int(post["id"])),
+        )
+        filled_ids.append(int(post["id"]))
+        stats["filled"] += 1
+
+    if filled_ids:
+        # 품질 재계산 — 글 전체 문장 빈도를 한 번만 세고 채운 글만 다시 채점한다.
+        every = conn.execute(
+            "SELECT id, title, summary_lines, market_impact, published_at, key_numbers, conclusion "
+            "FROM posts"
+        ).fetchall()
+        corpus: list[dict] = []
+        for row in every:
+            item = dict(row)
+            for key in ("summary_lines", "key_numbers"):
+                try:
+                    item[key] = json.loads(item.get(key) or "[]")
+                except Exception:  # noqa: BLE001
+                    item[key] = []
+            corpus.append(item)
+        repeat_counts = sentence_repeat_counts(corpus)
+        scored = {int(p["id"]): p for p in corpus if int(p["id"]) in set(filled_ids)}
+        for post_id, post in scored.items():
+            report = evaluate_quality(post, repeat_counts=repeat_counts)
+            conn.execute(
+                "UPDATE posts SET quality_score = ?, quality_flags = ? WHERE id = ?",
+                (report["score"], json.dumps(report["flags"], ensure_ascii=False), post_id),
+            )
+    # 한 번 돌았다는 표식 — 단, 채울 글 자체가 없었던 실행은 표식을 남기지 않는다
+    # (나중에 옛 글이 복구·이전되면 그때 다시 훑을 수 있게).
+    if stats["considered"]:
+        conn.execute(
+            "INSERT INTO site_settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            (BACKFILL_MARKER_KEY, config.iso_kst(), config.iso_kst(), "backfill_v41"),
+        )
+    conn.commit()
+    return stats

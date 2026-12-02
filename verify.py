@@ -402,6 +402,64 @@ def server_checks(port: int) -> None:
               "D-day 자리표시자 대신 서버가 계산한 실제 남은 시각",
               (re.search(r'id="cdClock">([^<]*)<', html) or ["", "—"])[1])
 
+        # --- PR #41: 글 고유 주소(/p/<id>) · 3초 결론 백필 · 국내 공시 요약 · 공개 속도 증빙
+        with db.session() as conn:
+            newest = db.list_posts(conn, limit=1)
+            ledger_local = db.latency_ledger(conn)
+            kr_local = db.kr_filing_stats(conn)
+        if newest:
+            pid = int(newest[0]["id"])
+            permalink = f"{config.PUBLIC_BASE_URL.rstrip('/')}/p/{pid}"
+            p_status, p_headers, p_raw = http(base + f"/p/{pid}")
+            post_html = p_raw.decode("utf-8", "replace")
+            check(p_status == 200 and "text/html" in p_headers.get("Content-Type", "")
+                  and "3초 결론" in post_html and "영향 자산" in post_html
+                  and "원문 발표 시각" in post_html and "게시 지연" in post_html
+                  and NOTICE_40 in post_html,
+                  "GET /p/<id> 글 페이지: 3초 결론·영향 자산·원문 시각·게시 지연·3종 고지",
+                  f"HTTP {p_status} · #{pid}")
+            check(f'<link rel="canonical" href="{permalink}">' in post_html
+                  and 'property="og:type" content="article"' in post_html
+                  and '"@type": "NewsArticle"' in post_html.replace("\\", ""),
+                  "글 페이지 OG + NewsArticle JSON-LD + canonical(/p/<id>)",
+                  permalink)
+            slug_status, _, slug_raw = http(base + urllib.parse.quote(f"/p/{pid}-claredex"))
+            check(slug_status == 200 and f'href="{permalink}"' in slug_raw.decode("utf-8", "replace"),
+                  "슬러그 주소(/p/<id>-<slug>)도 같은 글·같은 canonical로 열린다")
+            miss_status, _, miss_raw = http(base + "/p/99999999")
+            check(miss_status == 404 and "찾을 수 없습니다" in miss_raw.decode("utf-8", "replace"),
+                  "없는 글은 404 (비공개·초안 포함)")
+            api_status, _, api_raw = http(base + f"/api/posts/{pid}")
+            api_payload = json.loads(api_raw.decode("utf-8")) if api_raw else {}
+            api_post = api_payload.get("post") or {}
+            check(api_status == 200 and api_post.get("id") == pid
+                  and not any(k in api_post for k in ("quality_flags", "source_hash", "quality_score")),
+                  "GET /api/posts/<id> 공개 API — 내부 필드(품질 플래그·원문 해시·품질 점수) 제외")
+        else:
+            check(False, "GET /p/<id> 글 페이지", "공개 글이 없어 확인할 수 없습니다")
+        sm_status, _, sm_raw = http(base + "/sitemap.xml")
+        sm_xml = sm_raw.decode("utf-8", "replace")
+        check(sm_status == 200 and "#post-" not in sm_xml and "/p/" in sm_xml,
+              "sitemap.xml: 해시 주소 제거 → /p/<id> 고유 주소", f"HTTP {sm_status}")
+        lat_status, _, lat_raw = http(base + "/api/latency")
+        lat = json.loads(lat_raw.decode("utf-8")) if lat_raw else {}
+        check(lat_status == 200 and lat.get("window") == 20
+              and lat.get("median_minutes") == ledger_local.get("median_minutes")
+              and lat.get("sample") == ledger_local.get("sample"),
+              "GET /api/latency: 최근 20건 실측 지연 중앙값 · 출처별 최근 기록",
+              f"표본 {lat.get('sample')}건 · 중앙값 {lat.get('median_minutes')}분")
+        st_status, _, st_raw = http(base + "/api/stats")
+        st_payload = json.loads(st_raw.decode("utf-8")) if st_raw else {}
+        kr_api = st_payload.get("kr_stock") or {}
+        check(st_status == 200 and kr_api.get("total") == kr_local.get("total")
+              and [t["key"] for t in kr_api.get("types", [])] == [t["key"] for t in kr_local.get("types", [])],
+              "GET /api/stats: 오늘 국내 공시 총 건수·유형별 건수 (0건이면 0건)",
+              f"오늘 {kr_api.get('total')}건")
+        check('id="krFilingSummary"' in html and 'id="latency"' in html and "실측 중앙값" in html,
+              "메인: 국내 공시 요약 자리 + 공개 속도 위젯(SSR 실측값)")
+        check("data-share-post=" in html and "card-share" in html and "latency_ledger_view" in html,
+              "피드 카드 공유 버튼 + 글 단위 계측 이벤트 연결")
+
         def _gz(path: str, ctype_token: str) -> tuple[bool, str]:
             status, headers, raw = http(base + path, extra_headers={"Accept-Encoding": "gzip"})
             ok = (status == 200 and headers.get("Content-Encoding") == "gzip"
@@ -524,8 +582,9 @@ def server_checks(port: int) -> None:
         sitemap = raw.decode("utf-8", "replace") if raw else ""
         check(status == 200 and "xml" in headers.get("Content-Type", "")
               and "<urlset" in sitemap and f"{config.PUBLIC_BASE_URL}/" in sitemap
-              and f"{config.PUBLIC_BASE_URL}/signup.html" in sitemap and "#post-" in sitemap,
-              "GET /sitemap.xml → 메인·가입·최근 공개 글",
+              and f"{config.PUBLIC_BASE_URL}/signup.html" in sitemap and "/p/" in sitemap
+              and "#post-" not in sitemap,
+              "GET /sitemap.xml → 메인·가입·글 고유 주소(/p/<id>)",
               f"HTTP {status} · url {sitemap.count('<url>')}개")
         status, headers, raw = http(base + "/robots.txt")
         robots = raw.decode("utf-8", "replace") if raw else ""
@@ -3377,6 +3436,25 @@ def static_checks() -> None:
           and 'utm.site_link("telegram")' in insights_src
           and 'utm.tag_url(config.WEB_URL, "naver_blog")' in naver_drafts_src,
           "발행 경로 UTM: 텔레그램·쓰레드·인스타그램·네이버 블로그 링크에 자동 부착")
+    # --- PR #41: 글 고유 주소·공유·공개 속도 증빙 (정적 마크업)
+    content_path_src = (config.BASE_DIR / "content.py").read_text(encoding="utf-8")
+    track_src = (config.PUBLIC_DIR / "assets" / "track.js").read_text(encoding="utf-8")
+    post_tpl = (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8")
+    style_src = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
+    check(all(name in track_src for name in ("post_page_view", "post_permalink_landing",
+                                             "post_share_click", "latency_ledger_view"))
+          and "function postEvent" in track_src,
+          "track.js: 글 페이지·공유·도착·속도 증빙 이벤트 4종 고정")
+    check("<!DOCTYPE html>" in post_tpl and "3초 결론" in post_tpl
+          and 'rel="canonical"' in post_tpl and 'property="og:type" content="article"' in post_tpl
+          and "application/ld+json" in post_tpl and "{{NOTICE}}" in post_tpl,
+          "글 페이지 템플릿(public/post.html): 3초 결론·OG·canonical·JSON-LD·3종 고지")
+    check(".post-conclusion" in style_src and ".latency-body" in style_src
+          and ".filing-summary" in style_src and ".card-share" in style_src,
+          "스타일: 글 페이지 · 공개 속도 위젯 · 국내 공시 요약 · 카드 공유 버튼")
+    check("def permalink_path" in content_path_src and "def backfill_existing_posts" in content_path_src
+          and "def kr_filing_type" in content_path_src,
+          "content: 글 고유 주소 헬퍼 · 3초 결론 백필 · 국내 공시 유형 분류")
     admin_html_v34 = admin_console_html()
     check('id="visitorDiagnostics"' in admin_html_v34 and 'id="visitorSignupSteps"' in admin_html_v34
           and 'id="visitorFacts"' in admin_html_v34 and "자동 병목 진단 · 보완 처방" in admin_html_v34,

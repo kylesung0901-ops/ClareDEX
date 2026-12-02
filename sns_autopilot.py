@@ -240,6 +240,16 @@ def _post_age_minutes(post: dict, now: datetime) -> float | None:
     return (now - stamp).total_seconds() / 60.0
 
 
+def _post_permalink(post: dict) -> str:
+    """글의 고유 주소(/p/<id>) — 글 번호가 없는 항목은 빈 문자열."""
+    post_id = post.get("id")
+    try:
+        post_id = int(post_id)
+    except (TypeError, ValueError):
+        return ""
+    return f"{config.PUBLIC_BASE_URL.rstrip('/')}/p/{post_id}"
+
+
 def issues_from_posts(posts: Sequence[dict], now: datetime,
                       max_age_minutes: int | None = None) -> list[dict]:
     """최근 S/A급 속보 글 → 이슈 후보. 시장 급변 글(topic=market-shock)은 따로 세므로 뺀다."""
@@ -258,6 +268,8 @@ def issues_from_posts(posts: Sequence[dict], now: datetime,
         if not headline:
             continue
         identity = post.get("source_hash") or post.get("id")
+        # 글 단위 고유 주소(/p/<id>) — 공유·검색이 해시 주소에 묶이지 않게 발행 링크도 이 주소를 쓴다.
+        permalink = _post_permalink(post)
         issues.append({
             "key": f"post:{identity}",
             "kind": "post",
@@ -265,7 +277,9 @@ def issues_from_posts(posts: Sequence[dict], now: datetime,
             "title": headline,
             "headline": headline,
             "hook_line": f"오늘 속보 · {_clean(headline, 26)}",
-            "url": post.get("source_url") or config.WEB_URL,
+            "url": permalink or post.get("source_url") or config.WEB_URL,
+            "permalink": permalink,
+            "source_url": post.get("source_url") or "",
             "at": config.iso_kst(_parse_iso(post.get("published_at")) or now),
             "age_minutes": round(age, 1),
         })
@@ -391,6 +405,13 @@ def _with_site_link(lines: Sequence[str], link: str) -> str:
     return "\n".join(list(lines) + ["", link]).strip()
 
 
+def permalink_path_of(url: str) -> str:
+    """`https://www.claredex.com/p/12` → `/p/12` (utm.site_link 가 채널 태그를 붙일 경로)."""
+    text = str(url or "").strip()
+    marker = text.find("/p/")
+    return text[marker:] if marker >= 0 else "/"
+
+
 def build_content(issue: dict | None, market: dict | None, day) -> dict:
     """쓰레드 글·텔레그램 글·릴스 캡션을 한 번에 만든다(네트워크 없음)."""
     base = sns_studio.generate_threads_post(day, market)
@@ -398,8 +419,12 @@ def build_content(issue: dict | None, market: dict | None, day) -> dict:
     headline = (issue or {}).get("headline") or ""
     lead = [f"속보 · {headline}", ""] if headline else []
 
-    threads_lines = lead + body_lines
+    permalink = str((issue or {}).get("permalink") or "")
+    # 글 단위 고유 주소가 있으면 그 글(/p/<id>)로 보낸다 — 메인 해시 주소보다 읽는 사람이 바로 결론을 본다.
     threads_link = utm.site_link("threads")
+    if permalink:
+        threads_link = utm.site_link("threads", path=permalink_path_of(permalink))
+    threads_lines = lead + body_lines
     # 우리 주소 한 줄은 반드시 남긴다(유입 채널을 어드민 에서 구분하려면 utm_source 가 필요하다).
     while len(_with_site_link(threads_lines, threads_link)) > THREADS_TEXT_LIMIT and len(threads_lines) > 2:
         threads_lines = threads_lines[:-1]
@@ -407,9 +432,11 @@ def build_content(issue: dict | None, market: dict | None, day) -> dict:
 
     link = (issue or {}).get("url") or config.WEB_URL
     telegram_link = utm.tag_url(link, "telegram")
+    if permalink:
+        telegram_link = utm.tag_url(permalink, "telegram")
     telegram_lines = ([f"🔴 {headline}"] if headline else []) + [""] + body_lines + \
                      ["", f"전문 → {telegram_link}"]
-    if not utm.is_site_url(link):
+    if not utm.is_site_url(link) and not permalink:
         # 원문 출처 링크는 그대로 두고, 클레어덱스 유입 링크를 한 줄 더 붙인다.
         telegram_lines.append(f"3초 정리 → {utm.site_link('telegram')}")
     telegram_text = "\n".join(telegram_lines).strip()
