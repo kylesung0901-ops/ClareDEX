@@ -102,6 +102,14 @@ def main() -> int:
     except Exception:
         calendar = {"events": []}
     write("calendar.json", {"ok": True, **calendar})
+    # PR #42 — 캘린더 앱 구독용 ICS. 정적 호스팅에서는 이 파일을 내려받는다(API 가 없을 때의 폴백).
+    try:
+        import server  # ICS 생성기는 API 와 같은 함수를 쓴다
+
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        (OUT_DIR / "calendar.ics").write_text(server.build_calendar_ics(calendar), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 — ICS 생성 실패가 다른 스냅샷을 막지 않는다
+        print(f"  calendar.ics 생성 실패: {exc}")
 
     with db.session() as conn:
         stats = db.confirmation_stats(conn)
@@ -117,6 +125,7 @@ def main() -> int:
     print(f"  posts.json        {len(posts)}건")
     print(f"  ticker.json       {len(ticker.get('items') or [])}항목")
     print(f"  calendar.json     {len(calendar.get('events') or [])}일정")
+    print("  calendar.ics      캘린더 앱 구독용 (text/calendar)")
     print(f"  stats.json        오늘 {stats['today']}건 · 최근 {stats['recent_count']}건")
     print("  naver-drafts.json 내보내지 않음 (운영자 전용 · 서버 로그인 후 조회)")
     for path in removed:

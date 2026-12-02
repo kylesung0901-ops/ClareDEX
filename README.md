@@ -124,8 +124,8 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/admin` | **302 → `/admin/`** (상대경로 자산이 `/admin.css` 로 풀려 빈 화면이 되지 않도록 슬래시로 넘김) |
 | GET | `/admin/` | 운영자 전용 관리자 콘솔 (미로그인 시 로그인 게이트, `noindex`·`no-store`) |
 | GET | `/admin/admin.css`, `/admin/app.js` | 콘솔 전용 자산 |
-| GET | `/api/ticker` | BTC KRW/USD, 김치프리미엄, 공포탐욕, 롱숏, USD/KRW, ETH. 실패 시 `data/market_cache.json` 폴백(`stale: true`) |
-| GET | `/api/posts?category=&tag=&q=&importance=&limit=` | 속보 목록 (importance=S/A/B 필터) + 글마다 `flow`(4단계 네온 순서도) · `reaction_count` · `comment_count` |
+| GET | `/api/ticker` | BTC KRW/USD, 김치프리미엄, 공포탐욕, 롱숏, **펀딩비·미결제약정(PR #42 · 바이낸스 USDⓈ-M → OKX 폴백, 실패 시 값 없음)**, USD/KRW, ETH. 실패 시 `data/market_cache.json` 폴백(`stale: true`) |
+| GET | `/api/posts?category=&tag=&q=&importance=&topic=&limit=` | 속보 목록 (importance=S/A/B 필터 · **PR #42**: `topic=exchange-notice` 로 거래소 공지 레이더) + 글마다 `flow`(4단계 네온 순서도) · `reaction_count` · `comment_count` |
 | GET | `/api/posts/<id>/engagement` | 상세 모달용 반응 집계 + 댓글·대댓글 트리(`replies`) + `comment_count` |
 | POST | `/api/posts/<id>/reactions` | `{kind: like\|star\|bull\|caution, delta: ±1}` → 갱신된 반응 카운트(0 미만 불가). **IP 기준 60초 30회 초과 → 429** `rate_limited` |
 | POST | `/api/posts/<id>/comments` | `{author_name?, body, parent_id?}` → 댓글·대댓글 저장(익명 허용 · 500자 제한) + 갱신된 engagement. **IP 기준 60초 5건 초과 → 429** `rate_limited` + `Retry-After` |
@@ -139,7 +139,11 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/api/me/alerts` | **내 최근 알림 이력** — 로그인 회원 번호로 나간 비상벨·S/A등급 속보 `alert_logs` 최신 10건(`kind`·`metric_label`·`value_display`·`status_label`·`message`·`created_at`, 속보는 `importance`·`post_id`·`post_url`) + `limit`·`empty_text`. **쿠키 없으면 401 `login_required`** |
 | GET | `/api/admin/posts/duplicates` | **중복 글 정리** — 제목에서 날짜·숫자만 다른 공개 글을 묶어 `{groups:[{key,title,count,hidden,keep_id,hide_ids,items}], duplicate_count}` 반환. 자동으로 숨기지 않고 운영자가 1클릭으로 오래된 것만 숨긴다(`POST /api/admin/posts/status`) · 미로그인 401 |
 | GET | `/api/naver-drafts` | 초안 목록 (본문 HTML 포함) — **운영자 로그인 필요, 미로그인 401** |
-| GET | `/api/calendar` | KST 공식 일정 (중요도 S/A/B·기관·공식 원문 링크 포함) |
+| GET | `/api/calendar` | KST 공식 일정 (중요도 S/A/B·기관·공식 원문 링크·발표 전 확인할 3가지 포함) |
+| GET | `/api/calendar.ics` | **PR #42** 공식 일정을 캘린더 앱 구독용 `text/calendar`(RFC 5545 · UTC DTSTART · `TRIGGER:-PT10M` VALARM)로 내려준다 |
+| GET | `/api/event-reminders` | **PR #42** 로그인 회원의 일정 알림 예약 목록(쿠키 없으면 401 `login_required`) |
+| POST | `/api/event-reminders` | `{event_id}` → 발표 10분 전 알림 예약 저장(회원·일정 단위 1건 · 지난 일정 400 `event_passed` · 최대 20개) |
+| DELETE | `/api/event-reminders/<event_id>` | 예약 취소 |
 | GET | `/api/stats` | 오늘(KST 자정 기준)·최근 확인 건수, 전체 글 수 |
 | GET | `/api/auth/channels` | 본인인증 발송 채널 상태(SMTP/Resend·SMS 설정 여부, 샌드박스 여부) |
 | POST | `/api/auth/send-email-otp` | `{email}` → 6자리 인증번호 발송(5분 유효, 30초 재발송 대기) |
@@ -372,6 +376,15 @@ python3 insights_collector.py status              # 본 글 수·마지막 확�
 2. Meta 개발자 콘솔 → 앱 → 제품 **Instagram Graph API** 추가 → `instagram_basic` · `instagram_content_publish` · `pages_show_list` 권한으로 액세스 토큰 발급.
 3. `IG_USER_ID` 는 인스타 비즈니스 계정 ID (Graph `me/accounts` → 페이지 → `instagram_business_account.id`).
 4. VPS `/root/claredex-v2/.env` 에 두 값을 넣고 `docker compose up -d`.
+
+## G2 + P2-A (PR #42) — 모바일 첫 화면 · 파생지표 센터 · 거래소 공지 레이더 · 공식 일정 허브
+
+- **모바일 우선 히어로 (G2)** — 390×844 첫 화면에서 **가입 CTA 와 오늘 확인된 속보 1건이 스크롤 없이** 보입니다(헤더 58 + 티커 34 + 히어로 ≈ 450px). 카피는 「내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지」 / 「공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다.」, CTA 3종은 ① 내 종목 알림 켜기(signup) ② 텔레그램 실시간 속보 ③ 다음 일정 알림 예약(#calendar), 보조로 고객지원(투자 상담 불가)·Pro 대기 신청을 둡니다. CTA 아래 **오늘 실제 속보 증거 카드**는 오늘(KST) 확인된 글의 제목·3초 결론·출처·확인 시각을 그대로 보여 주고, 오늘 글이 없으면 빨간 **[예시]** 배지를 달아 예시임을 명시합니다(없는 속보를 만들지 않음).
+- **크립토 파생지표 센터 (P2-A ①)** — `/api/market` 에 **바이낸스 USDⓈ-M 무기한 BTCUSDT 펀딩비(`premiumIndex`)·미결제약정(`openInterest`)** 을 추가하고, 지역 제한(HTTP 451)·장애 시 **OKX BTC-USDT 무기한 스왑**으로 넘어가 실제 응답한 소스를 표기합니다. 둘 다 실패하면 **값을 만들지 않고** `errors` 에만 남깁니다(추측 금지). 메인 패널은 공포탐욕 게이지·롱/숏 비율과 함께 **김치프리미엄 · 펀딩비(8시간 정산·다음 정산 시각) · 미결제약정(BTC 수량·USD 환산)** 을 한 화면에 보여 주고, 각 타일에서 회원은 내 알림 설정의 **타점 비상벨**로, 비회원은 가입 화면(`?alert=kimp_high|funding_high`)으로 이어집니다. 회원은 내 알림 설정에서 **김프·공포탐욕·롱비율·펀딩비**의 지표·조건(≥/≤)·임계값을 직접 정해 저장·끄기 할 수 있고, `config.ALERT_METRICS` 에 `funding_pct`(단위 %, 4자리)를 추가해 기존 문자 비상벨 엔진이 그대로 판정합니다. 표기: **「사용자가 설정한 임계값 기준 알림이며 매수·매도 권유가 아닙니다」**.
+- **거래소 공지 레이더 (P2-A ②)** — 피드 필터에 **거래소 공지** 버튼(`data-topic="exchange-notice"`)을 넣어 업비트·빗썸·바이낸스의 입출금 중단·유의종목·상장 공지(`posts.topic='exchange-notice'`)만 모아 봅니다. 버튼에 현재 목록의 공지 건수가 붙고, 카드 라벨에는 초록 **거래소 공지** 배지가 붙습니다. API 는 `GET /api/posts?topic=exchange-notice` 로 같은 필터를 제공하며 해석·호재 단정 문구는 쓰지 않습니다.
+- **공식 일정 허브 (P2-A ③)** — `GET /api/calendar.ics` 가 일정을 **RFC 5545 ICS**(UTC DTSTART·`TRIGGER:-PT10M` VALARM·원문 링크·확인 3가지)로 내려 주어 구글·애플 캘린더에 그대로 구독할 수 있습니다(정적 호스팅 폴백 `public/data/calendar.ics`). 각 일정 카드에는 **발표 전 확인할 3가지**(기관 발표문에 담기는 항목 — 예: 비농업 고용자 수·실업률·시간당 임금)와 **발표 10분 전 알림 예약** 버튼이 붙습니다. 예약은 로그인 회원의 `event_reminders`(회원·일정 1건, 최대 20개)에 저장되고, 1분 cron(`collector.py --alerts-only`)이 발표 10분 전에 **웹 푸시**로 보냅니다(문자 비용 없음). 비로그인은 가입 화면으로 연결됩니다.
+- **계측** — `track.js` 에 `derivatives_panel_view · exchange_notice_view · calendar_subscribe_ics · event_reminder_set · watch_add · watch_remove · alert_rule_create · alert_rule_delete` 8종을 등록하고 `db.MICRO_STAGE_*`·여정에 같은 이름을 넣어 어드민 방문자 화면에서 그대로 집계됩니다.
+- **검증** — `tests/test_g2_p2a_derivatives_radar_ics.py` 28개 + `verify.py` 633/633. 스크린샷 `browser/g2-mobile-hero-v42.png`(390×844 첫 화면) · `browser/p2a-derivatives-v42.png`(파생지표 센터).
 
 ## 화면
 

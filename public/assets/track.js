@@ -226,8 +226,25 @@
     stage(name, { title: String(title || "").slice(0, 200), once: true });
   }
 
-  window.ClareDEXTrack = { stage: stage, gate: gate, cta: cta, postEvent: postEvent,
+  /* PR #42 — 파생지표 센터 · 거래소 공지 레이더 · 일정 ICS/알림 예약 · 내 종목/비상벨.
+     이름을 여기서 고정해, 다른 이름으로 쌓여 집계에서 빠지는 일을 막는다.
+       derivatives_panel_view   크립토 파생지표 센터를 실제로 봄(한 번)
+       exchange_notice_view     거래소 공지 필터로 공지를 모아 봄
+       calendar_subscribe_ics   공식 일정 ICS 구독 버튼
+       event_reminder_set       발표 10분 전 알림 예약
+       watch_add / watch_remove 내 종목 담기·빼기
+       alert_rule_create / alert_rule_delete  타점 비상벨 조건 저장·끄기 */
+  var FEATURE_EVENTS = ["derivatives_panel_view", "exchange_notice_view", "calendar_subscribe_ics",
+                        "event_reminder_set", "watch_add", "watch_remove",
+                        "alert_rule_create", "alert_rule_delete"];
+  function feature(name, label) {
+    if (FEATURE_EVENTS.indexOf(name) === -1) return;
+    stage(name, { title: String(label || "").slice(0, 200), once: true });
+  }
+
+  window.ClareDEXTrack = { stage: stage, gate: gate, cta: cta, postEvent: postEvent, feature: feature,
                            postEvents: POST_EVENTS.slice(),
+                           featureEvents: FEATURE_EVENTS.slice(),
                            attribution: attribution,
                            ctaEvents: CTA_EVENTS.slice(),
                            visitorId: visitorId, sessionId: sessionId,

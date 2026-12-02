@@ -2,7 +2,7 @@
   "ok": true,
   "updated_at": "2026-12-02T12:30:00+09:00",
   "timezone": "Asia/Seoul",
-  "note": "각 기관의 공식 일정 페이지에서 직접 확인한 발표 예정 시각입니다. 기관 사정에 따라 변경될 수 있으며, 확인한 원문 링크를 함께 표기합니다.",
+  "note": "각 기관의 공식 일정 페이지에서 직접 확인한 발표 예정 시각입니다. 기관 사정에 따라 변경될 수 있으며, 확인한 원문 링크를 함께 표기합니다. 발표 전 확인할 3가지는 기관 발표문에 담기는 항목을 정리한 것으로, 매수·매도 권유가 아닙니다.",
   "events": [
     {
       "id": "bls-emp-2026-11",
@@ -15,7 +15,12 @@
       "watch": "고용보고서",
       "source_url": "https://www.bls.gov/schedule/news_release/empsit.htm",
       "grade": "1차 공식",
-      "importance": "S"
+      "importance": "S",
+      "checklist": [
+        "비농업 고용자 수 전월 대비 증감",
+        "실업률·경제활동참가율",
+        "시간당 평균임금 상승률"
+      ]
     },
     {
       "id": "bea-trade-2026-10",
@@ -28,7 +33,12 @@
       "watch": "무역수지",
       "source_url": "https://www.bea.gov/news/schedule",
       "grade": "1차 공식",
-      "importance": "B"
+      "importance": "B",
+      "checklist": [
+        "재화·서비스 수출입 규모",
+        "월별 무역수지와 3개월 누적 흐름",
+        "주요 교역 상대국별 수지"
+      ]
     },
     {
       "id": "fomc-2026-12",
@@ -41,7 +51,12 @@
       "watch": "FOMC",
       "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
       "grade": "1차 공식",
-      "importance": "S"
+      "importance": "S",
+      "checklist": [
+        "정책금리 결정과 반대표 수",
+        "성명서 문구 변화",
+        "점도표(SEP)·기자회견"
+      ]
     },
     {
       "id": "bls-cpi-2026-11",
@@ -54,7 +69,12 @@
       "watch": "CPI",
       "source_url": "https://www.bls.gov/schedule/news_release/cpi.htm",
       "grade": "1차 공식",
-      "importance": "S"
+      "importance": "S",
+      "checklist": [
+        "헤드라인 CPI 전월·전년 대비",
+        "근원 CPI(식품·에너지 제외)",
+        "주거비·서비스 물가 구성"
+      ]
     },
     {
       "id": "bea-gdp-q3-3rd",
@@ -67,7 +87,12 @@
       "watch": "GDP",
       "source_url": "https://www.bea.gov/news/schedule",
       "grade": "1차 공식",
-      "importance": "A"
+      "importance": "A",
+      "checklist": [
+        "실질 GDP 3차 추정 성장률",
+        "2차 추정치 대비 수정 폭",
+        "기업이익 잠정치"
+      ]
     },
     {
       "id": "bea-pce-2026-11",
@@ -80,7 +105,12 @@
       "watch": "PCE",
       "source_url": "https://www.bea.gov/news/schedule",
       "grade": "1차 공식",
-      "importance": "A"
+      "importance": "A",
+      "checklist": [
+        "개인소득·개인지출 증가율",
+        "근원 PCE 물가 전월 대비",
+        "개인저축률"
+      ]
     },
     {
       "id": "bok-fsc-2026-12",
@@ -93,7 +123,12 @@
       "watch": "한국은행",
       "source_url": "https://www.bok.or.kr/portal/bbs/B0000502/view.do?menuNo=200690&nttId=10094300",
       "grade": "1차 공식",
-      "importance": "A"
+      "importance": "A",
+      "checklist": [
+        "회의 개최일과 의사록 공개일",
+        "금융안정 관련 보도자료 문구",
+        "직전 회의 의사록과의 차이"
+      ]
     },
     {
       "id": "fomc-2027-01",
@@ -106,7 +141,12 @@
       "watch": "FOMC",
       "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
       "grade": "1차 공식",
-      "importance": "A"
+      "importance": "A",
+      "checklist": [
+        "정책금리 결정",
+        "성명서 금리 경로 문구",
+        "점도표·기자회견"
+      ]
     },
     {
       "id": "bok-mpb-2027-01",
@@ -119,7 +159,12 @@
       "watch": "한국은행",
       "source_url": "https://www.bok.or.kr/portal/bbs/B0000502/view.do?menuNo=200690&nttId=11066075",
       "grade": "1차 공식",
-      "importance": "S"
+      "importance": "S",
+      "checklist": [
+        "기준금리 결정 수준",
+        "의결문(금통위원 의견) 문구",
+        "총재 기자간담회"
+      ]
     }
   ]
 }

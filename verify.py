@@ -338,10 +338,11 @@ def server_checks(port: int) -> None:
         status, headers, raw = http(base + "/")
         html = raw.decode("utf-8", "replace")
         check(status == 200 and "text/html" in headers.get("Content-Type", ""), "GET / → 200 text/html", f"HTTP {status}")
-        check("뉴스로 보면 이미 늦습니다. 공식 원문 3초 결론" in html and "무료 가입" in html,
-              "메인 히어로 결핍 카피 + 가입 CTA 포함")
-        check("찌라시 빼고 기관 원문 수치와 확인 시각(KST)만" in html,
-              "히어로 서브카피: 원문 수치·확인 시각·내 종목만")
+        # PR #42 — G2: 히어로 카피를 '발표 전 체크리스트 → 발표 후 3초 결론'으로 바꿨다.
+        check("내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지" in html and "무료 가입" in html,
+              "메인 히어로 카피(공시·일정·체크리스트·3초 결론) + 가입 CTA 포함")
+        check("공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다." in html,
+              "히어로 서브카피: 공식 원문·확인 시각·내 관심자산만")
 
         # --- PR #36: CTA 4종 역할 분리 (가입/텔레그램/1:1 문의/Pro 대기)
         check('data-cta="hero_signup"' in html and "signup.html?cta_id=hero_signup" in html
@@ -362,6 +363,54 @@ def server_checks(port: int) -> None:
               "상세 모달 하단 고정: 고객지원(투자 상담 불가) · 내 종목 푸시")
         check("/api/leads" in html and 'id="proForm"' in html and "대기명단에 올리기" in html,
               "Pro 대기 신청 폼 → POST /api/leads")
+
+        # --- PR #42 (G2 + P2-A): 모바일 첫 화면 · 파생지표 센터 · 거래소 공지 레이더 · ICS/알림 예약
+        check('id="heroProof"' in html and "오늘 확인된 속보" in html and "[예시]" in html
+              and "hero-proof-title" in html,
+              "히어로: 오늘 실제 속보 증거 1건(오늘 글이 없으면 [예시] 배지)")
+        check('data-cta="hero_schedule"' in html and "다음 일정 알림 예약" in html
+              and "내 종목 알림 켜기" in html,
+              "히어로 CTA 3종: 가입 · 텔레그램 · 다음 일정 알림 예약")
+        check('id="derivativesCenter"' in html and 'id="derivFunding"' in html and 'id="derivOi"' in html
+              and "크립토 파생지표 센터" in html and "미결제약정" in html
+              and "사용자가 설정한 임계값 기준 알림이며 매수·매도 권유가 아닙니다" in html,
+              "크립토 파생지표 센터: 김프·공포탐욕·롱숏·펀딩비·미결제약정 + 투자권유 아님 고지")
+        m_status, _, m_raw = http(base + "/api/market")
+        market_payload = json.loads(m_raw.decode("utf-8")) if m_status == 200 else {}
+        check(m_status == 200 and "funding_pct" in (market_payload.get("metrics") or {}),
+              "GET /api/market: 펀딩비 지표(metrics.funding_pct) 포함",
+              ", ".join(sorted((market_payload.get("metrics") or {}).keys())))
+        check('data-topic="exchange-notice"' in html and "거래소 공지" in html
+              and "아직 확인된 거래소 공지가 없습니다" in html,
+              "피드 필터: 거래소 공지 전용 버튼·배지·빈 목록 안내")
+        e_status, _, e_raw = http(base + "/api/posts?topic=exchange-notice")
+        e_data = json.loads(e_raw.decode("utf-8")) if e_status == 200 else {}
+        check(e_status == 200 and all(p.get("topic") == "exchange-notice"
+                                      for p in (e_data.get("posts") or [])),
+              "GET /api/posts?topic=exchange-notice: 거래소 공지만",
+              f"{e_data.get('count')}건")
+        c_status, c_head, c_raw = http(base + "/api/calendar.ics")
+        ics_text = c_raw.decode("utf-8", "replace")
+        cal_now = config.load_calendar()
+        check(c_status == 200 and "text/calendar" in c_head.get("Content-Type", "")
+              and ics_text.startswith("BEGIN:VCALENDAR")
+              and ics_text.count("BEGIN:VEVENT") == len(cal_now.get("events") or [])
+              and "TRIGGER:-PT10M" in ics_text and "\r\n" in ics_text,
+              "GET /api/calendar.ics: text/calendar · 일정 수 · 10분 전 VALARM",
+              f"HTTP {c_status} · {ics_text.count('BEGIN:VEVENT')} 일정")
+        check(bool(cal_now.get("events")) and all(len(e.get("checklist") or []) == 3
+                                                  for e in cal_now["events"]),
+              "공식 일정마다 '발표 전 확인할 3가지' 체크리스트")
+        check("발표 10분 전 알림 예약" in html and "data-remind-event" in html
+              and 'id="cdList"' in html and "캘린더 구독 (ICS)" in html,
+              "일정 카드: 확인 3가지 · 발표 10분 전 알림 예약 · ICS 구독")
+        rem_status, _, rem_raw = http(base + "/api/event-reminders", method="POST",
+                                      body={"event_id": (cal_now.get("events") or [{}])[0].get("id", "")})
+        rem_data = json.loads(rem_raw.decode("utf-8")) if rem_raw else {}
+        check(rem_status == 401 and rem_data.get("code") == "login_required"
+              and "signup.html" in (rem_data.get("signup_url") or ""),
+              "일정 알림 예약: 비로그인 401 · 가입 화면 연결",
+              f"HTTP {rem_status}")
 
         # --- PR #36: 첫 HTML 프리로드 (SSR)
         check("window.__CLAREDEX_PRELOAD__" in html, "첫 HTML 에 프리로드 데이터 주입")
@@ -555,8 +604,9 @@ def server_checks(port: int) -> None:
         check('data-countdown' in html and "function tickCountdowns" in html
               and "ev-pill-today" in css and "ev-pill-week" in css,
               "공식 일정 카드: 1초마다 갱신되는 D-N · HH:MM:SS 카운트다운 · 오늘/이번 주 필")
-        check("발표 10분 전 알림 받기" in html and "signup.html?watch=" in html,
-              "공식 일정 카드: 발표 10분 전 알림 링크")
+        check("발표 10분 전 알림 예약" in html and "data-remind-event" in html
+              and "signup.html?watch=" in html,
+              "공식 일정 카드: 발표 10분 전 알림 예약 버튼(비로그인은 가입 화면)")
         check("claredex_watchlist" in html and 'id="favFilter"' in html and "내 종목만" in html
               and "localStorage.setItem(FAV_KEY" in html
               and all(f'data-fav="{k}"' in html for k in
@@ -3354,6 +3404,11 @@ def static_checks() -> None:
             check(bool(cal_list) and all(e.get("importance") in config.IMPORTANCE_LEVELS
                                           and e.get("importance_label") for e in cal_list),
                   "calendar.json 스냅샷에 중요도(S/A/B) 포함", f"{len(cal_list)}건")
+            check(bool(cal_list) and all(len(e.get("checklist") or []) == 3 for e in cal_list),
+                  "calendar.json 스냅샷마다 발표 전 확인할 3가지", f"{len(cal_list)}건")
+        ics_snap = config.PUBLIC_DIR / "data" / "calendar.ics"
+        check(ics_snap.exists() and "BEGIN:VCALENDAR" in ics_snap.read_text(encoding="utf-8"),
+              "public/data/calendar.ics 정상 생성 (정적 호스팅 폴백)")
 
     index_html = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
     signup_html = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
@@ -3506,8 +3561,8 @@ def static_checks() -> None:
           "가입 화면: 선택한 타점 조건을 /api/signup alert_rule 로 전송")
     check('id="alertSummary"' in signup_html and "타점 비상벨 조건" in signup_html,
           "가입 완료 화면에 설정된 타점 비상벨 조건 표시")
-    check('alert=kimp_high' in index_html and "김프·공포탐욕·롱숏 1초 비상벨 설정" in index_html,
-          "메인 상단/관심자산 영역에 타점 비상벨 설정 바")
+    check('alert=kimp_high' in index_html and "김프·공포탐욕·롱숏·펀딩비 1초 비상벨 설정" in index_html,
+          "메인 상단/관심자산 영역에 타점 비상벨 설정 바(펀딩비 포함)")
 
     # ── PR #21 내 알림 설정 모달 · 60초 자동 갱신 · 금색 알약 · 캐시 갱신
     check('id="prefsBtn"' in index_html and "내 알림 설정" in index_html,
@@ -3527,15 +3582,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261202v40' in index_html and 'app.js?v=20261202v40' in index_html
-          and 'track.js?v=20261202v40' in index_html
-          and 'push.js?v=20261202v40' in index_html
-          and 'style.css?v=20261202v40' in signup_html
-          and 'track.js?v=20261202v40' in signup_html
-          and 'push.js?v=20261202v40' in signup_html
-          and 'admin.css?v=20261202v40' in admin_html_cache
-          and 'app.js?v=20261202v40' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v40 (push.js 포함)")
+    check('style.css?v=20261202v42' in index_html and 'app.js?v=20261202v42' in index_html
+          and 'track.js?v=20261202v42' in index_html
+          and 'push.js?v=20261202v42' in index_html
+          and 'style.css?v=20261202v42' in signup_html
+          and 'track.js?v=20261202v42' in signup_html
+          and 'push.js?v=20261202v42' in signup_html
+          and 'admin.css?v=20261202v42' in admin_html_cache
+          and 'app.js?v=20261202v42' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v42 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")

@@ -212,6 +212,63 @@ def build_breaking_payload(post: dict) -> dict:
     }
 
 
+def build_event_reminder_payload(reminder: dict) -> dict:
+    """공식 일정 '발표 N분 전' 알림 1건 → Service Worker 알림 JSON."""
+    title = _clip(reminder.get("event_title") or "공식 일정", 70)
+    lead = int(reminder.get("lead_minutes") or config.EVENT_REMINDER_LEAD_MINUTES)
+    when = ""
+    try:
+        when = config.fmt_kst(config.parse_kst(str(reminder.get("event_at"))), "%m/%d %H:%M")
+    except Exception:  # noqa: BLE001 — 시각 표기가 빠져도 알림은 보낸다
+        when = ""
+    return {
+        "title": f"[클레어덱스 일정] {lead}분 뒤 {title}",
+        "body": (f"{when} KST 발표 예정입니다. 발표 전 확인할 3가지를 지금 확인하세요."
+                 if when else "발표가 다가옵니다. 발표 전 확인할 3가지를 지금 확인하세요."),
+        "url": "/#calendar",
+        "tag": f"claredex-event-{reminder.get('event_id') or 'reminder'}",
+        "event_id": reminder.get("event_id"),
+        "icon": PUSH_ICON,
+        "badge": PUSH_ICON,
+        "sent_at": config.iso_kst(),
+    }
+
+
+def send_event_reminder(conn, reminder: dict,
+                        send_fn: Callable[[dict, dict], dict] | None = None) -> dict:
+    """예약한 회원 번호의 푸시 구독으로 '발표 N분 전' 알림을 보낸다(문자 발송 없음)."""
+    import db  # 순환 임포트 방지
+
+    phone = str(reminder.get("phone") or "").strip()
+    result = {"ok": False, "sent": 0, "failed": 0, "expired": 0, "total": 0,
+              "code": None, "error": None}
+    if not phone:
+        result.update(code="phone_required", error="예약에 휴대폰 번호가 없습니다.")
+        return result
+    subscriptions = db.list_push_subscriptions(conn, active_only=True, phone=phone)
+    result["total"] = len(subscriptions)
+    if not subscriptions:
+        result.update(code="not_subscribed",
+                      error="이 번호로 등록된 푸시 구독이 없습니다. 이 기기에서 푸시를 켜면 알림을 받을 수 있습니다.")
+        return result
+    payload = build_event_reminder_payload(reminder)
+    when = config.iso_kst()
+    for row in subscriptions:
+        outcome = _safe_send(send_fn, _subscription_dict(row), payload)
+        if outcome.get("ok"):
+            result["sent"] += 1
+            db.mark_push_sent(conn, str(row.get("endpoint")), when)
+        else:
+            result["failed"] += 1
+            if outcome.get("expired"):
+                result["expired"] += 1
+                db.deactivate_push_subscription(conn, str(row.get("endpoint")))
+    result["ok"] = result["sent"] > 0
+    if not result["ok"] and not result["error"]:
+        result.update(code="send_failed", error="예약 알림을 보내지 못했습니다.")
+    return result
+
+
 def build_test_payload() -> dict:
     return {
         "title": "[클레어덱스] 테스트 푸시",
