@@ -280,9 +280,23 @@
 
     <!-- 필터·검색으로 목록이 바뀔 때만 건수를 읽어 준다(카드 전체를 다시 읽지 않게 live 영역을 따로 둔다) -->
     <p class="sr-only" id="feedLive" role="status" aria-live="polite"></p>
+    <!-- 국내 공시 요약: '국내주식' 탭에서만 보인다 — 오늘 0건이면 0건이라고 그대로 적는다 -->
+    <div class="filing-summary" id="krFilingSummary" hidden></div>
     <div class="feed" id="feed" role="region" aria-label="최신 속보 목록"><!--ssr:feed-->
       <div class="feed-empty">공식 원문을 확인하는 중입니다…</div><!--/ssr:feed-->
     </div>
+  </section>
+
+  <!-- 공개 속도 실측(Latency Ledger): 원문 발표 시각 → 게시 시각 지연. 추정치 없이 실측값만 -->
+  <section class="latency" id="latency" aria-labelledby="latencyLabel">
+    <div class="latency-head">
+      <p class="section-label" id="latencyLabel">공개 속도 실측 · Latency Ledger</p>
+      <p class="latency-sub">원문 발표 시각과 게시 시각을 모두 확인한 최근 글만 셉니다. 추정값은 넣지 않습니다.</p>
+    </div>
+    <div class="latency-body" id="latencyBody"><!--ssr:latency-->
+      <p class="latency-median is-empty"><span class="latency-num">—</span><span class="latency-unit">분</span></p>
+      <p class="latency-caption">실측 기록을 불러오는 중…</p>
+      <ul class="latency-sources" id="latencySources"></ul><!--/ssr:latency--></div>
   </section>
 
   <!-- 공식 일정 -->
@@ -663,7 +677,9 @@
   /* 무료 가입 게이트 클릭 — "게이트까지 왔는데 가입으로 안 넘어감"을 어드민에서 잡는다 */
   const gateTrack = (label) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.gate) window.ClareDEXTrack.gate(label); } catch (e) { /* noop */ } };
   const trackExplore = () => track("feed_explore", { once: true });
-  const state = { category: "all", importance: null, posts: [], featured: null, watch: null, query: "", favOnly: false };
+  /* PR #41 글 단위 이벤트(글 페이지·공유·속도 증빙) — 이름은 track.js 가 고정한다. */
+  const trackPost = (name, title) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.postEvent) window.ClareDEXTrack.postEvent(name, title || ""); } catch (e) { /* noop */ } };
+  const state = { category: "all", importance: null, posts: [], featured: null, watch: null, query: "", favOnly: false, kr: null };
   /* 서버가 첫 HTML 에 넣어 둔 초기 데이터(SSR 프리로드). 없으면(정적 호스팅·구버전) fetch 로만 채운다. */
   const PRELOAD = (function () { try { return window.__CLAREDEX_PRELOAD__ || null; } catch (e) { return null; } })();
 
@@ -1259,6 +1275,7 @@
     const favBadgeKeys = favKeys;   // 카드마다 저장소를 다시 읽지 않도록 한 번만 고른다
     renderSearchStatus(list.length, q);
     renderFeedLive(list.length);
+    renderKrSummary();
     if (!list.length) {
       /* 국내주식: kr-stock 글이 한 건도 없을 때만 '연동 준비 중' 안내 (글이 있으면 필터 결과 없음 안내로) */
       if (state.category === "kr-stock" && !state.posts.some((p) => p.category === "kr-stock")) {
@@ -1306,7 +1323,8 @@
         ${p.market_impact ? `<p class="impact-line"><span>시장 영향</span> ${esc(p.market_impact)}</p>` : ""}
         <div class="feed-foot">
           <span class="src-meta">출처 <b>${highlight(p.source_name || "공식 원문", q)}</b> <span class="dot" aria-hidden="true">·</span> <time datetime="${esc(p.verified_at)}" title="${esc(absTime(p.verified_at))} KST 확인">${esc(mdhm(p.verified_at))} KST</time></span>
-          <span class="eng-badge" aria-hidden="true">${esc(engagementBadge(p))}</span>
+          <span class="feed-foot-right"><span class="eng-badge" aria-hidden="true">${esc(engagementBadge(p))}</span>
+          <button class="card-share" type="button" data-share-post="${esc(p.id)}" aria-label="이 속보 공유 링크 복사" title="공유 링크 복사">공유</button></span>
         </div>
         <div class="card-veil">
           <span class="card-veil-hint">${esc(p.source_name || "공식 원문")} · ${esc(mdhm(p.verified_at))} KST 확인</span>
@@ -1488,10 +1506,92 @@
     try {
       const data = await getJSON(API.stats, SNAPSHOT.stats);
       renderCount(data.today, data.recent);
+      if (data.kr_stock) { state.kr = data.kr_stock; renderKrSummary(); }
     } catch (e) {
       const local = countFromPosts();
       renderCount(local.today, local.recent);
     }
+  }
+
+  /* ------------------------------------------------ 국내 공시 요약 (국내주식 탭 상단) */
+  /* 서버가 DART 공시명으로 유형을 나눈 값만 그린다. 0건이면 '0건'이라고 그대로 적는다. */
+  function renderKrSummary() {
+    const box = $("#krFilingSummary");
+    if (!box) return;
+    if (state.category !== "kr-stock") {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    const kr = state.kr;
+    if (!kr) {
+      box.innerHTML = '<p class="filing-line">오늘 국내 공시 <b>—</b>건</p>';
+      return;
+    }
+    const total = Number(kr.total || 0);
+    const head = `<p class="filing-line">오늘 국내 공시 <b>${total}</b>건</p>`;
+    if (!total) {
+      const recent = kr.recent_count
+        ? `<span class="filing-note">최근 공시일 ${esc(shortDate(kr.recent_date))} · ${Number(kr.recent_count)}건</span>`
+        : '<span class="filing-note">오늘 접수된 DART 공시가 아직 없습니다.</span>';
+      box.innerHTML = head + recent;
+      return;
+    }
+    const chips = (kr.types || []).map((t) => `<span class="filing-chip">${esc(t.label)} <b>${Number(t.count)}</b></span>`).join("");
+    box.innerHTML = head + `<div class="filing-chips">${chips}</div>`;
+  }
+
+  /* ------------------------------------------------ 공개 속도 실측 (Latency Ledger) */
+  /* 서버가 계산한 실측값만 그린다. 표본이 없으면 빈 숫자를 지어내지 않고 '—'로 둔다. */
+  function fmtMinutes(value) {
+    const n = Number(value);
+    if (!isFinite(n)) return "—";
+    return n >= 10 ? String(Math.round(n)) : String(Math.round(n * 10) / 10);
+  }
+
+  function renderLatency(data) {
+    const body = $("#latencyBody");
+    if (!body || !data || data.ok === false) return;
+    const sample = Number(data.sample || 0);
+    const median = data.median_minutes;
+    const head = (sample && median !== null && median !== undefined)
+      ? `<p class="latency-median"><span class="latency-num">${esc(fmtMinutes(median))}</span><span class="latency-unit">분</span></p>`
+      : '<p class="latency-median is-empty"><span class="latency-num">—</span><span class="latency-unit">분</span></p>';
+    const caption = sample
+      ? `최근 ${sample}건 실측 중앙값 · 발표 시각과 게시 시각을 모두 확인한 글만`
+      : "아직 발표 시각과 게시 시각을 모두 확인한 글이 없습니다.";
+    const rows = (data.sources || []).map((s) => {
+      const latest = s.latest || {};
+      const link = latest.path ? `<a href="${esc(latest.path)}">${esc(s.source)}</a>` : esc(s.source);
+      return `<li>${link} <span class="latency-val">${esc(fmtMinutes(s.median_minutes))}분</span>`
+        + `<span class="latency-sample">최근 ${Number(s.samples || 0)}건</span></li>`;
+    }).join("");
+    body.innerHTML = head + `<p class="latency-caption">${esc(caption)}</p>`
+      + (rows ? `<ul class="latency-sources" id="latencySources">${rows}</ul>` : "");
+  }
+
+  async function loadLatency() {
+    try {
+      const res = await fetch("/api/latency", { cache: "no-store" });
+      if (!res.ok) return;                 // 서버가 없으면(정적 미리보기) SSR 값 그대로 둔다
+      const data = await res.json();
+      renderLatency(data);
+    } catch (e) { /* 네트워크가 없으면 SSR 값 그대로 둔다 */ }
+  }
+
+  /* 위젯이 화면에 실제로 들어왔을 때 한 번 — '공개 속도 증빙을 봤다'를 남긴다. */
+  function watchLatencyView() {
+    const el = $("#latency");
+    if (!el || !("IntersectionObserver" in window)) return;
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        trackPost("latency_ledger_view");
+        io.disconnect();
+      });
+    }, { threshold: 0.35 });
+    io.observe(el);
   }
 
   /* ------------------------------------------------ 공식 일정 */
@@ -1918,9 +2018,25 @@
     if (trigger && document.contains(trigger)) trigger.focus({ preventScroll: true });
   }
 
-  /* ------------------------------------- 공유 링크 (상세 모달) */
+  /* ------------------------------------- 공유 링크 (상세 모달 · 피드 카드) */
+  /* 글마다 고유 주소(/p/<id>)를 쓴다 — 검색·메시지 미리보기가 글 단위로 잡힌다.
+     정적 미리보기(github.io)처럼 서버가 없는 곳에서는 기존 해시 주소로 돌아간다. */
   function postLink(post) {
-    return `${location.origin}${location.pathname}#post-${encodeURIComponent(post.id)}`;
+    const id = encodeURIComponent(post.id);
+    const live = /(^|\.)claredex\.com$/.test(location.hostname || "");
+    return live ? `${location.origin}/p/${id}` : `${location.origin}${location.pathname}#post-${id}`;
+  }
+
+  /* 공유 한 번 — 가능하면 기기의 공유 시트, 아니면 링크 복사. 누른 것 자체를 따로 센다. */
+  async function sharePost(post) {
+    if (!post) return false;
+    const url = postLink(post);
+    trackPost("post_share_click", post.title);
+    if (navigator.share) {
+      try { await navigator.share({ title: post.title, url: url }); return true; }
+      catch (e) { /* 사용자가 취소했거나 공유 시트가 없으면 복사로 */ }
+    }
+    return copyText(url);
   }
 
   function clearPostHash() {
@@ -1956,7 +2072,7 @@
       const post = DETAIL.post;
       if (!post) return;
       const url = postLink(post);
-      const ok = await copyText(url);
+      const ok = await sharePost(post);
       const label = $("#detailShareLabel");
       const hint = $("#detailShareHint");
       if (label) label.textContent = ok ? "링크가 복사되었습니다" : "공유 링크 복사";
@@ -1971,6 +2087,16 @@
       }, 2600);
     });
   }
+
+  /* 피드 카드의 '공유' — 모달을 열지 않고도 글 주소를 바로 보낸다 */
+  document.addEventListener("click", async (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest("[data-share-post]") : null;
+    if (!btn) return;
+    const post = postById(btn.getAttribute("data-share-post"));
+    if (!post) return;
+    const ok = await sharePost(post);
+    showToast(ok ? "공유 링크를 복사했습니다" : "링크를 복사하지 못했습니다. 주소창의 주소를 복사해 주세요.");
+  });
 
   /* 공유 주소(#post-<id>)로 들어오면 그 글의 모달을 바로 연다 */
   function openLinkedPost() {
@@ -3226,6 +3352,8 @@
   loadTicker();
   loadMarket();
   loadCalendar();
+  loadLatency();
+  watchLatencyView();
   loadPosts().then(() => {
     openLinkedPost();
     loadStats();

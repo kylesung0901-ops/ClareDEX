@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1120'/%3E%3Crect x='11' y='11' width='10' height='10' rx='1.5' transform='rotate(45 16 16)' fill='%23f2c94c'/%3E%3C/svg%3E">
+<meta name="description" content="{{DESCRIPTION}}">
+<meta property="og:title" content="{{OG_TITLE}}">
+<meta property="og:description" content="{{DESCRIPTION}}">
+<meta property="og:type" content="article">
+<meta property="og:url" content="{{CANONICAL}}">
+<meta property="og:site_name" content="클레어덱스">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:image" content="https://www.claredex.com/images/og-claredex.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="클레어덱스 — 공식 원문 속보, 3초 결론">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{OG_TITLE}}">
+<meta name="twitter:description" content="{{DESCRIPTION}}">
+<meta name="twitter:image" content="https://www.claredex.com/images/og-claredex.png">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="{{CANONICAL}}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/style.css?v=20261202v41">
+<script src="/assets/track.js?v=20261202v41" defer></script>
+<script type="application/ld+json">{{JSON_LD}}</script>
+</head>
+<body class="post-page">
+
+<a class="skip-link" href="#main">본문으로 바로 가기</a>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/" aria-label="클레어덱스 홈">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">CLAREDEX</span>
+    </a>
+    <nav class="main-nav" aria-label="주요 메뉴">
+      <a href="/#breaking">실시간 속보</a>
+      <a href="/#calendar">공식 일정</a>
+    </nav>
+    <div class="header-actions">
+      <a class="btn btn-gold btn-sm" href="/signup.html?from=post">무료 가입</a>
+    </div>
+  </div>
+</header>
+
+<main class="col post-main" id="main" tabindex="-1">
+  <article class="post-article" data-post-id="{{POST_ID}}">
+    <p class="post-label">{{LABEL_LINE}}</p>
+    <h1 class="post-title">{{TITLE_TEXT}}</h1>
+    <p class="post-byline">{{BYLINE}}</p>
+
+    <section class="post-conclusion" aria-labelledby="postConclusion">
+      <p class="post-kicker">3초 결론</p>
+      <p class="post-conclusion-text" id="postConclusion">{{CONCLUSION}}</p>
+    </section>
+
+    {{NUMBERS}}
+
+    {{ASSETS}}
+
+    {{SUMMARY}}
+
+    {{IMPACT}}
+
+    <section class="post-source" aria-labelledby="postSource">
+      <h2 class="post-h2" id="postSource">원문 출처</h2>
+      <p class="post-source-line">{{SOURCE_LINE}}</p>
+      <p><a class="post-source-link" href="{{SOURCE_URL}}" target="_blank" rel="noopener">{{SOURCE_NAME}} 원문 링크 열기 ↗</a></p>
+      <dl class="post-times">
+        <div><dt>원문 발표 시각</dt><dd>{{PUBLISHED_AT}}</dd></div>
+        <div><dt>원문 확인 시각</dt><dd>{{VERIFIED_AT}}</dd></div>
+        <div><dt>게시 지연</dt><dd>{{DELAY}}</dd></div>
+      </dl>
+    </section>
+
+    <div class="post-actions">
+      <button class="btn btn-gold" type="button" id="postShare">이 속보 공유하기</button>
+      <a class="btn btn-quiet" href="/">최신 속보 전체 보기</a>
+    </div>
+
+    {{RELATED}}
+
+    <p class="compliance-notice">{{NOTICE}}</p>
+    <p class="compliance">{{COMPLIANCE}}</p>
+  </article>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p class="footer-links">
+      <a href="https://www.federalreserve.gov/" target="_blank" rel="noopener">미 연준</a>
+      <a href="https://www.sec.gov/edgar" target="_blank" rel="noopener">SEC EDGAR</a>
+      <a href="https://www.bls.gov/" target="_blank" rel="noopener">BLS</a>
+      <a href="https://dart.fss.or.kr/" target="_blank" rel="noopener">DART</a>
+      <a href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener">텔레그램</a>
+      <a href="/signup.html">무료 가입</a>
+    </p>
+    <p class="compliance-notice">{{NOTICE}}</p>
+    <div class="footer-bottom">
+      <span>© 2026 웨일파트너스 · 클레어덱스</span>
+      <span>문의: AdminContact@claredex.com</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+  /* 글 페이지 계측 — 공유 링크로 들어왔는지(도착)와 그 글을 실제로 봤는지를 나눠 남긴다. */
+  (function () {
+    "use strict";
+    var btn = document.getElementById("postShare");
+    var title = document.title || "";
+    function stage(name) {
+      try {
+        if (window.ClareDEXTrack && window.ClareDEXTrack.postEvent) window.ClareDEXTrack.postEvent(name, title);
+        else if (window.ClareDEXTrack) window.ClareDEXTrack.stage(name, { title: title, once: true });
+      } catch (e) { /* 계측 실패는 화면을 막지 않는다 */ }
+    }
+    var ref = "";
+    try { ref = document.referrer || ""; } catch (e) { ref = ""; }
+    var fromShare = !ref || /claredex\.com/.test(ref) || /t\.me|threads\.net|instagram\.com|blog\.naver\.com/.test(ref);
+    if (fromShare) stage("post_permalink_landing");
+    stage("post_page_view");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      var url = document.querySelector('link[rel="canonical"]');
+      var link = url ? url.href : location.href;
+      function done(ok) {
+        btn.textContent = ok ? "링크가 복사되었습니다" : "주소창의 주소를 복사해 주세요";
+        setTimeout(function () { btn.textContent = "이 속보 공유하기"; }, 2600);
+      }
+      stage("post_share_click");
+      if (navigator.share) {
+        navigator.share({ title: title, url: link }).then(function () { done(true); }).catch(function () { done(false); });
+        return;
+      }
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(link).then(function () { done(true); }).catch(function () { done(false); });
+        return;
+      }
+      done(false);
+    });
+  })();
+</script>
+</body>
+</html>

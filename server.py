@@ -5,12 +5,15 @@ public/ 정적 파일 + JSON API.
   GET  /signup(.html)        10초 가입 + 관심자산 온보딩
   GET  /admin/, /admin       운영자 전용 관리자 콘솔 — 로그인 전에는 로그인 화면만,
                              세션이 있으면 콘솔 본문(console.html · KPI · 회원 · 콘텐츠 · 수집기 · 보안)
-  GET  /sitemap.xml          메인·가입·최근 공개 글을 담은 사이트맵 (동적 생성)
+  GET  /sitemap.xml          메인·가입·글 고유 주소(/p/<id>)를 담은 사이트맵 (동적 생성)
   GET  /robots.txt           크롤러 규칙 (/·허용, /admin/·/api/ 차단 + sitemap 위치)
+  GET  /p/<id>, /p/<id>-<slug>  글 1건 서버 렌더링 — 3초 결론·핵심 수치·영향 자산·원문 시각·OG·NewsArticle
   GET  /api/ticker           실시간 지표 (실패 시 data/market_cache.json 폴백)
   GET  /api/market           가입 화면용 현재 지표 + 타점 비상벨 지표(kimp_pct·fng·long_pct)
   GET  /api/posts            ?category= &tag= &q= &importance= &limit=   (공개 글만 · S/A/B)
-  GET  /api/stats            오늘(KST 자정 기준) 확인 건수 · 최근 확인 건수
+  GET  /api/posts/<id>       글 1건 공개 JSON — 내부 필드(품질 플래그·원문 해시·품질 점수) 제외
+  GET  /api/latency          공개 속도 증빙 — 최근 20건의 발표→게시 지연 중앙값·출처별 실측
+  GET  /api/stats            오늘(KST 자정 기준) 확인 건수 · 최근 확인 건수 · 오늘 국내 공시 유형별 건수
   GET  /api/calendar         KST 공식 일정
   GET  /api/auth/channels    본인인증 발송 채널 상태 (SMTP/Resend/SMS 설정 여부·샌드박스 여부)
   POST /api/auth/send-email-otp   {email}            이메일 인증번호 발송 (가입은 이 API 없이 진행)
@@ -1042,6 +1045,8 @@ def build_home_preload() -> dict:
     """첫 화면이 필요로 하는 모든 초기 데이터 (글 · 통계 · 시세 · 공식 일정 · 운영 문구)."""
     with db.session() as conn:
         stats = db.confirmation_stats(conn)
+        kr_stats = db.kr_filing_stats(conn)
+        latency = db.latency_ledger(conn)
     try:
         ticker = get_market_payload()
     except Exception as exc:  # noqa: BLE001 — 시세가 없어도 첫 화면은 뜬다
@@ -1057,7 +1062,9 @@ def build_home_preload() -> dict:
             "today": {"date": stats["date"], "count": stats["today"]},
             "recent": {"date": stats["recent_date"], "count": stats["recent_count"]},
             "total": stats["total"],
+            "kr_stock": kr_stats,
         },
+        "latency": latency,
         "ticker": ticker,
         "calendar": calendar,
         "editorial": _editorial_preload(),
@@ -1072,6 +1079,41 @@ def _editorial_preload() -> dict:
         return {"hero": {"main": HERO_DEFAULT_MAIN, "sub": HERO_DEFAULT_SUB},
                 "today": {"enabled": False}}
     return {"hero": settings["hero"], "today": settings["today"]}
+
+
+def _ssr_latency(ledger: dict | None) -> str:
+    """공개 속도 위젯 — 실측 중앙값과 출처별 최근 기록. 표본이 없으면 추정하지 않고 '—'."""
+    ledger = ledger or {}
+    sample = int(ledger.get("sample") or 0)
+    median = ledger.get("median_minutes")
+    if sample and median is not None:
+        median_html = (f'<p class="latency-median"><span class="latency-num">'
+                       f'{_ssr_esc(_minutes_label(median))}</span><span class="latency-unit">분</span></p>')
+        caption = (f"최근 {sample}건 실측 중앙값 · 발표 시각과 게시 시각을 모두 확인한 글만")
+    else:
+        median_html = ('<p class="latency-median is-empty"><span class="latency-num">—</span>'
+                       '<span class="latency-unit">분</span></p>')
+        caption = "아직 발표 시각과 게시 시각을 모두 확인한 글이 없습니다."
+    rows = []
+    for source in (ledger.get("sources") or []):
+        latest = source.get("latest") or {}
+        name = _ssr_esc(source.get("source"))
+        link = (f'<a href="{_ssr_esc(latest.get("path"))}">{name}</a>'
+                if latest.get("path") else name)
+        rows.append(f'<li>{link} <span class="latency-val">{_ssr_esc(_minutes_label(source.get("median_minutes")))}분</span>'
+                    f'<span class="latency-sample">최근 {int(source.get("samples") or 0)}건</span></li>')
+    list_html = (f'<ul class="latency-sources" id="latencySources">{"".join(rows)}</ul>'
+                 if rows else "")
+    return (median_html + f'<p class="latency-caption">{_ssr_esc(caption)}</p>' + list_html)
+
+
+def _minutes_label(value: object) -> str:
+    """지연 분 표기 — 10 이상은 정수, 그 아래는 소수 첫째 자리."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    return str(round(number)) if number >= 10 else str(round(number, 1))
 
 
 def _ssr_esc(value: object) -> str:
@@ -1149,7 +1191,8 @@ def _ssr_feed_item(post: dict, index: int) -> str:
         f'<div class="feed-foot">'
         f'<span class="src-meta">출처 <b>{source}</b> <span class="dot" aria-hidden="true">·</span> '
         f'<time datetime="{_ssr_esc(post.get("verified_at"))}">{when} KST</time></span>'
-        f'<span class="eng-badge" aria-hidden="true">{_ssr_esc(_ssr_engagement_badge(post))}</span>'
+        f'<span class="feed-foot-right"><span class="eng-badge" aria-hidden="true">{_ssr_esc(_ssr_engagement_badge(post))}</span>'
+        f'<button class="card-share" type="button" data-share-post="{pid}" aria-label="이 속보 공유 링크 복사" title="공유 링크 복사">공유</button></span>'
         f'</div>'
         f'<div class="card-veil">'
         f'<span class="card-veil-hint">{source} · {when} KST 확인</span>'
@@ -1459,6 +1502,7 @@ def render_home_html(source: str, preload: dict) -> str:
         "feed": "".join(_ssr_feed_item(p, i) for i, p in enumerate(posts))
                 or '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>',
         "count": _ssr_count_line(stats),
+        "latency": _ssr_latency(preload.get("latency") or {}),
         "calendar-next": cal["next"],
         "calendar-list": cal["events"],
         "preload": ("<script>window.__CLAREDEX_PRELOAD__ = "
@@ -1649,9 +1693,10 @@ def _sitemap_base(base: str | None = None) -> str:
 
 
 def build_sitemap(base: str | None = None, limit: int = 200) -> str:
-    """GET /sitemap.xml — 메인·가업·최근 공개 글(#post-<id>)을 담은 XML.
+    """GET /sitemap.xml — 메인·가업·최근 공개 글의 고유 주소(/p/<id>)을 담은 XML.
 
     공개(published) 글만 넣는다. 숨김 처리한 글은 DB 계층에서 빠진다.
+    해시 주소(/#post-ID)는 넣지 않는다 — 검색엔진에는 글마다 하나의 정규 주소만 알린다.
     """
     origin = _sitemap_base(base)
     today = config.iso_kst()[:10]
@@ -1667,8 +1712,8 @@ def build_sitemap(base: str | None = None, limit: int = 200) -> str:
     seen: set[str] = set()
     for post in posts:
         post_id = post.get("id")
-        loc = f"/#post-{post_id}"
-        if post_id in (None, "") or loc in seen:
+        loc = content.permalink_path(post)
+        if post_id in (None, "") or not loc or loc in seen:
             continue
         seen.add(loc)
         lastmod = str(post.get("published_at") or post.get("verified_at") or today)[:10]
@@ -1705,6 +1750,200 @@ def build_robots(base: str | None = None) -> str:
         f"Sitemap: {origin}/sitemap.xml",
         "",
     ])
+
+
+# ---------------------------------------------------------------- 글 단위 고유 주소 (PR #41)
+# GET /p/<id> · GET /p/<id>-<slug> — 검색·공유가 해시(#post-<id>)에 묶이지 않게 하는 서버 렌더링 페이지.
+# canonical 은 언제나 /p/<id> 이고, 슬러그가 붙은 주소도 같은 글을 연다.
+POST_ROUTE_RE = re.compile(r"^/p/(\d+)(?:-[^/]*)?/?$")
+POST_PAGE_TEMPLATE = "post.html"
+# 유사투자자문업 3종 고지 — 메인·가입 화면과 같은 문구를 글 페이지에도 그대로 둔다.
+COMPLIANCE_NOTICE = ("웨일파트너스(유사투자자문업 신고 준비 중 · 정식 금융투자업자 아님) · "
+                     "1:1 개별 투자상담 및 자금운용 불가 · 원금 손실 가능하며 투자 판단과 손실은 투자자 본인에게 귀속됩니다.")
+POST_COMPLIANCE = (config.DISCLAIMER + " 이 글의 수치와 인용은 아래 원문 출처에서 확인한 내용만 사용했습니다.")
+
+
+def post_route_id(route: str) -> int | None:
+    """`/p/123` · `/p/123-제목` → 123. 아니면 None."""
+    match = POST_ROUTE_RE.match(str(route or ""))
+    return int(match.group(1)) if match else None
+
+
+def load_public_post(post_id: int) -> dict | None:
+    """공개(published) 글만 돌려준다 — 없거나 비공개·초안이면 None(404)."""
+    try:
+        post_id = int(post_id)
+    except (TypeError, ValueError):
+        return None
+    with db.session() as conn:
+        post = db.get_post(conn, post_id)
+        if not post or (post.get("status") or "published") != "published":
+            return None
+        counts = db.engagement_counts(conn, [post_id])
+    post.update(counts.get(post_id, {"reaction_count": 0, "comment_count": 0}))
+    return post
+
+
+def _ago_label(minutes: float | None) -> str:
+    """발표 → 게시 지연을 사람이 읽는 문장으로. 계산 불가면 숨기지 않고 '확인 불가'."""
+    if minutes is None:
+        return "원문 발표 시각 미확인"
+    if minutes < 1:
+        return "1분 이내"
+    if minutes < 60:
+        return f"{minutes:.0f}분"
+    hours = minutes / 60
+    if hours < 24:
+        return f"{minutes:.0f}분 ({hours:.1f}시간)"
+    return f"{minutes:.0f}분 ({hours / 24:.1f}일)"
+
+
+def _kst_label(value: object, fallback: str = "확인 불가") -> str:
+    text = str(value or "").strip()
+    if not text:
+        return fallback
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return fallback
+    return config.fmt_kst(moment, "%Y-%m-%d %H:%M") + " KST"
+
+
+def _text_short(text: object, limit: int = 160) -> str:
+    """meta description 용 한 줄 — 공백 정리 + 짧게 자르기."""
+    value = re.sub(r"\s+", " ", str(text or "")).strip()
+    return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
+
+
+def build_post_page(post: dict, base: str | None = None, related: list[dict] | None = None) -> str:
+    """글 1건 → 서버 렌더링 HTML(/p/<id>). OG·canonical·NewsArticle JSON-LD 포함.
+
+    수익을 암시하는 문구는 넣지 않는다 — 사실(원문·시각·수치)과 출처만 보여 준다.
+    """
+    origin = _sitemap_base(base)
+    post_id = int(post["id"])
+    canonical = f"{origin}/p/{post_id}"
+    title = str(post.get("title") or "")
+    conclusion = str(post.get("conclusion") or "").strip()
+    summary = [str(x) for x in (post.get("summary_lines") or []) if str(x).strip()]
+    numbers = [str(x) for x in (post.get("key_numbers") or []) if str(x).strip()]
+    assets = [str(x) for x in (post.get("affected_assets") or []) if str(x).strip()]
+    if not conclusion and summary:
+        # 결론 필드가 없는 옛 글도 화면이 비지 않게 — 저장된 요약 첫 문장을 그대로 쓴다.
+        conclusion = summary[0]
+    description = _text_short(conclusion or title, 160)
+    level = _ssr_importance(post)
+    category = config.CATEGORIES.get(post.get("category"), {}).get("label", post.get("category") or "속보")
+    source_name = str(post.get("source_name") or "공식 원문")
+    source_url = str(post.get("source_url") or "")
+    published_label = _kst_label(post.get("published_at"))
+    verified_label = _kst_label(post.get("verified_at"))
+    delay = content.post_delay_minutes(post)
+
+    label_line = (f'<span class="post-cat">{_ssr_esc(category)}</span>'
+                  f'<span class="dot" aria-hidden="true">·</span>{_ssr_grade_tag(post)}'
+                  f'<span class="dot" aria-hidden="true">·</span>출처 {_ssr_esc(source_name)}')
+
+    numbers_html_search = ""
+    if numbers:
+        items = "".join(f"<li>{_ssr_esc(n)}</li>" for n in numbers)
+        numbers_html_search = (f'<section class="post-numbers" aria-labelledby="postNumbers">'
+                               f'<h2 class="post-h2" id="postNumbers">핵심 수치</h2>'
+                               f'<ul class="post-number-list">{items}</ul></section>')
+    assets_html = ""
+    if assets:
+        chips = "".join(f'<li class="post-asset">{_ssr_esc(a)}</li>' for a in assets)
+        assets_html = (f'<section class="post-assets" aria-labelledby="postAssets">'
+                       f'<h2 class="post-h2" id="postAssets">영향 자산</h2>'
+                       f'<ul class="post-asset-list">{chips}</ul></section>')
+    extra_lines = [line for line in summary
+                   if content.normalize_sentence(line) != content.normalize_sentence(conclusion)
+                   # 서류 머리말·접수번호는 사건 설명이 아니다(원문 출처 표에 이미 있다).
+                   and not line.startswith(("원문 제목:", "접수번호"))]
+    summary_html = ""
+    if extra_lines:
+        items = "".join(f"<li>{_ssr_esc(line)}</li>" for line in extra_lines)
+        summary_html = (f'<section class="post-summary" aria-labelledby="postSummary">'
+                        f'<h2 class="post-h2" id="postSummary">요약</h2>'
+                        f'<ul class="post-summary-list">{items}</ul></section>')
+    impact = str(post.get("market_impact") or "").strip()
+    impact_html = ""
+    if impact:
+        impact_html = (f'<section class="post-impact" aria-labelledby="postImpact">'
+                       f'<h2 class="post-h2" id="postImpact">시장 영향 한 줄</h2>'
+                       f'<p>{_ssr_esc(impact)}</p></section>')
+
+    related = [p for p in (related or []) if int(p.get("id") or 0) != post_id][:4]
+    related_html = ""
+    if related:
+        links = "".join(
+            f'<li><a href="/p/{int(p["id"])}">{_ssr_esc(p.get("title"))}</a></li>' for p in related
+        )
+        related_html = (f'<nav class="post-related" aria-labelledby="postRelated">'
+                        f'<h2 class="post-h2" id="postRelated">최근 속보</h2>'
+                        f'<ul>{links}</ul></nav>')
+
+    json_ld = {
+        "@context": "https://schema.org",
+        "@type": "NewsArticle",
+        "headline": title[:110],
+        "url": canonical,
+        "mainEntityOfPage": canonical,
+        "inLanguage": "ko-KR",
+        "description": description,
+        "datePublished": str(post.get("published_at") or post.get("verified_at") or ""),
+        "dateModified": str(post.get("verified_at") or post.get("published_at") or ""),
+        "articleSection": category,
+        "isBasedOn": source_url,
+        "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/"},
+        "publisher": {"@type": "Organization", "name": "웨일파트너스",
+                      "alternateName": "클레어덱스", "url": origin + "/"},
+    }
+    if assets:
+        json_ld["about"] = [{"@type": "Thing", "name": a} for a in assets]
+
+    values = {
+        "TITLE": _ssr_esc(f"{title} — 클레어덱스"),
+        "TITLE_TEXT": _ssr_esc(title),
+        "OG_TITLE": _ssr_esc(title),
+        "DESCRIPTION": _ssr_esc(description),
+        "CANONICAL": _ssr_esc(canonical),
+        "JSON_LD": _js_json(json_ld),
+        "POST_ID": str(post_id),
+        "LABEL_LINE": label_line,
+        "BYLINE": _ssr_esc(f"원문 발표 {published_label} · 확인 {verified_label} · 게시 지연 {_ago_label(delay)}"),
+        "CONCLUSION": _ssr_esc(conclusion or title),
+        "NUMBERS": numbers_html_search,
+        "ASSETS": assets_html,
+        "SUMMARY": summary_html,
+        "IMPACT": impact_html,
+        "SOURCE_LINE": _ssr_esc(f"{source_name} · {post.get('source_grade') or '공식 원문'} · 확인 {verified_label}"),
+        "SOURCE_URL": _ssr_esc(source_url),
+        "SOURCE_NAME": _ssr_esc(source_name),
+        "PUBLISHED_AT": _ssr_esc(published_label),
+        "VERIFIED_AT": _ssr_esc(verified_label),
+        "DELAY": _ssr_esc(_ago_label(delay)),
+        "RELATED": related_html,
+        "NOTICE": _ssr_esc(COMPLIANCE_NOTICE),
+        "COMPLIANCE": _ssr_esc(POST_COMPLIANCE),
+    }
+    template_path = config.PUBLIC_DIR / POST_PAGE_TEMPLATE
+    source = template_path.read_text(encoding="utf-8")
+    for key, value in values.items():
+        source = source.replace("{{" + key + "}}", value)
+    return source
+
+
+POST_NOT_FOUND_HTML = """<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, follow"><title>글을 찾을 수 없습니다 — 클레어덱스</title>
+<link rel="stylesheet" href="/assets/style.css"></head>
+<body class="post-page"><main class="col post-main">
+<h1 class="post-title">글을 찾을 수 없습니다</h1>
+<p class="post-byline">주소가 바뀌었거나 공개되지 않은 글입니다.</p>
+<p><a class="btn btn-gold" href="/">최신 속보 보기</a></p>
+</main></body></html>
+"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1930,6 +2169,52 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 — 프리로드가 깨져도 원본 HTML 로 내려보낸다
             print(f"[home] 프리로드 실패: {exc}")
             self._send_file(path)
+            return
+        body = html.encode("utf-8")
+        ctype = "text/html; charset=utf-8"
+        payload, encoded = self._encoded_body(body, ctype)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def _send_post_page(self, route: str) -> None:
+        """GET /p/<id> · /p/<id>-<slug> — 글 1건을 서버에서 렌더링해 보낸다.
+
+        비공개·초안·없는 글은 404(같은 404 화면) — 상태를 숨기지 않고 정직하게 알린다.
+        """
+        post_id = post_route_id(route)
+        post = load_public_post(post_id) if post_id else None
+        if not post:
+            body = POST_NOT_FOUND_HTML.encode("utf-8")
+            payload, encoded = self._encoded_body(body, "text/html; charset=utf-8")
+            self.send_response(404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Robots-Tag", "noindex, follow")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Vary", "Accept-Encoding")
+            if encoded:
+                self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(payload)
+            return
+        try:
+            with db.session() as conn:
+                related = db.list_posts(conn, limit=5)
+            html = build_post_page(post, related=related)
+        except Exception as exc:  # noqa: BLE001 — 템플릿이 깨져도 글 주소가 500 으로 죽지 않게
+            print(f"[post] 렌더링 실패: {exc}")
+            self._send_json({"ok": False, "error": "글 화면을 만들지 못했습니다."}, 500)
             return
         body = html.encode("utf-8")
         ctype = "text/html; charset=utf-8"
@@ -2515,6 +2800,23 @@ class Handler(BaseHTTPRequestHandler):
                 payload = _engagement_json(conn, engagement_post_id)
             self._send_json(payload, 200)
             return
+        if re.fullmatch(r"/api/posts/\d+", route):
+            # 글 1건 공개 API (PR #41) — 공개 글만, 내부 필드(품질 플래그·원문 해시·품질 점수)는 뺀다.
+            post_id = int(route.rsplit("/", 1)[-1])
+            post = load_public_post(post_id)
+            if not post:
+                self._send_json({"ok": False, "code": "not_found",
+                                 "error": "해당 글이 없거나 공개되지 않았습니다."}, 404)
+                return
+            self._send_json({"ok": True, "post": _public_post_json(post),
+                             "permalink": content.permalink_url(post)}, 200)
+            return
+        if route == "/api/latency":
+            # 공개 속도 증빙(Latency Ledger) — 최근 공개 글의 발표→게시 지연 실측값만.
+            with db.session() as conn:
+                ledger = db.latency_ledger(conn)
+            self._send_json({"ok": True, **ledger}, 200)
+            return
         if route == "/api/me/preferences":
             # 내 알림 설정: 로그인한 회원만 (401 = 쿠키 없음)
             self._handle_preferences_get()
@@ -2548,12 +2850,15 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/stats":
             with db.session() as conn:
                 stats = db.confirmation_stats(conn)
+                kr = db.kr_filing_stats(conn)
             self._send_json({
                 "ok": True,
                 "generated_at": config.iso_kst(),
                 "today": {"date": stats["date"], "count": stats["today"]},
                 "recent": {"date": stats["recent_date"], "count": stats["recent_count"]},
                 "total": stats["total"],
+                # 오늘 국내 공시(DART) — 총 건수와 유형별 건수. 0건이면 0건이라고 그대로 알린다.
+                "kr_stock": kr,
             })
             return
         if route == "/api/admin/session":
@@ -2801,6 +3106,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         # 정적 파일
+        if route.startswith("/p/"):
+            # 글 단위 고유 주소 — 서버가 3초 결론·수치·원문 시각까지 렌더링한다(OG·JSON-LD 포함).
+            self._send_post_page(route)
+            return
         if route in ("/", "", "/index.html"):
             # 첫 HTML 에 최신 글·시세·통계·일정을 넣어 보낸다(SSR · 프리로드).
             self._send_home()

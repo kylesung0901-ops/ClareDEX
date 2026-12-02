@@ -91,8 +91,10 @@ class SitemapUnitTest(unittest.TestCase):
 
     def test_sitemap_lists_published_posts_only(self) -> None:
         xml = server.build_sitemap()
-        self.assertIn(f"#post-{self.published_id}<", xml)
-        self.assertNotIn(f"#post-{self.hidden_id}<", xml)
+        # PR #41: 해시 주소(/#post-ID) 대신 글 고유 주소(/p/<id>)를 넣는다.
+        self.assertIn(f"/p/{self.published_id}</loc>", xml)
+        self.assertNotIn(f"/p/{self.hidden_id}</loc>", xml)
+        self.assertNotIn("#post-", xml)
 
     def test_sitemap_lastmod_is_iso_date(self) -> None:
         root = ET.fromstring(server.build_sitemap())

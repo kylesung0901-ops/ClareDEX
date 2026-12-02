@@ -214,7 +214,21 @@
     watchDwell();
   }
 
-  window.ClareDEXTrack = { stage: stage, gate: gate, cta: cta, attribution: attribution,
+  /* PR #41 — 글 단위 고유 주소(/p/<id>) · 공유 · 공개 속도 증빙 이벤트.
+     이름을 여기서 고정해, 다른 이름으로 쌓여 집계에서 빠지는 일을 막는다.
+       post_page_view          글 페이지를 실제로 봤다
+       post_permalink_landing  공유 링크(/p/<id>)로 들어왔다
+       post_share_click        글 공유(링크 복사·공유 시트)를 눌렀다
+       latency_ledger_view     공개 속도 위젯을 실제로 봤다 */
+  var POST_EVENTS = ["post_page_view", "post_permalink_landing", "post_share_click", "latency_ledger_view"];
+  function postEvent(name, title) {
+    if (POST_EVENTS.indexOf(name) === -1) return;
+    stage(name, { title: String(title || "").slice(0, 200), once: true });
+  }
+
+  window.ClareDEXTrack = { stage: stage, gate: gate, cta: cta, postEvent: postEvent,
+                           postEvents: POST_EVENTS.slice(),
+                           attribution: attribution,
                            ctaEvents: CTA_EVENTS.slice(),
                            visitorId: visitorId, sessionId: sessionId,
                            automated: automated };

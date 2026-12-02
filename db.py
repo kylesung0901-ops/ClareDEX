@@ -409,6 +409,18 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
         conn.commit()
         _backfill_importance(conn)
         _backfill_tags(conn)
+        # 3초 결론 백필(PR #41): 품질 엔진(PR #37) 이전에 쌓인 글의 conclusion·핵심 수치·영향 자산을
+        # 저장된 제목·요약·원문 시각만으로 채운다. DB 마다 한 번만 돌고(표식), 이미 채워진 글은 그대로 둔다.
+        try:
+            import content  # 순환 임포트 방지: 백필 시점에만 가져온다
+
+            filled = content.backfill_existing_posts(conn)
+            if filled.get("filled"):
+                print(f"[db] 3초 결론 백필: {filled['filled']}건"
+                      f"(검토 {filled['considered']} · 건너뜀 {filled['skipped']})")
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001 — 백필 실패가 서비스 시작을 막지 않는다
+            print(f"[db] 3초 결론 백필 건너뜀: {exc}")
         # 같은 날·같은 지표(공포탐욕) 속보 중복 정리 — 기존에 쌓인 중복 글(예: 98·1138)을 숨긴다.
         # 새 글은 collector 가 구간 변화·일자 기준으로 막아 두 번 쌓이지 않는다.
         try:
@@ -728,6 +740,116 @@ def confirmation_stats(conn: sqlite3.Connection, day: str | None = None) -> dict
         "recent_date": last["d"] if last else None,
         "recent_count": int(last["n"]) if last else 0,
         "total": total,
+    }
+
+
+def kr_filing_stats(conn: sqlite3.Connection, day: str | None = None) -> dict[str, Any]:
+    """오늘 국내 공시(DART) 건수·유형별 건수 — 0건이면 0건이라고 그대로 알린다.
+
+    기준 날짜는 공시 접수일(published_at, 없으면 확인 시각)의 KST 날짜다.
+    유형은 원문 공시명에서만 나눈다(content.kr_filing_type).
+    """
+    import content  # 순환 임포트 방지: 호출 시점에만 가져온다
+
+    day = day or config.now_kst().date().isoformat()
+    published = "COALESCE(status, 'published') = 'published'"
+    rows = conn.execute(
+        f"SELECT title, COALESCE(published_at, verified_at) AS at FROM posts "
+        f"WHERE {published} AND category = 'kr-stock'"
+    ).fetchall()
+    counts = {key: 0 for key, _ in content.KR_FILING_TYPES}
+    today_total = 0
+    for row in rows:
+        stamp = str(row["at"] or "")
+        if stamp[:10] != day:
+            continue
+        today_total += 1
+        counts[content.kr_filing_type(row["title"])] += 1
+    last = conn.execute(
+        f"SELECT substr(COALESCE(published_at, verified_at), 1, 10) AS d, COUNT(*) AS n FROM posts "
+        f"WHERE {published} AND category = 'kr-stock' "
+        f"AND substr(COALESCE(published_at, verified_at), 1, 10) < ? "
+        f"GROUP BY d ORDER BY d DESC LIMIT 1",
+        (day,),
+    ).fetchone()
+    types = [
+        {"key": key, "label": content.kr_filing_type_label(key), "count": counts[key]}
+        for key, _ in content.KR_FILING_TYPES
+    ]
+    types.sort(key=lambda item: (-item["count"], item["key"] != "other"))
+    return {
+        "date": day,
+        "total": today_total,
+        "types": [item for item in types if item["count"] > 0],
+        "type_order": [{"key": key, "label": content.kr_filing_type_label(key)} for key, _ in content.KR_FILING_TYPES],
+        "recent_date": last["d"] if last else None,
+        "recent_count": int(last["n"]) if last else 0,
+        "all_time": len(rows),
+    }
+
+
+LATENCY_SAMPLE = 20
+
+
+def latency_ledger(conn: sqlite3.Connection, limit: int = LATENCY_SAMPLE) -> dict[str, Any]:
+    """공개 속도 실측 — 최근 공개 글의 '원문 발표 시각 → 게시 시각' 지연(분).
+
+    추측하지 않는다: 두 시각이 모두 DB 에 있고 실제로 계산되는 글만 센다.
+    지연이 음수(발표 시각이 게시 시각보다 늦음)인 글은 계산 오차이므로 중앙값에서 뺀다.
+    """
+    import content  # 순환 임포트 방지: 호출 시점에만 가져온다
+    from statistics import median
+
+    limit = max(1, min(int(limit or LATENCY_SAMPLE), 200))
+    rows = conn.execute(
+        "SELECT id, title, source_name, category, published_at, created_at, verified_at "
+        "FROM posts WHERE COALESCE(status, 'published') = 'published' "
+        "AND COALESCE(published_at, '') <> '' AND COALESCE(created_at, '') <> '' "
+        "ORDER BY COALESCE(published_at, verified_at) DESC, id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    measured: list[dict[str, Any]] = []
+    skipped = 0
+    for row in rows:
+        item = dict(row)
+        minutes = content.post_delay_minutes(item)
+        if minutes is None or minutes < 0:
+            skipped += 1
+            continue
+        measured.append({
+            "id": int(item["id"]),
+            "title": str(item.get("title") or ""),
+            "source": str(item.get("source_name") or ""),
+            "category": str(item.get("category") or ""),
+            "minutes": minutes,
+            "published_at": item.get("published_at"),
+            "created_at": item.get("created_at"),
+            "path": content.permalink_path(item),
+        })
+    values = [item["minutes"] for item in measured]
+    sources: list[dict[str, Any]] = []
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in measured:
+        grouped.setdefault(item["source"], []).append(item)
+    for source, items in grouped.items():
+        latest = items[0]
+        sources.append({
+            "source": source,
+            "samples": len(items),
+            "median_minutes": round(float(median([i["minutes"] for i in items])), 1),
+            "latest": {k: latest[k] for k in ("id", "title", "minutes", "published_at", "created_at", "path")},
+        })
+    sources.sort(key=lambda item: (-item["samples"], item["median_minutes"]))
+    return {
+        "generated_at": config.iso_kst(),
+        "window": limit,
+        "sample": len(measured),
+        "skipped": skipped,
+        "median_minutes": round(float(median(values)), 1) if values else None,
+        "max_minutes": max(values) if values else None,
+        "min_minutes": min(values) if values else None,
+        "rows": measured[:limit],
+        "sources": sources,
     }
 
 
@@ -2159,6 +2281,11 @@ MICRO_STAGE_RANK = {
     "push_permission_allow": 4, # 브라우저 푸시 권한 허용
     "detail_modal_open": 3,     # 상세 모달 열기
     "source_link_click": 3,     # 상세에서 공식 원문 링크 클릭
+    # PR #41 — 글 고유 주소(/p/<id>)와 공개 속도 증빙
+    "post_page_view": 3,         # /p/<id> 글 페이지 조회 (상세 읽기와 같은 계단)
+    "post_permalink_landing": 3, # 공유 링크(/p/<id>)로 들어온 첫 도착
+    "post_share_click": 3,       # 글 공유(링크 복사·공유 시트)
+    "latency_ledger_view": 2,    # 메인 공개 속도 위젯을 실제로 봄(피드 탐색 단계)
 }
 MICRO_STAGE_LABELS = {
     "s_gate_hit": "가입 게이트 클릭",
@@ -2173,6 +2300,10 @@ MICRO_STAGE_LABELS = {
     "push_permission_allow": "푸시 권한 허용",
     "detail_modal_open": "상세 모달 열기",
     "source_link_click": "원문 링크 클릭",
+    "post_page_view": "글 페이지 조회",
+    "post_permalink_landing": "공유 링크 도착",
+    "post_share_click": "글 공유 클릭",
+    "latency_ledger_view": "속도 증빙 확인",
 }
 MICRO_STAGE_SHORT = {
     "s_gate_hit": "게이트",
@@ -2187,11 +2318,16 @@ MICRO_STAGE_SHORT = {
     "push_permission_allow": "푸시허용",
     "detail_modal_open": "상세",
     "source_link_click": "원문",
+    "post_page_view": "글페이지",
+    "post_permalink_landing": "공유도착",
+    "post_share_click": "공유클릭",
+    "latency_ledger_view": "속도증빙",
 }
 # 여정(breadcrumb)에 한 줄로 남기는 세부 단계. 체류 시간은 여정을 어지럽히므로 남기지 않는다.
 JOURNEY_MICRO_STAGES = (
     "s_gate_hit", "hero_cta_click", "cta_click", "inquiry_click", "pro_waitlist_submit",
     "alarm_preview_tap", "push_permission_allow", "detail_modal_open", "source_link_click",
+    "post_page_view", "post_permalink_landing", "post_share_click",
     "signup_phone_start", "signup_otp_sent",
 )
 # 가입 화면 안에서 '어디서 빠지는지'를 세는 세부 단계 순서(위→아래).
