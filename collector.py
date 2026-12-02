@@ -1989,17 +1989,21 @@ def dispatch_event_reminders(conn, now: datetime | None = None, send_fn=None) ->
     import push_service  # 순환 임포트 방지
 
     now = now or config.now_kst()
-    due = db.due_event_reminders(conn, now)
+    # 선점(claim)으로 서버 스레드와 cron 이 같은 예약을 두 번 보내지 않게 한다.
+    due = db.claim_due_event_reminders(conn, now)
     result = {"checked": len(due), "sent": 0, "no_subscription": 0, "failed": 0, "items": []}
     for reminder in due:
         outcome = push_service.send_event_reminder(conn, reminder, send_fn)
         if outcome.get("sent"):
             db.mark_event_reminder_sent(conn, int(reminder["id"]), config.iso_kst(now))
             result["sent"] += 1
-        elif outcome.get("code") == "not_subscribed":
-            result["no_subscription"] += 1
         else:
-            result["failed"] += 1
+            # 구독이 없거나 발송이 실패하면 다시 대기로 되돌려 유예 시간 안에 재시도한다.
+            db.release_event_reminder(conn, int(reminder["id"]))
+            if outcome.get("code") == "not_subscribed":
+                result["no_subscription"] += 1
+            else:
+                result["failed"] += 1
         result["items"].append({
             "event_id": reminder.get("event_id"), "phone": reminder.get("phone"),
             "ok": bool(outcome.get("sent")), "code": outcome.get("code"),
