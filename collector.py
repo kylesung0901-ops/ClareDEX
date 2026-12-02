@@ -768,6 +768,93 @@ def _usd_btc() -> dict:
     }
 
 
+# ---------------------------------------------------------------- 파생지표 (PR #42)
+# 바이낸스 USDⓈ-M 무기한 선물의 펀딩비·미결제약정을 1순위로 본다(브리프 지정 원문).
+# 이 서버·일부 지역에서 451(지역 제한)이 오면 OKX BTC-USDT 무기한 스왑으로 넘어가고,
+# 실제로 응답한 소스를 그대로 표기한다. 둘 다 실패하면 값을 만들지 않고 오류만 남긴다.
+BINANCE_FUNDING_URL = "https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT"
+BINANCE_OI_URL = "https://fapi.binance.com/fapi/v1/openInterest?symbol=BTCUSDT"
+OKX_FUNDING_URL = "https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP"
+OKX_OI_URL = "https://www.okx.com/api/v5/public/open-interest?instId=BTC-USDT-SWAP"
+
+
+def _kst_from_ms(ms: object) -> str | None:
+    """밀리초 타임스탬프 → KST ISO. 비어 있거나 깨졌으면 None(추측하지 않는다)."""
+    text = str(ms or "").strip()
+    if not text.isdigit():
+        return None
+    try:
+        return config.iso_kst(datetime.fromtimestamp(int(text) / 1000, tz=timezone.utc))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _funding_rate() -> dict:
+    """BTC 무기한 선물 펀딩비(%). 바이낸스 → OKX 순. 두 곳 다 안 되면 예외."""
+    errors: list[str] = []
+    try:
+        d = http_json(BINANCE_FUNDING_URL, timeout=8)
+        rate = float(d["lastFundingRate"])  # type: ignore[index]
+        return {
+            "rate_pct": rate * 100,
+            "source": "Binance USDⓈ-M 선물",
+            "url": BINANCE_FUNDING_URL,
+            "next_at": _kst_from_ms(d.get("nextFundingTime")),  # type: ignore[union-attr]
+            "as_of": config.iso_kst(),
+        }
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"Binance {exc}")
+        log(f"[펀딩비] 바이낸스 실패({exc}) — OKX로 전환")
+    try:
+        d = http_json(OKX_FUNDING_URL, timeout=8)
+        row = d["data"][0]  # type: ignore[index]
+        return {
+            "rate_pct": float(row["fundingRate"]) * 100,
+            "source": "OKX BTC-USDT 무기한",
+            "url": OKX_FUNDING_URL,
+            "next_at": _kst_from_ms(row.get("fundingTime")),
+            "as_of": config.iso_kst(),
+        }
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"OKX {exc}")
+    raise FetchError(" · ".join(errors))
+
+
+def _open_interest() -> dict:
+    """BTC 무기한 선물 미결제약정(BTC 수량 · USD 환산). 바이낸스 → OKX 순."""
+    errors: list[str] = []
+    try:
+        d = http_json(BINANCE_OI_URL, timeout=8)
+        oi = float(d["openInterest"])  # type: ignore[index]
+        return {
+            "btc": oi,
+            "usd": None,
+            "source": "Binance USDⓈ-M 선물",
+            "url": BINANCE_OI_URL,
+            "as_of": _kst_from_ms(d.get("time")) or config.iso_kst(),  # type: ignore[union-attr]
+        }
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"Binance {exc}")
+        log(f"[미결제약정] 바이낸스 실패({exc}) — OKX로 전환")
+    try:
+        d = http_json(OKX_OI_URL, timeout=8)
+        row = d["data"][0]  # type: ignore[index]
+        oi = float(row.get("oiCcy") or 0)
+        usd = float(row["oiUsd"]) if row.get("oiUsd") else None
+        if oi <= 0:
+            raise ValueError("oiCcy 없음")
+        return {
+            "btc": oi,
+            "usd": usd,
+            "source": "OKX BTC-USDT 무기한",
+            "url": OKX_OI_URL,
+            "as_of": _kst_from_ms(row.get("ts")) or config.iso_kst(),
+        }
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"OKX {exc}")
+    raise FetchError(" · ".join(errors))
+
+
 def _long_short() -> dict:
     url = "https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H"
     d = http_json(url, timeout=8)
@@ -923,6 +1010,52 @@ def collect_market() -> dict:
         })
 
     try:
+        fr = _funding_rate()
+        values["funding_pct"] = round(fr["rate_pct"], 4)
+        funding_note = "8시간 정산"
+        if fr.get("next_at"):
+            try:
+                funding_note = ("8시간 정산 · 다음 정산 "
+                                + config.fmt_kst(config.parse_kst(fr["next_at"]), "%m/%d %H:%M")
+                                + " KST")
+            except Exception:  # noqa: BLE001 — 시각 표기만 빠지고 펀딩비는 내보낸다
+                funding_note = "8시간 정산"
+        items.append({
+            "key": "funding_rate",
+            "label": "BTC 펀딩비",
+            "value": round(fr["rate_pct"], 4),
+            "display": f"{fr['rate_pct']:+.4f}%",
+            "source": fr["source"],
+            "source_url": fr["url"],
+            "as_of": fr["as_of"],
+            "next_at": fr.get("next_at"),
+            "note": funding_note,
+        })
+    except Exception as exc:  # noqa: BLE001 — 실패하면 값을 넣지 않는다(추측 금지)
+        errors["funding_rate"] = str(exc)
+        log(f"[펀딩비] 실패: {exc}")
+
+    try:
+        oi = _open_interest()
+        values["open_interest_btc"] = round(oi["btc"], 2)
+        if oi.get("usd"):
+            values["open_interest_usd"] = round(float(oi["usd"]), 0)
+        items.append({
+            "key": "open_interest",
+            "label": "BTC 미결제약정",
+            "value": round(oi["btc"], 2),
+            "display": f"{oi['btc']:,.0f} BTC",
+            "source": oi["source"],
+            "source_url": oi["url"],
+            "as_of": oi["as_of"],
+            "note": (f"약 ${float(oi['usd']) / 1e9:,.2f}B · BTC 수량 기준" if oi.get("usd")
+                     else "BTC 수량 기준"),
+        })
+    except Exception as exc:  # noqa: BLE001
+        errors["open_interest"] = str(exc)
+        log(f"[미결제약정] 실패: {exc}")
+
+    try:
         ls = _long_short()
         values["long_pct"] = ls["long_pct"]
         items.append({
@@ -959,7 +1092,8 @@ def collect_market() -> dict:
         errors["fear_greed"] = str(exc)
         log(f"[공포탐욕] 실패: {exc}")
 
-    order = ["btc_krw", "btc_usd", "kimchi_premium", "fear_greed", "long_short", "usdkrw", "eth_krw"]
+    order = ["btc_krw", "btc_usd", "kimchi_premium", "fear_greed", "long_short",
+             "funding_rate", "open_interest", "usdkrw", "eth_krw"]
     items.sort(key=lambda x: order.index(x["key"]) if x["key"] in order else 99)
 
     payload = {
@@ -1014,6 +1148,7 @@ def alert_metric_values(market_payload: dict | None) -> dict[str, float]:
         ("kimp_pct", pick(["kimp_pct", "kimchi_premium"], "kimchi_premium")),
         ("fng", pick(["fng", "fear_greed"], "fear_greed")),
         ("long_pct", pick(["long_pct"])),
+        ("funding_pct", pick(["funding_pct"], "funding_rate")),
     ):
         if got is not None:
             out[metric] = got
@@ -1844,6 +1979,34 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     }
 
 
+def dispatch_event_reminders(conn, now: datetime | None = None, send_fn=None) -> dict:
+    """공식 일정 '발표 10분 전' 예약을 웹 푸시로 보낸다(PR #42).
+
+    1분 주기 cron(--alerts-only)에서 같이 돈다. 문자는 보내지 않는다 — 비용이 드는 발송은
+    회원이 직접 켜 둔 푸시 구독으로만 한다. 보낸 예약은 sent_at 에 기록해 다시 보내지 않는다.
+    구독이 없어 못 보낸 경우는 sent_at 을 비워 두고, 유예 시간 안에 푸시를 켜면 그때 보낸다.
+    """
+    import push_service  # 순환 임포트 방지
+
+    now = now or config.now_kst()
+    due = db.due_event_reminders(conn, now)
+    result = {"checked": len(due), "sent": 0, "no_subscription": 0, "failed": 0, "items": []}
+    for reminder in due:
+        outcome = push_service.send_event_reminder(conn, reminder, send_fn)
+        if outcome.get("sent"):
+            db.mark_event_reminder_sent(conn, int(reminder["id"]), config.iso_kst(now))
+            result["sent"] += 1
+        elif outcome.get("code") == "not_subscribed":
+            result["no_subscription"] += 1
+        else:
+            result["failed"] += 1
+        result["items"].append({
+            "event_id": reminder.get("event_id"), "phone": reminder.get("phone"),
+            "ok": bool(outcome.get("sent")), "code": outcome.get("code"),
+        })
+    return result
+
+
 def run_alerts_only() -> dict:
     """시세만 조회해 타점 비상벨을 판정한다(글 수집·발행 없음).
 
@@ -1860,9 +2023,10 @@ def run_alerts_only() -> dict:
     conn = db.connect()
     try:
         result = evaluate_market_alerts(conn, payload or {})
+        reminders = dispatch_event_reminders(conn)
     finally:
         conn.close()
-    return {"market": bool(payload), "alerts": result}
+    return {"market": bool(payload), "alerts": result, "event_reminders": reminders}
 
 
 def main() -> int:

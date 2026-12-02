@@ -143,6 +143,26 @@ CREATE INDEX IF NOT EXISTS idx_alert_logs_rule ON alert_logs(rule_id, created_at
 CREATE INDEX IF NOT EXISTS idx_alert_logs_phone ON alert_logs(phone, created_at DESC);
 -- post_id 인덱스는 init_db 의 마이그레이션에서 만든다(예전 DB 에 컬럼이 아직 없기 때문).
 
+-- 공식 일정 알림 예약 (PR #42) — 공식 일정 카드의 "발표 10분 전 알림 예약".
+-- 같은 회원·같은 일정은 한 건만 남긴다(다시 예약하면 시각만 새로 맞춘다).
+-- sent_at 이 비어 있으면 아직 보내지 않은 예약이고, 보낸 뒤에는 행을 지우지 않고 기록으로 남긴다.
+CREATE TABLE IF NOT EXISTS event_reminders (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER,
+    phone        TEXT NOT NULL,
+    event_id     TEXT NOT NULL,
+    event_title  TEXT,
+    event_at     TEXT NOT NULL,
+    lead_minutes INTEGER NOT NULL DEFAULT 10,
+    active       INTEGER NOT NULL DEFAULT 1,
+    sent_at      TEXT,
+    created_at   TEXT NOT NULL,
+    UNIQUE(phone, event_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_event_reminders_phone  ON event_reminders(phone, active);
+CREATE INDEX IF NOT EXISTS idx_event_reminders_due    ON event_reminders(active, sent_at);
+
 -- 네이버 블로그 발행 이력
 CREATE TABLE IF NOT EXISTS naver_publish (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -665,9 +685,14 @@ def list_posts(
     source: str | None = None,
     offset: int = 0,
     importance: str | None = None,
+    topic: str | None = None,
 ) -> list[dict[str, Any]]:
     sql = "SELECT * FROM posts WHERE 1=1"
     params: list[Any] = []
+    if topic:
+        # 거래소 공지 레이더(PR #42): topic='exchange-notice' 글만 따로 모은다.
+        sql += " AND COALESCE(topic, '') = ?"
+        params.append(topic)
     if importance in config.IMPORTANCE_LEVELS:
         sql += " AND UPPER(COALESCE(importance, ?)) = ?"
         params.extend([config.IMPORTANCE_DEFAULT, importance.upper()])
@@ -1664,6 +1689,136 @@ def get_active_alert_rule(conn: sqlite3.Connection, phone: str) -> dict[str, Any
     return rows[0] if rows else None
 
 
+# ---------------------------------------------------------------- 공식 일정 알림 예약 (PR #42)
+
+def _event_reminder_dict(row: sqlite3.Row | dict) -> dict[str, Any]:
+    data = dict(row)
+    for key in ("id", "user_id", "lead_minutes", "active"):
+        if data.get(key) is not None:
+            try:
+                data[key] = int(data[key])
+            except (TypeError, ValueError):
+                pass
+    return data
+
+
+def upsert_event_reminder(
+    conn: sqlite3.Connection,
+    phone: str,
+    event_id: str,
+    event_title: str | None,
+    event_at: str,
+    lead_minutes: int | None = None,
+    user_id: int | None = None,
+) -> dict[str, Any] | None:
+    """공식 일정 한 건의 발표 전 알림 예약을 저장한다(회원·일정 단위 1건).
+
+    같은 일정을 다시 예약하면 제목·시각·발송 상태를 새로 맞춘다(다시 켜는 경우 포함).
+    이미 발표 시각이 지난 일정은 예약하지 않고 None 을 돌려준다.
+    """
+    phone = (phone or "").strip()
+    event_id = (event_id or "").strip()
+    if not phone or not event_id or not event_at:
+        raise ValueError("휴대폰 번호·일정 ID·발표 시각이 필요합니다.")
+    when = config.parse_kst(str(event_at))
+    if when <= config.now_kst():
+        return None
+    lead = int(lead_minutes or config.EVENT_REMINDER_LEAD_MINUTES)
+    lead = max(1, min(120, lead))
+    now = config.iso_kst()
+    conn.execute(
+        """INSERT INTO event_reminders
+               (user_id, phone, event_id, event_title, event_at, lead_minutes, active, sent_at, created_at)
+           VALUES (?,?,?,?,?,?,1,NULL,?)
+           ON CONFLICT(phone, event_id) DO UPDATE SET
+               user_id = excluded.user_id,
+               event_title = excluded.event_title,
+               event_at = excluded.event_at,
+               lead_minutes = excluded.lead_minutes,
+               active = 1,
+               sent_at = NULL,
+               created_at = excluded.created_at""",
+        (int(user_id) if user_id else None, phone, event_id, event_title, event_at, lead, now),
+    )
+    conn.commit()
+    return get_event_reminder(conn, phone, event_id)
+
+
+def get_event_reminder(conn: sqlite3.Connection, phone: str, event_id: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM event_reminders WHERE phone = ? AND event_id = ? AND active = 1",
+        ((phone or "").strip(), (event_id or "").strip()),
+    ).fetchone()
+    return _event_reminder_dict(row) if row else None
+
+
+def list_event_reminders(conn: sqlite3.Connection, phone: str,
+                         upcoming_only: bool = True) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM event_reminders WHERE phone = ? AND active = 1 ORDER BY event_at",
+        ((phone or "").strip(),),
+    ).fetchall()
+    items = [_event_reminder_dict(r) for r in rows]
+    if upcoming_only:
+        now = config.now_kst()
+        keep = []
+        for item in items:
+            try:
+                if config.parse_kst(str(item.get("event_at"))) > now:
+                    keep.append(item)
+            except Exception:  # noqa: BLE001 — 깨진 시각은 목록에서 빼지 않는다
+                keep.append(item)
+        items = keep
+    return items
+
+
+def delete_event_reminder(conn: sqlite3.Connection, phone: str, event_id: str) -> int:
+    cur = conn.execute(
+        "DELETE FROM event_reminders WHERE phone = ? AND event_id = ?",
+        ((phone or "").strip(), (event_id or "").strip()),
+    )
+    conn.commit()
+    return int(cur.rowcount or 0)
+
+
+def count_event_reminders(conn: sqlite3.Connection, phone: str) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) FROM event_reminders WHERE phone = ? AND active = 1",
+        ((phone or "").strip(),),
+    ).fetchone()
+    return int(row[0] if row else 0)
+
+
+def due_event_reminders(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict[str, Any]]:
+    """지금 보내야 할 예약 — 발표 lead 분 전을 지났고, 발표 시각이 아직 오지 않았거나
+    놓쳤더라도 유예 시간(EVENT_REMINDER_GRACE_MINUTES) 안인 것. 이미 보낸 예약은 뺀다."""
+    now = now or config.now_kst()
+    rows = conn.execute(
+        "SELECT * FROM event_reminders WHERE active = 1 AND sent_at IS NULL ORDER BY event_at"
+    ).fetchall()
+    due: list[dict[str, Any]] = []
+    for row in rows:
+        item = _event_reminder_dict(row)
+        try:
+            event_at = config.parse_kst(str(item.get("event_at")))
+        except Exception:  # noqa: BLE001 — 깨진 시각은 보내지 않는다(추측 금지)
+            continue
+        lead = int(item.get("lead_minutes") or config.EVENT_REMINDER_LEAD_MINUTES)
+        fire_at = event_at - timedelta(minutes=lead)
+        if fire_at <= now <= event_at + timedelta(minutes=config.EVENT_REMINDER_GRACE_MINUTES):
+            due.append(item)
+    return due
+
+
+def mark_event_reminder_sent(conn: sqlite3.Connection, reminder_id: int,
+                             when: str | None = None) -> None:
+    conn.execute(
+        "UPDATE event_reminders SET sent_at = ? WHERE id = ?",
+        (when or config.iso_kst(), int(reminder_id)),
+    )
+    conn.commit()
+
+
 def list_active_alert_rules(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM alert_rules WHERE active = 1 ORDER BY id"
@@ -2286,6 +2441,15 @@ MICRO_STAGE_RANK = {
     "post_permalink_landing": 3, # 공유 링크(/p/<id>)로 들어온 첫 도착
     "post_share_click": 3,       # 글 공유(링크 복사·공유 시트)
     "latency_ledger_view": 2,    # 메인 공개 속도 위젯을 실제로 봄(피드 탐색 단계)
+    # PR #42 — 파생지표 센터 · 거래소 공지 레이더 · 일정 ICS/알림 예약 · 내 종목/비상벨
+    "derivatives_panel_view": 2,   # 크립토 파생지표 센터를 실제로 봄(피드 탐색 단계)
+    "exchange_notice_view": 2,     # 거래소 공지 필터를 골라 공지를 봄
+    "calendar_subscribe_ics": 4,   # 공식 일정 ICS 구독 버튼(비상벨·일정 단계)
+    "event_reminder_set": 4,       # 발표 10분 전 알림 예약(비상벨·일정 단계)
+    "watch_add": 2,                # 내 종목 담기(피드 탐색)
+    "watch_remove": 2,             # 내 종목 빼기(피드 탐색)
+    "alert_rule_create": 4,        # 타점 비상벨 조건 저장(비상벨·일정 단계)
+    "alert_rule_delete": 4,        # 타점 비상벨 조건 끄기(비상벨·일정 단계)
 }
 MICRO_STAGE_LABELS = {
     "s_gate_hit": "가입 게이트 클릭",
@@ -2304,6 +2468,14 @@ MICRO_STAGE_LABELS = {
     "post_permalink_landing": "공유 링크 도착",
     "post_share_click": "글 공유 클릭",
     "latency_ledger_view": "속도 증빙 확인",
+    "derivatives_panel_view": "파생지표 센터 확인",
+    "exchange_notice_view": "거래소 공지 필터",
+    "calendar_subscribe_ics": "일정 ICS 구독",
+    "event_reminder_set": "일정 알림 예약",
+    "watch_add": "내 종목 담기",
+    "watch_remove": "내 종목 빼기",
+    "alert_rule_create": "비상벨 조건 저장",
+    "alert_rule_delete": "비상벨 조건 끄기",
 }
 MICRO_STAGE_SHORT = {
     "s_gate_hit": "게이트",
@@ -2322,12 +2494,23 @@ MICRO_STAGE_SHORT = {
     "post_permalink_landing": "공유도착",
     "post_share_click": "공유클릭",
     "latency_ledger_view": "속도증빙",
+    "derivatives_panel_view": "파생지표",
+    "exchange_notice_view": "거래소공지",
+    "calendar_subscribe_ics": "ICS구독",
+    "event_reminder_set": "일정알림",
+    "watch_add": "종목담기",
+    "watch_remove": "종목빼기",
+    "alert_rule_create": "비상벨설정",
+    "alert_rule_delete": "비상벨끄기",
 }
 # 여정(breadcrumb)에 한 줄로 남기는 세부 단계. 체류 시간은 여정을 어지럽히므로 남기지 않는다.
 JOURNEY_MICRO_STAGES = (
     "s_gate_hit", "hero_cta_click", "cta_click", "inquiry_click", "pro_waitlist_submit",
     "alarm_preview_tap", "push_permission_allow", "detail_modal_open", "source_link_click",
     "post_page_view", "post_permalink_landing", "post_share_click",
+    "derivatives_panel_view", "exchange_notice_view", "calendar_subscribe_ics",
+    "event_reminder_set", "watch_add", "watch_remove",
+    "alert_rule_create", "alert_rule_delete",
     "signup_phone_start", "signup_otp_sent",
 )
 # 가입 화면 안에서 '어디서 빠지는지'를 세는 세부 단계 순서(위→아래).

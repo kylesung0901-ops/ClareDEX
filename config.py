@@ -94,12 +94,23 @@ ALERT_METRICS = {
     "kimp_pct": {"label": "김치프리미엄", "unit": "%", "min": -50.0, "max": 50.0, "digits": 2},
     "fng": {"label": "공포탐욕지수", "unit": "", "min": 0.0, "max": 100.0, "digits": 0},
     "long_pct": {"label": "바이낸스 롱 비율", "unit": "%", "min": 0.0, "max": 100.0, "digits": 1},
+    # PR #42 — 크립토 파생지표 센터: 펀딩비(8시간 정산)도 회원이 직접 선을 정한다.
+    # 단위는 퍼센트(0.01% = 0.0001). 4자리로 표시해 0.0056% 같은 작은 값도 읽힌다.
+    "funding_pct": {"label": "바이낸스 펀딩비", "unit": "%", "min": -1.0, "max": 1.0, "digits": 4},
 }
 ALERT_OPERATORS = (">=", "<=")
 ALERT_COOLDOWN_MINUTES = 360          # 기본 쿨다운 6시간 (같은 조건 중복 문자 방지)
 ALERT_COOLDOWN_MIN = 30
 ALERT_COOLDOWN_MAX = 1440
 ALERT_LABEL_MAX = 60
+
+# ---------------------------------------------------------------- 공식 일정 알림 예약 (PR #42)
+# 공식 일정 카드의 "발표 10분 전 알림 예약" — 로그인 회원이 일정 단위로 저장한다.
+# 발송은 웹 푸시(이 기기 구독)로만 하고, 문자 발송 비용은 쓰지 않는다.
+EVENT_REMINDER_LEAD_MINUTES = 10
+EVENT_REMINDER_MAX_PER_USER = 20
+# cron(1분 주기)이 놓친 구간을 따라잡는 허용 폭. 이보다 오래 지난 예약은 보내지 않고 사유를 남긴다.
+EVENT_REMINDER_GRACE_MINUTES = 20
 
 # ---------------------------------------------------------------- S/A등급 속보 문자 (PR #24)
 # 관심자산 10종 → 공식 원문 태그. public/signup.html 의 ASSET_TAGS 와 같은 규칙을 쓴다.
@@ -198,7 +209,8 @@ def fmt_alert_value(metric: str, value: float | int | None) -> str:
     meta = ALERT_METRICS.get(metric) or {}
     digits = int(meta.get("digits", 2))
     unit = meta.get("unit", "")
-    number = f"{float(value):+.{digits}f}" if metric == "kimp_pct" else f"{float(value):.{digits}f}"
+    number = (f"{float(value):+.{digits}f}" if metric in ("kimp_pct", "funding_pct")
+              else f"{float(value):.{digits}f}")
     return f"{number}{unit}"
 
 
@@ -278,6 +290,18 @@ def normalize_calendar(data: dict | None) -> dict:
             "importance": level,
             "importance_label": IMPORTANCE_LEVELS[level]["label"],
         }
+        # 발표 전 확인할 3가지 (PR #42) — 기관 발표문에 담기는 항목만 적는다(권유 아님).
+        raw_checklist = raw.get("checklist")
+        checklist: list[str] = []
+        if isinstance(raw_checklist, list):
+            for item in raw_checklist:
+                text = str(item or "").strip()
+                if text and text not in checklist:
+                    checklist.append(text)
+                if len(checklist) >= 3:
+                    break
+        if checklist:
+            event["checklist"] = checklist
         events.append(event)
     events.sort(key=lambda e: parse_kst(e["datetime_kst"]))
     out = {k: v for k, v in data.items() if k != "events"}

@@ -27,11 +27,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261202v40">
-<script src="assets/track.js?v=20261202v40" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261202v42">
+<script src="assets/track.js?v=20261202v42" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261202v40" defer></script>
-<script src="assets/app.js?v=20261202v40" defer></script>
+<script src="assets/push.js?v=20261202v42" defer></script>
+<script src="assets/app.js?v=20261202v42" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -100,19 +100,28 @@
 
 <main class="col" id="main" tabindex="-1">
 
-  <!-- 히어로 — 결핍 1+2+3 소구 · CTA 4종 역할 분리 (가입/텔레그램/문의/Pro 대기) -->
+  <!-- 히어로 — 결핍 1+2+3 소구 · CTA 3종(가입/텔레그램/일정) + 고객지원·Pro 대기 보조 (PR #42) -->
   <section class="hero" aria-labelledby="heroTitle">
-    <span class="eyebrow">OFFICIAL BREAKING</span>
-    <h1 id="heroTitle"><!--ssr:hero-main-->뉴스로 보면 이미 늦습니다. 공식 원문 3초 결론<!--/ssr:hero-main--></h1>
+    <span class="eyebrow">OFFICIAL BREAKING · KST</span>
+    <h1 id="heroTitle"><!--ssr:hero-main-->내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지<!--/ssr:hero-main--></h1>
     <span class="hero-rule" aria-hidden="true"></span>
-    <p class="hero-sub"><!--ssr:hero-sub-->찌라시 빼고 기관 원문 수치와 확인 시각(KST)만, 내 종목만 골라 잠금화면 푸시로<!--/ssr:hero-sub--></p>
+    <p class="hero-sub"><!--ssr:hero-sub-->공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다.<!--/ssr:hero-sub--></p>
 
     <div class="hero-cta" id="heroCta" role="group" aria-label="시작하기">
-      <a class="btn btn-gold hero-cta-main" id="heroSignup" href="signup.html?cta_id=hero_signup" data-cta="hero_signup">내 종목 S등급 푸시 받기 <span aria-hidden="true">→</span></a>
-      <a class="hero-cta-alt" id="heroTelegram" href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener" data-cta="hero_telegram">텔레그램 실시간 속보</a>
-      <a class="hero-cta-alt" id="heroInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="hero_inquiry">고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)</a>
-      <button class="hero-cta-alt hero-cta-pro" id="heroPro" type="button" data-cta="hero_pro" aria-haspopup="dialog" aria-controls="proScrim">Pro 대기 신청</button>
+      <a class="btn btn-gold hero-cta-main" id="heroSignup" href="signup.html?cta_id=hero_signup" data-cta="hero_signup">내 종목 알림 켜기 <span aria-hidden="true">→</span></a>
+      <div class="hero-cta-row">
+        <a class="hero-cta-alt" id="heroTelegram" href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener" data-cta="hero_telegram">텔레그램 실시간 속보</a>
+        <a class="hero-cta-alt" id="heroSchedule" href="#calendar" data-cta="hero_schedule">다음 일정 알림 예약</a>
+      </div>
+      <div class="hero-links">
+        <a class="hero-link-quiet" id="heroInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="hero_inquiry">고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)</a>
+        <button class="hero-cta-alt hero-cta-pro" id="heroPro" type="button" data-cta="hero_pro" aria-haspopup="dialog" aria-controls="proScrim">Pro 대기 신청</button>
+      </div>
     </div>
+
+    <!-- 오늘 실제 속보 증거 1건 — 오늘 확인된 글이 없으면 [예시] 배지를 단다 -->
+    <div class="hero-proof" id="heroProof"><!--ssr:hero-proof--><p class="hero-proof-top"><span class="hero-proof-live"><span class="live-dot" aria-hidden="true"></span>오늘 확인된 속보</span><span class="aha-sample" id="heroProofSample">[예시]</span></p><h2 class="hero-proof-title">[예시] 오늘 확인된 속보가 이 자리에 표시됩니다</h2><p class="hero-proof-body">원문 출처와 확인 시각(KST)이 확인된 글만 올립니다. 지금은 오늘 확인된 글이 없어 예시로 보여 드립니다.</p><p class="hero-proof-foot"><span>출처·확인 시각은 원문 확인 후 표시</span><a href="#breaking">최신 속보 보기 →</a></p><!--/ssr:hero-proof--></div>
+
     <p class="hero-cta-fine">가입은 휴대폰 인증 한 번 · 광고 전화 없음 · 언제든 해지</p>
   </section>
 
@@ -143,14 +152,21 @@
     <p class="aha-fine">휴대폰 인증 한 번 · 잠금화면 푸시 · 광고 전화 없음 · 언제든 해지</p>
   </section>
 
-  <!-- 타점 비상벨: 김프·공포탐욕·롱숏이 선을 넘는 순간 1초 푸시 -->
+  <!-- 타점 비상벨: 김프·공포탐욕·롱숏·펀딩비가 선을 넘는 순간 1초 푸시 -->
   <a class="alert-bar" id="alertBar" href="signup.html?alert=kimp_high">
-    <span class="alert-bar-main">⚡ 김프·공포탐욕·롱숏 1초 비상벨 설정 →</span>
-    <span class="alert-bar-sub" id="alertBarNow">김프 · 공포탐욕 · 롱 비율 현재 수치</span>
+    <span class="alert-bar-main">⚡ 김프·공포탐욕·롱숏·펀딩비 1초 비상벨 설정 →</span>
+    <span class="alert-bar-sub" id="alertBarNow">김프 · 공포탐욕 · 롱 비율 · 펀딩비 현재 수치</span>
   </a>
 
+  <!-- 크립토 파생지표 센터 (PR #42) — 김프·공포탐욕·롱숏·펀딩비·미결제약정을 한눈에 -->
+  <section class="derivatives" id="derivativesCenter" aria-labelledby="derivTitle">
+    <div class="deriv-head">
+      <p class="section-label" id="derivTitle">크립토 파생지표 센터</p>
+      <p class="deriv-sub">거래소·대체지수 공식 API 응답 그대로 · 확인 시각 KST</p>
+    </div>
+
   <!-- 공포탐욕 게이지 · 롱/숏 비율: /api/market 실시간 -->
-  <section class="market-pulse" id="marketPulse" aria-label="공포탐욕지수와 롱숏 비율">
+  <div class="market-pulse" id="marketPulse" role="group" aria-label="공포탐욕지수와 롱숏 비율">
     <div class="pulse-gauge-wrap">
       <svg class="pulse-gauge" viewBox="0 0 120 70" role="img" aria-labelledby="fgGaugeTitle">
         <title id="fgGaugeTitle">공포탐욕지수 게이지</title>
@@ -185,6 +201,29 @@
     </div>
 
     <a class="pulse-cta" href="signup.html?alert=fng_low">이 선 넘으면 푸시로 <span aria-hidden="true">→</span></a>
+  </div>
+
+  <div class="deriv-grid">
+    <article class="deriv-card" data-metric="kimp_pct">
+      <p class="deriv-label">김치프리미엄</p>
+      <p class="deriv-value" id="derivKimp">—</p>
+      <p class="deriv-meta" id="derivKimpMeta">업비트 ÷ 해외 환산 · 불러오는 중</p>
+      <button class="deriv-alert" type="button" data-alert-metric="kimp_pct" data-alert-preset="kimp_high" data-alert-signup="signup.html?alert=kimp_high">김프 비상벨 →</button>
+    </article>
+    <article class="deriv-card" data-metric="funding_pct">
+      <p class="deriv-label">펀딩비 <span class="deriv-src" id="derivFundingSrc"></span></p>
+      <p class="deriv-value" id="derivFunding">—</p>
+      <p class="deriv-meta" id="derivFundingMeta">8시간 정산 · 불러오는 중</p>
+      <button class="deriv-alert" type="button" data-alert-metric="funding_pct" data-alert-preset="funding_high" data-alert-signup="signup.html?alert=funding_high">펀딩비 비상벨 →</button>
+    </article>
+    <article class="deriv-card" data-metric="open_interest">
+      <p class="deriv-label">미결제약정</p>
+      <p class="deriv-value" id="derivOi">—</p>
+      <p class="deriv-meta" id="derivOiMeta">BTC 수량 · 불러오는 중</p>
+      <span class="deriv-alert is-static">지표 표시 전용</span>
+    </article>
+  </div>
+  <p class="deriv-note">사용자가 설정한 임계값 기준 알림이며 매수·매도 권유가 아닙니다. 값은 공식 API 응답 그대로이고 확인 시각은 KST입니다.</p>
   </section>
 
   <!-- 오늘의 한 장 (다크 카드 1장) -->
@@ -267,6 +306,7 @@
       <button class="chip" type="button" data-category="kr-stock" aria-pressed="false">국내주식</button>
       <button class="chip" type="button" data-category="coin" aria-pressed="false">코인</button>
       <button class="chip" type="button" data-category="macro" aria-pressed="false">경제</button>
+      <button class="chip chip-exchange" type="button" data-topic="exchange-notice" aria-pressed="false">거래소 공지<span class="chip-count" id="exchangeChipCount" hidden></span></button>
       <button class="chip chip-fav" type="button" id="favFilter" aria-pressed="false"><span class="fav-star" aria-hidden="true">★</span> 내 종목만<span class="fav-count" id="favFilterCount"></span></button>
     </div>
 
@@ -301,7 +341,10 @@
 
   <!-- 공식 일정 -->
   <section class="schedule" id="calendar" aria-labelledby="scheduleLabel">
-    <p class="section-label" id="scheduleLabel">공식 일정 · KST</p>
+    <div class="schedule-head">
+      <p class="section-label" id="scheduleLabel">공식 일정 · KST</p>
+      <a class="ics-btn" id="icsSubscribe" href="/api/calendar.ics" data-fallback="data/calendar.ics" download="claredex-calendar.ics" data-calendar-ics>캘린더 구독 (ICS) ↓</a>
+    </div>
 
     <div class="next-event"><!--ssr:calendar-next-->
       <h3 class="next-title" id="cdTitle">공식 일정 불러오는 중</h3>
@@ -309,7 +352,9 @@
         <p class="next-org" id="cdOrg">기관 공식 일정 확인 중</p>
         <p class="next-clock" id="cdClock">—</p>
       </div>
-      <p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span><a id="cdWatch" href="signup.html?watch=FOMC">이 일정 발표 알림 받기 →</a></p>
+      <p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span></p>
+      <ol class="ev-list next-list" id="cdList" aria-label="발표 전 확인할 3가지"></ol>
+      <button class="ev-alert ev-remind next-remind" id="cdRemind" type="button" data-remind-event="" data-signup="signup.html?watch=FOMC">발표 10분 전 알림 예약</button>
       <p class="next-sub"><span id="cdNote">공식 일정 원문에서 확인한 시각입니다.</span> <a id="cdLink" href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener">공식 일정 ↗</a></p><!--/ssr:calendar-next-->
     </div>
 
@@ -582,6 +627,31 @@
         </div>
       </div>
 
+      <div class="prefs-block prefs-rule-block">
+        <div class="prefs-block-head">
+          <p class="prefs-label">타점 비상벨</p>
+          <span class="prefs-count" id="prefsRuleState">—</span>
+        </div>
+        <p class="prefs-hint" id="prefsRuleLabel">김프·공포탐욕·롱비율·펀딩비가 내가 정한 선을 넘는 순간 알립니다.</p>
+        <div class="prefs-rule-row">
+          <select id="prefsRuleMetric" aria-label="비상벨 지표">
+            <option value="kimp_pct">김프</option>
+            <option value="fng">공포탐욕</option>
+            <option value="long_pct">롱 비율</option>
+            <option value="funding_pct">펀딩비</option>
+          </select>
+          <select id="prefsRuleOperator" aria-label="비상벨 조건">
+            <option value=">=">이상 (≥)</option>
+            <option value="<=">이하 (≤)</option>
+          </select>
+          <input class="prefs-input prefs-rule-input" id="prefsRuleThreshold" type="number" step="0.0001" inputmode="decimal" placeholder="임계값" aria-label="비상벨 임계값">
+          <button class="btn btn-ghost btn-sm" id="prefsRuleSave" type="button">저장</button>
+          <button class="btn-mini" id="prefsRuleOff" type="button">끄기</button>
+        </div>
+        <p class="prefs-hint">사용자가 설정한 임계값 기준 알림이며 매수·매도 권유가 아닙니다.</p>
+        <p class="prefs-msg" id="prefsRuleMsg" role="status"></p>
+      </div>
+
       <div class="prefs-block">
         <label class="prefs-toggle" for="prefsSms">
           <input class="prefs-toggle-input" id="prefsSms" type="checkbox" checked>
@@ -677,9 +747,11 @@
   /* 무료 가입 게이트 클릭 — "게이트까지 왔는데 가입으로 안 넘어감"을 어드민에서 잡는다 */
   const gateTrack = (label) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.gate) window.ClareDEXTrack.gate(label); } catch (e) { /* noop */ } };
   const trackExplore = () => track("feed_explore", { once: true });
+  /* PR #42 기능 이벤트 — 이름은 track.js 가 고정한다. */
+  const trackFeature = (name, label) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.feature) window.ClareDEXTrack.feature(name, label || ""); } catch (e) { /* noop */ } };
   /* PR #41 글 단위 이벤트(글 페이지·공유·속도 증빙) — 이름은 track.js 가 고정한다. */
   const trackPost = (name, title) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.postEvent) window.ClareDEXTrack.postEvent(name, title || ""); } catch (e) { /* noop */ } };
-  const state = { category: "all", importance: null, posts: [], featured: null, watch: null, query: "", favOnly: false, kr: null };
+  const state = { category: "all", importance: null, topic: null, posts: [], featured: null, watch: null, query: "", favOnly: false, kr: null };
   /* 서버가 첫 HTML 에 넣어 둔 초기 데이터(SSR 프리로드). 없으면(정적 호스팅·구버전) fetch 로만 채운다. */
   const PRELOAD = (function () { try { return window.__CLAREDEX_PRELOAD__ || null; } catch (e) { return null; } })();
 
@@ -842,7 +914,9 @@
     return `<span class="grade-tag badge-imp ${cls}">${lv} ${IMP[lv]}</span>`;
   }
   function labelLine(p) {
-    return `<span class="card-label">${esc(catLabel(p))} <span class="dot" aria-hidden="true">·</span> ${gradeTag(p)}</span>`;
+    const badge = p && p.topic === "exchange-notice"
+      ? '<span class="topic-badge topic-exchange">거래소 공지</span>' : "";
+    return `<span class="card-label">${badge}${esc(catLabel(p))} <span class="dot" aria-hidden="true">·</span> ${gradeTag(p)}</span>`;
   }
 
   /* ------------------------------------------------ ticker */
@@ -897,6 +971,7 @@
     if (num(values.kimchi_premium)) parts.push(`김프 ${values.kimchi_premium > 0 ? "+" : ""}${values.kimchi_premium.toFixed(2)}%`);
     if (num(values.fear_greed)) parts.push(`공포탐욕 ${Math.round(values.fear_greed)}`);
     if (num(values.long_pct)) parts.push(`롱 ${values.long_pct.toFixed(1)}%`);
+    if (num(values.funding_pct)) parts.push(`펀딩비 ${values.funding_pct > 0 ? "+" : ""}${values.funding_pct.toFixed(4)}%`);
     if (parts.length) el.textContent = "지금 " + parts.join(" · ");
   }
 
@@ -989,6 +1064,48 @@
         if (data && data.stale) bits.push("지연");
         note.textContent = bits.join(" · ");
       }
+    }
+
+    /* 파생지표 센터 타일 — 김프 · 펀딩비 · 미결제약정 (PR #42).
+       값이 없으면 0 이나 추정치를 넣지 않고 '—' 와 사유를 보여 준다. */
+    const kimp = pick("kimp_pct", "kimchi_premium");
+    const kimpEl = $("#derivKimp");
+    const kimpMeta = $("#derivKimpMeta");
+    if (kimpEl) kimpEl.textContent = num(kimp) ? `${kimp >= 0 ? "+" : ""}${Number(kimp).toFixed(2)}%` : "—";
+    if (kimpMeta) {
+      const it = items.kimchi_premium || {};
+      kimpMeta.textContent = num(kimp)
+        ? [it.source || "업비트 ÷ 해외 환산", it.as_of ? `${mdhm(it.as_of)} KST` : "", data && data.stale ? "지연" : ""].filter(Boolean).join(" · ")
+        : "김프·환율 중 일부를 불러오지 못했습니다";
+    }
+
+    const fundingItem = items.funding_rate || {};
+    const funding = pick("funding_pct", "funding_pct");
+    const fundingEl = $("#derivFunding");
+    const fundingMeta = $("#derivFundingMeta");
+    const fundingSrc = $("#derivFundingSrc");
+    if (fundingEl) {
+      fundingEl.textContent = num(funding)
+        ? `${funding >= 0 ? "+" : ""}${Number(funding).toFixed(4)}%`
+        : (fundingItem.display || "—");
+    }
+    if (fundingSrc) fundingSrc.textContent = fundingItem.source ? String(fundingItem.source).replace(/\s*(선물|무기한)$/, "") : "";
+    if (fundingMeta) {
+      fundingMeta.textContent = num(funding)
+        ? [fundingItem.note || "8시간 정산", fundingItem.as_of ? `${mdhm(fundingItem.as_of)} KST` : ""].filter(Boolean).join(" · ")
+        : "공식 선물 API에서 받지 못했습니다 — 값을 추정하지 않습니다";
+    }
+
+    const oiItem = items.open_interest || {};
+    const oi = num(values.open_interest_btc) ? values.open_interest_btc
+      : (num(oiItem.value) ? oiItem.value : null);
+    const oiEl = $("#derivOi");
+    const oiMeta = $("#derivOiMeta");
+    if (oiEl) oiEl.textContent = oi != null ? `${Number(oi).toLocaleString("ko-KR", { maximumFractionDigits: 0 })} BTC` : "—";
+    if (oiMeta) {
+      oiMeta.textContent = oi != null
+        ? [oiItem.note || "BTC 수량 기준", oiItem.source || "", oiItem.as_of ? `${mdhm(oiItem.as_of)} KST` : ""].filter(Boolean).join(" · ")
+        : "공식 선물 API에서 받지 못했습니다";
     }
   }
 
@@ -1118,6 +1235,7 @@
 
   function matches(post, favKeys) {
     if (state.category !== "all" && post.category !== state.category) return false;
+    if (state.topic && String(post.topic || "") !== state.topic) return false;
     if (state.importance && imp(post) !== state.importance) return false;
     if (state.watch && !matchWatch(post, state.watch)) return false;
     /* '내 종목만'은 이 기기에 담은 종목 + 계정(내 알림 설정) 관심종목을 함께 본다 — 카드 배지와 같은 기준 */
@@ -1187,6 +1305,9 @@
       const url = new URL(location.href);
       if (state.watch) url.searchParams.set("watch", state.watch);
       else url.searchParams.delete("watch");
+      /* PR #42 — 거래소 공지 필터도 주소에 남겨 그대로 공유할 수 있게 한다 */
+      if (state.topic) url.searchParams.set("topic", state.topic);
+      else url.searchParams.delete("topic");
       history.replaceState(null, "", url);
     } catch (e) { /* file:// 등 주소를 못 바꾸는 환경은 그대로 둔다 */ }
   }
@@ -1198,6 +1319,7 @@
     if (state.watch) {
       state.category = "all";
       state.importance = null;
+      state.topic = null;
       $$(".chip").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.category === "all")));
     }
     renderWatch();
@@ -1234,7 +1356,9 @@
   function toggleFav(key) {
     if (!FAVORITES.some((f) => f.key === key)) return;
     trackExplore();
-    favs = favs.includes(key) ? favs.filter((k) => k !== key) : favs.concat(key);
+    const removing = favs.includes(key);
+    favs = removing ? favs.filter((k) => k !== key) : favs.concat(key);
+    trackFeature(removing ? "watch_remove" : "watch_add", key);
     saveFavs();
     renderFav();
     renderFeed();
@@ -1266,6 +1390,15 @@
     } catch (err) { /* 실패해도 기존 화면은 그대로 둔다 */ }
   }
 
+  /* 거래소 공지 필터 배지 — 지금 목록에 있는 공지 건수를 버튼에 적는다(0건은 숨김) */
+  function renderExchangeCount() {
+    const el = $("#exchangeChipCount");
+    if (!el) return;
+    const n = state.posts.filter((p) => p.topic === "exchange-notice").length;
+    el.textContent = n ? ` ${n}` : "";
+    el.hidden = !n;
+  }
+
   function renderFeed() {
     const feed = $("#feed");
     const favKeys = myFavKeys();
@@ -1273,10 +1406,15 @@
     const tokens = queryTokens();
     const q = String(state.query || "").trim();
     const favBadgeKeys = favKeys;   // 카드마다 저장소를 다시 읽지 않도록 한 번만 고른다
+    renderExchangeCount();
     renderSearchStatus(list.length, q);
     renderFeedLive(list.length);
     renderKrSummary();
     if (!list.length) {
+      if (state.topic === "exchange-notice") {
+        feed.innerHTML = `<div class="feed-empty">아직 확인된 거래소 공지가 없습니다.<br>업비트·빗썸·바이낸스 공식 공지에서 입출금 중단·유의종목·상장 공지를 확인하는 대로 모아 보여 드립니다.</div>`;
+        return;
+      }
       /* 국내주식: kr-stock 글이 한 건도 없을 때만 '연동 준비 중' 안내 (글이 있으면 필터 결과 없음 안내로) */
       if (state.category === "kr-stock" && !state.posts.some((p) => p.category === "kr-stock")) {
         feed.innerHTML = `<div class="feed-empty feed-soon">
@@ -1367,9 +1505,27 @@
     searchTimer = setTimeout(renderFeed, 90);
   }
 
+  /* 히어로 '오늘 실제 속보 1건' 증거 카드 — SSR 과 같은 모양으로 다시 그린다 (PR #42).
+     오늘 확인된 글이 없으면 SSR 의 [예시] 카드를 그대로 둔다(없는 속보를 만들지 않는다). */
+  function renderHeroProof() {
+    const box = $("#heroProof");
+    if (!box || !state.posts.length) return;
+    const today = kstDate(new Date().toISOString());
+    const todays = state.posts.filter((p) => kstDate(p.verified_at) === today);
+    if (!todays.length) return;
+    const post = todays.find((p) => imp(p) === "S") || todays[0];
+    box.innerHTML = `
+      <p class="hero-proof-top"><span class="hero-proof-live"><span class="live-dot" aria-hidden="true"></span>오늘 확인된 속보</span><span class="hero-proof-count">오늘 ${todays.length}건</span></p>
+      <h2 class="hero-proof-title">${esc(post.title)}</h2>
+      <p class="hero-proof-body">${esc(bodyText(post, 1))}</p>
+      <p class="hero-proof-foot"><span>${gradeTag(post)} ${esc(post.source_name || "공식 원문")} <span class="dot" aria-hidden="true">·</span> ${esc(mdhm(post.verified_at))} KST</span>
+      <a href="#post-${esc(post.id)}" data-open-post="${esc(post.id)}">3초 결론 보기 →</a></p>`;
+  }
+
   function renderAll() {
     renderWatch();
     renderFav();
+    renderHeroProof();
     renderFeatured();
     renderCarousel();
     renderFeed();
@@ -1619,9 +1775,18 @@
     if (nextEvent.checkpoint) {
       check.hidden = false;
       $("#cdCheckText").textContent = nextEvent.checkpoint;
-      $("#cdWatch").href = watchHref(nextEvent);
     } else {
       check.hidden = true;
+    }
+    const cdList = $("#cdList");
+    if (cdList) {
+      cdList.innerHTML = (nextEvent.checklist || []).slice(0, 3).map((x) => `<li>${esc(x)}</li>`).join("");
+    }
+    const cdRemind = $("#cdRemind");
+    if (cdRemind) {
+      cdRemind.dataset.remindEvent = nextEvent.id || "";
+      cdRemind.dataset.eventAt = nextEvent.datetime_kst || "";
+      cdRemind.dataset.signup = watchHref(nextEvent);
     }
     tickClock();
   }
@@ -1636,7 +1801,11 @@
     }
     list.innerHTML = upcoming.map((e) => {
       const when = mdhm(e.datetime_kst);
-      const note = e.checkpoint ? `<span>${esc(e.checkpoint)}</span>` : "<span></span>";
+      const note = e.checkpoint ? `<span>${esc(e.checkpoint)}</span>` : "";
+      const checklist = (e.checklist || []).slice(0, 3);
+      const listHtml = checklist.length
+        ? `<ol class="ev-list" aria-label="발표 전 확인할 3가지">${checklist.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>`
+        : "";
       return `<li class="event" data-importance="${esc(e.importance || "A")}" data-event-id="${esc(e.id || "")}">
         <div class="ev-row">
           <span class="ev-cd">
@@ -1647,7 +1816,8 @@
           <span class="ev-when">${esc(when)}</span>
           ${eventGrade(e)}
         </div>
-        <p class="ev-check">${note}<a class="ev-alert" href="${watchHref(e)}">발표 10분 전 알림 받기 <span aria-hidden="true">→</span></a></p>
+        <p class="ev-check">${note}</p>
+        <div class="ev-extra">${listHtml}<button class="ev-alert ev-remind" type="button" data-remind-event="${esc(e.id || "")}" data-event-at="${esc(e.datetime_kst)}" data-signup="${esc(watchHref(e))}">발표 10분 전 알림 예약</button></div>
       </li>`;
     }).join("");
     tickCountdowns();
@@ -2566,6 +2736,118 @@
     box.classList.toggle("is-ok", !!ok);
   }
 
+  /* ------------------------------------------------ 타점 비상벨 조건 (PR #42) */
+  /* 파생지표 센터에서 '비상벨'을 누른 회원도 여기로 들어와 임계값을 직접 정한다. */
+  const RULE_METRICS = {
+    kimp_pct: { label: "김프", digits: 2, unit: "%" },
+    fng: { label: "공포탐욕", digits: 0, unit: "" },
+    long_pct: { label: "롱 비율", digits: 1, unit: "%" },
+    funding_pct: { label: "펀딩비", digits: 4, unit: "%" }
+  };
+  let prefsRuleCurrent = null;
+
+  function ruleValueText(metric, value) {
+    const meta = RULE_METRICS[metric] || { digits: 2, unit: "" };
+    const n = Number(value);
+    if (!isFinite(n)) return "—";
+    const sign = (metric === "kimp_pct" || metric === "funding_pct") && n > 0 ? "+" : "";
+    return `${sign}${n.toFixed(meta.digits)}${meta.unit}`;
+  }
+
+  function renderPrefsRule(rule) {
+    prefsRuleCurrent = rule || null;
+    const stateEl = $("#prefsRuleState");
+    const labelEl = $("#prefsRuleLabel");
+    if (rule) {
+      const metric = RULE_METRICS[rule.metric] ? rule.metric : "kimp_pct";
+      $("#prefsRuleMetric").value = metric;
+      $("#prefsRuleOperator").value = rule.operator === "<=" ? "<=" : ">=";
+      $("#prefsRuleThreshold").value = rule.threshold;
+      if (stateEl) stateEl.textContent = "켜짐";
+      if (labelEl) {
+        labelEl.textContent = `${RULE_METRICS[metric].label} ${ruleValueText(metric, rule.threshold)} ${rule.operator === "<=" ? "이하" : "이상"} 도달 시 알림 · 기본 6시간 쿨다운`;
+      }
+    } else {
+      if (stateEl) stateEl.textContent = "꺼짐";
+      if (labelEl) labelEl.textContent = "김프·공포탐욕·롱비율·펀딩비가 내가 정한 선을 넘는 순간 알립니다.";
+    }
+  }
+
+  async function loadPrefsRule() {
+    const info = memberInfo() || {};
+    const phone = info.phone;
+    if (!phone) return;
+    try {
+      const res = await fetch(`/api/alerts?phone=${encodeURIComponent(phone)}`, { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) renderPrefsRule(data.alert_rule);
+    } catch (e) { /* 설정을 못 읽어도 저장 버튼은 그대로 둔다 */ }
+  }
+
+  function prefsRuleMsg(text, ok) {
+    const el = $("#prefsRuleMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("is-ok", !!ok);
+  }
+
+  async function savePrefsRule() {
+    const info = memberInfo() || {};
+    if (!info.phone) { openLogin(); return; }
+    const metric = ($("#prefsRuleMetric") || {}).value || "kimp_pct";
+    const operator = ($("#prefsRuleOperator") || {}).value || ">=";
+    const raw = ($("#prefsRuleThreshold") || {}).value;
+    if (raw === "" || raw == null || isNaN(Number(raw))) {
+      prefsRuleMsg("임계값을 숫자로 입력해 주세요.", false);
+      return;
+    }
+    const btn = $("#prefsRuleSave");
+    if (btn) { btn.disabled = true; btn.textContent = "저장 중…"; }
+    prefsRuleMsg("", false);
+    try {
+      const res = await fetch("/api/alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: info.phone, alert_rule: { metric, operator, threshold: Number(raw), label: "" } })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "비상벨 조건을 저장하지 못했습니다.");
+      renderPrefsRule(data.alert_rule);
+      prefsRuleMsg(data.message || "비상벨 조건을 저장했습니다.", true);
+      trackFeature("alert_rule_create", `${RULE_METRICS[metric] ? RULE_METRICS[metric].label : metric} ${operator} ${raw}`);
+      showToast("타점 비상벨 조건을 저장했습니다.");
+    } catch (err) {
+      prefsRuleMsg(err.message || "비상벨 조건을 저장하지 못했습니다.", false);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "저장"; }
+    }
+  }
+
+  async function offPrefsRule() {
+    const info = memberInfo() || {};
+    if (!info.phone) { openLogin(); return; }
+    const btn = $("#prefsRuleOff");
+    if (btn) btn.disabled = true;
+    prefsRuleMsg("", false);
+    try {
+      const res = await fetch("/api/alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: info.phone, active: false })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "비상벨을 끄지 못했습니다.");
+      renderPrefsRule(null);
+      prefsRuleMsg(data.message || "타점 비상벨을 껐습니다.", true);
+      trackFeature("alert_rule_delete", "타점 비상벨 끄기");
+      showToast("타점 비상벨을 껐습니다.");
+    } catch (err) {
+      prefsRuleMsg(err.message || "비상벨을 끄지 못했습니다.", false);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   /* ------------------------------------------------ 최근 알림 이력 (PR #23) */
   /* 로그인한 회원 번호로 나간 비상벨 기록 10건 — 모달 맨 아래에 한 줄씩 보여 준다. */
   const ALERT_EMPTY_TEXT = "아직 발송된 알림이 없습니다 — 조건이 감지되면 3초 안에 도착합니다";
@@ -2639,6 +2921,7 @@
     try { $("#prefsModal").focus({ preventScroll: true }); } catch (e) { /* 구형 브라우저 */ }
     await loadPrefs();
     loadMyAlerts();
+    loadPrefsRule();
     syncPushUi();
   }
 
@@ -3071,8 +3354,10 @@
       chip.setAttribute("aria-pressed", "true");
       state.category = chip.dataset.category || "all";
       state.importance = chip.dataset.importance || null;
+      state.topic = chip.dataset.topic || null;
       state.watch = null;
       state.favOnly = false;
+      if (state.topic === "exchange-notice") trackFeature("exchange_notice_view", "거래소 공지");
       renderWatch();
       renderFav();
       renderFeed();
@@ -3089,6 +3374,7 @@
       if (state.favOnly) {
         state.category = "all";
         state.importance = null;
+        state.topic = null;
         state.watch = null;
         $$(".chip").forEach((c) => {
           if (c.classList.contains("chip-fav")) return;
@@ -3299,6 +3585,15 @@
   /* 공식 일정의 watch 값(FOMC·CPI·고용보고서 …)은 관심자산 키로 바꿔 걸러본다
      (public/signup.html · config.EVENT_WATCH_ALIASES 와 같은 규칙) */
   const WATCH_ALIAS = { FOMC: "연준·금리", CPI: "연준·금리", PCE: "연준·금리", GDP: "연준·금리", "고용보고서": "연준·금리", "무역수지": "연준·금리" };
+  const initialTopic = new URLSearchParams(location.search).get("topic");
+  if (initialTopic === "exchange-notice") {
+    state.topic = "exchange-notice";
+    const exChip = document.querySelector('.chip[data-topic="exchange-notice"]');
+    if (exChip) {
+      $$(".chip").forEach((c) => c.setAttribute("aria-pressed", "false"));
+      exChip.setAttribute("aria-pressed", "true");
+    }
+  }
   const initialWatch = new URLSearchParams(location.search).get("watch");
   const initialKey = initialWatch ? (watchByKey(initialWatch) ? initialWatch : WATCH_ALIAS[initialWatch]) : null;
   if (initialKey && watchByKey(initialKey)) state.watch = initialKey;
@@ -3345,6 +3640,102 @@
     $("#ahaLine2").textContent = AHA_SAMPLES.s[1];
     $("#ahaLine3").textContent = AHA_SAMPLES.s[2];
   }
+
+  /* ------------------------------------------------ PR #42 바인딩 */
+  /* 파생지표 센터를 실제로 본 순간 한 번 센다 */
+  (function watchDerivativesView() {
+    const box = $("#derivativesCenter");
+    if (!box) return;
+    if (!("IntersectionObserver" in window)) return;
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        trackFeature("derivatives_panel_view", "크립토 파생지표 센터");
+        io.disconnect();
+      });
+    }, { threshold: 0.35 });
+    io.observe(box);
+  })();
+
+  /* 캘린더 구독(ICS) — API 가 없는 정적 호스팅에서는 data/calendar.ics 로 내려받는다 */
+  const icsBtn = $("#icsSubscribe");
+  if (icsBtn) {
+    icsBtn.addEventListener("click", async () => {
+      trackFeature("calendar_subscribe_ics", "공식 일정 ICS");
+      track("alert_or_schedule", { title: "공식 일정 ICS 구독" });
+      const fallback = icsBtn.dataset.fallback || "data/calendar.ics";
+      try {
+        const res = await fetch(icsBtn.getAttribute("href"), { method: "HEAD", cache: "no-store" });
+        const type = res.headers.get("content-type") || "";
+        if (!res.ok || !/text\/calendar/i.test(type)) window.location.href = fallback;
+      } catch (e) {
+        window.location.href = fallback;
+      }
+    });
+  }
+
+  /* 발표 10분 전 알림 예약 — 회원은 바로 저장, 비회원은 가입 화면으로 (PR #42) */
+  document.addEventListener("click", async (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest("[data-remind-event]") : null;
+    if (!btn) return;
+    const eventId = btn.dataset.remindEvent || "";
+    if (!memberInfo()) {
+      e.preventDefault();
+      track("alert_or_schedule", { title: "공식 일정 알림 예약(가입 필요)" });
+      window.location.href = btn.dataset.signup || "signup.html";
+      return;
+    }
+    if (!eventId || btn.dataset.busy === "1") return;
+    e.preventDefault();
+    btn.dataset.busy = "1";
+    const original = btn.textContent;
+    btn.textContent = "예약 중…";
+    try {
+      const res = await fetch("/api/event-reminders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event_id: eventId })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) { window.location.href = btn.dataset.signup || "signup.html"; return; }
+      if (!res.ok || !data.ok) throw new Error(data.error || "예약을 저장하지 못했습니다.");
+      btn.classList.add("is-on");
+      btn.textContent = `예약됨 · 발표 ${(data.reminder && data.reminder.lead_minutes) || 10}분 전`;
+      trackFeature("event_reminder_set", eventId);
+      showToast(data.message || "일정 알림을 예약했습니다.");
+    } catch (err) {
+      btn.textContent = original;
+      showToast(err.message || "예약을 저장하지 못했습니다.");
+    } finally {
+      btn.dataset.busy = "";
+    }
+  });
+
+  /* 파생지표 타일의 비상벨 — 회원은 내 알림 설정에서 그 지표를 골라 둔 채로 열고, 비회원은 가입 화면으로 */
+  const RULE_PRESETS = { kimp_high: { metric: "kimp_pct", threshold: 3.0 }, funding_high: { metric: "funding_pct", threshold: 0.03 } };
+  $$("[data-alert-metric]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const preset = RULE_PRESETS[btn.dataset.alertPreset] || {};
+      if (!memberInfo()) {
+        window.location.href = btn.dataset.alertSignup || "signup.html";
+        return;
+      }
+      track("alert_or_schedule", { title: "파생지표 비상벨" });
+      await openPrefs();
+      const metricEl = $("#prefsRuleMetric");
+      if (metricEl && preset.metric) metricEl.value = preset.metric;
+      const thresholdEl = $("#prefsRuleThreshold");
+      if (thresholdEl) thresholdEl.value = preset.threshold != null ? String(preset.threshold) : "";
+      const opEl = $("#prefsRuleOperator");
+      if (opEl) opEl.value = ">=";
+      prefsRuleMsg("임계값을 직접 고쳐 저장할 수 있습니다. 매수·매도 권유가 아닙니다.", true);
+    });
+  });
+
+  const prefsRuleSaveBtn = $("#prefsRuleSave");
+  if (prefsRuleSaveBtn) prefsRuleSaveBtn.addEventListener("click", savePrefsRule);
+  const prefsRuleOffBtn = $("#prefsRuleOff");
+  if (prefsRuleOffBtn) prefsRuleOffBtn.addEventListener("click", offPrefsRule);
 
   loadFavs();
   renderFav();

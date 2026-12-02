@@ -81,7 +81,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -966,8 +966,8 @@ def _preload_posts() -> list[dict]:
 
 # ---------------------------------------------------------------- 운영 문구 편집기 (PR #37)
 # 히어로 카피·오늘의 한 장을 코드 수정 없이 /admin/ 에서 바꾼다.
-HERO_DEFAULT_MAIN = "뉴스로 보면 이미 늦습니다. 공식 원문 3초 결론"
-HERO_DEFAULT_SUB = ("찌라시 빼고 기관 원문 수치와 확인 시각(KST)만, 내 종목만 골라 잠금화면 푸시로")
+HERO_DEFAULT_MAIN = "내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지"
+HERO_DEFAULT_SUB = "공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다."
 EDITORIAL_FIELDS = {
     "hero_main": ("히어로 메인 카피", 120),
     "hero_sub": ("히어로 서브 카피", 200),
@@ -1146,7 +1146,9 @@ def _ssr_grade_tag(post: dict) -> str:
 
 def _ssr_label_line(post: dict) -> str:
     cat = post.get("category_label") or post.get("category") or ""
-    return (f'<span class="card-label">{_ssr_esc(cat)} '
+    badge = ('<span class="topic-badge topic-exchange">거래소 공지</span>'
+             if str(post.get("topic") or "") == "exchange-notice" else "")
+    return (f'<span class="card-label">{badge}{_ssr_esc(cat)} '
             f'<span class="dot" aria-hidden="true">·</span> {_ssr_grade_tag(post)}</span>')
 
 
@@ -1395,6 +1397,29 @@ def _dday_row_text(datetime_kst: str, now: datetime | None = None) -> str:
     return f"D-{days} · {clock}" if days > 0 else clock
 
 
+def _ssr_event_extras(event: dict) -> str:
+    """일정 카드 아래 — 발표 전 확인할 3가지 + 발표 10분 전 알림 예약(PR #42).
+
+    예약 버튼은 로그인 여부를 서버가 모르므로 버튼으로 두고, 클릭 때 JS 가 회원이면 예약을
+    저장하고 비회원이면 data-signup 주소(가입 화면)로 보낸다.
+    """
+    checklist = [str(x).strip() for x in (event.get("checklist") or []) if str(x).strip()][:3]
+    items = "".join(f"<li>{_ssr_esc(x)}</li>" for x in checklist)
+    checklist_html = (f'<ol class="ev-list" aria-label="발표 전 확인할 3가지">{items}</ol>'
+                      if items else "")
+    watch = event.get("watch") or event.get("id") or ""
+    signup = f"signup.html?watch={urllib.parse.quote(str(watch))}"
+    eid = _ssr_esc(event.get("id"))
+    eat = _ssr_esc(event.get("datetime_kst"))
+    lead = config.EVENT_REMINDER_LEAD_MINUTES
+    return (
+        f'<div class="ev-extra">{checklist_html}'
+        f'<button class="ev-alert ev-remind" type="button" data-remind-event="{eid}" '
+        f'data-event-at="{eat}" data-signup="{_ssr_esc(signup)}">'
+        f'발표 {lead}분 전 알림 예약</button></div>'
+    )
+
+
 def _ssr_calendar(calendar: dict) -> dict:
     events = [e for e in ((calendar or {}).get("events") or []) if e.get("datetime_kst")]
     events.sort(key=lambda e: str(e.get("datetime_kst")))
@@ -1417,20 +1442,18 @@ def _ssr_calendar(calendar: dict) -> dict:
             f'<span class="ev-when">{_ssr_mdhm(event.get("datetime_kst"))}</span>'
             f'{_ssr_event_grade(event)}'
             f'</div>'
-            f'<p class="ev-check">{note}'
-            f'<a class="ev-alert" href="signup.html?watch={urllib.parse.quote(str(watch))}">발표 10분 전 알림 받기 '
-            f'<span aria-hidden="true">→</span></a></p>'
+            f'<p class="ev-check">{note}</p>'
+            f'{_ssr_event_extras(event)}'
             f'</li>'
         )
     nxt = upcoming[0] if upcoming else None
     if nxt:
-        check = ""
-        if nxt.get("checkpoint"):
-            check = (f'<p class="next-check" id="cdCheck"><span id="cdCheckText">{_ssr_esc(nxt["checkpoint"])}</span>'
-                     f'<a id="cdWatch" href="signup.html?watch={urllib.parse.quote(str(nxt.get("watch") or nxt.get("id") or ""))}">'
-                     f'이 일정 발표 알림 받기 →</a></p>')
-        else:
-            check = '<p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span><a id="cdWatch" href="signup.html?watch=FOMC">이 일정 발표 알림 받기 →</a></p>'
+        check = ((f'<p class="next-check" id="cdCheck"><span id="cdCheckText">{_ssr_esc(nxt["checkpoint"])}</span></p>')
+                 if nxt.get("checkpoint") else
+                 '<p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span></p>')
+        nxt_checklist = [str(x).strip() for x in (nxt.get("checklist") or []) if str(x).strip()][:3]
+        nxt_list = "".join(f"<li>{_ssr_esc(x)}</li>" for x in nxt_checklist)
+        nxt_signup = f"signup.html?watch={urllib.parse.quote(str(nxt.get('watch') or nxt.get('id') or ''))}"
         next_html = (
             f'<h3 class="next-title" id="cdTitle">{_ssr_esc(nxt.get("title"))}</h3>'
             f'<div class="next-row">'
@@ -1438,6 +1461,10 @@ def _ssr_calendar(calendar: dict) -> dict:
             f'<p class="next-clock" id="cdClock">{_ssr_esc(_dday_text(str(nxt.get("datetime_kst")), now_dt))}</p>'
             f'</div>'
             f'{check}'
+            f'<ol class="ev-list next-list" id="cdList" aria-label="발표 전 확인할 3가지">{nxt_list}</ol>'
+            f'<button class="ev-alert ev-remind next-remind" id="cdRemind" type="button" '
+            f'data-remind-event="{_ssr_esc(nxt.get("id"))}" data-event-at="{_ssr_esc(nxt.get("datetime_kst"))}" '
+            f'data-signup="{_ssr_esc(nxt_signup)}">발표 {config.EVENT_REMINDER_LEAD_MINUTES}분 전 알림 예약</button>'
             f'<p class="next-sub"><span id="cdNote">{_ssr_esc(nxt.get("note") or "공식 일정 원문에서 확인한 시각입니다.")}</span> '
             f'<a id="cdLink" href="{_ssr_esc(nxt.get("source_url") or "#")}" target="_blank" rel="noopener">공식 일정 ↗</a></p>'
         )
@@ -1446,13 +1473,121 @@ def _ssr_calendar(calendar: dict) -> dict:
             '<h3 class="next-title" id="cdTitle">등록된 공식 일정이 없습니다</h3>'
             '<div class="next-row"><p class="next-org" id="cdOrg">일정이 등록되면 알려드립니다</p>'
             '<p class="next-clock" id="cdClock"></p></div>'
-            '<p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span>'
-            '<a id="cdWatch" href="signup.html?watch=FOMC">이 일정 발표 알림 받기 →</a></p>'
+            '<p class="next-check" id="cdCheck" hidden><span id="cdCheckText"></span></p>'
+            '<ol class="ev-list next-list" id="cdList" aria-label="발표 전 확인할 3가지"></ol>'
             '<p class="next-sub"><span id="cdNote">공식 일정 원문에서 확인한 시각입니다.</span> '
             '<a id="cdLink" href="#" rel="noopener">공식 일정 ↗</a></p>'
         )
     events_html = "".join(rows) if rows else '<li class="event-empty">예정된 공식 일정이 없습니다.</li>'
     return {"next": next_html, "events": events_html}
+
+
+def _ics_escape(text: object) -> str:
+    """ICS 텍스트 이스케이프 (RFC 5545) — 역슬래시·세미콜론·쉼표·줄바꿈."""
+    raw = str(text if text is not None else "")
+    raw = raw.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+    return raw.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n")
+
+
+def _ics_fold(line: str) -> str:
+    """75바이트를 넘는 줄은 다음 줄 첫 칸을 공백으로 접는다(RFC 5545 · 한글 UTF-8 대응).
+
+    `\\n` 처럼 역슬래시로 시작하는 두 글자 이스케이프는 중간에서 끊지 않는다.
+    """
+    if len(line.encode("utf-8")) <= 73:
+        return line
+    tokens: list[str] = []
+    i = 0
+    while i < len(line):
+        if line[i] == "\\" and i + 1 < len(line):
+            tokens.append(line[i:i + 2])
+            i += 2
+        else:
+            tokens.append(line[i])
+            i += 1
+    out: list[str] = []
+    chunk = ""
+    for token in tokens:
+        if chunk and len((chunk + token).encode("utf-8")) > 73:
+            out.append(chunk)
+            chunk = " " + token
+        else:
+            chunk += token
+    out.append(chunk)
+    return "\r\n".join(out)
+
+
+def _ics_dt(value: str) -> str:
+    """ISO 시각 → UTC 'YYYYMMDDTHHMMSSZ'. 깨진 값은 빈 문자열."""
+    try:
+        return config.parse_kst(value).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def build_calendar_ics(calendar: dict | None = None) -> str:
+    """공식 일정을 캘린더 앱 구독용 ICS(text/calendar)로 만든다 (PR #42).
+
+    · 발표 시각은 KST 원문 시각을 UTC 로 바꿔 넣는다(캘린더 앱이 현지 시각으로 보여 준다).
+    · 각 일정에 '발표 10분 전'VALARM 을 붙인다.
+    · 원문 링크·확인 문구를 DESCRIPTION 에 그대로 넣는다(추측·해석 문구 없음).
+    """
+    cal = calendar if isinstance(calendar, dict) else config.load_calendar()
+    now_stamp = config.now_kst().astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines: list[str] = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//ClareDEX//Official Calendar KR//KO",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "X-WR-CALNAME:클레어덱스 공식 일정 (KST)",
+        "X-WR-TIMEZONE:Asia/Seoul",
+        _ics_fold("X-WR-CALDESC:" + _ics_escape(
+            "연준·BLS·BEA·한국은행 공식 일정만 담았습니다. 발표 시각은 기관 원문 기준이며 "
+            "사정에 따라 바뀔 수 있습니다. 투자 권유가 아닙니다.")),
+    ]
+    for event in (cal.get("events") or []):
+        start = _ics_dt(str(event.get("datetime_kst") or ""))
+        if not start:
+            continue
+        try:
+            end_dt = config.parse_kst(str(event.get("datetime_kst"))).astimezone(timezone.utc)
+            end = (end_dt.replace(second=0) + timedelta(minutes=30)).strftime("%Y%m%dT%H%M%SZ")
+        except Exception:  # noqa: BLE001
+            end = start
+        desc_bits = [str(event.get("note") or "").strip()]
+        if event.get("checkpoint"):
+            desc_bits.append("확인 포인트: " + str(event["checkpoint"]))
+        checklist = [str(x).strip() for x in (event.get("checklist") or []) if str(x).strip()]
+        if checklist:
+            desc_bits.append("발표 전 확인할 3가지: " + " / ".join(f"{i + 1}) {x}" for i, x in enumerate(checklist[:3])))
+        if event.get("source_url"):
+            desc_bits.append("공식 원문: " + str(event["source_url"]))
+        desc_bits.append("확인 " + config.iso_kst()[:16].replace("T", " ") + " KST · 확인 시각은 구독 시점 기준")
+        lines += [
+            "BEGIN:VEVENT",
+            _ics_fold("UID:" + _ics_escape(str(event.get("id") or start) + "@claredex.com")),
+            "DTSTAMP:" + now_stamp,
+            "DTSTART:" + start,
+            "DTEND:" + end,
+            _ics_fold("SUMMARY:" + _ics_escape(str(event.get("title") or "공식 일정"))),
+            _ics_fold("DESCRIPTION:" + _ics_escape("\n".join(x for x in desc_bits if x))),
+            _ics_fold("LOCATION:" + _ics_escape(str(event.get("org") or ""))),
+        ]
+        if event.get("source_url"):
+            lines.append(_ics_fold("URL:" + _ics_escape(str(event["source_url"]))))
+        lines += [
+            "STATUS:CONFIRMED",
+            "TRANSP:OPAQUE",
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            _ics_fold("DESCRIPTION:" + _ics_escape("10분 뒤 발표: " + str(event.get("title") or "공식 일정"))),
+            "TRIGGER:-PT10M",
+            "END:VALARM",
+            "END:VEVENT",
+        ]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(lines) + "\r\n"
 
 
 def _ssr_is_recent(iso: str | None, hours: int) -> bool:
@@ -1462,6 +1597,41 @@ def _ssr_is_recent(iso: str | None, hours: int) -> bool:
     except ValueError:
         return False
     return (config.now_kst() - moment) <= timedelta(hours=hours)
+
+
+def _ssr_hero_proof(posts: list[dict]) -> str:
+    """첫 화면 히어로의 '오늘 실제 속보 1건' 증거 카드 (PR #42).
+
+    오늘(KST) 확인된 글이 있으면 그 글의 제목·3초 결론 첫 줄·출처·확인 시각을 그대로 넣는다.
+    없으면 [예시] 배지를 달고 예시임을 명시한다 — 실제 속보처럼 보이게 두지 않는다.
+    """
+    today = config.now_kst().date().isoformat()
+    todays = [p for p in posts if str(p.get("verified_at") or "")[:10] == today]
+    if todays:
+        post = next((p for p in todays if _ssr_importance(p) == "S"), todays[0])
+        pid = _ssr_esc(post.get("id"))
+        source = _ssr_esc(post.get("source_name") or "공식 원문")
+        when = _ssr_mdhm(post.get("verified_at"))
+        return (
+            '<p class="hero-proof-top"><span class="hero-proof-live">'
+            '<span class="live-dot" aria-hidden="true"></span>오늘 확인된 속보</span>'
+            f'<span class="hero-proof-count">오늘 {len(todays)}건</span></p>'
+            f'<h2 class="hero-proof-title">{_ssr_esc(post.get("title"))}</h2>'
+            f'<p class="hero-proof-body">{_ssr_esc(_ssr_body(post, 1))}</p>'
+            f'<p class="hero-proof-foot"><span>{_ssr_grade_tag(post)} {source}'
+            f' <span class="dot" aria-hidden="true">·</span> {when} KST</span>'
+            f'<a href="#post-{pid}" data-open-post="{pid}">3초 결론 보기 →</a></p>'
+        )
+    return (
+        '<p class="hero-proof-top"><span class="hero-proof-live">'
+        '<span class="live-dot" aria-hidden="true"></span>오늘 확인된 속보</span>'
+        '<span class="aha-sample" id="heroProofSample">[예시]</span></p>'
+        '<h2 class="hero-proof-title">[예시] 오늘 확인된 속보가 이 자리에 표시됩니다</h2>'
+        '<p class="hero-proof-body">원문 출처와 확인 시각(KST)이 확인된 글만 올립니다. '
+        '지금은 오늘 확인된 글이 없어 예시로 보여 드립니다.</p>'
+        '<p class="hero-proof-foot"><span>출처·확인 시각은 원문 확인 후 표시</span>'
+        '<a href="#breaking">최신 속보 보기 →</a></p>'
+    )
 
 
 def render_home_html(source: str, preload: dict) -> str:
@@ -1488,6 +1658,7 @@ def render_home_html(source: str, preload: dict) -> str:
         "ticker": _ssr_ticker(ticker),
         "hero-main": _ssr_esc(hero.get("main") or HERO_DEFAULT_MAIN),
         "hero-sub": _ssr_esc(hero.get("sub") or HERO_DEFAULT_SUB),
+        "hero-proof": _ssr_hero_proof(posts),
         "featured": featured_html,
         "carousel": "".join(_ssr_story_card(p, active=(i == 0)) for i, p in enumerate(slides))
                     or ('<article class="story-card"><p class="story-label">확인 중</p>'
@@ -2775,13 +2946,18 @@ class Handler(BaseHTTPRequestHandler):
             tag = (qs.get("tag") or [None])[0]
             q = (qs.get("q") or [None])[0]
             importance = (qs.get("importance") or [None])[0]
+            # 거래소 공지 레이더(PR #42): topic=exchange-notice 로 업비트·빗썸·바이낸스 공지만 모은다.
+            topic = (qs.get("topic") or [None])[0]
+            if topic and not re.fullmatch(r"[a-z0-9-]{1,40}", str(topic)):
+                self._send_json({"ok": False, "error": "topic 형식이 올바르지 않습니다."}, 400)
+                return
             try:
                 limit = min(int((qs.get("limit") or ["50"])[0]), 200)
             except ValueError:
                 limit = 50
             with db.session() as conn:
                 posts = db.list_posts(conn, category=category, tag=tag, q=q, limit=limit,
-                                      importance=importance)
+                                      importance=importance, topic=topic)
                 counts = db.engagement_counts(conn, [int(p["id"]) for p in posts])
             items = []
             for post in posts:
@@ -3082,8 +3258,25 @@ class Handler(BaseHTTPRequestHandler):
                                                      if i.get("severity") == "bad"]))
             self._send_json({"ok": True, "count": len(drafts), "drafts": drafts})
             return
+        if route == "/api/calendar.ics":
+            # 공식 일정 허브 → 캘린더 앱 구독(PR #42). 구독 앱이 주기적으로 다시 받아 간다.
+            self._send_text(build_calendar_ics(), "text/calendar; charset=utf-8",
+                            cache="public, max-age=300")
+            return
         if route == "/api/calendar":
             self._send_json({"ok": True, **config.load_calendar()})
+            return
+        if route == "/api/event-reminders":
+            # 공식 일정 알림 예약 현황 — 로그인 회원 본인 것만(PR #42).
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인 후 알림을 예약할 수 있습니다."}, 401)
+                    return
+                reminders = db.list_event_reminders(conn, str(user.get("phone") or ""))
+            self._send_json({"ok": True, "count": len(reminders), "reminders": reminders,
+                             "lead_minutes": config.EVENT_REMINDER_LEAD_MINUTES})
             return
         if route == "/api/auth/channels":
             self._send_json({"ok": True, **authflow.delivery_status()})
@@ -3652,6 +3845,53 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "user": user})
             return
 
+        if route == "/api/event-reminders":
+            # 공식 일정 '발표 10분 전 알림 예약' 저장 — 로그인 회원만(비로그인은 가입 화면으로).
+            event_id = str(body.get("event_id") or "").strip()
+            if not event_id:
+                self._send_json({"ok": False, "code": "event_required",
+                                 "error": "예약할 일정을 골라 주세요."}, 400)
+                return
+            calendar = config.load_calendar()
+            event = next((e for e in (calendar.get("events") or []) if e.get("id") == event_id), None)
+            if not event:
+                self._send_json({"ok": False, "code": "event_not_found",
+                                 "error": "공식 일정에서 찾을 수 없는 일정입니다."}, 404)
+                return
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인 후 알림을 예약할 수 있습니다.",
+                                     "signup_url": f"signup.html?watch={urllib.parse.quote(str(event.get('watch') or event_id))}"}, 401)
+                    return
+                phone = str(user.get("phone") or "")
+                if (db.count_event_reminders(conn, phone) >= config.EVENT_REMINDER_MAX_PER_USER
+                        and not db.get_event_reminder(conn, phone, event_id)):
+                    self._send_json({"ok": False, "code": "too_many",
+                                     "error": f"일정 알림은 최대 {config.EVENT_REMINDER_MAX_PER_USER}개까지 예약할 수 있습니다."}, 400)
+                    return
+                reminder = db.upsert_event_reminder(
+                    conn, phone=phone, event_id=event_id,
+                    event_title=str(event.get("title") or ""),
+                    event_at=str(event.get("datetime_kst") or ""),
+                    lead_minutes=config.EVENT_REMINDER_LEAD_MINUTES,
+                    user_id=int(user["id"]),
+                )
+                if not reminder:
+                    self._send_json({"ok": False, "code": "event_passed",
+                                     "error": "이미 발표 시각이 지난 일정입니다."}, 400)
+                    return
+                has_push = bool(db.list_push_subscriptions(conn, active_only=True, phone=phone))
+            self._send_json({
+                "ok": True, "reminder": reminder,
+                "push_ready": has_push,
+                "message": (f"발표 {config.EVENT_REMINDER_LEAD_MINUTES}분 전에 이 기기 푸시로 알려드립니다."
+                            if has_push else
+                            f"예약을 저장했습니다. 이 기기 푸시를 켜면 발표 {config.EVENT_REMINDER_LEAD_MINUTES}분 전에 알림이 도착합니다."),
+            }, 200)
+            return
+
         if route == "/api/alerts":
             # 기존 가입자가 휴대폰 기준으로 타점 비상벨을 조회·변경한다.
             #   {phone, alert_rule: {metric, operator, threshold, label?}} → 설정/교체
@@ -3703,8 +3943,25 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_DELETE(self) -> None:  # noqa: N802
-        """운영자 댓글 삭제 — /api/admin/comments/<id> (대댓글 포함)"""
+        """운영자 댓글 삭제 — /api/admin/comments/<id> (대댓글 포함)
+        회원 일정 알림 예약 취소 — /api/event-reminders/<event_id>"""
         route = unquote(urlparse(self.path).path)
+        reminder_match = re.fullmatch(r"/api/event-reminders/([A-Za-z0-9._-]{1,80})", route)
+        if reminder_match:
+            if self._cross_origin():
+                self._send_json({"ok": False, "error": "cross-origin 요청은 허용하지 않습니다."}, 403)
+                return
+            event_id = reminder_match.group(1)
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인 후 예약을 취소할 수 있습니다."}, 401)
+                    return
+                removed = db.delete_event_reminder(conn, str(user.get("phone") or ""), event_id)
+            self._send_json({"ok": True, "event_id": event_id, "deleted": removed,
+                             "message": "일정 알림 예약을 취소했습니다."}, 200)
+            return
         match = re.fullmatch(r"/api/admin/comments/(\d+)", route)
         if not match:
             self._send_json({"ok": False, "error": "method not allowed"}, 405)

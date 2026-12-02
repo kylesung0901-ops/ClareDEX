@@ -27,9 +27,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261202v40">
-<script src="assets/track.js?v=20261202v40" defer></script>
-<script src="assets/push.js?v=20261202v40" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261202v42">
+<script src="assets/track.js?v=20261202v42" defer></script>
+<script src="assets/push.js?v=20261202v42" defer></script>
 </head>
 <body>
 
@@ -191,6 +191,7 @@
                   <li><span>김프</span><b data-metric="kimp_pct">—</b></li>
                   <li><span>공포탐욕</span><b data-metric="fng">—</b></li>
                   <li><span>롱 비율</span><b data-metric="long_pct">—</b></li>
+                  <li><span>펀딩비</span><b data-metric="funding_pct">—</b></li>
                 </ul>
                 <p class="alt-hint">선을 넘는 순간 푸시 한 건으로 알려드립니다. 고르지 않으면 타점 비상벨은 꺼진 채로 가입됩니다.</p>
                 <div class="alt-chips" id="alertChips" role="group" aria-label="타점 비상벨 프리셋"></div>
@@ -199,6 +200,7 @@
                     <option value="kimp_pct">김프</option>
                     <option value="fng">공포탐욕</option>
                     <option value="long_pct">롱 비율</option>
+                    <option value="funding_pct">펀딩비</option>
                   </select>
                   <select id="alertOperator" aria-label="조건 선택">
                     <option value=">=">이상 (≥)</option>
@@ -482,26 +484,28 @@
   const ALERT_METRICS = {
     kimp_pct: { label: "김프", full: "김치프리미엄", unit: "%", digits: 2, min: -50, max: 50 },
     fng: { label: "공포탐욕", full: "공포탐욕지수", unit: "", digits: 0, min: 0, max: 100 },
-    long_pct: { label: "롱 비율", full: "바이낸스 롱 비율", unit: "%", digits: 1, min: 0, max: 100 }
+    long_pct: { label: "롱 비율", full: "바이낸스 롱 비율", unit: "%", digits: 1, min: 0, max: 100 },
+    funding_pct: { label: "펀딩비", full: "바이낸스 펀딩비", unit: "%", digits: 4, min: -1, max: 1 }
   };
   const ALERT_PRESETS = [
     { id: "kimp_high", chip: "🔥 김프 +3.0% 이상", label: "김프 +3.0% 이상", metric: "kimp_pct", operator: ">=", threshold: 3.0 },
     { id: "kimp_low", chip: "❄️ 역프 -0.5% 이하", label: "역프 -0.5% 이하", metric: "kimp_pct", operator: "<=", threshold: -0.5 },
     { id: "fng_low", chip: "😱 공포탐욕 15 이하", label: "공포탐욕 15 이하", metric: "fng", operator: "<=", threshold: 15 },
     { id: "fng_high", chip: "🤑 공포탐욕 75 이상", label: "공포탐욕 75 이상", metric: "fng", operator: ">=", threshold: 75 },
-    { id: "long_high", chip: "⚖️ 롱 비율 65% 돌파", label: "롱 비율 65% 이상", metric: "long_pct", operator: ">=", threshold: 65.0 }
+    { id: "long_high", chip: "⚖️ 롱 비율 65% 돌파", label: "롱 비율 65% 이상", metric: "long_pct", operator: ">=", threshold: 65.0 },
+    { id: "funding_high", chip: "📈 펀딩비 +0.0300% 이상", label: "펀딩비 +0.0300% 이상", metric: "funding_pct", operator: ">=", threshold: 0.03 }
   ];
   const ALERT_COOLDOWN_MINUTES = 360;
   function fmtAlertValue(metric, value) {
     const meta = ALERT_METRICS[metric] || { digits: 2, unit: "" };
     if (value === null || value === undefined || value === "" || isNaN(Number(value))) return "—";
     const n = Number(value).toFixed(meta.digits);
-    return (metric === "kimp_pct" && Number(value) > 0 ? "+" : "") + n + meta.unit;
+    return ((metric === "kimp_pct" || metric === "funding_pct") && Number(value) > 0 ? "+" : "") + n + meta.unit;
   }
 
   /* --------------- 내 폰 잠금화면에 도착할 푸시 미리보기 (관심자산 + 타점 조건 실시간 반영) */
   /* 실제 값을 모르는 자리에는 ○ 를 둔다 — 예시를 실제 도착 기록처럼 보이게 하지 않는다 */
-  const SMS_VALUE_PLACEHOLDER = { kimp_pct: "+○.○○%", fng: "○○", long_pct: "○○.○%" };
+  const SMS_VALUE_PLACEHOLDER = { kimp_pct: "+○.○○%", fng: "○○", long_pct: "○○.○%", funding_pct: "+○.○○○○%" };
   function smsAssetLabel(keys) {
     if (!keys.length) return "";
     if (keys.length === 1) return keys[0];
@@ -849,7 +853,7 @@
     const metrics = (data && data.metrics) || {};
     const values = (data && data.values) || {};
     /* 정적 스냅샷(data/ticker.json)에는 metrics 가 없으므로 values 키로 대신한다 */
-    const valueKeys = { kimp_pct: ["kimp_pct", "kimchi_premium"], fng: ["fng", "fear_greed"], long_pct: ["long_pct"] };
+    const valueKeys = { kimp_pct: ["kimp_pct", "kimchi_premium"], fng: ["fng", "fear_greed"], long_pct: ["long_pct"], funding_pct: ["funding_pct"] };
     Object.keys(ALERT_METRICS).forEach((key) => {
       const cell = document.querySelector(`#alertNow b[data-metric="${key}"]`);
       if (!cell) return;
@@ -1287,6 +1291,13 @@
   function afterSignup(user, payload, savedAlert) {
     /* 가입 완료 — 퍼널의 마지막 단계(화면 이름만 남기고 번호·이름은 보내지 않는다) */
     try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage("signup_complete", { title: CTA_ID ? "cta:" + CTA_ID : "" }); } catch (e) { /* noop */ }
+    if (alertRule) {
+      try {
+        if (window.ClareDEXTrack && window.ClareDEXTrack.feature) {
+          window.ClareDEXTrack.feature("alert_rule_create", alertLabel(alertRule));
+        }
+      } catch (e) { /* noop */ }
+    }
     const list = (user && user.watchlist && user.watchlist.length ? user.watchlist : payload.watchlist) || [];
     /* 완료 화면 4단 다음 행동의 ② 관심종목 저장 확인 — 방금 저장한 종목을 그대로 보여준다 */
     const watchState = $("#nextWatchState");
