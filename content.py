@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import html
 import json
 import re
 
@@ -22,7 +23,8 @@ def sha256_url(url: str) -> str:
 
 
 def _clean(text: str | None) -> str:
-    return re.sub(r"\s+", " ", (text or "")).strip()
+    """공백 정리 + HTML 엔티티 해제 — 제목·본문에 `&middot;` `&amp;` 가 그대로 노출되지 않게 한다."""
+    return re.sub(r"\s+", " ", html.unescape(text or "")).strip()
 
 
 def _short(text: str, limit: int) -> str:
@@ -375,6 +377,17 @@ def josa_iga(name: str) -> str:
     return "이"
 
 
+def josa_eul(word: str) -> str:
+    """목적격 보조사(을/를) — 「제목」을 / 「공시」를 처럼 받침에 맞춰 고른다."""
+    text = _clean(word)
+    if not text:
+        return "를"
+    last = text[-1]
+    if "가" <= last <= "힣":
+        return "을" if (ord(last) - 0xAC00) % 28 else "를"
+    return "을" if last.isalnum() else "를"
+
+
 # 연준 보도자료 URL 의 경로 접두어는 발표 유형을 그대로 보여준다(추측이 아니라 원문 주소 기반).
 FED_URL_KINDS = {
     "bcreg": "은행 규제",
@@ -432,17 +445,167 @@ def sec_importance(form: str, items: list[str]) -> str:
     return "B"
 
 
-DART_MAJOR_KEYWORDS = (
-    "잠정", "실적", "유상증자", "무상증자", "전환사채", "신주인수권", "교환사채",
-    "최대주주", "횡령", "배임", "상장폐지", "불성실", "감사의견", "합병", "분할",
+# ---------------------------------------------------------------- 금감원 DART 국내 공시 (PR #38)
+# 시장이 바로 반응하는 공시만 S/A 로 올리고, 나머지(임원 거래계획·IR 개최 등)는 B 로 둔다.
+# (등급이 낮은 공시도 수집은 하되, 한 번에 발행하는 글 수에서 뒤로 밀린다)
+DART_S_GRADE_KEYWORDS = (
+    "상장폐지", "상장 폐지", "관리종목", "불성실공시", "감사의견", "의견거절", "범위제한",
+    "횡령", "배임", "회생절차", "파산",
 )
+DART_A_GRADE_KEYWORDS = (
+    "자기주식", "주식소각", "주식 소각", "유상증자", "무상증자", "전환사채", "신주인수권",
+    "교환사채", "잠정", "영업양수", "영업양도", "영업양수도", "합병", "분할",
+    "주요사항보고서", "타법인주식및출자증권", "소각결정", "최대주주 변경", "최대주주변경",
+    "단일판매", "공급계약",
+)
+# 시장이 보지 않는 반복 공시(최대주주등소유주식변동·임원 거래계획·IR 개최 등)는 B 로 둔다.
+DART_ROUTINE_KEYWORDS = (
+    "최대주주등소유주식변동", "임원ㆍ주요주주", "임원·주요주주", "기업설명회", "증권발행실적",
+    "주식등의대량보유", "의결권대리행사", "주주총회소집",
+)
+# 기존 이름 유지(다른 모듈·검증 스크립트가 참조한다)
+DART_MAJOR_KEYWORDS = DART_S_GRADE_KEYWORDS + DART_A_GRADE_KEYWORDS
+
+# 주요 대기업·관심종목 — 공시 회사명에 이 이름이 들어가면 태그를 붙여 피드에서 바로 찾을 수 있게 한다.
+DART_WATCH_COMPANIES: dict[str, tuple[str, ...]] = {
+    "삼성전자": ("삼성전자", "005930"),
+    "SK하이닉스": ("SK하이닉스", "하이닉스", "000660"),
+    "현대차": ("현대자동차", "현대차", "005380"),
+    "LG에너지솔루션": ("LG에너지솔루션", "엘지에너지솔루션", "373220"),
+    "NAVER": ("NAVER", "네이버", "035420"),
+    "카카오": ("카카오", "035720"),
+    "셀트리온": ("셀트리온", "068270"),
+    "기아": ("기아", "000270"),
+    "삼성바이오로직스": ("삼성바이오로직스", "207940"),
+    "LG화학": ("LG화학", "051910"),
+    "POSCO홀딩스": ("POSCO홀딩스", "포스코홀딩스", "005490"),
+    "현대모비스": ("현대모비스", "012330"),
+    "삼성SDI": ("삼성SDI", "006400"),
+    "KB금융": ("KB금융", "105560"),
+    "신한지주": ("신한지주", "055550"),
+    "삼성물산": ("삼성물산", "028260"),
+    "HD현대중공업": ("HD현대중공업", "329180"),
+    "한화에어로스페이스": ("한화에어로스페이스", "012450"),
+    "두산에너빌리티": ("두산에너빌리티", "034020"),
+    "LG전자": ("LG전자", "066570"),
+}
+
+DART_MARKET_LABELS = {
+    "유가": "코스피",
+    "코스닥": "코스닥",
+    "코넥스": "코넥스",
+    "기타": "기타법인",
+}
 
 
 def dart_importance(report: str) -> str:
-    text = report or ""
-    if any(k in text for k in DART_MAJOR_KEYWORDS):
+    """공시명으로 S/A/B 를 정한다 — 상장폐지·감사의견·횡령은 S, 자본·지배구조·실적은 A."""
+    text = _clean(report)
+    if any(k in text for k in DART_ROUTINE_KEYWORDS):
+        return "B"
+    if any(k in text for k in DART_S_GRADE_KEYWORDS):
+        return "S"
+    if any(k in text for k in DART_A_GRADE_KEYWORDS):
         return "A"
     return "B"
+
+
+def dart_is_major(report: str) -> bool:
+    """시장이 바로 볼 공시인지(본문까지 읽어 볼 가치가 있는지)."""
+    return dart_importance(report) != "B"
+
+
+def dart_company_tags(corp: str) -> list[str]:
+    """주요 대기업·관심종목이면 그 이름을 태그로 돌려준다(아니면 빈 목록)."""
+    name = _clean(corp)
+    out: list[str] = []
+    for label, aliases in DART_WATCH_COMPANIES.items():
+        if any(alias and alias in name for alias in aliases):
+            out.append(label)
+    return out
+
+
+def dart_impact_line(corp: str, report: str, market_label: str) -> str:
+    """공시 종류별 '그래서 무엇을 보면 되는지' 한 줄 — 원문에 없는 수치는 넣지 않는다."""
+    who = f"{corp}({market_label})" if market_label else corp
+    text = _clean(report)
+    if any(k in text for k in ("상장폐지", "관리종목", "감사의견", "횡령", "배임", "회생절차", "파산")):
+        return (f"{who}의 상장 유지·거래정지와 관련된 공시로, 해당 종목의 거래 가능성과 "
+                f"같은 시장 종목 수급에 영향을 줄 수 있습니다.")
+    if any(k in text for k in ("자기주식", "주식소각", "주식 소각", "소각결정")):
+        return (f"{who}의 자기주식 취득·소각 공시로, 유통 주식 수 변화가 주당 가치와 "
+                f"수급에 영향을 줄 수 있습니다.")
+    if any(k in text for k in ("유상증자", "무상증자", "전환사채", "신주인수권", "교환사채")):
+        return (f"{who}의 자본 조달·주식 발행 공시로, 주식 희석과 조달 자금의 사용처가 "
+                f"수급과 주가에 영향을 줄 수 있습니다.")
+    if any(k in text for k in ("단일판매", "공급계약")):
+        return (f"{who}의 단일판매·공급계약 공시로, 계약 규모가 향후 매출 추정과 "
+                f"해당 업종 수급에 영향을 줄 수 있습니다.")
+    if "잠정" in text:
+        return (f"{who}의 잠정 실적 공시로, 공개된 매출·영업이익이 시장 기대와 비교되며 "
+                f"주가에 직접 영향을 줄 수 있습니다.")
+    if any(k in text for k in ("영업양수", "영업양도", "합병", "분할")):
+        return (f"{who}의 사업 구조 변경 공시로, 매출 구성과 지배구조 변화가 "
+                f"밸류에이션 가정에 영향을 줄 수 있습니다.")
+    if "최대주주" in text:
+        return (f"{who}의 최대주주·지분 변동 공시로, 지배구조와 오버행(잠재 매도 물량) "
+                f"해석에 영향을 줄 수 있습니다.")
+    return (f"{who}의 공시로, 해당 종목과 같은 업종 수급에 영향을 줄 수 있습니다.")
+
+
+# 공시 원문 표에서 사건을 보여 주는 값 — 큰 금액·주식수·비율.
+DART_AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{3}){2,}(?:\.\d+)?")
+DART_UNIT_RE = re.compile(r"(?:원|주|비율|금액|가액|수량|주식수|%)")
+
+
+def _tidy_fact(text: str) -> str:
+    """표에서 잘라 낸 수치 문장의 꼬리(행 번호 `3.`, 끝 구두점)를 덜어 낸다."""
+    cleaned = re.sub(r"\s+\d{1,2}\.\s*$", "", str(text or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" …·-—,.")
+    return cleaned
+
+
+def dart_key_numbers(text: str, limit: int = 2) -> list[str]:
+    """공시 본문에서 사건을 보여 주는 문장을 고른다(큰 금액·주식수·비율이 있는 문장 우선).
+
+    `176조의 2` 처럼 사건과 무관한 법령 번호에 점수를 주지 않도록, 세 자리 쉼표가 들어간
+    금액 표기와 단위(원·주·비율·%)를 기준으로 고른다.
+    """
+    body = _clean(text)
+    if not body:
+        return []
+    scored: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    for sentence in split_sentences(body):
+        if len(sentence) > 400:
+            continue
+        if _is_contact_junk(sentence) or boilerplate_hits(sentence):
+            continue
+        key = normalize_sentence(sentence)
+        if not key or key in seen:
+            continue
+        score = (3 * len(DART_AMOUNT_RE.findall(sentence))
+                 + 2 * len(re.findall(r"\d+(?:\.\d+)?\s*%", sentence))
+                 + len(DART_UNIT_RE.findall(sentence)))
+        if score <= 0:
+            continue
+        seen.add(key)
+        scored.append((score, sentence))
+    if not scored:
+        return fact_sentences(text, limit)
+    scored.sort(key=lambda pair: -pair[0])
+    out: list[str] = []
+    for _, sentence in scored[:limit]:
+        # 표가 한 문장으로 붙어 있으면 숫자 주변만 잘라 낸다(예: "계약금액 총액(원) 7,096,800,000 최근 매출액(원) …").
+        amount = DART_AMOUNT_RE.search(sentence) or re.search(r"\d+(?:\.\d+)?\s*%", sentence)
+        if amount and len(sentence) > 80:
+            piece = _window_around(sentence, amount.start(), amount.end(), room=45)
+        else:
+            piece = _short(sentence, 150)
+        piece = _tidy_fact(piece)
+        if piece and piece not in out:
+            out.append(piece)
+    return out
 
 
 def classify_post_importance(post: dict) -> str:
@@ -467,6 +630,8 @@ def classify_post_importance(post: dict) -> str:
         return sec_importance(form, items)
     if "DART" in source:
         return dart_importance(title)
+    if topic == "exchange-notice":
+        return exchange_notice_importance(exchange_notice_kind(title) or "general", title)
     return config.IMPORTANCE_DEFAULT
 
 
@@ -825,37 +990,36 @@ def sec_post(company: dict, filing: dict, verified_at: str, source_text: str = "
                          source_state=source_state)
 
 
-# ---------------------------------------------------------------- OpenDART (키 있을 때만)
-
+# ---------------------------------------------------------------- 금감원 DART (OpenDART · 오늘의 공시 RSS)
 
 def dart_post(row: dict, verified_at: str, source_text: str = "") -> dict:
-    """OpenDART 공시 1건 → 글. 공시 원문(뷰어)에서 읽은 수치만 핵심 수치로 쓴다."""
+    """DART 공시 1건 → 글.
+
+    OpenDART API 행(corp_name·report_nm·rcept_no·rcept_dt)과 '오늘의 공시' RSS 행이 같은 모양으로
+    들어온다. 본문(공시 원문 뷰어)에서 읽은 수치만 핵심 수치로 쓰고, 못 읽으면 초안으로 보류한다.
+    """
     corp = _clean(row.get("corp_name"))
     report = _clean(row.get("report_nm"))
     rcept_no = _clean(row.get("rcept_no"))
     rcept_dt = _clean(row.get("rcept_dt"))
-    url = f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}"
-    published = None
-    if re.fullmatch(r"\d{8}", rcept_dt):
+    market = _clean(row.get("market"))
+    market_label = DART_MARKET_LABELS.get(market, "")
+    url = _clean(row.get("link")) or f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}"
+
+    published = row.get("published_kst")
+    if not published and re.fullmatch(r"\d{8}", rcept_dt):
         from datetime import datetime
 
         published = datetime.strptime(rcept_dt, "%Y%m%d").replace(tzinfo=config.KST)
     published_label = config.fmt_kst(published, "%Y-%m-%d %H:%M") if published else "접수일 미확인"
 
-    if "정기" in report or "사업보고서" in report or "분기보고서" in report or "반기보고서" in report:
-        impact_line = (f"{corp}의 정기보고서로, 같은 업종 종목과 코스피·코스닥 수급에 영향을 줄 수 있습니다. "
-                       f"매출·영업이익의 직전 보고서 대비 변화가 확인 포인트입니다.")
-        assets = [corp, "국내주식", "코스피·코스닥"]
-    elif "주요사항" in report:
-        impact_line = (f"{corp}의 주요사항보고서로, 자본·지배구조 변화가 해당 종목과 업종 수급에 "
-                       f"영향을 줄 수 있습니다.")
-        assets = [corp, "국내주식", "업종 수급"]
-    else:
-        impact_line = (f"{corp}의 공시로, 해당 종목과 업종 수급에 영향을 줄 수 있습니다.")
-        assets = [corp, "국내주식"]
+    major_tags = dart_company_tags(corp)
+    assets = [corp, "국내주식"] + ([market_label] if market_label else [])
+    numbers = dart_key_numbers(source_text, 2)
 
-    numbers = fact_sentences(source_text, 2)
-    conclusion = f"{corp}가 {published_label} 금융감독원 전자공시(DART)에 「{report}」을 공시했습니다."
+    where = f"{market_label} " if market_label else ""
+    conclusion = (f"{corp}{josa_iga(corp)} {published_label} KST에 금융감독원 전자공시(DART)에 "
+                  f"{where}「{report}」{josa_eul(report)} 공시했습니다.")
     if not source_text.strip():
         source_state = "unreadable"
     else:
@@ -864,16 +1028,199 @@ def dart_post(row: dict, verified_at: str, source_text: str = "") -> dict:
     post = {
         "title": f"{corp} {report}",
         "category": "kr-stock",
-        "source_name": "금융감독원 OpenDART",
-        "source_grade": config.SOURCE_GRADES["filing"],
+        "source_name": "금감원 DART",
+        "source_grade": config.SOURCE_GRADES["primary"],
         "source_url": url,
         "source_hash": sha256_url(url),
         "verified_at": verified_at,
-        "market_impact": impact_line,
-        "tags": list(dict.fromkeys([corp, "국내주식", "공시"])),
+        "market_impact": dart_impact_line(corp, report, market_label),
+        "tags": list(dict.fromkeys(
+            [corp, "국내주식", "공시"] + ([market_label] if market_label else []) + major_tags)),
         "published_at": config.iso_kst(published) if published else None,
-        "topic": "filing",
+        "topic": "kr-filing",
         "importance": dart_importance(report),
+    }
+    return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
+                         source_state=source_state)
+
+
+# ---------------------------------------------------------------- 거래소 공지 (업비트·빗썸·바이낸스, PR #38)
+# 거래지원(상장) · 거래지원 종료(상장폐지) · 입출금 중단/재개 · 네트워크 업그레이드처럼
+# 시장 영향이 큰 공지만 고른다. 이벤트·에어드랍·점검 완료 안내는 수집 단계에서 버린다.
+
+EXCHANGE_NAMES = {"upbit": "업비트", "bithumb": "빗썸", "binance": "바이낸스"}
+
+EXCHANGE_KIND_LABELS = {
+    "listing": "거래지원(상장)",
+    "delisting": "거래지원 종료(상장폐지)",
+    "deposit_withdrawal": "입출금 중단·재개",
+    "network_upgrade": "네트워크 업그레이드",
+    "maintenance": "점검·서비스 중단",
+    "trading_warning": "거래 유의 종목",
+    "general": "거래소 공지",
+}
+
+# 순서가 중요하다 — 상장폐지 → 유의 종목 → 상장 → 네트워크 → 점검 → 입출금 순으로 먼저 맞는 것을 고른다.
+# ("네트워크 업그레이드로 인한 입출금 중단"은 네트워크 업그레이드로 분류한다)
+EXCHANGE_KIND_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("delisting", ("거래지원 종료", "거래 지원 종료", "상장폐지", "상장 폐지", "delist",
+                   "will remove", "removal of spot trading pairs", "remove trading pairs")),
+    ("trading_warning", ("유의 종목", "유의 촉구", "investment warning", "monitoring tag")),
+    ("listing", ("신규 거래지원", "거래지원 개시", "거래 지원", "디지털 자산 추가", "마켓 추가",
+                 "will list", "new cryptocurrency listing", "trading pair")),
+    ("network_upgrade", ("네트워크 업그레이드", "network upgrade", "hard fork", "contract swap",
+                         "토큰 스왑", "메인넷 전환")),
+    ("maintenance", ("시스템 점검", "서버 점검", "정기 점검", "system maintenance",
+                     "scheduled upgrade", "order types will be cancelled")),
+    ("deposit_withdrawal", ("입출금", "출금 일시", "입금 일시", "deposit", "withdrawal",
+                            "wallet maintenance")),
+)
+
+# 끝난 점검·종료된 공지는 타임라인에서 제외한다.
+EXCHANGE_HARD_SKIP = ("(완료", "완료)", "점검 완료", "종료)", "(종료")
+# 홍보성 문구 — 시장 이벤트 키워드가 하나도 없을 때만 의미가 있다.
+EXCHANGE_SOFT_SKIP = ("이벤트", "에어드랍", "경품", "미션", "챌린지", "프로모션", "수수료 할인",
+                      "event", "airdrop", "promotion", "campaign", "quiz", "learn & earn", "reward")
+
+
+TICKER_PAREN_RE = re.compile(r"\(([A-Z][A-Z0-9]{1,9})\)")
+# 자산이 아니라 시간대·기술 약어인 괄호 표기.
+EXCHANGE_NON_ASSET_TOKENS = {"UTC", "GMT", "KST", "API", "FAQ", "SEO", "VASP", "IOS", "ANDROID"}
+USDT_PAIR_RE = re.compile(r"\b([A-Z0-9]{2,10}USDT)\b")
+KR_TIME_RE = re.compile(r"\d{1,2}/\d{1,2}(?:\s*\d{1,2}:\d{2})?")
+ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+PCT_RE = re.compile(r"\d+(?:\.\d+)?\s*%")
+
+
+def exchange_notice_kind(title: str, category: str = "") -> str | None:
+    """공지 제목으로 종류를 정한다. 시장 영향이 큰 종류가 아니면 None(=수집하지 않음)."""
+    text = _clean(title)
+    lowered = text.lower()
+    if not text:
+        return None
+    if any(mark in text for mark in EXCHANGE_HARD_SKIP):
+        return None
+    if any(word in _clean(category) for word in ("이벤트", "Event")):
+        return None
+    for kind, keywords in EXCHANGE_KIND_RULES:
+        if any(word.lower() in lowered for word in keywords):
+            return kind
+    return None
+
+
+def exchange_notice_importance(kind: str, title: str = "") -> str:
+    """상장·상폐는 S, 입출금 제한·네트워크·점검·유의 종목은 A."""
+    if kind in ("listing", "delisting"):
+        return "S"
+    if kind in ("deposit_withdrawal", "network_upgrade", "maintenance", "trading_warning"):
+        return "A"
+    return config.IMPORTANCE_DEFAULT
+
+
+def exchange_assets(title: str) -> list[str]:
+    """공지 제목에서 대상 자산(티커)을 골라 낸다 — 괄호 표기 → USDT 페어 순."""
+    text = _clean(title)
+    found: list[str] = []
+    for match in TICKER_PAREN_RE.finditer(text):
+        token = match.group(1).strip()
+        if token and token not in found and token not in EXCHANGE_NON_ASSET_TOKENS:
+            found.append(token)
+    if not found:
+        for match in USDT_PAIR_RE.finditer(text):
+            token = match.group(1).strip()
+            if token not in found and token not in EXCHANGE_NON_ASSET_TOKENS:
+                found.append(token)
+    return found[:6]
+
+
+def exchange_key_numbers(title: str, source_text: str = "") -> list[str]:
+    """공지 제목의 일시·비율 → 본문 수치 순으로 핵심 수치를 고른다."""
+    text = _clean(title)
+    found: list[str] = []
+    for pattern in (KR_TIME_RE, ISO_DATE_RE, PCT_RE):
+        for match in pattern.finditer(text):
+            token = match.group(0).strip()
+            if token and token not in found:
+                found.append(token)
+    if not found:
+        found = fact_sentences(source_text, 1)
+    return found[:3]
+
+
+def exchange_notice_post(item: dict, verified_at: str, source_text: str = "") -> dict:
+    """거래소 공지 1건 → 코인 글.
+
+    item: exchange(upbit/bithumb/binance) · title · url · published_kst · notice_id · category
+    제목·공지 시각은 거래소 공식 피드에서 확인한 값이고, 본문을 읽었으면 그 수치를 핵심 수치로 보탠다.
+    """
+    exchange = str(item.get("exchange") or "").strip().lower()
+    exchange_name = EXCHANGE_NAMES.get(exchange, exchange or "거래소")
+    title = _clean(item.get("title"))
+    url = _clean(item.get("url"))
+    published = item.get("published_kst")
+    kind = _clean(item.get("kind")) or exchange_notice_kind(title, _clean(item.get("category"))) or "general"
+    label = EXCHANGE_KIND_LABELS.get(kind, "거래소 공지")
+    assets = exchange_assets(title) or exchange_assets(source_text[:1200])
+    numbers = exchange_key_numbers(title, source_text)
+    when = config.fmt_kst(published, "%Y-%m-%d %H:%M") if published else None
+
+    head = (f"{exchange_name}{josa_iga(exchange_name)} {when} KST에 「{title}」{josa_eul(title)} 공지했습니다."
+            if when else
+            f"{exchange_name}{josa_iga(exchange_name)} 「{title}」{josa_eul(title)} 공지했습니다(공지 시각 미확인).")
+    asset_label = " · ".join(assets)
+    tails = {
+        "listing": (f"{asset_label}의 신규 거래지원(상장) 일정을 알리는 공지입니다." if asset_label
+                    else "신규 거래지원(상장) 일정을 알리는 공지입니다."),
+        "delisting": (f"{asset_label}의 거래지원 종료(상장폐지) 일정을 알리는 공지입니다." if asset_label
+                      else "거래지원 종료(상장폐지) 일정을 알리는 공지입니다."),
+        "deposit_withdrawal": (f"{asset_label}의 입출금 중단·재개 일정을 알리는 공지입니다." if asset_label
+                               else "입출금 중단·재개 일정을 알리는 공지입니다."),
+        "network_upgrade": (f"{asset_label}의 네트워크 업그레이드에 따른 입출금 일정 공지입니다." if asset_label
+                            else "네트워크 업그레이드에 따른 입출금 일정 공지입니다."),
+        "maintenance": (f"{asset_label}의 점검·서비스 중단 일정 공지입니다." if asset_label
+                        else "점검·서비스 중단 일정 공지입니다."),
+        "trading_warning": (f"{asset_label}의 거래 유의 종목 지정 공지입니다." if asset_label
+                            else "거래 유의 종목 지정 공지입니다."),
+        "general": f"{exchange_name}의 {label} 공지입니다.",
+    }
+    conclusion = f"{head} {tails.get(kind, tails['general'])}"
+
+    impacts = {
+        "listing": (f"{asset_label}의 신규 거래 개시로 유동성과 가격 발견에 영향을 줄 수 있고, "
+                    f"같은 섹터 자산의 수급에도 영향을 줄 수 있습니다."),
+        "delisting": (f"{asset_label}의 거래지원 종료로 보유자의 매도·출금 경로와 가격에 "
+                      f"영향을 줄 수 있습니다."),
+        "deposit_withdrawal": (f"{asset_label} 입출금 제한으로 국내외 가격 차이와 단기 수급에 "
+                               f"영향을 줄 수 있습니다."),
+        "network_upgrade": (f"{asset_label} 입출금 일정 변동으로 단기 수급과 가격 괴리에 "
+                            f"영향을 줄 수 있습니다."),
+        "maintenance": (f"{asset_label} 거래·입출금 일시 중단으로 단기 주문과 수급에 "
+                        f"영향을 줄 수 있습니다."),
+        "trading_warning": (f"{asset_label}의 거래 유의 종목 지정으로 투자 경계가 높아져 "
+                            f"수급에 영향을 줄 수 있습니다."),
+    }
+    impact = impacts.get(kind) or f"{exchange_name}의 공지로, 관련 자산 수급에 영향을 줄 수 있습니다."
+    if not numbers and when:
+        numbers = [f"공지 {config.fmt_kst(published, '%m/%d %H:%M')}"]
+
+    source_state = "ok" if (numbers and (assets or kind != "general")) else "no_numbers"
+    tags = list(dict.fromkeys(
+        assets + [exchange_name, "거래소 공지", "코인", label]))
+
+    post = {
+        "title": (title if title.lower().startswith(exchange_name.lower())
+                  else f"{exchange_name} {title}"),
+        "category": "coin",
+        "source_name": exchange_name,
+        "source_grade": config.SOURCE_GRADES["exchange_official"],
+        "source_url": url,
+        "source_hash": sha256_url(url),
+        "verified_at": verified_at,
+        "market_impact": impact,
+        "tags": tags,
+        "published_at": config.iso_kst(published) if published else None,
+        "topic": "exchange-notice",
+        "importance": exchange_notice_importance(kind, title),
     }
     return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
                          source_state=source_state)

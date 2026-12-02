@@ -46,6 +46,25 @@ DISCLAIMER = (
     "수익 보장이 아닙니다. 투자 판단과 그 결과에 대한 책임은 투자자 본인에게 있습니다."
 )
 
+# ---------------------------------------------------------------- 국내 공시 · 거래소 공지 (PR #38)
+# OpenDART 키가 있으면 API 를 먼저 쓰고, 없으면 금감원 DART '오늘의 공시' RSS 로 수집한다.
+# (모듈 임포트 시점에는 .env 를 아직 읽지 않으므로, 실제 조회는 dart_api_key() 로 한다)
+DART_API_KEY = os.environ.get("DART_API_KEY", "").strip()
+DART_RSS_URL = "https://dart.fss.or.kr/api/todayRSS.xml"
+DART_MAIN_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}"
+DART_VIEWER_URL = "https://dart.fss.or.kr/report/viewer.do"
+DART_REPORT_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}"
+# 거래소 공지 — 실제 응답을 확인한 공식 엔드포인트만 둔다(2026-12-02 확인).
+UPBIT_ANNOUNCEMENTS_URL = "https://api-manager.upbit.com/api/v1/announcements"
+UPBIT_NOTICE_CATEGORIES = ("trade", "wallet", "maintenance")   # 거래 · 입출금 · 점검
+UPBIT_NOTICE_URL = "https://upbit.com/service_center/notice?id={id}"
+BITHUMB_NOTICE_API = "https://api.bithumb.com/v1/notices"
+BINANCE_ARTICLE_LIST_API = "https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query"
+BINANCE_ARTICLE_DETAIL_API = "https://www.binance.com/bapi/composite/v1/public/cms/article/detail/query"
+BINANCE_ARTICLE_URL = "https://www.binance.com/en/support/announcement/detail/{code}"
+# 시장 영향이 큰 공지만 고르는 카탈로그: 신규 상장 / 상장폐지 / 점검·네트워크
+BINANCE_NOTICE_CATALOGS = (48, 161, 157)
+
 SEC_USER_AGENT = "ClareDEX AdminContact@claredex.com"
 HTTP_USER_AGENT = "ClareDEX/1.0 (AdminContact@claredex.com)"
 HTTP_TIMEOUT = 12
@@ -125,6 +144,7 @@ SOURCE_GRADES = {
     "primary": "1차 공식",
     "filing": "전자공시",
     "exchange": "거래소",
+    "exchange_official": "거래소 공식",
     "market": "시장 데이터",
 }
 
@@ -143,6 +163,11 @@ def load_env() -> None:
         value = value.strip().strip("'").strip('"')
         if key and key not in os.environ:
             os.environ[key] = value
+
+
+def dart_api_key() -> str:
+    """.env 까지 반영한 OpenDART 인증키(구 이름 OPENDART_API_KEY 도 계속 인정)."""
+    return (os.environ.get("DART_API_KEY") or os.environ.get("OPENDART_API_KEY") or "").strip()
 
 
 def now_kst() -> datetime:
