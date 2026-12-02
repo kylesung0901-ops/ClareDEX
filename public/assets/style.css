@@ -694,15 +694,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
   margin: 24px 0 0; font-size: 11px; color: #8b8f98; line-height: 1.9;
 }
 .compliance strong { color: #6b7078; font-weight: 600; }
-/* 유사투자자문업 3종 고지 — 푸터·가입 완료·Pro 카드에서 눈에 띄게 (P0) */
-.compliance-notice {
-  margin: 22px 0 0; padding: 11px 13px;
-  font-size: 11.5px; font-weight: 600; line-height: 1.75; color: #5c4a16;
-  background: rgba(242, 201, 76, 0.1);
-  border: 1px solid rgba(154, 123, 34, 0.28); border-left: 3px solid rgba(154, 123, 34, 0.7);
-  border-radius: 8px; letter-spacing: -0.005em; word-break: keep-all;
-}
-.plan-col.pro .compliance-notice { margin: 14px 0 0; font-size: 11px; }
 .footer-bottom {
   display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
   margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line);

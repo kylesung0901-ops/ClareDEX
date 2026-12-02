@@ -367,7 +367,8 @@ class StaticMarkupTest(unittest.TestCase):
         self.assertIn('rel="canonical"', self.post_html)
         self.assertIn("application/ld+json", self.post_html)
         self.assertIn("3초 결론", self.post_html)
-        self.assertIn("{{NOTICE}}", self.post_html)
+        self.assertNotIn("{{NOTICE}}", self.post_html)
+        self.assertIn("{{COMPLIANCE}}", self.post_html)
 
 
 class PostPageRenderTest(unittest.TestCase):
@@ -416,7 +417,7 @@ class PostPageRenderTest(unittest.TestCase):
         self.assertIn("2026-11-23 22:10 KST", html)  # 원문 발표 시각
         self.assertIn("2026-11-23 22:57 KST", html)  # 확인 시각
         self.assertIn("48분", html)                  # 게시 지연 (22:10 → 22:57:54 = 47.9분)
-        self.assertIn(NOTICE, html)
+        self.assertNotIn(NOTICE, html)
 
     def test_meta_canonical_and_jsonld(self) -> None:
         html = self._page()
@@ -521,7 +522,7 @@ class HttpTest(unittest.TestCase):
         html = raw.decode("utf-8")
         self.assertIn("3초 결론", html)
         self.assertIn("기준금리 3.50%", html)
-        self.assertIn(NOTICE, html)
+        self.assertNotIn(NOTICE, html)
         canonical = re.search(r'<link rel="canonical" href="([^"]+)">', html).group(1)
         self.assertTrue(canonical.endswith(f"/p/{self.post_id}"), canonical)
         # 슬러그가 붙은 주소도 같은 글·같은 canonical

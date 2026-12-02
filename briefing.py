@@ -43,11 +43,6 @@ UPBIT_MINUTE = "https://api.upbit.com/v1/candles/minutes/{unit}"
 RECAP_OFFSETS = (0, 10, 60, 1440)
 RECAP_OFFSET_LABELS = {0: "발표 직후", 10: "10분", 60: "1시간", 1440: "24시간"}
 
-NOTICE_LINES = (
-    "웨일파트너스는 유사투자자문업 신고를 준비 중이며 정식 금융투자업자가 아닙니다.",
-    "1:1 개별 투자상담과 자금운용(일임)은 제공하지 않습니다.",
-    "원금 손실이 발생할 수 있으며 투자 판단과 손실은 투자자 본인에게 귀속됩니다.",
-)
 BRIEFING_DISCLAIMER = ("모든 회원에게 같은 형식으로 보내는 정보 요약입니다. "
                        "개별 종목 조언·매수·매도 제안이 아닙니다.")
 STATS_DISCLAIMER = "과거 사례이며 미래를 예측하지 않습니다."
@@ -578,7 +573,7 @@ def build_briefing(conn, *, user: dict | None = None, market: dict | None = None
             "streak_badge": _streak_badge(streak),
             "note": "확인한 날이 이어지면 배지로만 표시합니다. 포인트·혜택·거래 유도는 없습니다.",
         },
-        "notices": list(NOTICE_LINES),
+        "notices": [],
         "disclaimer": BRIEFING_DISCLAIMER,
         "briefing_subscribed": bool(user and int(user.get("briefing_subscribed") or 0)),
     }
@@ -640,7 +635,7 @@ def build_weekly_report(conn, now: datetime | None = None) -> dict:
                       "end": (next_end - timedelta(days=1)).strftime("%Y-%m-%d"),
                       "items": next_events},
         "disclaimer": REPORT_DISCLAIMER,
-        "notices": list(NOTICE_LINES),
+        "notices": [],
         "track_note": "weekly_report_open",
     }
 

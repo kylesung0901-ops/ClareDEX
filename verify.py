@@ -434,10 +434,10 @@ def server_checks(port: int) -> None:
         b_status, _, b_raw = http(base + "/api/briefing")
         b_data = json.loads(b_raw.decode("utf-8")) if b_status == 200 else {}
         check(b_status == 200 and b_data.get("format_title") == "오늘 확인할 항목"
-              and len(b_data.get("notices") or []) == 3
+              and len(b_data.get("notices") or []) == 0
               and len(b_data.get("checklist", {}).get("items") or []) == 3
               and len(b_data.get("indicators") or []) == 3,
-              "GET /api/briefing: 같은 포맷 · 3종 고지 · 확인 3칸 · 지표 3칸",
+              "GET /api/briefing: 같은 포맷 · 고지 목록 비움(박스 제거) · 확인 3칸 · 지표 3칸",
               f"밤사이 {(b_data.get('overnight') or {}).get('count')}건")
         w_status, _, w_raw = http(base + "/api/weekly-report")
         w_data = json.loads(w_raw.decode("utf-8")) if w_status == 200 else {}
@@ -526,13 +526,24 @@ def server_checks(port: int) -> None:
         check('id="reactions"' in html and 'id="commentForm"' in html and "답글" in html,
               "상세 모달 반응 버튼·댓글/대댓글 폼")
 
-        # --- PR #40 (P0): 유사투자자문업 3종 고지 · 금지 문구 · 예시 표기 · D-day SSR · gzip
+        # --- PR #47: 유사투자자문업 3종 고지 박스 제거 (운영자가 문구를 직접 넣을 예정) · 금지 문구 · 예시 표기 · D-day SSR · gzip
         NOTICE_40 = ("웨일파트너스(유사투자자문업 신고 준비 중 · 정식 금융투자업자 아님) · "
                      "1:1 개별 투자상담 및 자금운용 불가 · 원금 손실 가능하며 투자 판단과 손실은 투자자 본인에게 귀속됩니다.")
         signup_static = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
-        check(html.count(NOTICE_40) >= 2 and signup_static.count(NOTICE_40) >= 2,
-              "유사투자자문업 3종 고지 — 메인 푸터·Pro 카드 · 가입 완료·가입 푸터",
-              f"index {html.count(NOTICE_40)} · signup {signup_static.count(NOTICE_40)}")
+        notice_counts = {"index": html.count(NOTICE_40), "signup": signup_static.count(NOTICE_40),
+                         "briefing": brief_static.count(NOTICE_40)}
+        check(not any(notice_counts.values())
+              and "compliance-notice" not in html and "compliance-notice" not in signup_static
+              and "compliance-notice" not in brief_static
+              and "유사투자자문업 신고 준비 중" not in html
+              and "유사투자자문업 신고 준비 중" not in signup_static
+              and "유사투자자문업 신고" not in brief_static,
+              "유사투자자문업 3종 고지 박스 제거 — 메인·가입·브리핑에 없음",
+              f"index {notice_counts['index']} · signup {notice_counts['signup']} · briefing {notice_counts['briefing']}")
+        check("클레어덱스가 제공하는 모든 정보는" in html
+              and "클레어덱스가 제공하는 모든 정보는" in signup_static
+              and "고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)" in html,
+              "일반 정보 고지·고객지원 문구는 그대로 유지")
         banned_40 = ("이 발표 해석 물어보기", "이 발표 해석까지 직접 물어보세요")
         leftover = [w for w in banned_40 if w in html or w in signup_static]
         check(not leftover, "발표 해석 문의 문구 삭제", ", ".join(leftover) or "남은 문구 없음")
@@ -561,8 +572,8 @@ def server_checks(port: int) -> None:
             check(p_status == 200 and "text/html" in p_headers.get("Content-Type", "")
                   and "3초 결론" in post_html and "영향 자산" in post_html
                   and "원문 발표 시각" in post_html and "게시 지연" in post_html
-                  and NOTICE_40 in post_html,
-                  "GET /p/<id> 글 페이지: 3초 결론·영향 자산·원문 시각·게시 지연·3종 고지",
+                  and NOTICE_40 not in post_html,
+                  "GET /p/<id> 글 페이지: 3초 결론·영향 자산·원문 시각·게시 지연·고지 박스 없음",
                   f"HTTP {p_status} · #{pid}")
             check(f'<link rel="canonical" href="{permalink}">' in post_html
                   and 'property="og:type" content="article"' in post_html
@@ -765,8 +776,8 @@ def server_checks(port: int) -> None:
               and "(1인 1계정 본인 확인)" in signup_html
               and "id=\"smsCode\"" in signup_html and "인증번호 6자리" in signup_html,
               "GET /signup.html → 200 · 내 알림 계정 연동 + 인증번호 6자리 한 단계", f"HTTP {status}")
-        # 3종 고지 안의 '신고 준비 중'은 법정 고지라 제외하고, 소셜 로그인 '준비 중' 버튼만 본다.
-        signup_wo_notice = signup_html.replace(NOTICE_40, "")
+        # 고지 박스는 화면에서 제거됨(PR #47). '준비 중'은 소셜 로그인 버튼에만 남아 있으면 안 된다.
+        signup_wo_notice = signup_html
         check("data-social" not in signup_html and "준비 중" not in signup_wo_notice
               and "카카오로 시작하기" not in signup_html and "Google로 시작하기" not in signup_html,
               "가입 화면: 카카오·구글 (준비 중) 버튼 제거")
@@ -3599,8 +3610,8 @@ def static_checks() -> None:
           "track.js: 글 페이지·공유·도착·속도 증빙 이벤트 4종 고정")
     check("<!DOCTYPE html>" in post_tpl and "3초 결론" in post_tpl
           and 'rel="canonical"' in post_tpl and 'property="og:type" content="article"' in post_tpl
-          and "application/ld+json" in post_tpl and "{{NOTICE}}" in post_tpl,
-          "글 페이지 템플릿(public/post.html): 3초 결론·OG·canonical·JSON-LD·3종 고지")
+          and "application/ld+json" in post_tpl and "{{NOTICE}}" not in post_tpl,
+          "글 페이지 템플릿(public/post.html): 3초 결론·OG·canonical·JSON-LD·고지 박스 없음")
     check(".post-conclusion" in style_src and ".latency-body" in style_src
           and ".filing-summary" in style_src and ".card-share" in style_src,
           "스타일: 글 페이지 · 공개 속도 위젯 · 국내 공시 요약 · 카드 공유 버튼")

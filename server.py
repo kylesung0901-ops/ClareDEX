@@ -1934,9 +1934,6 @@ def build_robots(base: str | None = None) -> str:
 # canonical 은 언제나 /p/<id> 이고, 슬러그가 붙은 주소도 같은 글을 연다.
 POST_ROUTE_RE = re.compile(r"^/p/(\d+)(?:-[^/]*)?/?$")
 POST_PAGE_TEMPLATE = "post.html"
-# 유사투자자문업 3종 고지 — 메인·가입 화면과 같은 문구를 글 페이지에도 그대로 둔다.
-COMPLIANCE_NOTICE = ("웨일파트너스(유사투자자문업 신고 준비 중 · 정식 금융투자업자 아님) · "
-                     "1:1 개별 투자상담 및 자금운용 불가 · 원금 손실 가능하며 투자 판단과 손실은 투자자 본인에게 귀속됩니다.")
 POST_COMPLIANCE = (config.DISCLAIMER + " 이 글의 수치와 인용은 아래 원문 출처에서 확인한 내용만 사용했습니다.")
 
 
@@ -2101,7 +2098,6 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "VERIFIED_AT": _ssr_esc(verified_label),
         "DELAY": _ssr_esc(_ago_label(delay)),
         "RELATED": related_html,
-        "NOTICE": _ssr_esc(COMPLIANCE_NOTICE),
         "COMPLIANCE": _ssr_esc(POST_COMPLIANCE),
     }
     template_path = config.PUBLIC_DIR / POST_PAGE_TEMPLATE

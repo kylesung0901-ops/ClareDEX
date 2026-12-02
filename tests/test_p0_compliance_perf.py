@@ -1,7 +1,7 @@
 """PR #40 — P0 컴플라이언스 · 시뮬레이터 예시 표기 · 공포탐욕 재발행 중단 · D-day SSR · gzip · 공개 API 정리.
 
 검사 항목
-- 유사투자자문업 3종 고지(메인 푸터·Pro 카드·가입 완료·가입 푸터)
+- 유사투자자문업 3종 고지 박스 미노출(2026-12-02 제거, 운영자가 직접 문구를 넣을 예정) · 일반 정보 고지 유지
 - '이 발표 해석 물어보기' 등 금지 문구 부재 · t.me/claredex_kr 버튼 문구 통일
 - 3초 비상벨 시뮬레이터 [예시] 배지 · '실제 시세가 아닌 예시 화면입니다'
 - 공포탐욕: 구간(15 이하 · 75 이상)이 바뀐 날만 발행 · 같은 구간 유지 시 재발행 없음
@@ -71,18 +71,21 @@ class ComplianceMarkupTest(unittest.TestCase):
         cls.index = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         cls.signup = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
 
-    def test_notice_in_footer_pro_card_and_signup_success(self) -> None:
-        # 메인: 푸터 + Pro 카드 = 2곳 이상
-        self.assertGreaterEqual(self.index.count(NOTICE), 2, "메인 푸터·Pro 카드 3종 고지")
-        self.assertIn('id="complianceNotice"', self.index)
-        self.assertGreaterEqual(self.signup.count(NOTICE), 2, "가입 완료 화면·가입 푸터 3종 고지")
-        self.assertIn('id="signupCompliance"', self.signup)
-        # Pro 카드 안에도 들어갔는지 (plan-col pro 블록)
+    def test_notice_block_removed_everywhere(self) -> None:
+        # 2026-12-02 요청: 홈페이지의 고지 박스는 제거하고 문구는 운영자가 직접 넣는다.
+        self.assertNotIn(NOTICE, self.index, "메인에 3종 고지 박스가 남아 있으면 안 된다")
+        self.assertNotIn(NOTICE, self.signup, "가입 화면에 3종 고지 박스가 남아 있으면 안 된다")
+        self.assertNotIn("compliance-notice", self.index)
+        self.assertNotIn("compliance-notice", self.signup)
+        self.assertNotIn("유사투자자문업", self.index)
+        self.assertNotIn("유사투자자문업", self.signup)
+        self.assertNotIn('id="complianceNotice"', self.index)
+        self.assertNotIn('id="signupCompliance"', self.signup)
         pro_block = self.index.split('class="plan-col pro"', 1)[-1].split("</section>", 1)[0]
-        self.assertIn(NOTICE, pro_block)
-        # 가입 완료 패널 안
-        success = self.signup.split('id="step3"', 1)[-1].split("</section>", 1)[0]
-        self.assertIn(NOTICE, success)
+        self.assertNotIn(NOTICE, pro_block, "Pro 카드 안 고지 박스")
+        # 일반 정보 고지(투자 권유 아님)는 그대로 남는다
+        self.assertIn("클레어덱스가 제공하는 모든 정보는", self.index)
+        self.assertIn("클레어덱스가 제공하는 모든 정보는", self.signup)
 
     def test_banned_phrases_removed(self) -> None:
         for text, name in ((self.index, "index"), (self.signup, "signup")):
@@ -106,9 +109,9 @@ class ComplianceMarkupTest(unittest.TestCase):
         self.assertIn("[예시]", self.index)
         self.assertIn("실제 시세가 아닌 예시 화면입니다", self.index)
 
-    def test_style_supports_notice_and_badge(self) -> None:
+    def test_style_supports_simulator_badge(self) -> None:
         css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
-        self.assertIn(".compliance-notice", css)
+        self.assertNotIn(".compliance-notice", css)
         self.assertIn(".sim-sample", css)
         self.assertIn(".sim-disclaimer", css)
 
@@ -156,9 +159,9 @@ class RenderSsrTest(unittest.TestCase):
             self.assertRegex(value, r"^D-\d{2} \d{2}:\d{2}:\d{2}$")
             self.assertNotEqual(value, "D-00 00:00:00")
 
-    def test_notice_survives_ssr(self) -> None:
+    def test_notice_block_absent_after_ssr(self) -> None:
         html = self._render()
-        self.assertIn(NOTICE, html)
+        self.assertNotIn(NOTICE, html)
         self.assertIn("[예시]", html)
 
     def test_dday_text_helpers(self) -> None:
@@ -433,7 +436,7 @@ class HttpGzipTest(unittest.TestCase):
         self.assertIn("<!doctype html", html.lower())
         self.assertNotIn("D-00 00:00:00", html)
         self.assertIn("[예시]", html)
-        self.assertIn(NOTICE, html)
+        self.assertNotIn(NOTICE, html)
 
     def test_identity_when_not_requested(self) -> None:
         status, head, raw = _get(self.base + "/", gzip_ok=False)
