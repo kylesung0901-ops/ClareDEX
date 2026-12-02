@@ -409,6 +409,15 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
         conn.commit()
         _backfill_importance(conn)
         _backfill_tags(conn)
+        # 같은 날·같은 지표(공포탐욕) 속보 중복 정리 — 기존에 쌓인 중복 글(예: 98·1138)을 숨긴다.
+        # 새 글은 collector 가 구간 변화·일자 기준으로 막아 두 번 쌓이지 않는다.
+        try:
+            hidden = hide_duplicate_shock_posts(conn)
+            if hidden:
+                print(f"[db] 중복 속보 숨김: {', '.join('#' + str(i) for i in hidden)}")
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001 — 정리 실패가 서비스 시작을 막지 않는다
+            print(f"[db] 중복 속보 정리 건너뜀: {exc}")
     finally:
         if own:
             conn.close()
@@ -1780,15 +1789,81 @@ def shock_post_exists(conn: sqlite3.Connection, day: str, rule_id: str,
 
     source_url 의 일자·조건 키로 먼저 보고, title_prefix 가 있으면 발표일이 같은
     같은 종류의 글도 중복으로 본다(예전 형식 키로 들어간 글까지 잡기 위해).
+    같은 지표의 제목에 공백만 다른 경우도 같은 글로 본다.
     """
     sql = ("SELECT 1 FROM posts WHERE COALESCE(status, 'published') != 'hidden' "
            "AND (source_url LIKE ?")
     params: list[Any] = [f"%#claredex-shock-{day}-{rule_id}%"]
     if title_prefix:
-        sql += " OR (substr(COALESCE(published_at, verified_at), 1, 10) = ? AND title LIKE ?)"
-        params.extend([day, f"{title_prefix}%"])
+        sql += (" OR (substr(COALESCE(published_at, verified_at), 1, 10) = ? "
+                "AND (title LIKE ? OR REPLACE(title, ' ', '') LIKE ?))")
+        params.extend([day, f"{title_prefix}%", f"{title_prefix.replace(' ', '')}%"])
     sql += ") LIMIT 1"
     return conn.execute(sql, params).fetchone() is not None
+
+
+def hide_duplicate_shock_posts(conn: sqlite3.Connection,
+                               prefixes: tuple[str, ...] = ("공포탐욕지수",),
+                               extra_ids: tuple[int, ...] = (98, 1138)) -> list[int]:
+    """이미 쌓인 같은 날·같은 지표 속보를 정리한다 — 최신 1건만 남기고 나머지는 숨김.
+
+    · 같은 날 같은 제목 앞부분(기본 '공포탐욕지수') 글은 최신 id 1건만 공개로 남긴다.
+    · source_url 의 일자·조건 키(#claredex-shock-...)가 같은 글도 1건만 남긴다.
+    · extra_ids(예전 중복 글 98·1138)는 같은 날짜·같은 제목의 더 최신 글이 있을 때만 숨긴다
+      (짝이 없으면 지우지 않는다 — 지표가 다른 정상 글이 섞여 있을 수 있다).
+
+    돌려주는 값: 숨긴 글 id 목록. 몇 번 실행해도 결과가 같다(멱등).
+    """
+    hidden: list[int] = []
+
+    def _hide(post_id: int) -> None:
+        conn.execute("UPDATE posts SET status = 'hidden' WHERE id = ?", (int(post_id),))
+        hidden.append(int(post_id))
+
+    for prefix in prefixes:
+        rows = conn.execute(
+            "SELECT id, substr(COALESCE(published_at, verified_at), 1, 10) AS day "
+            "FROM posts WHERE COALESCE(status, 'published') != 'hidden' AND title LIKE ? "
+            "ORDER BY day, id",
+            (f"{prefix}%",),
+        ).fetchall()
+        newest: dict[str, int] = {}
+        for row in rows:
+            newest[str(row["day"])] = int(row["id"])   # id 오름차순 → 마지막이 최신
+        for row in rows:
+            if int(row["id"]) != newest.get(str(row["day"])):
+                _hide(int(row["id"]))
+
+    rows = conn.execute(
+        "SELECT id, source_url FROM posts WHERE COALESCE(status, 'published') != 'hidden' "
+        "AND source_url LIKE '%#claredex-shock-%' ORDER BY id"
+    ).fetchall()
+    seen_keys: dict[str, int] = {}
+    for row in rows:
+        key = str(row["source_url"] or "").split("#", 1)[-1]
+        if not key:
+            continue
+        if key in seen_keys:
+            _hide(int(row["id"]))
+        else:
+            seen_keys[key] = int(row["id"])
+
+    for post_id in extra_ids:
+        row = conn.execute(
+            "SELECT id, title, substr(COALESCE(published_at, verified_at), 1, 10) AS day, "
+            "COALESCE(status, 'published') AS status FROM posts WHERE id = ?", (int(post_id),)
+        ).fetchone()
+        if not row or str(row["status"]) == "hidden" or not row["title"]:
+            continue
+        twin = conn.execute(
+            "SELECT id FROM posts WHERE COALESCE(status, 'published') != 'hidden' AND id != ? "
+            "AND substr(COALESCE(published_at, verified_at), 1, 10) = ? "
+            "AND title LIKE ? ORDER BY id DESC LIMIT 1",
+            (int(post_id), str(row["day"]), f"{str(row['title'])[:8]}%"),
+        ).fetchone()
+        if twin:
+            _hide(int(post_id))
+    return hidden
 
 
 def reaction_counts(conn: sqlite3.Connection, post_id: int) -> dict[str, int]:

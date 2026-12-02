@@ -50,6 +50,9 @@ def post_json(post: dict) -> dict:
     out["image_url"] = out["image_path"]  # 정적 미리보기: 페이지 기준 상대 경로
     # 상세 모달의 네온 순서도 — 서버 API 와 같은 계산 결과를 스냅샷에도 넣는다.
     out["flow"] = content.build_flowchart(out)
+    # 내부 운영 필드(품질 플래그·원문 해시·품질 점수)는 공개 스냅샷에도 넣지 않는다 — 서버 공개 API 와 동일.
+    for key in ("quality_flags", "source_hash", "quality_score"):
+        out.pop(key, None)
     return out
 
 

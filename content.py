@@ -1591,9 +1591,12 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
         tags = ["김치프리미엄", "BTC", "코인"] + (["역프리미엄"] if observed < 0 else [])
     else:  # 공포탐욕지수
         display = item.get("display") or str(int(observed))
-        title = f"공포탐욕지수 {display} — {int(rule['threshold'])} {bound} 진입"
-        conclusion = (f"Alternative.me 공포탐욕지수가 {display}로 {int(rule['threshold'])} {bound} 구간에 들어갔습니다"
-                      f" (관측 {as_of_label} KST).")
+        # 구간 이동(이탈)은 기준선을 넘은 값이 아니라서 제목·결론 문구를 따로 쓴다.
+        suffix = str(rule.get("suffix") or f"{int(rule['threshold'])} {bound} 진입")
+        phrase = str(rule.get("conclusion_phrase") or f"{int(rule['threshold'])} {bound} 진입했")
+        title = f"공포탐욕지수 {display} — {suffix}"
+        conclusion = (f"Alternative.me 공포탐욕지수가 {display}로 {phrase}"
+                      f"습니다 (관측 {as_of_label} KST).")
         numbers = [f"공포탐욕지수 {display}", f"기준 {int(rule['threshold'])} {bound} · 관측값 {int(observed)}"]
         assets = ["비트코인", "크립토 심리", "김치프리미엄"]
         impact = (
@@ -1822,7 +1825,7 @@ WEB_CTA = {
     ],
     "market-shock": [
         "김프·공포탐욕·롱숏 수치는 클레어덱스 웹 상단 지표에서 실시간으로 확인하실 수 있습니다.",
-        "내 기준선을 넘을 때 문자로 받으려면 클레어덱스에서 비상벨을 설정해 보세요.",
+        "내 기준선을 넘을 때 웹 푸시로 받으려면 클레어덱스에서 비상벨을 설정해 보세요.",
         "급등락 이후 흐름은 클레어덱스 웹의 시세·지표 화면에서 이어서 볼 수 있습니다.",
     ],
     "earnings": [

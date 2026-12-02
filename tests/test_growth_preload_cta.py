@@ -346,7 +346,7 @@ class GrowthHttpTest(unittest.TestCase):
     def test_detail_modal_fixed_ctas(self) -> None:
         source = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="detailCtaRow"', source)
-        self.assertIn("1:1 문의 · 이 발표 해석 물어보기", source)
+        self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", source)
         self.assertIn('id="detailSignup"', source)
 
     def test_track_js_supports_cta_events(self) -> None:

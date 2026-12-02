@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -916,6 +917,19 @@ def _post_json(post: dict) -> dict:
     return out
 
 
+# 공개 응답(GET /api/posts · 첫 HTML 프리로드)에서 빼는 내부 필드.
+# 품질 경고·원문 해시는 운영자 화면(/api/admin/*)에서만 쓴다.
+PUBLIC_POST_PRIVATE_FIELDS = ("quality_flags", "source_hash", "quality_score")
+
+
+def _public_post_json(post: dict) -> dict:
+    """공개 화면·공개 API 용 글 — 내부 운영 필드(품질 플래그·원문 해시·품질 점수)를 뺀다."""
+    out = _post_json(post)
+    for key in PUBLIC_POST_PRIVATE_FIELDS:
+        out.pop(key, None)
+    return out
+
+
 def _admin_post_json(post: dict) -> dict:
     out = _post_json(post)
     out["status"] = post.get("status") or "published"
@@ -940,7 +954,7 @@ def _preload_posts() -> list[dict]:
         counts = db.engagement_counts(conn, [int(p["id"]) for p in posts])
     items: list[dict] = []
     for post in posts:
-        item = _post_json(post)
+        item = _public_post_json(post)
         item.pop("flow", None)          # 상세 모달용 순서도 — 첫 응답을 무겁게 하지 않는다
         item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
         items.append(item)
@@ -1300,9 +1314,48 @@ def _ssr_event_grade(event: dict) -> str:
     return f'<span class="grade-tag badge-imp badge-{lv.lower()}" title="{_ssr_esc(event.get("importance_label") or "")}">{lv}</span>'
 
 
+def _dday_text(datetime_kst: str, now: datetime | None = None) -> str:
+    """다음 일정 카운트다운 — 서버가 실제 남은 일·시·분·초를 채운다('D-02 10:08:31').
+
+    첫 HTML 에 'D-00 00:00:00' 자리표시자가 남아 실제 일정과 무관한 0이 보이던 문제를 막는다.
+    지난 일정은 '발표 완료' (자리표시자 대신 사실).
+    """
+    try:
+        target = config.parse_kst(str(datetime_kst))
+    except Exception:  # noqa: BLE001 — 형식이 낯설면 빈 문자열
+        return ""
+    now = now or config.now_kst()
+    diff = int((target - now).total_seconds())
+    if diff <= 0:
+        return "발표 완료"
+    days, rem = divmod(diff, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, seconds = divmod(rem, 60)
+    return f"D-{days:02d} {hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def _dday_row_text(datetime_kst: str, now: datetime | None = None) -> str:
+    """일정 카드의 D-N — 화면 JS(tickCountdowns)와 같은 형식('D-2 · 10:08:31', 오늘은 시각만)."""
+    try:
+        target = config.parse_kst(str(datetime_kst))
+    except Exception:  # noqa: BLE001
+        return "D-—"
+    now = now or config.now_kst()
+    diff = int((target - now).total_seconds())
+    if diff <= 0:
+        return "발표 완료"
+    days = (target.date() - now.date()).days
+    rem = max(0, diff - days * 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, seconds = divmod(rem, 60)
+    clock = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+    return f"D-{days} · {clock}" if days > 0 else clock
+
+
 def _ssr_calendar(calendar: dict) -> dict:
     events = [e for e in ((calendar or {}).get("events") or []) if e.get("datetime_kst")]
     events.sort(key=lambda e: str(e.get("datetime_kst")))
+    now_dt = config.now_kst()
     now = config.iso_kst()
     upcoming = [e for e in events if str(e.get("datetime_kst")) > now][:6]
     rows = []
@@ -1315,7 +1368,7 @@ def _ssr_calendar(calendar: dict) -> dict:
             f'<div class="ev-row">'
             f'<span class="ev-cd"><span class="ev-pill" hidden></span>'
             f'<span class="dday" data-countdown="{_ssr_esc(event.get("datetime_kst"))}" '
-            f'title="{_ssr_esc(event.get("datetime_kst"))} 발표">D-—</span></span>'
+            f'title="{_ssr_esc(event.get("datetime_kst"))} 발표">{_ssr_esc(_dday_row_text(str(event.get("datetime_kst")), now_dt))}</span></span>'
             f'<span class="ev-main"><b>{_ssr_esc(event.get("title"))}</b> '
             f'<em>{_ssr_esc(event.get("org"))} · {_ssr_esc(event.get("local_time") or "")}</em></span>'
             f'<span class="ev-when">{_ssr_mdhm(event.get("datetime_kst"))}</span>'
@@ -1339,7 +1392,7 @@ def _ssr_calendar(calendar: dict) -> dict:
             f'<h3 class="next-title" id="cdTitle">{_ssr_esc(nxt.get("title"))}</h3>'
             f'<div class="next-row">'
             f'<p class="next-org" id="cdOrg">{_ssr_esc(" · ".join([x for x in (nxt.get("org"), nxt.get("local_time")) if x]))}</p>'
-            f'<p class="next-clock" id="cdClock">D-00 00:00:00</p>'
+            f'<p class="next-clock" id="cdClock">{_ssr_esc(_dday_text(str(nxt.get("datetime_kst")), now_dt))}</p>'
             f'</div>'
             f'{check}'
             f'<p class="next-sub"><span id="cdNote">{_ssr_esc(nxt.get("note") or "공식 일정 원문에서 확인한 시각입니다.")}</span> '
@@ -1659,14 +1712,36 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     # ------------------------------------------------------------ helpers
+    # 응답 압축 (P0 성능): Accept-Encoding: gzip 이면 HTML·JSON·CSS·JS·XML 을 압축해 보낸다.
+    # 이미 압축된 자산(이미지·영상)은 건드리지 않고, Range 스트리밍(_send_media)도 그대로 둔다.
+    GZIP_TYPES = ("text/", "application/json", "application/javascript",
+                  "application/xml", "application/rss+xml", "image/svg+xml")
+
+    def _accepts_gzip(self) -> bool:
+        raw = (self.headers.get("Accept-Encoding") or "").lower()
+        return "gzip" in raw
+
+    def _encoded_body(self, body: bytes, ctype: str) -> tuple[bytes, bool]:
+        """(보낼 본문, gzip 여부). 압축 대상이 아니면 원본 그대로."""
+        if not body or not self._accepts_gzip():
+            return body, False
+        if not ctype or not any(ctype.startswith(kind) for kind in self.GZIP_TYPES):
+            return body, False
+        return gzip.compress(body, compresslevel=6), True
+
     def _send_json(self, obj: object, status: int = 200, cookies: list[str] | None = None,
                    headers: dict[str, str] | None = None) -> None:
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        ctype = "application/json; charset=utf-8"
+        body, encoded = self._encoded_body(raw, ctype)
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         for cookie in cookies or []:
@@ -1857,14 +1932,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send_file(path)
             return
         body = html.encode("utf-8")
+        ctype = "text/html; charset=utf-8"
+        payload, encoded = self._encoded_body(body, ctype)
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(body)
+            self.wfile.write(payload)
 
     def _send_file(self, path: Path, no_store: bool = False) -> None:
         if not path.is_file():
@@ -1876,9 +1956,17 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         if path.suffix == ".html":
             ctype = "text/html; charset=utf-8"
+        if path.suffix == ".css":
+            ctype = "text/css; charset=utf-8"
+        if path.suffix == ".js":
+            ctype = "application/javascript; charset=utf-8"
+        payload, encoded = self._encoded_body(data, ctype)
         self.send_response(200)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
         if no_store:
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Robots-Tag", "noindex, nofollow")
@@ -1888,20 +1976,24 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "public, max-age=600")
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(data)
+            self.wfile.write(payload)
 
     def _send_text(self, text: str, content_type: str = "text/plain; charset=utf-8",
                    cache: str = "public, max-age=600") -> None:
         """sitemap.xml · robots.txt 같은 생성 텍스트."""
         body = text.encode("utf-8")
+        payload, encoded = self._encoded_body(body, content_type)
         self.send_response(200)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(body)
+            self.wfile.write(payload)
 
     def _send_media(self, path: Path) -> None:
         """영상 정적 파일 — Range 요청(206)까지 지원한다.
@@ -2408,7 +2500,7 @@ class Handler(BaseHTTPRequestHandler):
                 counts = db.engagement_counts(conn, [int(p["id"]) for p in posts])
             items = []
             for post in posts:
-                item = _post_json(post)
+                item = _public_post_json(post)
                 item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
                 items.append(item)
             self._send_json({"ok": True, "count": len(items), "posts": items})

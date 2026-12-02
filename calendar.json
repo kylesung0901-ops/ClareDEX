@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "updated_at": "2026-11-26T15:40:00+09:00",
+  "updated_at": "2026-12-02T12:30:00+09:00",
   "timezone": "Asia/Seoul",
   "note": "각 기관의 공식 일정 페이지에서 직접 확인한 발표 예정 시각입니다. 기관 사정에 따라 변경될 수 있으며, 확인한 원문 링크를 함께 표기합니다.",
   "events": [
@@ -83,6 +83,19 @@
       "importance": "A"
     },
     {
+      "id": "bok-fsc-2026-12",
+      "title": "한국은행 금융통화위원회 금융안정회의 (12월)",
+      "org": "한국은행(BOK)",
+      "datetime_kst": "2026-12-23T09:00:00+09:00",
+      "local_time": "2026-12-23(수) 09:00 KST 회의 시작",
+      "note": "한국은행이 공표한 2026년 12월 금융안정회의 개최일입니다. 본회의는 통상 09:00에 시작하며, 결과 공개 시각은 사전에 공표되지 않습니다.",
+      "checkpoint": "금융안정회의 의사록은 회의일 2주 뒤 첫 화요일에 공개되며, 이번 12월 회의 의사록은 2027-01-08(금) 공개 예정입니다.",
+      "watch": "한국은행",
+      "source_url": "https://www.bok.or.kr/portal/bbs/B0000502/view.do?menuNo=200690&nttId=10094300",
+      "grade": "1차 공식",
+      "importance": "A"
+    },
+    {
       "id": "fomc-2027-01",
       "title": "FOMC 회의 결과 발표 (2027년 1/26~27)",
       "org": "미 연방준비제도(Fed)",
@@ -94,6 +107,19 @@
       "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
       "grade": "1차 공식",
       "importance": "A"
+    },
+    {
+      "id": "bok-mpb-2027-01",
+      "title": "한국은행 금통위 통화정책방향 결정회의 (기준금리)",
+      "org": "한국은행(BOK)",
+      "datetime_kst": "2027-01-14T09:00:00+09:00",
+      "local_time": "2027-01-14(목) 09:00 KST 회의 시작",
+      "note": "한국은행이 2026-10-29 공표한 2027년 첫 통화정책방향 결정회의입니다. 본회의는 통상 09:00에 시작하며, 기준금리 결과 보도자료는 '배포 시'로 안내되어 정확한 시각은 사전 공표되지 않습니다.",
+      "checkpoint": "2027년 첫 기준금리 결정입니다. 의결문 문구와 총재 기자간담회의 금리 경로 설명이 관전 포인트입니다.",
+      "watch": "한국은행",
+      "source_url": "https://www.bok.or.kr/portal/bbs/B0000502/view.do?menuNo=200690&nttId=11066075",
+      "grade": "1차 공식",
+      "importance": "S"
     }
   ]
 }

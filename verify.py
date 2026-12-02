@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -41,9 +42,12 @@ import content  # noqa: E402
 import db  # noqa: E402
 import naver_drafts  # noqa: E402
 import server  # noqa: E402  (운영자 비밀번호·세션 규칙을 한 곳에서 가져온다)
+import collector  # noqa: E402  (공포탐욕 구간 이동 판정·상태 파일 검사)
 
 # 수집기 실행 테스트는 실제 네트워크 대신 스텁 단계로 검사한다 (작업 파일도 임시 경로)
 server.COLLECT_STATE_PATH = VERIFY_TMP / "collector_state.json"
+# 공포탐욕 직전 상태도 임시 경로로 — 실제 서비스의 상태 파일을 바꾸지 않는다.
+collector.FNG_STATE_PATH = VERIFY_TMP / "fng_state.json"
 
 RESULTS: list[tuple[bool, str, str]] = []
 
@@ -353,9 +357,9 @@ def server_checks(port: int) -> None:
         check('state.category === "kr-stock" && !state.posts.some((p) => p.category === "kr-stock")' in html
               and "ensureCategoryPosts" in html and "조건에 맞는 국내주식 공시가 없습니다" in html,
               "국내주식 탭: kr-stock 글이 있으면 카드, 0건일 때만 준비 중 안내")
-        check('id="detailCtaRow"' in html and "1:1 문의 · 이 발표 해석 물어보기" in html
-              and 'id="detailSignup"' in html,
-              "상세 모달 하단 고정: 1:1 문의 · 내 종목 푸시")
+        check('id="detailCtaRow"' in html and "고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)" in html
+              and "이 발표 해석 물어보기" not in html and 'id="detailSignup"' in html,
+              "상세 모달 하단 고정: 고객지원(투자 상담 불가) · 내 종목 푸시")
         check("/api/leads" in html and 'id="proForm"' in html and "대기명단에 올리기" in html,
               "Pro 대기 신청 폼 → POST /api/leads")
 
@@ -375,6 +379,59 @@ def server_checks(port: int) -> None:
               "S등급 가입 게이트 + 잠금 안 로그인 링크")
         check('id="reactions"' in html and 'id="commentForm"' in html and "답글" in html,
               "상세 모달 반응 버튼·댓글/대댓글 폼")
+
+        # --- PR #40 (P0): 유사투자자문업 3종 고지 · 금지 문구 · 예시 표기 · D-day SSR · gzip
+        NOTICE_40 = ("웨일파트너스(유사투자자문업 신고 준비 중 · 정식 금융투자업자 아님) · "
+                     "1:1 개별 투자상담 및 자금운용 불가 · 원금 손실 가능하며 투자 판단과 손실은 투자자 본인에게 귀속됩니다.")
+        signup_static = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
+        check(html.count(NOTICE_40) >= 2 and signup_static.count(NOTICE_40) >= 2,
+              "유사투자자문업 3종 고지 — 메인 푸터·Pro 카드 · 가입 완료·가입 푸터",
+              f"index {html.count(NOTICE_40)} · signup {signup_static.count(NOTICE_40)}")
+        banned_40 = ("이 발표 해석 물어보기", "이 발표 해석까지 직접 물어보세요")
+        leftover = [w for w in banned_40 if w in html or w in signup_static]
+        check(not leftover, "발표 해석 문의 문구 삭제", ", ".join(leftover) or "남은 문구 없음")
+        check("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)" in html
+              and "고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)" in signup_static,
+              "t.me/claredex_kr 버튼 문구 = 고객지원(투자 상담 불가)로 통일")
+        check("3초 비상벨, 이런 모양으로 옵니다" in html and "실제로 이렇게 옵니다" not in html
+              and 'id="simSampleBadge"' in html and "[예시]" in html
+              and "실제 시세가 아닌 예시 화면입니다" in html,
+              "3초 비상벨 시뮬레이터: [예시] 배지 · 예시 화면 고지 · 과장 문구 삭제")
+        check("D-00 00:00:00" not in html
+              and re.search(r'id="cdClock">D-\d{2} \d{2}:\d{2}:\d{2}<', html) is not None,
+              "D-day 자리표시자 대신 서버가 계산한 실제 남은 시각",
+              (re.search(r'id="cdClock">([^<]*)<', html) or ["", "—"])[1])
+
+        def _gz(path: str, ctype_token: str) -> tuple[bool, str]:
+            status, headers, raw = http(base + path, extra_headers={"Accept-Encoding": "gzip"})
+            ok = (status == 200 and headers.get("Content-Encoding") == "gzip"
+                  and "accept-encoding" in (headers.get("Vary") or "").lower()
+                  and ctype_token in (headers.get("Content-Type") or ""))
+            return ok, f"HTTP {status} · {headers.get('Content-Encoding')} · {len(raw)}B"
+
+        gz_ok, gz_detail = _gz("/", "text/html")
+        gz_json_ok, gz_json_detail = _gz("/api/posts?limit=5", "application/json")
+        gz_css_ok, gz_css_detail = _gz("/assets/style.css", "text/css")
+        gz_js_ok, gz_js_detail = _gz("/assets/app.js", "javascript")
+        check(gz_ok and gz_json_ok and gz_css_ok and gz_js_ok,
+              "Accept-Encoding: gzip → HTML·JSON·CSS·JS 압축 + Vary",
+              f"html={gz_detail} · json={gz_json_detail} · css={gz_css_detail} · js={gz_js_detail}")
+        status, headers, raw = http(base + "/", extra_headers={"Accept-Encoding": "identity"})
+        check(status == 200 and not headers.get("Content-Encoding"),
+              "gzip 을 요청하지 않으면 원본 그대로")
+        status, _, raw = http(base + "/api/posts?limit=5", extra_headers={"Accept-Encoding": "gzip"})
+        try:
+            payload = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+            public_post = (payload.get("posts") or [{}])[0]
+        except Exception:  # noqa: BLE001
+            public_post = {}
+        check(public_post and not ({"quality_flags", "source_hash"} & set(public_post)),
+              "공개 API 글에 내부 필드(quality_flags·source_hash) 미노출",
+              ",".join(sorted(set(public_post))) if public_post else "응답 없음")
+        sample_admin = server._admin_post_json({"id": 1, "title": "t", "category": "coin",
+                                               "quality_flags": "[]", "source_hash": "h"})
+        check("quality_flags" in sample_admin and "source_hash" in sample_admin,
+              "운영자 응답(/api/admin/*)에는 내부 필드 유지")
 
         # --- 인터랙티브 마이크로 시각화 (읽기 진행률 · 공포탐욕 게이지 · 롱숏 · 즉시 검색)
         check('id="scrollProgress"' in html and 'id="scrollProgressBar"' in html
@@ -502,7 +559,9 @@ def server_checks(port: int) -> None:
               and "(1인 1계정 본인 확인)" in signup_html
               and "id=\"smsCode\"" in signup_html and "인증번호 6자리" in signup_html,
               "GET /signup.html → 200 · 내 알림 계정 연동 + 인증번호 6자리 한 단계", f"HTTP {status}")
-        check("data-social" not in signup_html and "준비 중" not in signup_html
+        # 3종 고지 안의 '신고 준비 중'은 법정 고지라 제외하고, 소셜 로그인 '준비 중' 버튼만 본다.
+        signup_wo_notice = signup_html.replace(NOTICE_40, "")
+        check("data-social" not in signup_html and "준비 중" not in signup_wo_notice
               and "카카오로 시작하기" not in signup_html and "Google로 시작하기" not in signup_html,
               "가입 화면: 카카오·구글 (준비 중) 버튼 제거")
         check("성함 또는 닉네임" in signup_html and 'id="name"' in signup_html
@@ -2877,6 +2936,84 @@ def realtime_source_checks() -> None:
             check((db.get_post(conn, int(fng_id)) or {}).get("published_at", "").endswith("+09:00")
                   if fng_id else False,
                   "공포탐욕 일일 글 published_at 은 KST(+09:00)", (db.get_post(conn, int(fng_id)) or {}).get("published_at"))
+
+            # ---- PR #40: 공포탐욕은 구간이 바뀐 날만 발행 (매일 같은 글 재발행 중단)
+            def fng_item_at(day: str, value: int, label: str = "중립") -> dict:
+                return {"key": "fear_greed", "label": "공포탐욕", "value": value,
+                        "display": f"{value} · {label}", "source": "Alternative.me",
+                        "as_of": f"{day}T09:00:00+09:00",
+                        "source_url": "https://api.alternative.me/fng/?limit=1"}
+
+            def fng_sig_at(day: str, value: int) -> dict:
+                return {"rule": {"id": "fng_fear", "kind": "fng", "item": "fear_greed",
+                                 "field": "value", "op": "<=", "threshold": 15},
+                        "item": fng_item_at(day, value, "극단적 공포"),
+                        "observed": float(value), "values": {"fear_greed": float(value)}}
+
+            state_path = VERIFY_TMP / "fng_state.json"
+            try:
+                state_path.unlink()
+            except OSError:
+                pass
+            day_a = "2026-11-20"
+            day_b = "2026-11-21"
+            day_c = "2026-11-22"
+            day_d = "2026-11-23"
+            change, _why = _collector.fng_transition(fng_item_at(day_a, 20))
+            check(change == "", "공포탐욕: 직전 상태를 모르면 첫 관측 1건은 발행")
+            _collector.save_fng_state(20, day_a, "neutral")
+            check(_collector.fng_transition(fng_item_at(day_b, 12))[0] == "enter_fear",
+                  "공포탐욕: 15 초과 → 15 이하 진입은 새 속보")
+            _collector.save_fng_state(12, day_b, "fear", prev={"value": 20, "day": day_a, "band": "neutral"})
+            check(_collector.fng_transition(fng_item_at(day_c, 9))[0] == "hold",
+                  "공포탐욕: 같은 구간(15 이하) 유지 날은 재발행하지 않음")
+            kept_hold, skipped_hold = _collector.filter_shock_signals(
+                conn, [fng_sig_at(day_c, 9)], today=day_c)
+            check(kept_hold == [] and "유지" in skipped_hold,
+                  "공포탐욕: 필터도 같은 구간 유지를 건너뜀", skipped_hold or "—")
+            _collector.save_fng_state(9, day_c, "fear", prev={"value": 12, "day": day_b, "band": "fear"})
+            item_d = fng_item_at(day_d, 23, "공포")
+            check(_collector.fng_transition(item_d)[0] == "exit_fear",
+                  "공포탐욕: 15 이하 → 초과 이탈은 구간 이동으로 판정")
+            exits = _collector.fng_exit_signals({"items": [item_d], "values": {"fear_greed": 23}})
+            check(len(exits) == 1 and exits[0]["rule"]["id"] == "fng_fear_exit",
+                  "공포탐욕: 이탈 날은 구간 이동 글 1건을 만든다", str([e["rule"]["id"] for e in exits]))
+            if exits:
+                exit_post = content.market_shock_post(exits[0], config.iso_kst())
+                check("이탈" in exit_post["title"] and exit_post["category"] == "coin",
+                      "공포탐욕 구간 이동 글 제목·카테고리", exit_post["title"])
+            _collector.save_fng_state(23, day_d, "neutral", prev={"value": 9, "day": day_c, "band": "fear"})
+            day_e = "2026-11-24"
+            check(_collector.fng_transition(fng_item_at(day_e, 30))[0] == "hold",
+                  "공포탐욕: 이탈 이후 같은 중립 구간이면 다시 발행하지 않음")
+            try:
+                state_path.unlink()
+            except OSError:
+                pass
+
+            # ---- 기존 중복 글(같은 날 같은 지표) 정리 — 최신 1건만 남기고 숨김
+            def _mk_post_db(post_id: int, title: str, day: str) -> None:
+                conn.execute(
+                    "INSERT OR REPLACE INTO posts (id, title, category, source_name, source_grade,"
+                    " source_url, source_hash, verified_at, published_at, summary_lines, market_impact,"
+                    " tags, created_at, status, importance) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (post_id, title, "coin", "Alternative.me", "시장 데이터",
+                     f"https://api.alternative.me/fng/?limit=1#claredex-shock-{day}-fng_fear",
+                     f"verify-dup-{post_id}", f"{day}T09:05:00+09:00", f"{day}T09:00:00+09:00",
+                     json.dumps(["요약1", "요약2", "요약3"], ensure_ascii=False), "심리 지표",
+                     json.dumps(["공포탐욕지수"], ensure_ascii=False), config.iso_kst(), "published", "A"))
+                conn.commit()
+
+            _mk_post_db(98, "공포탐욕지수 12 — 15 이하 진입", "2026-11-30")
+            _mk_post_db(1138, "공포탐욕지수 12 — 15 이하 진입 (재발행)", "2026-11-30")
+            hidden_ids = db.hide_duplicate_shock_posts(conn)
+            conn.commit()
+            status_98 = conn.execute("SELECT status FROM posts WHERE id = 98").fetchone()
+            status_new = conn.execute("SELECT status FROM posts WHERE id = 1138").fetchone()
+            check(98 in hidden_ids and status_98 and status_98["status"] == "hidden"
+                  and status_new and status_new["status"] == "published",
+                  "중복 속보 마이그레이션: 같은 날 같은 지표 글은 최신 1건만 공개 (98·1138)",
+                  f"hidden={hidden_ids}")
         finally:
             conn.close()
     finally:
@@ -3312,15 +3449,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261201v37' in index_html and 'app.js?v=20261201v37' in index_html
-          and 'track.js?v=20261201v37' in index_html
-          and 'push.js?v=20261201v37' in index_html
-          and 'style.css?v=20261201v37' in signup_html
-          and 'track.js?v=20261201v37' in signup_html
-          and 'push.js?v=20261201v37' in signup_html
-          and 'admin.css?v=20261201v37' in admin_html_cache
-          and 'app.js?v=20261201v37' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v37 (push.js 포함)")
+    check('style.css?v=20261202v40' in index_html and 'app.js?v=20261202v40' in index_html
+          and 'track.js?v=20261202v40' in index_html
+          and 'push.js?v=20261202v40' in index_html
+          and 'style.css?v=20261202v40' in signup_html
+          and 'track.js?v=20261202v40' in signup_html
+          and 'push.js?v=20261202v40' in signup_html
+          and 'admin.css?v=20261202v40' in admin_html_cache
+          and 'app.js?v=20261202v40' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v40 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
