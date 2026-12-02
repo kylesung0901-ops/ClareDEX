@@ -346,7 +346,7 @@ class ExchangeFetchTests(unittest.TestCase):
         with mock.patch.object(collector, "http_json", side_effect=fake_json), \
                 mock.patch.object(collector.time, "sleep", lambda *_: None):
             rows = collector.fetch_binance_notices()
-        self.assertEqual(len(rows), 6)   # 카탈로그 2곳 × 3건(점검 카탈로그는 빈 응답)
+        self.assertEqual(len(rows), 3)   # 같은 공지가 카탈로그 2곳에 있어도 1건으로 합친다
         # 본문은 시장 영향이 큰 공지만 읽는다(detail_limit 이하)
         loaded = [row for row in rows if row.get("source_text")]
         self.assertLessEqual(len(loaded), collector.BINANCE_DETAIL_LIMIT)
