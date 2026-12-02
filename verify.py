@@ -3992,6 +3992,9 @@ def insights_checks() -> None:
     dockerfile = (config.BASE_DIR / "Dockerfile").read_text(encoding="utf-8")
     check("insights_collector.py" in dockerfile and "/app/public/media/insights" in dockerfile,
           "Dockerfile — 새 모듈 COPY · 공개 미디어 디렉터리")
+    check("briefing.py" in dockerfile and "telegram_alerts.py" in dockerfile
+          and "release_history.json" in dockerfile,
+          "Dockerfile — PR #44 브리핑·봇 모듈과 공식 발표 이력 COPY")
 
 
 def live_source_checks() -> None:
