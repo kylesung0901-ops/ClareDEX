@@ -13,6 +13,11 @@ import config
 import server
 
 
+# 메인 페이지의 모든 main > section (모바일/데스크톱 공통으로 좌우 중앙이어야 한다)
+MAIN_SECTIONS = ("hero", "derivatives", "featured", "carousel-block", "latest",
+                 "latency", "schedule", "brief-teaser", "plans")
+
+
 def _post(i: int) -> dict:
     return {
         "id": i,
@@ -103,6 +108,130 @@ class AdminPriorityTest(unittest.TestCase):
     def test_big_bold_kpi_numbers(self) -> None:
         self.assertIn("font-weight: 800", self.css)
         self.assertIn("kpi-grid.kpi-grid-5", self.css)
+
+
+def _strip_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+def _parse_rules(css: str, condition: str | None = None) -> list[tuple[str | None, str, str]]:
+    """style.css 를 (조건, 선택자, 선언) 목록으로 편다. @media 본문은 조건을 달고 재귀한다."""
+    rules: list[tuple[str | None, str, str]] = []
+    i, n = 0, len(css)
+    while i < n:
+        brace = css.find("{", i)
+        if brace == -1:
+            break
+        depth, k = 1, brace + 1
+        while k < n and depth:
+            if css[k] == "{":
+                depth += 1
+            elif css[k] == "}":
+                depth -= 1
+            k += 1
+        header = css[i:brace].strip()
+        body = css[brace + 1:k - 1]
+        if header.startswith("@"):
+            nested = condition + " " + header if condition else header
+            rules.extend(_parse_rules(body, nested))
+        else:
+            rules.append((condition, header, body))
+        i = k
+    return rules
+
+
+def _applies_at_1440(condition: str | None) -> bool:
+    """1440px 뷰포트에서 매치는지 — max-width: N (N < 1440) 이면 아닌 것으로 본다."""
+    if not condition:
+        return True
+    for limit in re.findall(r"max-width:\s*(\d+)px", condition):
+        if int(limit) < 1440:
+            return False
+    return True
+
+
+def _margin_sides(body: str) -> dict[str, str]:
+    """선언 블록 → {margin-left, margin-right}. shorthand 는 그 자리에서 풀어 쓴다."""
+    out: dict[str, str] = {}
+    for decl in body.split(";"):
+        prop, sep, val = decl.partition(":")
+        if not sep:
+            continue
+        prop = prop.strip().lower()
+        parts = val.strip().split()
+        if prop == "margin" and parts:
+            sides = {"top": parts[0], "right": parts[0], "bottom": parts[0], "left": parts[0]}
+            if len(parts) == 2:
+                sides.update(right=parts[1], left=parts[1])
+            elif len(parts) == 3:
+                sides.update(right=parts[1], left=parts[1], bottom=parts[2])
+            elif len(parts) >= 4:
+                sides.update(right=parts[1], bottom=parts[2], left=parts[3])
+            out["margin-left"] = sides["left"]
+            out["margin-right"] = sides["right"]
+        elif prop in ("margin-left", "margin-right"):
+            out[prop] = " ".join(parts)
+    return out
+
+
+def _effective_margins(rules, selector: str) -> dict[str, str]:
+    """파일 순서대로 캐스케이드한 margin-left/right (1440px 기준)."""
+    result: dict[str, str] = {}
+    for condition, header, body in rules:
+        if not _applies_at_1440(condition):
+            continue
+        if selector not in [s.strip() for s in header.split(",")]:
+            continue
+        result.update(_margin_sides(body))
+    return result
+
+
+class MainSectionCenteringTest(unittest.TestCase):
+    """PR #52 — 메인 9개 섹션이 1440px 에서 좌우 중앙에 온다.
+
+    .latency / .derivatives / .brief-teaser 의 뒤쪽 `margin: 54px 0 0` 같은 shorthand 가
+    `main > section` 의 margin-left/right: auto 를 0 으로 덮어써 왼쪽 벽에 붙던 회귀를 막는다.
+    """
+
+    def setUp(self) -> None:
+        self.css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
+        self.rules = _parse_rules(_strip_comments(self.css))
+
+    def test_main_sections_are_centered_by_auto_margins(self) -> None:
+        margins = _effective_margins(self.rules, "main > section")
+        self.assertEqual(margins.get("margin-left"), "auto")
+        self.assertEqual(margins.get("margin-right"), "auto")
+
+    def test_no_main_section_overrides_horizontal_margins(self) -> None:
+        for cls in MAIN_SECTIONS:
+            with self.subTest(section=cls):
+                margins = _effective_margins(self.rules, f".{cls}")
+                for side in ("margin-left", "margin-right"):
+                    if side in margins:
+                        self.assertEqual(margins[side], "auto",
+                                         f".{cls} {{{side}: {margins[side]}}} 이 중앙 정렬을 덮어쓴다")
+
+    def test_three_left_shifted_sections_keep_auto_sides(self) -> None:
+        for cls in ("derivatives", "latency", "brief-teaser"):
+            with self.subTest(section=cls):
+                margins = _effective_margins(self.rules, f".{cls}")
+                # 규칙이 실제로 잡혀 있어야 테스트가 비어 있지 않다
+                self.assertIn("margin-left", margins, f".{cls} 의 좌우 마진 규칙을 찾지 못했다")
+                self.assertEqual(margins["margin-left"], "auto")
+                self.assertEqual(margins["margin-right"], "auto")
+
+    def test_zero_horizontal_shorthand_is_gone(self) -> None:
+        for cls in ("derivatives", "latency", "brief-teaser"):
+            for condition, header, body in self.rules:
+                if not _applies_at_1440(condition):
+                    continue
+                if f".{cls}" not in [s.strip() for s in header.split(",")]:
+                    continue
+                sides = _margin_sides(body)
+                for side in ("margin-left", "margin-right"):
+                    if side in sides:
+                        self.assertNotEqual(sides[side], "0",
+                                            f".{cls} {{{side}: 0}} — shorthand 가운데 정렬을 지운다")
 
 
 class HeroCtaTest(unittest.TestCase):

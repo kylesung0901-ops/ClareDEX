@@ -2808,7 +2808,7 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
 .filing-note { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); }
 
 /* --------------------------------------------------------------- 공개 속도 실측 (PR #41) */
-.latency { margin: 54px 0 0; padding: 26px 0 0; border-top: 1px solid var(--line); }
+.latency { margin: 54px auto 0; padding: 26px 0 0; border-top: 1px solid var(--line); }
 .latency-head { margin: 0 0 14px; }
 .latency-sub { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 .latency-body {
@@ -2899,7 +2899,7 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
 }
 
 /* ------------------------------------------------ 크립토 파생지표 센터 */
-.derivatives { margin: 2px 0 26px; }
+.derivatives { margin: 2px auto 26px; }
 .deriv-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .deriv-head .section-label { margin-bottom: 0; }
 .deriv-sub { margin: 0; font-size: 10.5px; color: var(--faint); font-family: var(--mono); letter-spacing: 0; }
@@ -3149,7 +3149,7 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
 .prefs-seg-mode .prefs-seg-btn em { font-size: 10px; }
 
 .brief-teaser {
-  margin: 26px 0 6px; padding: 16px 15px; border-radius: var(--radius);
+  margin: 26px auto 6px; padding: 16px 15px; border-radius: var(--radius);
   background: var(--navy); color: #eef3fb; box-shadow: var(--shadow-lift);
 }
 .brief-teaser-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
