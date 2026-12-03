@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -39,6 +40,12 @@ RESULT_PATH = config.DATA_DIR / "naver_publish_state.json"
 SHOT_DIR = config.DATA_DIR / "naver_shots"
 EDITOR_URL = "https://blog.naver.com/{blog_id}/postwrite"
 POST_VIEW = "PostView.naver"
+# 발행된 글 주소 판정: PostView.naver 또는 blog.naver.com/{BLOG_ID}/<글번호 숫자>
+POST_URL_RE = re.compile(r"blog\.naver\.com/" + re.escape(BLOG_ID) + r"/\d+")
+# 최종 발행 버튼을 누른 뒤 글 주소 전환을 기다리는 시간(초). 0.5초 간격으로 폴링한다.
+# 2026-12-01 이후 4회 연속 "글 주소를 확인하지 못했습니다" 가 났다 → 고정 3초 대기 대신 15초 폴링.
+PUBLISH_REDIRECT_TIMEOUT = float(os.environ.get("CLAREDEX_NAVER_PUBLISH_TIMEOUT", "15"))
+PUBLISH_REDIRECT_INTERVAL = 0.5
 # 이 시간보다 오래된 초안은 "새 글"이 아니므로 발행하지 않고 skipped 로 남긴다.
 MAX_AGE_HOURS = float(os.environ.get("CLAREDEX_NAVER_MAX_AGE_HOURS", "24"))
 
@@ -552,6 +559,141 @@ def _click_publish(page) -> str:
     return "ok"
 
 
+def _is_post_url(url: str) -> bool:
+    """발행된 글 주소인지 — PostView.naver 또는 blog.naver.com/{BLOG_ID}/<글번호>."""
+    text = (url or "").strip()
+    if not text:
+        return False
+    if POST_VIEW in text:
+        return True
+    return bool(POST_URL_RE.search(text))
+
+
+def _wait_published_url(
+    page,
+    timeout_s: float | None = None,
+    interval_s: float = PUBLISH_REDIRECT_INTERVAL,
+) -> tuple[str, str]:
+    """최종 발행 버튼을 누른 뒤 글 주소로 넘어가는지 폴링한다.
+
+    반환: ("published", 글주소) | ("login_expired", 현재주소) | ("unverified", 마지막 주소)
+    · 0.5초 간격으로 URL 을 확인하고, PostView.naver 또는 blog.naver.com/{BLOG_ID}/<숫자> 면 성공.
+    · 폴링 도중 nid.naver.com 으로 가면 세션 만료로 정확히 분류한다.
+    · 제한 시간 안에 확인되지 않으면 마지막 URL 을 돌려주고 호출부가 진단 메시지를 남긴다.
+    """
+    timeout = PUBLISH_REDIRECT_TIMEOUT if timeout_s is None else timeout_s
+    deadline = time.time() + max(0.0, float(timeout))
+    last_url = ""
+    while True:
+        try:
+            current = page.url or ""
+        except Exception:  # noqa: BLE001
+            current = ""
+        if current:
+            last_url = current
+        if "nid.naver.com" in current:
+            return "login_expired", current
+        if _is_post_url(current):
+            return "published", current
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return "unverified", last_url
+        pause = min(interval_s, remaining)
+        try:
+            # 0ms 대기는 아무것도 기다리지 않아 루프가 제한 시간을 못 넘길 수 있다 → 최소 1ms.
+            page.wait_for_timeout(max(1, int(pause * 1000)))
+        except Exception:  # noqa: BLE001
+            time.sleep(max(0.001, pause))
+
+
+def _squash(text: str) -> str:
+    """공백·줄바꿈을 한 칸으로 줄인 한 줄 문자열."""
+    return " ".join((text or "").split())
+
+
+# 발행 실패 시 화면에 떠 있는 팝업/경고문과 본문 일부를 한 번에 읽는다(캡차·오류 메시지 진단용).
+_DIAG_JS = """() => {
+    const squash = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+    const visible = (el) => {
+        if (!el || !el.getBoundingClientRect) return false;
+        const rect = el.getBoundingClientRect();
+        const style = el.ownerDocument.defaultView.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 &&
+            style.display !== 'none' && style.visibility !== 'hidden' &&
+            parseFloat(style.opacity || '1') > 0.05;
+    };
+    const selectors = ['.se-popup-container', '.layer_popup', '[class*="layer_popup"]',
+                       '[class*="popup-container"]', '[role="alertdialog"]', '[role="alert"]'];
+    const popups = [];
+    for (const selector of selectors) {
+        for (const el of document.querySelectorAll(selector)) {
+            if (!visible(el)) continue;
+            const text = squash(el.innerText);
+            if (text && popups.indexOf(text) === -1) popups.push(text);
+            if (popups.length >= 3) break;
+        }
+        if (popups.length >= 3) break;
+    }
+    return {url: location.href, popups: popups,
+            text: squash((document.body && document.body.innerText) || '').slice(0, 300)};
+}"""
+
+
+def _publish_diagnostics(page) -> dict:
+    """발행 실패 시 화면 요약 — 현재 URL·보이는 팝업/경고문·화면 글자 일부."""
+    try:
+        data = page.evaluate(_DIAG_JS) or {}
+    except Exception:  # noqa: BLE001
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    url = str(data.get("url") or "")
+    if not url:
+        try:
+            url = page.url or ""
+        except Exception:  # noqa: BLE001
+            url = ""
+    popups: list[str] = []
+    for raw in data.get("popups") or []:
+        text = _squash(str(raw))
+        if text and text not in popups:
+            popups.append(text)
+    return {"url": url, "popups": popups[:3], "text": _squash(str(data.get("text") or ""))[:200]}
+
+
+def _publish_unverified_message(page, dialogs=()) -> str:
+    """글 주소를 확인하지 못했을 때 남길 진단 메시지(URL·경고창·팝업·화면 일부)."""
+    diag = _publish_diagnostics(page)
+    parts = [
+        f"발행 버튼은 눌렀지만 {PUBLISH_REDIRECT_TIMEOUT:.0f}초 안에 글 주소를 확인하지 못했습니다."
+    ]
+    if diag["url"]:
+        parts.append(f"URL {diag['url']}")
+    for message in list(dialogs)[-3:]:
+        text = _squash(str(message))[:120]
+        parts.append(f"경고창 '{text}'" if text else "경고창(빈 메시지)")
+    for popup in diag["popups"]:
+        parts.append(f"팝업 '{popup[:160]}'")
+    if diag["text"]:
+        parts.append(f"화면 '{diag['text'][:160]}'")
+    parts.append("네이버에서 직접 확인해 주세요.")
+    return " · ".join(parts)
+
+
+def _publish_login_expired_message(page) -> str:
+    """발행 도중 로그인 화면으로 튕겼을 때 남길 메시지."""
+    diag = _publish_diagnostics(page)
+    parts = [
+        "발행 버튼을 누른 뒤 네이버 로그인 화면(nid.naver.com)으로 넘어갔습니다. "
+        "storage state 를 다시 만들어 주세요."
+    ]
+    if diag["url"]:
+        parts.append(f"URL {diag['url']}")
+    if diag["text"]:
+        parts.append(f"화면 '{diag['text'][:160]}'")
+    return " · ".join(parts)
+
+
 def _paste_body(page, el, html: str, text: str) -> str:
     """본문 입력란을 잡고 HTML 을 클립보드로 붙여넣는다. 본문이 비면 일반 텍스트로 대체한다."""
     how = _robust_click(el, 6000)
@@ -684,6 +826,23 @@ def publish_draft(draft: dict, headless: bool = True) -> dict:
             pass
         page = context.new_page()
         shot = None
+        # 발행 중 뜨는 alert 는 기록해 두고 닫는다(캡차·오류 문구를 진단 메시지에 남기기 위해).
+        dialogs: list[str] = []
+
+        def _on_dialog(dialog) -> None:
+            try:
+                dialogs.append(dialog.message or "")
+            except Exception:  # noqa: BLE001
+                dialogs.append("")
+            try:
+                dialog.dismiss()
+            except Exception:  # noqa: BLE001
+                pass
+
+        try:
+            page.on("dialog", _on_dialog)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             page.goto(EDITOR_URL.format(blog_id=BLOG_ID), wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(2500)
@@ -697,12 +856,18 @@ def publish_draft(draft: dict, headless: bool = True) -> dict:
                 shot = _screenshot(page, "publish-unconfirmed")
                 return {"status": "failed", "url": None, "shot": shot,
                         "message": "발행 설정 창의 최종 발행 버튼을 찾지 못했습니다."}
-            page.wait_for_timeout(3000)
-            url = page.url if POST_VIEW in page.url else None
-            if not url:
+            # 고정 3초 대기 + URL 1회 확인 대신, 최대 15초 동안 0.5초 간격으로 폴링한다.
+            # 네이버가 발행 후 화면을 늦게 넘기거나 PostView 대신 blog.naver.com/{id}/<숫자> 로
+            # 보내는 경우를 놓쳐 "글 주소를 확인하지 못했습니다" 가 반복됐다.
+            outcome, url = _wait_published_url(page)
+            if outcome == "login_expired":
+                shot = _screenshot(page, "login-expired")
+                return {"status": "login_expired", "url": None, "shot": shot,
+                        "message": _publish_login_expired_message(page)}
+            if outcome != "published":
                 shot = _screenshot(page, "publish-unverified")
                 return {"status": "failed", "url": None, "shot": shot,
-                        "message": "발행 버튼은 눌렀지만 글 주소를 확인하지 못했습니다. 네이버에서 직접 확인해 주세요."}
+                        "message": _publish_unverified_message(page, dialogs)}
             return {"status": "published", "url": url, "shot": None,
                     "message": f"발행 완료 ({round(time.time() - started, 1)}초)"}
         except Exception as exc:  # noqa: BLE001
