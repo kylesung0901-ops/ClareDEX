@@ -286,19 +286,18 @@
     $("#navCollector").className = "dot" + (c.running ? " on" : "");
 
     $("#kpiGrid").innerHTML = [
-      kpiCard({ label: "순방문자", value: num(k.visitors_today), unit: "명",
-        sub: `페이지뷰 <b>${num(k.pageviews_today)}</b> · 봇 <b>${num(k.bots_blocked_today)}</b>`,
+      kpiCard({ label: "순방문자 · 페이지뷰", value: num(k.visitors_today), unit: "명",
+        sub: `페이지뷰 <b>${num(k.pageviews_today)}</b> · 봇 차단 ${num(k.bots_blocked_today)}`,
         tone: "signal", icon: ICON.eye }),
-      kpiCard({ label: "총 회원수", value: num(k.users_total), unit: "명",
-        sub: `최근 30일 <b>+${num(k.users_30d)}</b>`, tone: "navy", icon: ICON.users }),
-      kpiCard({ label: "오늘 신규 가입", value: num(k.users_today), unit: "명",
-        sub: `최근 7일 <b>+${num(k.users_7d)}</b>`, tone: "signal", icon: ICON.plus }),
-      kpiCard({ label: "최근 7일 가입", value: num(k.users_7d), unit: "명",
-        sub: "KST 자정 기준", tone: "gold", icon: ICON.week }),
-      kpiCard({ label: "총 속보·공시", value: num(k.posts_total), unit: "건",
-        sub: `공개 <b>${num(k.posts_published)}</b> · 숨김 ${num(k.posts_hidden)}`, tone: "navy", icon: ICON.doc }),
-      kpiCard({ label: "블로그 초안", value: num(k.drafts_total), unit: "건",
-        sub: `오늘 <b>+${num(k.drafts_today)}</b> · 글 ${num(k.posts_today)}건 수집`, tone: "gold", icon: ICON.pen }),
+      kpiCard({ label: "회원", value: num(k.users_total), unit: "명",
+        sub: `오늘 <b>+${num(k.users_today)}</b> · 7일 <b>+${num(k.users_7d)}</b>`,
+        tone: "navy", icon: ICON.users }),
+      kpiCard({ label: "오늘 속보", value: num(k.posts_today), unit: "건",
+        sub: `전체 <b>${num(k.posts_total)}</b> · 공개 ${num(k.posts_published)} · 숨김 ${num(k.posts_hidden)}`,
+        tone: "gold", icon: ICON.doc }),
+      kpiCard({ label: "블로그 발행 · 초안", value: num(k.drafts_total), unit: "건",
+        sub: `오늘 <b>+${num(k.drafts_today)}</b> · 수집 글 ${num(k.posts_today)}건`,
+        tone: "gold", icon: ICON.pen }),
       kpiCard({
         label: "수집기 상태",
         value: c.running ? "실행 중" : (c.ok === true ? "정상" : (c.ok === false ? "실패" : "대기")),
@@ -1425,6 +1424,18 @@
     const warnings = d.warnings || [];
     const tone = (s) => (s === "bad" ? "bad" : s === "warn" ? "warn" : "ok");
     const counts = d.stats || {};
+
+    /* 접힌 요약줄: 경고가 있으면 앞 3건만 한 줄로, 없으면 '경고 없음' (PR #51) */
+    const summary = $("#qualitySummary");
+    if (summary) {
+      const bad = warnings.filter((w) => w.severity !== "ok");
+      const top = (bad.length ? bad : warnings).slice(0, 3);
+      const valueOf = (w) => (w.key === "collector" ? (w.count >= 0 ? `${w.count}h` : "기록 없음") : `${num(w.count)}건`);
+      summary.textContent = bad.length
+        ? `⚠ ${top.map((w) => `${w.label} ${valueOf(w)}`).join(" · ")}${bad.length > 3 ? ` 외 ${bad.length - 3}건` : ""}`
+        : "경고 없음";
+      summary.classList.toggle("is-warn", !!bad.length);
+    }
 
     const badges = $("#qualityBadges");
     if (badges) {

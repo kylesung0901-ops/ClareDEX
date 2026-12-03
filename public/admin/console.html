@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261202v44">
+<link rel="stylesheet" href="admin.css?v=20261203v51">
 </head>
 <body>
 
@@ -125,16 +125,23 @@
           </div>
         </div>
 
-        <div class="panel quality-panel" id="qualityPanel">
-          <div class="panel-head">
-            <h3>글 품질 · 운영 경고</h3>
-            <span class="meta" id="qualityMeta">확인 중…</span>
-          </div>
-          <div class="quality-badges" id="qualityBadges"><span class="badge muted">불러오는 중…</span></div>
-          <div class="flagged-list" id="qualityFlagged"></div>
-        </div>
+        <!-- 핵심 KPI 먼저: 트래픽·가입·속보·수집 상태를 들어오자마자 1초에 (PR #51) -->
+        <div class="kpi-grid kpi-grid-5" id="kpiGrid"></div>
 
-        <div class="kpi-grid kpi-grid-7" id="kpiGrid"></div>
+        <details class="panel quality-panel" id="qualityPanel">
+          <summary class="quality-summary">
+            <span class="quality-summary-title">글 품질 · 운영 경고</span>
+            <span class="quality-summary-note" id="qualitySummary">확인 중…</span>
+            <span class="quality-meta" id="qualityMeta">확인 중…</span>
+            <span class="quality-toggle" aria-hidden="true">
+              <b class="quality-toggle-open">펼치기</b><b class="quality-toggle-close">접기</b><span class="chev">▾</span>
+            </span>
+          </summary>
+          <div class="quality-body">
+            <div class="quality-badges" id="qualityBadges"><span class="badge muted">불러오는 중…</span></div>
+            <div class="flagged-list" id="qualityFlagged"></div>
+          </div>
+        </details>
 
         <div class="grid-2">
           <div class="panel">
@@ -761,6 +768,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261202v44"></script>
+<script src="app.js?v=20261203v51"></script>
 </body>
 </html>

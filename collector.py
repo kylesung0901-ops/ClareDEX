@@ -753,7 +753,7 @@ def _usd_btc() -> dict:
         if d.get("price"):
             return {"price": float(d["price"]), "source": "Binance", "url": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"}
     except Exception as exc:  # noqa: BLE001
-        log(f"[Binance] 사용 불가({exc}) — 대체 소스로 전환")
+        log_throttled("binance_451", f"[Binance] 사용 불가({exc}) — 대체 소스로 전환")
     try:
         d = http_json("https://api.binance.us/api/v3/ticker/price?symbol=BTCUSDT", timeout=8)
         if d.get("price"):
@@ -804,7 +804,7 @@ def _funding_rate() -> dict:
         }
     except Exception as exc:  # noqa: BLE001
         errors.append(f"Binance {exc}")
-        log(f"[펀딩비] 바이낸스 실패({exc}) — OKX로 전환")
+        log_throttled("funding_451", f"[펀딩비] 바이낸스 실패({exc}) — OKX로 전환")
     try:
         d = http_json(OKX_FUNDING_URL, timeout=8)
         row = d["data"][0]  # type: ignore[index]
@@ -835,7 +835,7 @@ def _open_interest() -> dict:
         }
     except Exception as exc:  # noqa: BLE001
         errors.append(f"Binance {exc}")
-        log(f"[미결제약정] 바이낸스 실패({exc}) — OKX로 전환")
+        log_throttled("oi_451", f"[미결제약정] 바이낸스 실패({exc}) — OKX로 전환")
     try:
         d = http_json(OKX_OI_URL, timeout=8)
         row = d["data"][0]  # type: ignore[index]
@@ -974,8 +974,46 @@ def _usdkrw() -> dict:
     }
 
 
+# ---------------------------------------------------------------- 느리게 바뀌는 지표 캐시 (PR #51)
+# 화면이 3초마다 /api/market 을 부른다. 가격·김프는 매번 새로 받되, 펀딩비·미결제약정·롱숏·공포탐욕·환율은
+# 바깥 API 에 부담을 주지 않도록 몇 초~몇 분 묶어 둔다. 실패하면 마지막 정상값을 그대로 쓴다.
+_SLOW_CACHE: dict[str, tuple[float, object]] = {}
+
+_LOG_AT: dict[str, float] = {}
+
+
+def log_throttled(key: str, message: str, every: float = 300.0) -> None:
+    """3초 갱신에서 같은 경고가 로그를 덮지 않게 5분에 한 번만 남긴다."""
+    now = time.time()
+    if now - _LOG_AT.get(key, 0.0) < every:
+        return
+    _LOG_AT[key] = now
+    log(message)
+
+
+
+def _slow_cached(key: str, fn, ttl: float = 60.0):
+    now = time.time()
+    hit = _SLOW_CACHE.get(key)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    try:
+        value = fn()
+    except Exception:  # noqa: BLE001 — 마지막 정상값이 있으면 화면을 멈추지 않는다
+        if hit:
+            _SLOW_CACHE[key] = (now, hit[1])   # 실패 직후 연속 재시도로 API 를 두드리지 않게
+            return hit[1]
+        raise
+    _SLOW_CACHE[key] = (now, value)
+    return value
+
+
 def collect_market() -> dict:
-    """실시간 지표 묶음. 일부 실패해도 성공한 항목만 담아 반환한다."""
+    """실시간 지표 묶음. 일부 실패해도 성공한 항목만 담아 반환한다.
+
+    PR #51: 화면이 3초마다 이 함수를 부른다. 느리게 바뀌는 지표(펀딩비·미결제약정·롱숏·공포탐욕·환율)는
+    _slow_cached 로 묶어 두어, 바깥 API 를 3초마다 두드리지 않으면서도 가격·김프는 매번 새로 받는다.
+    """
     now = config.iso_kst()
     items: list[dict] = []
     errors: dict[str, str] = {}
@@ -1019,7 +1057,7 @@ def collect_market() -> dict:
 
     usd = None
     try:
-        usd = _usd_btc()
+        usd = _slow_cached("btc_usd", _usd_btc, ttl=4.0)
         values["btc_usd"] = usd["price"]
         items.append({
             "key": "btc_usd",
@@ -1036,7 +1074,7 @@ def collect_market() -> dict:
 
     fx = None
     try:
-        fx = _usdkrw()
+        fx = _slow_cached("usdkrw", _usdkrw, ttl=20.0)
         values["usdkrw"] = fx["value"]
         items.append({
             "key": "usdkrw",
@@ -1068,7 +1106,7 @@ def collect_market() -> dict:
         })
 
     try:
-        fr = _funding_rate()
+        fr = _slow_cached("funding", _funding_rate, ttl=60.0)
         values["funding_pct"] = round(fr["rate_pct"], 4)
         funding_note = "8시간 정산"
         if fr.get("next_at"):
@@ -1094,7 +1132,7 @@ def collect_market() -> dict:
         log(f"[펀딩비] 실패: {exc}")
 
     try:
-        oi = _open_interest()
+        oi = _slow_cached("open_interest", _open_interest, ttl=60.0)
         values["open_interest_btc"] = round(oi["btc"], 2)
         if oi.get("usd"):
             values["open_interest_usd"] = round(float(oi["usd"]), 0)
@@ -1114,7 +1152,7 @@ def collect_market() -> dict:
         log(f"[미결제약정] 실패: {exc}")
 
     try:
-        ls = _long_short()
+        ls = _slow_cached("long_short", _long_short, ttl=60.0)
         values["long_pct"] = ls["long_pct"]
         items.append({
             "key": "long_short",
@@ -1131,7 +1169,7 @@ def collect_market() -> dict:
         log(f"[롱숏] 실패: {exc}")
 
     try:
-        fng = _fng()
+        fng = _slow_cached("fng", _fng, ttl=120.0)
         values["fear_greed"] = fng["value"]
         fng_item = {
             "key": "fear_greed",

@@ -939,3 +939,91 @@ table.data td .input-sm { width: 100%; min-width: 130px; }
 .lead-interest { max-width: 150px; }
 table.data td .chip { white-space: nowrap; }
 .quality-panel .flagged-list { max-height: 340px; overflow-y: auto; padding-right: 4px; }
+
+/* ==========================================================================
+   PR #51 — 대시보드 우선순위·가독성 개편
+   핵심 KPI 먼저(큰 진한 숫자) · 품질 경고는 접힌 요약 · 표/사이드바 대비 강화
+   ========================================================================== */
+:root {
+  --ink: #0f1520;
+  --ink-2: #24303f;
+  --muted: #4b5563;
+  --faint: #6b7280;
+}
+body { color: #111827; }
+.page-head h2 { font-size: 26px; font-weight: 800; letter-spacing: -0.03em; }
+.page-head p { font-size: 13px; color: #4b5563; }
+
+/* --- 핵심 KPI 5장: 한 줄에 크게, 숫자는 800 굵기 */
+.kpi-grid.kpi-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.kpi { padding: 18px 18px 15px; border-radius: 12px; }
+.kpi-label { font-size: 12.5px; font-weight: 800; color: #334155; letter-spacing: 0.005em; }
+.kpi-label svg { width: 15px; height: 15px; opacity: 0.6; }
+.kpi-value {
+  font-size: clamp(30px, 2.7vw, 38px); font-weight: 800; color: #0b1120;
+  letter-spacing: -0.045em; margin: 10px 0 3px; line-height: 1.05;
+}
+.kpi-value small { font-size: 12px; font-weight: 700; color: #475569; margin-left: 4px; }
+.kpi-value.small { font-size: 23px; font-weight: 800; letter-spacing: -0.02em; }
+.kpi-sub { font-size: 12px; color: #475569; line-height: 1.5; gap: 5px; }
+.kpi-sub b { color: #0b1120; font-weight: 800; }
+.kpi::before { width: 4px; }
+
+/* --- 글 품질 · 운영 경고: 기본 접힘, 한 줄 요약 + 펼치기 */
+.quality-panel { padding: 0; margin-bottom: 16px; border-radius: 12px; overflow: hidden; }
+.quality-summary {
+  display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap;
+  padding: 13px 16px; cursor: pointer; list-style: none;
+}
+.quality-summary::-webkit-details-marker { display: none; }
+.quality-summary:focus-visible { outline: 2px solid var(--navy); outline-offset: -2px; }
+.quality-summary-title { font-size: 13.5px; font-weight: 800; color: #0b1120; white-space: nowrap; }
+.quality-summary-note { font-size: 12.5px; font-weight: 700; color: var(--ok); }
+.quality-summary-note.is-warn { color: var(--signal); }
+.quality-meta { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: #6b7280; }
+.quality-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 800; color: var(--navy);
+  border: 1px solid var(--line-2); border-radius: 999px; padding: 4px 11px; white-space: nowrap;
+}
+.quality-toggle .chev { display: inline-block; transition: transform .2s ease; }
+.quality-panel[open] .quality-toggle .chev { transform: rotate(180deg); }
+.quality-toggle-close { display: none; }
+.quality-panel[open] .quality-toggle-open { display: none; }
+.quality-panel[open] .quality-toggle-close { display: inline; }
+.quality-panel[open] .quality-summary { border-bottom: 1px solid var(--line); background: #fdfcf8; }
+.quality-body { padding: 14px 16px 16px; }
+.quality-body .flagged-list { margin-top: 12px; }
+.quality-badge { font-size: 12.5px; font-weight: 700; }
+.quality-badge b { font-weight: 700; }
+
+/* --- 표·패널·사이드바 대비 */
+.panel-head h3 { font-size: 14.5px; font-weight: 800; color: #0b1120; }
+.panel-head .meta { font-size: 11px; color: #6b7280; }
+table.data { font-size: 13px; }
+table.data th {
+  font-size: 11.5px; font-weight: 800; color: #334155; letter-spacing: 0.04em;
+  background: #f6f3ec; padding: 12px 14px;
+}
+table.data td { color: #1f2937; padding: 12px 14px; }
+table.data td.num { font-size: 12px; color: #475569; }
+.cell-title { font-weight: 700; color: #0b1120; }
+.cell-sub { font-size: 11.5px; color: #6b7280; }
+.badge { font-size: 11px; font-weight: 700; padding: 3px 9px; }
+.nav-item { color: #c3ccd9; font-size: 13.5px; font-weight: 600; padding: 10px; }
+.nav-item svg { opacity: 0.9; }
+.nav-item .count { color: #eef2f8; background: rgba(255, 255, 255, 0.10); font-weight: 700; font-size: 11px; }
+.nav-group { color: #8391a3; font-size: 10px; }
+.side-who b { font-size: 13px; color: #eef2f8; }
+
+@media (max-width: 1200px) {
+  .kpi-grid.kpi-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .kpi-grid.kpi-grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quality-meta { display: none; }
+}
+@media (max-width: 560px) {
+  .kpi-grid.kpi-grid-5 { grid-template-columns: minmax(0, 1fr); }
+  .kpi-value { font-size: 30px; }
+}
