@@ -1211,13 +1211,13 @@ def save_market_cache(payload: dict) -> None:
     log(f"[캐시] {config.MARKET_CACHE_PATH} 저장 ({len(payload.get('items', []))}개 지표)")
 
 
-# ------------------------------------------------------------------ 타점 비상벨
+# ------------------------------------------------------------------ 지표 조건 알림
 
 ALERT_MESSAGE_PREFIX = "[클레어덱스 비상벨]"
 
 
 def alert_metric_values(market_payload: dict | None) -> dict[str, float]:
-    """collect_market() 결과에서 타점 비상벨 지표만 꺼낸다.
+    """collect_market() 결과에서 지표 조건 알림 지표만 꺼낸다.
 
     · kimp_pct  ← values.kimchi_premium (없으면 items 의 kimchi_premium 값)
     · fng       ← values.fear_greed (없으면 items 의 fear_greed 값)
@@ -1392,7 +1392,7 @@ def format_alert_message(rule: dict, observed: float, when: datetime | None = No
 
 def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
                             now: datetime | None = None) -> dict:
-    """활성 타점 비상벨 규칙과 현재 지표를 비교해 조건 도달 시 문자를 보낸다.
+    """활성 지표 조건 알림 규칙과 현재 지표를 비교해 조건 도달 시 문자를 보낸다.
 
     · send_fn(phone, text) 는 기본이 authflow.send_sms_text 이며, 테스트에서는 스텁을 넣는다.
     · 쿨다운(cooldown_minutes, 기본 360분) 안의 같은 규칙은 다시 보내지 않는다.
@@ -2148,7 +2148,7 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
             log(f"[웹 푸시] 발송 실패: {exc}")
 
     if collect_market_too:
-        # 시세 수집 직후 타점 비상벨 판정. 알림 쪽 예외가 전체 수집을 멈추지 않게 따로 감싼다.
+        # 시세 수집 직후 지표 조건 알림 판정. 알림 쪽 예외가 전체 수집을 멈추지 않게 따로 감싼다.
         if market_payload:
             try:
                 alert_result = evaluate_market_alerts(conn, market_payload)
@@ -2247,7 +2247,7 @@ def dispatch_event_reminders(conn, now: datetime | None = None, send_fn=None) ->
 
 
 def run_alerts_only() -> dict:
-    """시세만 조회해 타점 비상벨을 판정한다(글 수집·발행 없음).
+    """시세만 조회해 지표 조건 알림을 판정한다(글 수집·발행 없음).
 
     비상벨을 1분 주기로 확인하려면 cron 에서 `python collector.py --alerts-only` 를 돌린다.
     """
@@ -2276,7 +2276,7 @@ def main() -> int:
                         help="공식 RSS 피드당 한 번에 가져올 최신 항목 수")
     parser.add_argument("--no-market", action="store_true")
     parser.add_argument("--alerts-only", action="store_true",
-                        help="시세만 조회해 타점 비상벨을 판정한다(비상벨 전용 cron 용)")
+                        help="시세만 조회해 지표 조건 알림을 판정한다(비상벨 전용 cron 용)")
     parser.add_argument("--max-new", type=int, default=None,
                         help="한 번에 발행할 신규 글 수 (10~15분 주기 cron 은 5)")
     args = parser.parse_args()

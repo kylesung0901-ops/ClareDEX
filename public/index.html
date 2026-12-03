@@ -636,7 +636,7 @@
 
       <div class="prefs-block prefs-rule-block">
         <div class="prefs-block-head">
-          <p class="prefs-label">타점 비상벨</p>
+          <p class="prefs-label">지표 조건 알림</p>
           <span class="prefs-count" id="prefsRuleState">—</span>
         </div>
         <p class="prefs-hint" id="prefsRuleLabel">김프·공포탐욕·롱비율·펀딩비가 내가 정한 선을 넘는 순간 알립니다.</p>
@@ -1025,7 +1025,7 @@
     renderMarketPulse(data);
   }
 
-  /* 타점 비상벨 바: 지금 수치를 한 줄로 (값이 없으면 문구 그대로 둔다) */
+  /* 지표 조건 알림 바: 지금 수치를 한 줄로 (값이 없으면 문구 그대로 둔다) */
   function renderAlertBarNow(values) {
     const el = $("#alertBarNow");
     if (!el) return;
@@ -2085,7 +2085,7 @@
 
   $$("#simBell .sim-trigger").forEach((btn) => {
     btn.addEventListener("click", () => {
-      track("alert_or_schedule", { title: "타점 비상벨 시뮬레이터", once: true });
+      track("alert_or_schedule", { title: "지표 알림 시뮬레이터", once: true });
       renderSim(btn.dataset.sim);
     });
     btn.addEventListener("keydown", (e) => {
@@ -2917,7 +2917,7 @@
     box.classList.toggle("is-ok", !!ok);
   }
 
-  /* ------------------------------------------------ 타점 비상벨 조건 (PR #42) */
+  /* ------------------------------------------------ 지표 조건 알림 (PR #42) */
   /* 파생지표 센터에서 '비상벨'을 누른 회원도 여기로 들어와 임계값을 직접 정한다. */
   const RULE_METRICS = {
     kimp_pct: { label: "김프", digits: 2, unit: "%" },
@@ -2996,7 +2996,7 @@
       renderPrefsRule(data.alert_rule);
       prefsRuleMsg(data.message || "비상벨 조건을 저장했습니다.", true);
       trackFeature("alert_rule_create", `${RULE_METRICS[metric] ? RULE_METRICS[metric].label : metric} ${operator} ${raw}`);
-      showToast("타점 비상벨 조건을 저장했습니다.");
+      showToast("지표 알림 조건을 저장했습니다.");
     } catch (err) {
       prefsRuleMsg(err.message || "비상벨 조건을 저장하지 못했습니다.", false);
     } finally {
@@ -3019,9 +3019,9 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || "비상벨을 끄지 못했습니다.");
       renderPrefsRule(null);
-      prefsRuleMsg(data.message || "타점 비상벨을 껐습니다.", true);
-      trackFeature("alert_rule_delete", "타점 비상벨 끄기");
-      showToast("타점 비상벨을 껐습니다.");
+      prefsRuleMsg(data.message || "지표 알림을 껐습니다.", true);
+      trackFeature("alert_rule_delete", "지표 알림 끄기");
+      showToast("지표 알림을 껐습니다.");
     } catch (err) {
       prefsRuleMsg(err.message || "비상벨을 끄지 못했습니다.", false);
     } finally {
@@ -3594,8 +3594,8 @@
   /* 상단 '내 폰엔 이렇게 옵니다' 1탭 체험 — 누르는 순간 비상벨 체험으로 기록 */
   const AHA_SAMPLES = {
     s: ["[S등급] 삼성전자 8-K 긴급 공시 접수", "3초 결론 · 자사주 매입 10조, 수급 개선 기대", "원문 확인 21:04 KST · 내 관심종목 알림"],
-    kimp: ["[타점] 김치프리미엄 +3.5% 돌파", "3초 결론 · 업비트·바이낸스 괴리 확대, 단기 차익거래 유입", "내가 정한 선 3.0% → 지금 도달"],
-    fng: ["[타점] 공포탐욕지수 10 진입", "3초 결론 · 극단적 공포 구간, 역지 투자자 관찰 구간", "내가 정한 선 10 이하 → 지금 도달"]
+    kimp: ["[지표] 김치프리미엄 +3.5% 도달", "3초 결론 · 업비트·바이낸스 가격 차 확대, 사용자 설정 기준선 도달", "내가 정한 선 3.0% → 지금 도달"],
+    fng: ["[지표] 공포탐욕지수 10 도달", "3초 결론 · 극단적 공포 구간(10 이하), 사용자 설정 기준선 도달", "내가 정한 선 10 이하 → 지금 도달"]
   };
   const ahaBox = $("#ahaPreview");
   if (ahaBox) {

@@ -9,7 +9,7 @@ public/ 정적 파일 + JSON API.
   GET  /robots.txt           크롤러 규칙 (/·허용, /admin/·/api/ 차단 + sitemap 위치)
   GET  /p/<id>, /p/<id>-<slug>  글 1건 서버 렌더링 — 3초 결론·핵심 수치·영향 자산·원문 시각·OG·NewsArticle
   GET  /api/ticker           실시간 지표 (실패 시 data/market_cache.json 폴백)
-  GET  /api/market           가입 화면용 현재 지표 + 타점 비상벨 지표(kimp_pct·fng·long_pct)
+  GET  /api/market           가입 화면용 현재 지표 + 지표 조건 알림 지표(kimp_pct·fng·long_pct)
   GET  /api/posts            ?category= &tag= &q= &importance= &limit=   (공개 글만 · S/A/B)
   GET  /api/posts/<id>       글 1건 공개 JSON — 내부 필드(품질 플래그·원문 해시·품질 점수) 제외
   GET  /api/latency          공개 속도 증빙 — 최근 20건의 발표→게시 지연 중앙값·출처별 실측
@@ -29,7 +29,7 @@ public/ 정적 파일 + JSON API.
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
   PATCH /api/me/preferences  {watchlist?, sms_enabled?, alert_threshold?, nickname?}  보낸 항목만 저장 (POST 도 같은 동작)
   GET  /api/me/alerts        내 최근 비상벨·S/A등급 속보 발송 이력 10건 (쿠키 없으면 401) · '내 알림 설정' 모달 하단
-  GET  /api/alerts           ?phone=   내 타점 비상벨 조건 조회
+  GET  /api/alerts           ?phone=   내 지표 알림 조건 조회
   POST /api/alerts           {phone, alert_rule:{metric, operator, threshold, label?}} | {phone, active:false}
 
 운영자 API (모두 세션 쿠키 필요 · 미로그인 401)
@@ -581,7 +581,7 @@ def get_ticker(force: bool = False) -> dict:
 
 
 def get_market_payload() -> dict:
-    """가입 화면·타점 비상벨용 현재 지표. /api/ticker 와 같은 캐시를 쓰고,
+    """가입 화면·지표 조건 알림용 현재 지표. /api/ticker 와 같은 캐시를 쓰고,
     비상벨 지표(kimp_pct·fng·long_pct)를 항상 같은 키로 정리해 내려준다."""
     payload = dict(get_ticker())
     metrics = collector.alert_metric_values(payload)
@@ -692,7 +692,7 @@ def _alert_rule_json(rule: dict | None) -> dict | None:
 def _my_alert_json(log: dict) -> dict:
     """alert_logs 행 → '내 알림 설정' 모달의 최근 알림 한 줄.
 
-    타점 비상벨(지표)과 S/A등급 속보(PR #24 · post_id)를 같은 모양으로 돌려준다.
+    지표 조건 알림(지표)과 S/A등급 속보(PR #24 · post_id)를 같은 모양으로 돌려준다.
     속보에는 제목·등급 라벨('S긴급 속보'/'A주요 속보')과 글 바로가기(post_url)를 채운다.
     """
     metric = str(log.get("metric") or "")
@@ -1306,7 +1306,7 @@ def _ssr_ticker(ticker: dict) -> str:
 
 
 def _ssr_patch_pulse(html: str, ticker: dict) -> str:
-    """공포탐욕 게이지·롱숏 비율·타점 바를 첫 응답에서 실제 값으로 칠한다(기본값 '—'/'불러오는 중' 제거)."""
+    """공포탐욕 게이지·롱숏 비율·지표 바를 첫 응답에서 실제 값으로 칠한다(기본값 '—'/'불러오는 중' 제거)."""
     values = (ticker or {}).get("values") or {}
     items = {i.get("key"): i for i in ((ticker or {}).get("items") or []) if i.get("key")}
 
@@ -3056,7 +3056,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(get_ticker(), 200)
             return
         if route == "/api/market":
-            # 가입 화면이 김프·공포탐욕·롱비율 현재 수치와 타점 프리셋을 그릴 때 쓴다.
+            # 가입 화면이 김프·공포탐욕·롱비율 현재 수치와 지표 프리셋을 그릴 때 쓴다.
             self._send_json(get_market_payload(), 200)
             return
         if route == "/api/alerts":
@@ -3262,7 +3262,7 @@ class Handler(BaseHTTPRequestHandler):
                                       limit=limit, offset=offset)
                 total = db.count_users(conn, q=q or None, provider=provider, status=status)
                 providers = db.provider_counts(conn)
-                # 회원별 타점 비상벨 요약 — 설정이 없으면 alert_rule 은 None
+                # 회원별 지표 조건 알림 요약 — 설정이 없으면 alert_rule 은 None
                 summaries = db.alert_rule_summaries(conn, [u.get("phone") for u in items])
             for item in items:
                 item["alert_rule"] = summaries.get(str(item.get("phone") or ""))
@@ -3896,7 +3896,7 @@ class Handler(BaseHTTPRequestHandler):
             provider = ((str(raw_provider).strip().lower() if raw_provider is not None else "")
                         or ("email" if email else "phone"))
             watchlist = body.get("watchlist") or []
-            # 타점 비상벨(선택): {metric, operator, threshold, label?} — 무료 회원 1인당 활성 1개
+            # 지표 조건 알림(선택): {metric, operator, threshold, label?} — 무료 회원 1인당 활성 1개
             raw_alert = body.get("alert_rule")
             alert_rule = None
             if raw_alert is not None:
@@ -4103,7 +4103,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/alerts":
-            # 기존 가입자가 휴대폰 기준으로 타점 비상벨을 조회·변경한다.
+            # 기존 가입자가 휴대폰 기준으로 지표 조건 알림을 조회·변경한다.
             #   {phone, alert_rule: {metric, operator, threshold, label?}} → 설정/교체
             #   {phone, active: false} → 끄기
             phone = authflow.normalize_phone(body.get("phone"))
@@ -4121,7 +4121,7 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     changed = db.set_alert_rules_active(conn, phone, False)
                 self._send_json({"ok": True, "phone": phone, "alert_rule": None,
-                                 "changed": changed, "message": "타점 비상벨을 껐습니다."}, 200)
+                                 "changed": changed, "message": "지표 알림을 껐습니다."}, 200)
                 return
             if raw_alert is None:
                 self._send_json({"ok": False, "code": "alert_rule_required",
@@ -4144,7 +4144,7 @@ class Handler(BaseHTTPRequestHandler):
                     label=parsed["label"], cooldown_minutes=parsed["cooldown_minutes"],
                 )
             self._send_json({"ok": True, "phone": phone, "alert_rule": _alert_rule_json(saved),
-                             "message": "타점 비상벨 조건을 저장했습니다."}, 200)
+                             "message": "지표 알림 조건을 저장했습니다."}, 200)
             return
 
         self._send_json({"ok": False, "error": "not found"}, 404)

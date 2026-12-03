@@ -102,7 +102,7 @@
           <p class="alarm-sub">커뮤니티·뉴스가 돌기 전, 내가 정한 기준선만 조용히 짚어드립니다.</p>
 
           <form id="bellForm" novalidate>
-            <!-- 내 폰 잠금화면에 도착할 푸시 예시 — STEP 1 관심자산 + 타점 비상벨 조건에 따라 실시간으로 바뀐다 -->
+            <!-- 내 폰 잠금화면에 도착할 푸시 예시 — STEP 1 관심자산 + 지표 조건 알림에 따라 실시간으로 바뀐다 -->
             <div class="sms-preview" id="smsPreview">
               <div class="sms-preview-head">
                 <span class="sms-preview-title">🔔 잠금화면 푸시 미리보기</span>
@@ -176,7 +176,7 @@
               </div>
             </details>
 
-            <!-- 타점 비상벨(선택): 관심자산만으로 가입하고, 원하면 접어 둔 여기서 함께 켜기 -->
+            <!-- 지표 조건 알림(선택): 관심자산만으로 가입하고, 원하면 접어 둔 여기서 함께 켜기 -->
             <details class="opt-box opt-box-alert" id="alertPanelBox">
               <summary>
                 <span class="opt-box-title">⚡ 김프·공포탐욕·롱숏 1초 비상벨 <em>선택</em></span>
@@ -184,7 +184,7 @@
               </summary>
               <div class="alt-panel" id="alertPanel">
                 <div class="alt-head">
-                  <span class="alt-title">⚡ 타점 비상벨 조건</span>
+                  <span class="alt-title">⚡ 지표 조건 알림</span>
                   <span class="alt-live" id="alertLive">지금 수치 불러오는 중…</span>
                 </div>
                 <ul class="alt-now" id="alertNow">
@@ -193,8 +193,8 @@
                   <li><span>롱 비율</span><b data-metric="long_pct">—</b></li>
                   <li><span>펀딩비</span><b data-metric="funding_pct">—</b></li>
                 </ul>
-                <p class="alt-hint">선을 넘는 순간 푸시 한 건으로 알려드립니다. 고르지 않으면 타점 비상벨은 꺼진 채로 가입됩니다.</p>
-                <div class="alt-chips" id="alertChips" role="group" aria-label="타점 비상벨 프리셋"></div>
+                <p class="alt-hint">선을 넘는 순간 푸시 한 건으로 알려드립니다. 고르지 않으면 지표 조건 알림은 꺼진 채로 가입됩니다.</p>
+                <div class="alt-chips" id="alertChips" role="group" aria-label="지표 조건 알림 프리셋"></div>
                 <div class="alt-custom">
                   <select id="alertMetric" aria-label="지표 선택">
                     <option value="kimp_pct">김프</option>
@@ -476,7 +476,7 @@
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const IMP = { S: "긴급", A: "주요", B: "일반" };
 
-  /* ---------------- 타점 비상벨 지표·프리셋 (config.ALERT_METRICS 와 같은 범위) */
+  /* ---------------- 지표 조건 알림 지표·프리셋 (config.ALERT_METRICS 와 같은 범위) */
   const ALERT_METRICS = {
     kimp_pct: { label: "김프", full: "김치프리미엄", unit: "%", digits: 2, min: -50, max: 50 },
     fng: { label: "공포탐욕", full: "공포탐욕지수", unit: "", digits: 0, min: 0, max: 100 },
@@ -499,7 +499,7 @@
     return ((metric === "kimp_pct" || metric === "funding_pct") && Number(value) > 0 ? "+" : "") + n + meta.unit;
   }
 
-  /* --------------- 내 폰 잠금화면에 도착할 푸시 미리보기 (관심자산 + 타점 조건 실시간 반영) */
+  /* --------------- 내 폰 잠금화면에 도착할 푸시 미리보기 (관심자산 + 지표 조건 실시간 반영) */
   /* 실제 값을 모르는 자리에는 ○ 를 둔다 — 예시를 실제 도착 기록처럼 보이게 하지 않는다 */
   const SMS_VALUE_PLACEHOLDER = { kimp_pct: "+○.○○%", fng: "○○", long_pct: "○○.○%", funding_pct: "+○.○○○○%" };
   function smsAssetLabel(keys) {
@@ -552,7 +552,7 @@
   const digits = (v) => String(v || "").replace(/[^0-9]/g, "");
   let EVENTS = [];
   let POSTS = [];
-  /* 타점 비상벨 상태: {metric, operator, threshold, label} 또는 null(꺼짐) */
+  /* 지표 조건 알림 상태: {metric, operator, threshold, label} 또는 null(꺼짐) */
   let alertRule = null;
   let alertPresetId = null;
   const ALERT_PARAM = new URLSearchParams(location.search).get("alert");
@@ -622,14 +622,14 @@
     if (!REQUEST) {
       if (!preset) { note.hidden = true; return; }
       note.hidden = false;
-      note.innerHTML = `요청하신 <b>${esc(preset.label)}</b> 타점 비상벨 · 휴대폰 인증 한 단계로 바로 켜집니다`;
+      note.innerHTML = `요청하신 <b>${esc(preset.label)}</b> 지표 알림 · 휴대폰 인증 한 단계로 바로 켜집니다`;
       return;
     }
     note.hidden = false;
-    /* 관심자산과 타점 프리셋이 함께 넘어오면 둘 다 한 줄로 알려 준다(가입 전에 무엇이 켜지는지 분명하게) */
-    const presetBit = preset ? ` + <b>${esc(preset.label)}</b> 타점 비상벨` : "";
+    /* 관심자산과 지표 프리셋이 함께 넘어오면 둘 다 한 줄로 알려 준다(가입 전에 무엇이 켜지는지 분명하게) */
+    const presetBit = preset ? ` + <b>${esc(preset.label)}</b> 지표 알림` : "";
     note.innerHTML = REQUEST.kind === "event"
-      ? `요청하신 <b>${esc(REQUEST.label)}</b> 발표 · <b>${esc(REQUEST.asset)}</b> 비상벨${preset ? ` + <b>${esc(preset.label)}</b> 타점` : ""}을 함께 켜드립니다`
+      ? `요청하신 <b>${esc(REQUEST.label)}</b> 발표 · <b>${esc(REQUEST.asset)}</b> 비상벨${preset ? ` + <b>${esc(preset.label)}</b> 지표 알림` : ""}을 함께 켜드립니다`
       : `요청하신 <b>${esc(REQUEST.label)}</b> 속보${presetBit} · 휴대폰 인증 한 단계로 바로 켜집니다`;
   }
   renderRequest();
@@ -759,7 +759,7 @@
     renderBrief();
   }
 
-  /* ---------------------------------------------------- 타점 비상벨 */
+  /* ---------------------------------------------------- 지표 조건 알림 */
   function alertLabel(rule) {
     if (!rule) return "";
     if (rule.label) return rule.label;
@@ -842,7 +842,7 @@
     }
     const label = `${meta.label} ${fmtAlertValue(metric, value)} ${operator === ">=" ? "이상" : "이하"}`;
     setAlertRule({ metric: metric, operator: operator, threshold: value, label: label }, null);
-    toast("타점 비상벨 조건을 적용했습니다.");
+    toast("지표 알림 조건을 적용했습니다.");
   }
 
   function renderAlertNow(data) {
@@ -1360,17 +1360,17 @@
       ? list.map((a) => `<span>★ ${esc(a)}</span>`).join("")
       : "<span>관심자산은 나중에 추가할 수 있어요</span>";
 
-    /* 설정한 타점 비상벨 조건을 완료 화면에 그대로 보여준다 */
+    /* 설정한 지표 조건 알림을 완료 화면에 그대로 보여준다 */
     const rule = savedAlert || payload.alert_rule || null;
     const alertBox = $("#alertSummary");
     if (alertBox) {
       alertBox.hidden = false;
       alertBox.classList.toggle("is-on", !!rule);
       alertBox.innerHTML = rule
-        ? `<p class="alert-summary-head">⚡ 타점 비상벨 조건</p>
+        ? `<p class="alert-summary-head">⚡ 지표 조건 알림</p>
            <p class="alert-summary-body"><b>${esc(alertLabel(rule))}</b><span>조건 도달 시 푸시 1건 · ${ALERT_COOLDOWN_MINUTES / 60}시간 쿨다운으로 중복 발송을 막습니다</span></p>`
-        : `<p class="alert-summary-head">타점 비상벨</p>
-           <p class="alert-summary-body">이번 가입에서는 타점 조건을 켜지 않았습니다. <a href="signup.html?alert=kimp_high">김프·공포탐욕·롱숏 비상벨 설정 →</a></p>`;
+        : `<p class="alert-summary-head">지표 조건 알림</p>
+           <p class="alert-summary-body">이번 가입에서는 지표 조건 알림을 켜지 않았습니다. <a href="signup.html?alert=kimp_high">김프·공포탐욕·롱숏 지표 알림 설정 →</a></p>`;
     }
 
     const usingFallback = !EVENTS.length;
@@ -1424,7 +1424,7 @@
   renderSmsPreview();
   loadAlertNow();
   if (ALERT_PARAM && ALERT_PRESETS.some((p) => p.id === ALERT_PARAM)) {
-    /* 링크로 타점 비상벨을 지정해 왔으면 그 접힌 칸을 펼쳐 보여 준다 */
+    /* 링크로 지표 조건 알림을 지정해 왔으면 그 접힌 칸을 펼쳐 보여 준다 */
     if ($("#alertPanelBox")) $("#alertPanelBox").open = true;
     applyPreset(ALERT_PARAM);
   }
