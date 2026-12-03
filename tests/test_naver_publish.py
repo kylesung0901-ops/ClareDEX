@@ -85,6 +85,20 @@ class ClockPage(FakePage):
         super().wait_for_timeout(ms)
 
 
+class ToastClockPage(ClockPage):
+    """evaluate 호출마다 다른 화면 진단을 돌려준다 — 토스트가 잠깐 떴다 사라지는 상황 재현."""
+
+    def __init__(self, urls, samples):
+        super().__init__(urls)
+        self.samples = list(samples) or [{}]
+        self.eval_calls = 0
+
+    def evaluate(self, script, *args):
+        index = min(self.eval_calls, len(self.samples) - 1)
+        self.eval_calls += 1
+        return dict(self.samples[index])
+
+
 class FakeDialog:
     def __init__(self, message):
         self.message = message
@@ -254,6 +268,67 @@ class DiagnosticsTest(unittest.TestCase):
     def test_diagnostics_without_toasts_key_is_empty(self):
         page = FakePage([EDITOR], diagnostics={"url": EDITOR, "popups": [], "text": ""})
         self.assertEqual(np._publish_diagnostics(page)["toasts"], [])
+
+
+class PollDiagnosticsTest(unittest.TestCase):
+    """_wait_published_url 폴링 중 화면 진단 수집 — 2~3초 만에 사라지는 토스트를 놓치지 않는다."""
+
+    def test_transient_toast_and_popup_are_collected(self):
+        page = ToastClockPage([EDITOR] * 12, [
+            {"url": EDITOR, "popups": [], "toasts": ["제목을 입력해 주세요"], "text": "발행"},
+            {"url": EDITOR, "popups": [], "toasts": ["카테고리를 선택해 주세요"], "text": "발행"},
+            {"url": EDITOR, "popups": ["일일 발행 한도를 초과했습니다"], "toasts": [],
+             "text": "자동저장 오후 03:13"},
+        ])
+        diag = np._new_poll_diag()
+        with mock.patch.object(np.time, "time", lambda: page.clock):
+            outcome, url = np._wait_published_url(page, timeout_s=1.2, diag=diag)
+        self.assertEqual(outcome, "unverified")
+        self.assertEqual(url, EDITOR)
+        self.assertEqual(diag["toasts"], ["제목을 입력해 주세요", "카테고리를 선택해 주세요"])
+        self.assertEqual(diag["popups"], ["일일 발행 한도를 초과했습니다"])
+        self.assertGreaterEqual(diag["samples"], 3)
+        self.assertIn("자동저장 오후 03:13", diag["texts"])
+
+    def test_sampling_stops_once_published(self):
+        page = ToastClockPage([EDITOR, POST_VIEW], [
+            {"url": EDITOR, "popups": [], "toasts": ["일시적인 오류"], "text": ""},
+        ])
+        diag = np._new_poll_diag()
+        outcome, url = np._wait_published_url(page, timeout_s=5, diag=diag)
+        self.assertEqual((outcome, url), ("published", POST_VIEW))
+        self.assertEqual(diag["samples"], 1)
+        self.assertEqual(page.eval_calls, 1)
+
+    def test_evaluate_failure_keeps_polling(self):
+        page = ClockPage([EDITOR] * 6, fail_evaluate=True)
+        diag = np._new_poll_diag()
+        with mock.patch.object(np.time, "time", lambda: page.clock):
+            outcome, _ = np._wait_published_url(page, timeout_s=0.6, diag=diag)
+        self.assertEqual(outcome, "unverified")
+        self.assertGreaterEqual(diag["samples"], 1)
+        self.assertEqual(diag["toasts"], [])
+
+    def test_no_diag_bucket_still_polls(self):
+        page = ClockPage([EDITOR, POST_VIEW])
+        self.assertEqual(np._wait_published_url(page, timeout_s=2), ("published", POST_VIEW))
+
+    def test_polled_toast_reaches_message_without_duplication(self):
+        page = FakePage([EDITOR], diagnostics={
+            "url": EDITOR, "popups": [], "toasts": ["제목을 입력해 주세요"], "text": "발행"
+        })
+        polled = {"toasts": ["제목을 입력해 주세요", "카테고리를 선택해 주세요"],
+                  "popups": [], "texts": [], "urls": [], "samples": 4}
+        message = np._publish_unverified_message(page, [], [], polled=polled)
+        self.assertIn("토스트(폴링 수집)", message)
+        self.assertIn("카테고리를 선택해 주세요", message)
+        self.assertIn("제목을 입력해 주세요", message)
+        self.assertEqual(message.count("제목을 입력해 주세요"), 1)
+
+    def test_message_without_polled_diag_is_unchanged(self):
+        page = FakePage([EDITOR], diagnostics={"url": EDITOR, "popups": [], "toasts": [], "text": ""})
+        message = np._publish_unverified_message(page, [])
+        self.assertNotIn("폴링 수집", message)
 
 
 class FakeResponse:
@@ -574,6 +649,232 @@ class EnsureTitleTest(unittest.TestCase):
         self.assertEqual(typed, [])
 
 
+class TitleKeyboard:
+    """keyboard — insert_text 결과와 Control+V 붙여넣기 결과를 따로 흉내낸다."""
+
+    def __init__(self, page):
+        self.page = page
+        self.log: list[str] = []
+        self.insert_works = True
+        self.paste_works = True
+
+    def insert_text(self, text):
+        self.log.append(f"insert:{text}")
+        if self.insert_works:
+            self.page.el.text = text
+
+    def press(self, key):
+        self.log.append(f"press:{key}")
+        if key == "Control+V" and self.paste_works and self.page.clipboard:
+            self.page.el.text = self.page.clipboard[-1]
+
+
+class TitleEl:
+    """제목란 흉내 — 클릭 성공 여부·activeElement 판정·DOM focus 만 제어한다."""
+
+    def __init__(self, *, click_works=True, state="iframe", focus_ok=True):
+        self.text = ""
+        self.clicks: list[str] = []
+        self.focus_calls = 0
+        self.click_works = click_works
+        self.state = state
+        self.focus_ok = focus_ok
+
+    def inner_text(self, timeout=None):
+        return self.text
+
+    def click(self, timeout=None, force=False):
+        self.clicks.append("force" if force else "click")
+        if not self.click_works:
+            raise RuntimeError("오버레이에 막힘")
+
+    def evaluate(self, script, *args):
+        if "focus" in script:  # _dom_focus_end
+            self.focus_calls += 1
+            return self.focus_ok
+        if "activeElement" in script:  # _focus_state
+            return self.state
+        return True
+
+
+class TypePage:
+    """_focused_editable 은 False, 클립보드 쓰기는 기록만 하는 가짜 페이지."""
+
+    def __init__(self, el, *, editable=False):
+        self.el = el
+        self.editable = editable
+        self.waits: list[int] = []
+        self.clipboard: list[str] = []
+        self.keyboard = TitleKeyboard(self)
+
+    def wait_for_timeout(self, ms):
+        self.waits.append(ms)
+
+    def evaluate(self, script, *args):
+        if "navigator.clipboard.writeText" in script:
+            self.clipboard.append(args[0] if args else "")
+            return "clipboard"
+        return self.editable
+
+
+class TitleTypingTest(unittest.TestCase):
+    """제목 입력 — 포커스가 iframe·제목 영역이면 입력, 아니면 DOM focus → 클립보드 붙여넣기."""
+
+    def test_types_when_active_element_is_iframe(self):
+        el = TitleEl(click_works=True, state="iframe")
+        page = TypePage(el)
+        self.assertEqual(np._type_into(page, el, "제목입니다", allow_force=False), "click")
+        self.assertEqual(el.text, "제목입니다")
+        self.assertEqual(page.clipboard, [])
+        self.assertEqual(page.keyboard.log, ["insert:제목입니다"])
+
+    def test_types_when_focus_is_inside_title_area(self):
+        el = TitleEl(click_works=True, state="inside")
+        page = TypePage(el)
+        self.assertEqual(np._type_into(page, el, "제목", allow_force=False), "click")
+        self.assertEqual(el.text, "제목")
+
+    def test_skips_typing_when_focus_is_elsewhere(self):
+        el = TitleEl(click_works=True, state="")
+        page = TypePage(el)
+        el.focus_ok = False
+        self.assertEqual(np._type_into(page, el, "제목", allow_force=False), "")
+        self.assertEqual(el.text, "")
+        self.assertNotIn("press:Control+V", page.keyboard.log)
+
+    def test_dom_focus_then_clipboard_when_insert_text_does_not_take(self):
+        el = TitleEl(click_works=False)  # 클릭은 오버레이에 막힘
+        page = TypePage(el)
+        page.keyboard.insert_works = False
+        self.assertEqual(np._type_into(page, el, "제목", allow_force=False), "dom-focus+clipboard")
+        self.assertEqual(el.text, "제목")
+        self.assertEqual(page.clipboard, ["제목"])
+        self.assertIn("press:Control+V", page.keyboard.log)
+
+    def test_click_path_uses_clipboard_when_insert_text_does_not_take(self):
+        el = TitleEl(click_works=True, state="iframe")
+        page = TypePage(el)
+        page.keyboard.insert_works = False
+        self.assertEqual(np._type_into(page, el, "제목", allow_force=False), "click+clipboard")
+        self.assertEqual(el.text, "제목")
+
+    def test_no_clipboard_paste_when_insert_text_worked(self):
+        el = TitleEl(click_works=False, focus_ok=True)
+        page = TypePage(el)
+        self.assertEqual(np._type_into(page, el, "제목", allow_force=False), "dom-focus")
+        self.assertEqual(page.clipboard, [])
+
+    def test_force_click_skipped_when_not_allowed(self):
+        el = TitleEl(click_works=False)
+        page = TypePage(el)
+        np._type_into(page, el, "제목", allow_force=False)
+        self.assertEqual(el.clicks, ["click"])
+
+
+class ScriptEl:
+    """evaluate 로 넘어온 JS 만 기록하는 요소 — _set_title_value 의 명령 순서를 본다."""
+
+    def __init__(self, result="insertText"):
+        self.scripts: list[str] = []
+        self.result = result
+
+    def evaluate(self, script, *args):
+        self.scripts.append(script)
+        return self.result
+
+
+class BoomEl:
+    def evaluate(self, script, *args):
+        raise RuntimeError("evaluate 실패")
+
+
+class SetTitleValueTest(unittest.TestCase):
+    """js-value 마지막 수단 — textContent 대입 전에 execCommand(selectAll+insertText)를 쓴다."""
+
+    def test_returns_browser_edit_command(self):
+        self.assertEqual(np._set_title_value(ScriptEl(), "제목"), "insertText")
+
+    def test_select_all_insert_text_precede_text_content(self):
+        el = ScriptEl()
+        np._set_title_value(el, "제목")
+        script = el.scripts[0]
+        self.assertIn("execCommand('selectAll'", script)
+        self.assertIn("execCommand('insertText'", script)
+        self.assertLess(script.index("execCommand('selectAll'"), script.index("execCommand('insertText'"))
+        self.assertLess(script.index("execCommand('insertText'"), script.index("target.textContent = value"))
+
+    def test_selection_stays_inside_title_component(self):
+        el = ScriptEl()
+        np._set_title_value(el, "제목")
+        script = el.scripts[0]
+        # 선택 범위가 본문까지 번지면 insertText 가 본문을 지운다 → 제목 컴포넌트 안으로 한정한다.
+        self.assertIn("e.contains(scope)", script)
+        self.assertIn("selectNodeContents(scope)", script)
+
+    def test_falls_back_to_text_content(self):
+        self.assertEqual(np._set_title_value(ScriptEl(result="textContent"), "제목"), "textContent")
+
+    def test_evaluate_failure_is_empty(self):
+        self.assertEqual(np._set_title_value(BoomEl(), "제목"), "")
+
+
+class PublishBtn(UiEl):
+    def __init__(self, log, label, *, disabled=False):
+        super().__init__(log, label)
+        self.disabled = disabled
+
+    def is_disabled(self):
+        return self.disabled
+
+
+class ClickPublishNotesTest(unittest.TestCase):
+    """최종 발행 버튼 disabled 여부 · 발행 설정 레이어 잔류를 로그와 메시지에 남긴다."""
+
+    def _run(self, *, disabled=False, layer_visible=False, disabled_known=True):
+        page = UiPage()
+        top = PublishBtn(page.log, "top")
+        confirm = PublishBtn(page.log, "confirm", disabled=disabled)
+        if not disabled_known:
+            confirm.is_disabled = lambda: (_ for _ in ()).throw(RuntimeError("unknown"))
+        layer = UiEl(page.log, "layer", visible=layer_visible)
+        page.mapping["[class*='publish_layer']"] = [layer]
+        notes: list[str] = []
+        logs: list[str] = []
+
+        def fake_pick(target, *, last=False, exclude_box=None):
+            return ("confirm", confirm) if last else ("top", top)
+
+        with mock.patch.object(np, "_pick_publish_button", fake_pick), \
+                mock.patch.object(np, "_dismiss_popups", lambda target: []), \
+                mock.patch.object(np, "log", logs.append):
+            result = np._click_publish(page, notes)
+        return result, notes, logs, page
+
+    def test_disabled_confirm_is_noted(self):
+        result, notes, logs, page = self._run(disabled=True)
+        self.assertEqual(result, "ok")
+        self.assertIn("최종 발행 버튼 disabled=True", notes)
+        self.assertTrue(any("disabled=True" in line for line in logs))
+        self.assertEqual(page.log, ["top", "confirm"])
+
+    def test_disabled_false_is_also_logged(self):
+        _, notes, _, _ = self._run(disabled=False)
+        self.assertIn("최종 발행 버튼 disabled=False", notes)
+
+    def test_unknown_disabled_state_adds_no_note(self):
+        _, notes, _, _ = self._run(disabled_known=False)
+        self.assertEqual([note for note in notes if "disabled" in note], [])
+
+    def test_layer_left_open_after_click_is_noted(self):
+        result, notes, _, _ = self._run(layer_visible=True)
+        self.assertEqual(result, "ok")
+        self.assertTrue(any("레이어" in note and "남아 있음" in note for note in notes), notes)
+
+    def test_closed_layer_adds_no_layer_note(self):
+        _, notes, _, _ = self._run(layer_visible=False)
+        self.assertEqual([note for note in notes if "레이어" in note], [])
+
+
 class PublishDraftTest(unittest.TestCase):
     """publish_draft 의 발행 후 처리(폴링 결과 → 상태·스크린샷·메시지)를 확인한다."""
 
@@ -587,7 +888,7 @@ class PublishDraftTest(unittest.TestCase):
         clock = getattr(page, "clock", None)
         with mock.patch("playwright.sync_api.sync_playwright", lambda: FakePlaywright(page)), \
                 mock.patch.object(np, "_fill_editor", lambda page, draft: None), \
-                mock.patch.object(np, "_click_publish", lambda page: "ok"), \
+                mock.patch.object(np, "_click_publish", lambda page, notes=None: "ok"), \
                 mock.patch.object(np, "SHOT_DIR", self.shot_dir), \
                 mock.patch.object(np, "PUBLISH_REDIRECT_TIMEOUT", timeout_s), \
                 mock.patch.object(np.time, "time", lambda: page.clock if clock is not None else 0.0):
@@ -638,12 +939,43 @@ class PublishDraftTest(unittest.TestCase):
         page = FakePage([EDITOR])
         with mock.patch("playwright.sync_api.sync_playwright", lambda: FakePlaywright(page)), \
                 mock.patch.object(np, "_fill_editor", lambda page, draft: None), \
-                mock.patch.object(np, "_click_publish", lambda page: "second_click_missing"), \
+                mock.patch.object(np, "_click_publish", lambda page, notes=None: "second_click_missing"), \
                 mock.patch.object(np, "SHOT_DIR", self.shot_dir):
             outcome = np.publish_draft(self.draft, headless=True)
         self.assertEqual(outcome["status"], "failed")
         self.assertIn("최종 발행 버튼", outcome["message"])
         self.assertIn("publish-unconfirmed", Path(outcome["shot"]).name)
+
+    def test_unverified_message_includes_polled_toast(self):
+        """2~3초 만에 사라진 토스트도 발행 실패 메시지에 남는다(폴링 수집)."""
+        page = ToastClockPage(
+            [EDITOR] * 12,
+            [
+                {"url": EDITOR, "popups": [], "toasts": ["제목을 입력해 주세요"], "text": "자동저장 오후 03:13"},
+                {"url": EDITOR, "popups": [], "toasts": [], "text": "자동저장 오후 03:13"},
+            ],
+        )
+        outcome = self._run(page, timeout_s=1.2)
+        self.assertEqual(outcome["status"], "failed")
+        self.assertIn("토스트(폴링 수집)", outcome["message"])
+        self.assertIn("제목을 입력해 주세요", outcome["message"])
+
+    def test_unconfirmed_message_carries_click_notes(self):
+        """최종 발행 버튼 상태(disabled·레이어 잔류)는 발행 버튼을 못 찾은 경우에도 남는다."""
+        page = FakePage([EDITOR], diagnostics={"url": EDITOR, "popups": [], "toasts": [], "text": ""})
+
+        def fake_click(target, notes=None):
+            if notes is not None:
+                notes.append("최종 발행 버튼 disabled=True")
+            return "second_click_missing"
+
+        with mock.patch("playwright.sync_api.sync_playwright", lambda: FakePlaywright(page)), \
+                mock.patch.object(np, "_fill_editor", lambda page, draft: None), \
+                mock.patch.object(np, "_click_publish", fake_click), \
+                mock.patch.object(np, "SHOT_DIR", self.shot_dir):
+            outcome = np.publish_draft(self.draft, headless=True)
+        self.assertEqual(outcome["status"], "failed")
+        self.assertIn("disabled=True", outcome["message"])
 
 
 class SourceGuardTest(unittest.TestCase):
