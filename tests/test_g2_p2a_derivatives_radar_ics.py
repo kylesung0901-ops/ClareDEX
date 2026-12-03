@@ -118,6 +118,8 @@ class _FakeMarket:
 
 
 def _patch_market(testcase: unittest.TestCase, fake: _FakeMarket) -> None:
+    # PR #51: 느리게 바뀌는 지표는 _slow_cached 로 묶인다. 테스트마다 새로 받도록 캐시를 비운다.
+    collector._SLOW_CACHE.clear()
     patches = [
         mock.patch.object(collector, "http_json", side_effect=fake),
         mock.patch.object(collector, "_upbit", return_value={

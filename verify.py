@@ -3690,14 +3690,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261202v44' in index_html and 'app.js?v=20261202v44' in index_html
-          and 'track.js?v=20261202v44' in index_html
-          and 'push.js?v=20261202v44' in index_html
-          and 'style.css?v=20261202v44' in signup_html
-          and 'track.js?v=20261202v44' in signup_html
-          and 'push.js?v=20261202v44' in signup_html
-          and 'admin.css?v=20261202v44' in admin_html_cache
-          and 'app.js?v=20261202v44' in admin_html_cache,
+    check('style.css?v=20261203v51' in index_html and 'app.js?v=20261203v51' in index_html
+          and 'track.js?v=20261203v51' in index_html
+          and 'push.js?v=20261203v51' in index_html
+          and 'style.css?v=20261203v51' in signup_html
+          and 'track.js?v=20261203v51' in signup_html
+          and 'push.js?v=20261203v51' in signup_html
+          and 'admin.css?v=20261203v51' in admin_html_cache
+          and 'app.js?v=20261203v51' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v44 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,

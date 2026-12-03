@@ -102,10 +102,15 @@ import telegram_alerts  # noqa: E402
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 PROVIDERS = {"email", "phone", "kakao", "google", "naver"}
-TICKER_TTL = 20.0
+# 실시간 시세 캐시 — 화면이 3초 주기로 부르므로 2.5초만 묶는다(PR #51).
+# 오래된 20초 캐시는 화면 숫자가 멈춰 보이게 했다.
+TICKER_TTL = 2.5
 _ticker_lock = threading.Lock()
 _ticker_cache: dict | None = None
 _ticker_cache_at = 0.0
+_ticker_saved_at = 0.0
+# 실패 폴백 캐시는 30초에 한 번만 디스크에 쓴다(3초마다 JSON 쓰기 방지).
+TICKER_SAVE_EVERY = 20.0
 
 # ---------------------------------------------------------------- 운영자 인증
 ADMIN_COOKIE = "claredex_admin"
@@ -543,30 +548,36 @@ def _load_cache_file() -> dict | None:
 
 
 def get_ticker(force: bool = False) -> dict:
-    global _ticker_cache, _ticker_cache_at
+    global _ticker_cache, _ticker_cache_at, _ticker_saved_at
     with _ticker_lock:
         now = time.time()
         if not force and _ticker_cache and now - _ticker_cache_at < TICKER_TTL:
+            _ticker_cache["served_at"] = config.iso_kst()
             return _ticker_cache
         try:
             payload = collector.collect_market()
             payload["served_from"] = "live"
+            payload["served_at"] = config.iso_kst()
             _ticker_cache = payload
             _ticker_cache_at = now
-            try:
-                collector.save_market_cache(payload)
-            except Exception:
-                pass
+            if now - _ticker_saved_at > TICKER_SAVE_EVERY:
+                _ticker_saved_at = now
+                try:
+                    collector.save_market_cache(payload)
+                except Exception:
+                    pass
             return payload
         except Exception as exc:  # noqa: BLE001
             cached = _load_cache_file()
             if cached:
                 cached["served_from"] = "cache"
+                cached["served_at"] = config.iso_kst()
                 cached["error"] = str(exc)
                 _ticker_cache = cached
-                _ticker_cache_at = now - TICKER_TTL + 5
+                _ticker_cache_at = now - TICKER_TTL + 0.5
                 return cached
-            return {"ok": False, "served_from": "none", "items": [], "error": str(exc)}
+            return {"ok": False, "served_from": "none", "served_at": config.iso_kst(),
+                    "items": [], "error": str(exc)}
 
 
 def get_market_payload() -> dict:
@@ -949,6 +960,9 @@ def _admin_post_json(post: dict) -> dict:
 # 화면의 "불러오는 중"·"0건" 기본값이 실제 값으로 바뀌기 전에 보이지 않게 하고,
 # 같은 데이터를 window.__CLAREDEX_PRELOAD__ 로도 넘겨 JS 가 네트워크 왕복 없이 다시 그린다.
 PRELOAD_POST_LIMIT = 20
+# 최신 속보는 첫 화면에 5건만 보여 주고, 나머지는 '이전 속보 더 보기'로 접는다 (PR #51).
+# 화면의 FEED_PAGE 와 같은 값이어야 첫 HTML 과 JS 렌더가 어긋나지 않는다.
+FEED_PAGE = 5
 _SSR_BLOCK_RE = re.compile(
     r"<!--ssr:(?P<name>[a-z0-9-]+)-->.*?<!--/ssr:(?P=name)-->",
     re.DOTALL,
@@ -1179,6 +1193,18 @@ def _ssr_engagement_badge(post: dict) -> str:
     return " · ".join(parts)
 
 
+def _ssr_feed_more(hidden: int) -> str:
+    """5건 아래 '이전 속보 더 보기 (남은 N건)' — 화면의 feedMoreHTML 과 같은 모양."""
+    return (
+        '<div class="feed-more">'
+        '<button class="feed-more-btn" type="button" data-feed-more="open" '
+        'aria-controls="feed" aria-expanded="false">'
+        f'이전 속보 더 보기 <b>남은 {hidden}건</b> '
+        '<span class="feed-more-arrow" aria-hidden="true">↓</span>'
+        '</button></div>'
+    )
+
+
 def _ssr_feed_item(post: dict, index: int) -> str:
     pid = _ssr_esc(post.get("id"))
     lv = _ssr_importance(post)
@@ -1193,7 +1219,7 @@ def _ssr_feed_item(post: dict, index: int) -> str:
         f'<p class="feed-label">{_ssr_label_line(post)}</p>'
         f'<h3><button class="post-title-btn" type="button" data-open-post="{pid}">'
         f'{_ssr_esc(post.get("title"))}</button></h3>'
-        f'<p class="feed-body">{_ssr_esc(_ssr_body(post, 3))}</p>'
+        f'<p class="feed-body">{_ssr_esc(_ssr_body(post, 2))}</p>'
         f'{impact_html}'
         f'<div class="feed-foot">'
         f'<span class="src-meta">출처 <b>{source}</b> <span class="dot" aria-hidden="true">·</span> '
@@ -1675,7 +1701,8 @@ def render_home_html(source: str, preload: dict) -> str:
             f'aria-selected="{"true" if i == 0 else "false"}" aria-label="{i + 1}번째 주요 속보" data-index="{i}"></button>'
             for i in range(len(slides))
         ),
-        "feed": "".join(_ssr_feed_item(p, i) for i, p in enumerate(posts))
+        "feed": ("".join(_ssr_feed_item(p, i) for i, p in enumerate(posts[:FEED_PAGE]))
+                 + (_ssr_feed_more(len(posts) - FEED_PAGE) if len(posts) > FEED_PAGE else ""))
                 or '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>',
         "count": _ssr_count_line(stats),
         "latency": _ssr_latency(preload.get("latency") or {}),

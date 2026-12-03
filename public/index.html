@@ -27,11 +27,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261202v44">
-<script src="assets/track.js?v=20261202v44" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261203v51">
+<script src="assets/track.js?v=20261203v51" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261202v44" defer></script>
-<script src="assets/app.js?v=20261202v44" defer></script>
+<script src="assets/push.js?v=20261203v51" defer></script>
+<script src="assets/app.js?v=20261203v51" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -99,71 +99,59 @@
     <span class="tick tick-skeleton" role="listitem"><b>BTC/KRW</b> 불러오는 중…</span><!--/ssr:ticker--></div>
 </div>
 
-<main class="col" id="main" tabindex="-1">
+<main id="main" tabindex="-1">
 
-  <!-- 히어로 — 결핍 1+2+3 소구 · CTA 3종(가입/텔레그램/일정) + 고객지원·Pro 대기 보조 (PR #42) -->
+  <!-- 히어로 — 왼쪽: 3초 가치 제안 + CTA 2개 / 오른쪽: 오늘 실제 알림 1개 (PR #51)
+       고객지원·Pro 대기는 가입 안내(하단)로 내려 히어로의 버튼 더미를 걷어냈다. -->
   <section class="hero" aria-labelledby="heroTitle">
-    <span class="eyebrow">OFFICIAL BREAKING · KST</span>
-    <h1 id="heroTitle"><!--ssr:hero-main-->내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지<!--/ssr:hero-main--></h1>
-    <span class="hero-rule" aria-hidden="true"></span>
-    <p class="hero-sub"><!--ssr:hero-sub-->공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다.<!--/ssr:hero-sub--></p>
+    <div class="hero-copy">
+      <span class="eyebrow">OFFICIAL BREAKING · KST</span>
+      <h1 id="heroTitle"><!--ssr:hero-main-->내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지<!--/ssr:hero-main--></h1>
+      <p class="hero-sub"><!--ssr:hero-sub-->공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다.<!--/ssr:hero-sub--></p>
 
-    <div class="hero-cta" id="heroCta" role="group" aria-label="시작하기">
-      <a class="btn btn-gold hero-cta-main" id="heroSignup" href="signup.html?cta_id=hero_signup" data-cta="hero_signup">내 종목 알림 켜기 <span aria-hidden="true">→</span></a>
-      <div class="hero-cta-row">
+      <div class="hero-cta" id="heroCta" role="group" aria-label="시작하기">
+        <a class="btn btn-gold hero-cta-main" id="heroSignup" href="signup.html?cta_id=hero_signup" data-cta="hero_signup">내 종목 알림 켜기 <span aria-hidden="true">→</span></a>
         <a class="hero-cta-alt" id="heroTelegram" href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener" data-cta="hero_telegram">텔레그램 실시간 속보</a>
-        <a class="hero-cta-alt" id="heroSchedule" href="#calendar" data-cta="hero_schedule">다음 일정 알림 예약</a>
       </div>
-      <div class="hero-links">
-        <a class="hero-link-quiet" id="heroInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="hero_inquiry">고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)</a>
-        <button class="hero-cta-alt hero-cta-pro" id="heroPro" type="button" data-cta="hero_pro" aria-haspopup="dialog" aria-controls="proScrim">Pro 대기 신청</button>
-      </div>
+      <p class="hero-cta-fine">휴대폰 인증 한 번 · 광고 전화 없음 · 언제든 해지</p>
+
+      <!-- 오늘 실제 속보 증거 1건 — 오늘 확인된 글이 없으면 [예시] 배지를 단다 -->
+      <div class="hero-proof" id="heroProof"><!--ssr:hero-proof--><p class="hero-proof-top"><span class="hero-proof-live"><span class="live-dot" aria-hidden="true"></span>오늘 확인된 속보</span><span class="aha-sample" id="heroProofSample">[예시]</span></p><h2 class="hero-proof-title">[예시] 오늘 확인된 속보가 이 자리에 표시됩니다</h2><p class="hero-proof-body">원문 출처와 확인 시각(KST)이 확인된 글만 올립니다.</p><p class="hero-proof-foot"><span>출처·확인 시각은 원문 확인 후 표시</span><a href="#breaking">최신 속보 보기 →</a></p><!--/ssr:hero-proof--></div>
     </div>
 
-    <!-- 오늘 실제 속보 증거 1건 — 오늘 확인된 글이 없으면 [예시] 배지를 단다 -->
-    <div class="hero-proof" id="heroProof"><!--ssr:hero-proof--><p class="hero-proof-top"><span class="hero-proof-live"><span class="live-dot" aria-hidden="true"></span>오늘 확인된 속보</span><span class="aha-sample" id="heroProofSample">[예시]</span></p><h2 class="hero-proof-title">[예시] 오늘 확인된 속보가 이 자리에 표시됩니다</h2><p class="hero-proof-body">원문 출처와 확인 시각(KST)이 확인된 글만 올립니다. 지금은 오늘 확인된 글이 없어 예시로 보여 드립니다.</p><p class="hero-proof-foot"><span>출처·확인 시각은 원문 확인 후 표시</span><a href="#breaking">최신 속보 보기 →</a></p><!--/ssr:hero-proof--></div>
+    <!-- 통합 라이브 폰 알림 미리보기 — 오늘 S등급 · 김프 +3% · 공포탐욕 10을 한 화면에서 -->
+    <section class="aha" id="ahaPreview" aria-labelledby="ahaTitle">
+      <div class="aha-head">
+        <p class="aha-eyebrow">방금 뜬 S등급, 내 폰엔 이렇게 옵니다</p>
+        <h2 id="ahaTitle">잠든 사이에도 3초 결론부터</h2>
+      </div>
 
-    <p class="hero-cta-fine">가입은 휴대폰 인증 한 번 · 광고 전화 없음 · 언제든 해지</p>
+      <div class="aha-phone" aria-hidden="true">
+        <div class="aha-phone-bar"><span class="aha-cam"></span><span class="aha-now">지금</span></div>
+        <div class="aha-sms" id="ahaSms">
+          <p class="aha-sms-head">클레어덱스 <span>실시간 푸시</span><span class="aha-sample" id="ahaSampleBadge">[예시]</span></p>
+          <p class="aha-sms-line" id="ahaLine1"><span id="ahaLine1Text">[S등급] 삼성전자 8-K 긴급 공시 접수</span></p>
+          <p class="aha-sms-line" id="ahaLine2">3초 결론 · 자사주 매입 10조, 수급 개선 기대</p>
+          <p class="aha-sms-line aha-sms-meta" id="ahaLine3">원문 확인 21:04 KST · 내 관심종목 알림</p>
+        </div>
+      </div>
+
+      <div class="aha-taps" role="group" aria-label="내 폰에 올 알림 1탭 미리보기">
+        <button class="aha-tap" type="button" data-aha="s" aria-pressed="true">S등급 공시</button>
+        <button class="aha-tap" type="button" data-aha="kimp" aria-pressed="false">김프 +3%</button>
+        <button class="aha-tap" type="button" data-aha="fng" aria-pressed="false">공포탐욕 10</button>
+      </div>
+
+      <a class="btn btn-gold btn-block aha-cta" id="ahaCta" href="signup.html?from=hero-aha&amp;cta_id=hero_aha">내 폰으로 바로 받기 →</a>
+      <p class="aha-fine">오늘 확인된 S등급이 있으면 실제 속보로, 없으면 [예시]로 보여 드립니다.</p>
+    </section>
   </section>
-
-  <!-- 10초 안에 '내 이득' 보여주기: 방금 뜬 S등급이 내 폰에 오는 모습을 1탭으로 체험 -->
-  <section class="aha" id="ahaPreview" aria-labelledby="ahaTitle">
-    <div class="aha-head">
-      <p class="aha-eyebrow">방금 뜬 S등급, 내 폰엔 이렇게 옵니다</p>
-      <h2 id="ahaTitle">잠든 사이에도 3초 결론부터</h2>
-    </div>
-
-    <div class="aha-phone" aria-hidden="true">
-      <div class="aha-phone-bar"><span class="aha-cam"></span><span class="aha-now">지금</span></div>
-      <div class="aha-sms" id="ahaSms">
-        <p class="aha-sms-head">클레어덱스 <span>실시간 푸시</span><span class="aha-sample" id="ahaSampleBadge">[예시]</span></p>
-        <p class="aha-sms-line" id="ahaLine1"><span id="ahaLine1Text">[S등급] 삼성전자 8-K 긴급 공시 접수</span></p>
-        <p class="aha-sms-line" id="ahaLine2">3초 결론 · 자사주 매입 10조, 수급 개선 기대</p>
-        <p class="aha-sms-line aha-sms-meta" id="ahaLine3">원문 확인 21:04 KST · 내 관심종목 알림</p>
-      </div>
-    </div>
-
-    <div class="aha-taps" role="group" aria-label="내 폰에 올 알림 1탭 미리보기">
-      <button class="aha-tap" type="button" data-aha="s" aria-pressed="true">S등급 공시</button>
-      <button class="aha-tap" type="button" data-aha="kimp" aria-pressed="false">김프 +3%</button>
-      <button class="aha-tap" type="button" data-aha="fng" aria-pressed="false">공포탐욕 10</button>
-    </div>
-
-    <a class="btn btn-gold btn-block aha-cta" id="ahaCta" href="signup.html?from=hero-aha&amp;cta_id=hero_aha">내 폰으로 바로 받기 →</a>
-    <p class="aha-fine">휴대폰 인증 한 번 · 잠금화면 푸시 · 광고 전화 없음 · 언제든 해지</p>
-  </section>
-
-  <!-- 타점 비상벨: 김프·공포탐욕·롱숏·펀딩비가 선을 넘는 순간 1초 푸시 -->
-  <a class="alert-bar" id="alertBar" href="signup.html?alert=kimp_high">
-    <span class="alert-bar-main">⚡ 김프·공포탐욕·롱숏·펀딩비 1초 비상벨 설정 →</span>
-    <span class="alert-bar-sub" id="alertBarNow">김프 · 공포탐욕 · 롱 비율 · 펀딩비 현재 수치</span>
-  </a>
 
   <!-- 크립토 파생지표 센터 (PR #42) — 김프·공포탐욕·롱숏·펀딩비·미결제약정을 한눈에 -->
   <section class="derivatives" id="derivativesCenter" aria-labelledby="derivTitle">
     <div class="deriv-head">
       <p class="section-label" id="derivTitle">크립토 파생지표 센터</p>
-      <p class="deriv-sub">거래소·대체지수 공식 API 응답 그대로 · 확인 시각 KST</p>
+      <p class="deriv-sub">김프·공포탐욕·롱숏·펀딩비 1초 비상벨 설정 · 거래소·대체지수 공식 API 응답 그대로 · 확인 시각 KST</p>
     </div>
 
   <!-- 공포탐욕 게이지 · 롱/숏 비율: /api/market 실시간 -->
@@ -344,7 +332,10 @@
   <section class="schedule" id="calendar" aria-labelledby="scheduleLabel">
     <div class="schedule-head">
       <p class="section-label" id="scheduleLabel">공식 일정 · KST</p>
-      <a class="ics-btn" id="icsSubscribe" href="/api/calendar.ics" data-fallback="data/calendar.ics" download="claredex-calendar.ics" data-calendar-ics>캘린더 구독 (ICS) ↓</a>
+      <div class="schedule-actions">
+        <a class="ics-btn schedule-alert" id="heroSchedule" href="signup.html?watch=FOMC" data-cta="hero_schedule">다음 일정 알림 예약</a>
+        <a class="ics-btn" id="icsSubscribe" href="/api/calendar.ics" data-fallback="data/calendar.ics" download="claredex-calendar.ics" data-calendar-ics>캘린더 구독 (ICS) ↓</a>
+      </div>
     </div>
 
     <div class="next-event"><!--ssr:calendar-next-->
@@ -403,6 +394,12 @@
         </ul>
         <p class="plan-fine">가격과 출시 일정은 확정되는 대로 공지합니다. 무료 회원은 계속 무료입니다.</p>
       </div>
+    </div>
+
+    <div class="plan-aux">
+      <p class="plan-aux-lead">아직 고민된다면</p>
+      <button class="hero-cta-alt hero-cta-pro" id="heroPro" type="button" data-cta="hero_pro" aria-haspopup="dialog" aria-controls="proScrim">Pro 대기 신청</button>
+      <a class="hero-link-quiet" id="heroInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="hero_inquiry">고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)</a>
     </div>
 
     <!-- 3초 비상벨 시뮬레이터: 트리거를 누르면 실제 도착하는 잠금화면 푸시를 그대로 보여 준다 -->
@@ -787,7 +784,9 @@
   const trackFeature = (name, label) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.feature) window.ClareDEXTrack.feature(name, label || ""); } catch (e) { /* noop */ } };
   /* PR #41 글 단위 이벤트(글 페이지·공유·속도 증빙) — 이름은 track.js 가 고정한다. */
   const trackPost = (name, title) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.postEvent) window.ClareDEXTrack.postEvent(name, title || ""); } catch (e) { /* noop */ } };
-  const state = { category: "all", importance: null, topic: null, posts: [], featured: null, watch: null, query: "", favOnly: false, kr: null };
+  const state = { category: "all", importance: null, topic: null, posts: [], featured: null, watch: null, query: "", favOnly: false, kr: null, feedExpanded: false, feedKey: "" };
+  /* 최신 속보는 기본 5건만 — 나머지는 '이전 속보 더 보기'로 접어 둔다 (PR #51) */
+  const FEED_PAGE = 5;
   /* 서버가 첫 HTML 에 넣어 둔 초기 데이터(SSR 프리로드). 없으면(정적 호스팅·구버전) fetch 로만 채운다. */
   const PRELOAD = (function () { try { return window.__CLAREDEX_PRELOAD__ || null; } catch (e) { return null; } })();
 
@@ -798,6 +797,7 @@
   async function getJSON(apiPath, snapshotPath) {
     let lastErr;
     for (const url of [apiPath, snapshotPath]) {
+      if (!url) continue;
       try {
         const res = await fetch(url, { cache: "no-store" });
         if (!res.ok) { lastErr = new Error(url + " → HTTP " + res.status); continue; }
@@ -911,6 +911,25 @@
     if (isNaN(d.getTime())) return "";
     return d.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false });
   }
+  /* 시세 리본 시각 — 초까지 (3초 갱신이 눈에 보이게, PR #51) */
+  function hms(iso) {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  }
+  /* 실시간 틱 — 지난 값보다 오르면 초록, 내리면 빨강으로 짧게 번뜩인다 */
+  const LIVE_PREV = Object.create(null);
+  function flashValue(el, key, value) {
+    if (!el || typeof value !== "number" || !isFinite(value)) return;
+    const prev = LIVE_PREV[key];
+    LIVE_PREV[key] = value;
+    if (prev === undefined || Math.abs(value - prev) < 1e-9) return;
+    el.classList.remove("tick-up", "tick-down");
+    void el.offsetWidth;                 /* 애니메이션 재시작을 위한 리플로우 */
+    el.classList.add(value > prev ? "tick-up" : "tick-down");
+    clearTimeout(el.__tickTimer);
+    el.__tickTimer = setTimeout(() => el.classList.remove("tick-up", "tick-down"), 1200);
+  }
   function kstDate(iso) {
     const d = new Date(iso);
     if (isNaN(d.getTime())) return "";
@@ -987,13 +1006,21 @@
         ? `<i class="fg-dot ${it.value <= 25 ? "extreme-fear" : it.value < 45 ? "fear" : it.value <= 55 ? "neutral" : it.value < 75 ? "greed" : "extreme-greed"}" aria-hidden="true"></i>`
         : "";
       el.innerHTML = `<b>${esc(it.label)}</b> ${fgDot}${esc(it.display)}${delta}`;
+      flashValue(el, "tick:" + it.key, it.value);
       box.appendChild(el);
     });
     const note = document.createElement("span");
     note.className = "ticker-note";
     note.setAttribute("role", "listitem");
-    note.textContent = (data.stale ? "지연 · " : "") + (data.generated_at ? hm(data.generated_at) + " KST" : "");
+    const stamp = data.served_at || data.generated_at;
+    note.textContent = (data.stale ? "지연 · " : "") + (stamp ? hms(stamp) + " KST" : "");
     box.appendChild(note);
+    const liveDot = box.querySelector(".ticker-live");
+    if (liveDot) {
+      liveDot.classList.remove("is-fresh");
+      void liveDot.offsetWidth;
+      liveDot.classList.add("is-fresh");
+    }
     renderAlertBarNow(data.values || {});
     renderMarketPulse(data);
   }
@@ -1069,7 +1096,7 @@
       if (arc) arc.setAttribute("stroke-dasharray", `${v.toFixed(1)} 100`);
       setNeedle(-90 + v * 1.8);
       const valueEl = $("#fgValue");
-      if (valueEl) valueEl.textContent = String(Math.round(v));
+      if (valueEl) { valueEl.textContent = String(Math.round(v)); flashValue(valueEl, "fng", v); }
       const bandEl = $("#fgBand");
       if (bandEl) bandEl.textContent = fngItem.display && fngItem.display.includes("·")
         ? fngItem.display.split("·").pop().trim() || fngBand(v)
@@ -1089,8 +1116,8 @@
       if (shortEl) shortEl.style.width = `${short.toFixed(1)}%`;
       const longLabel = $("#longPct");
       const shortLabel = $("#shortPct");
-      if (longLabel) longLabel.textContent = `${long.toFixed(1)}%`;
-      if (shortLabel) shortLabel.textContent = `${short.toFixed(1)}%`;
+      if (longLabel) { longLabel.textContent = `${long.toFixed(1)}%`; flashValue(longLabel, "long", long); }
+      if (shortLabel) { shortLabel.textContent = `${short.toFixed(1)}%`; flashValue(shortLabel, "short", short); }
       const lsItem = items.long_short || {};
       const note = $("#ratioNote");
       if (note) {
@@ -1107,7 +1134,7 @@
     const kimp = pick("kimp_pct", "kimchi_premium");
     const kimpEl = $("#derivKimp");
     const kimpMeta = $("#derivKimpMeta");
-    if (kimpEl) kimpEl.textContent = num(kimp) ? `${kimp >= 0 ? "+" : ""}${Number(kimp).toFixed(2)}%` : "—";
+    if (kimpEl) { kimpEl.textContent = num(kimp) ? `${kimp >= 0 ? "+" : ""}${Number(kimp).toFixed(2)}%` : "—"; flashValue(kimpEl, "kimp", num(kimp) ? Number(kimp) : null); }
     if (kimpMeta) {
       const it = items.kimchi_premium || {};
       kimpMeta.textContent = num(kimp)
@@ -1124,6 +1151,7 @@
       fundingEl.textContent = num(funding)
         ? `${funding >= 0 ? "+" : ""}${Number(funding).toFixed(4)}%`
         : (fundingItem.display || "—");
+      flashValue(fundingEl, "funding", num(funding) ? Number(funding) : null);
     }
     if (fundingSrc) fundingSrc.textContent = fundingItem.source ? String(fundingItem.source).replace(/\s*(선물|무기한)$/, "") : "";
     if (fundingMeta) {
@@ -1137,7 +1165,7 @@
       : (num(oiItem.value) ? oiItem.value : null);
     const oiEl = $("#derivOi");
     const oiMeta = $("#derivOiMeta");
-    if (oiEl) oiEl.textContent = oi != null ? `${Number(oi).toLocaleString("ko-KR", { maximumFractionDigits: 0 })} BTC` : "—";
+    if (oiEl) { oiEl.textContent = oi != null ? `${Number(oi).toLocaleString("ko-KR", { maximumFractionDigits: 0 })} BTC` : "—"; flashValue(oiEl, "oi", oi != null ? Number(oi) : null); }
     if (oiMeta) {
       oiMeta.textContent = oi != null
         ? [oiItem.note || "BTC 수량 기준", oiItem.source || "", oiItem.as_of ? `${mdhm(oiItem.as_of)} KST` : ""].filter(Boolean).join(" · ")
@@ -1435,12 +1463,33 @@
     el.hidden = !n;
   }
 
+  /* 최신 속보 하단 '이전 속보 더 보기 / 접기' — 목록이 5건을 넘을 때만 붙는다 */
+  function feedMoreHTML(hidden, total) {
+    if (total <= FEED_PAGE) return "";
+    if (hidden > 0) {
+      return `<div class="feed-more">
+        <button class="feed-more-btn" type="button" data-feed-more="open" aria-controls="feed" aria-expanded="false">
+          이전 속보 더 보기 <b>남은 ${hidden}건</b> <span class="feed-more-arrow" aria-hidden="true">↓</span>
+        </button>
+      </div>`;
+    }
+    return `<div class="feed-more">
+      <button class="feed-more-btn is-less" type="button" data-feed-more="close" aria-controls="feed" aria-expanded="true">
+        속보 접기 <span class="feed-more-arrow" aria-hidden="true">↑</span>
+      </button>
+    </div>`;
+  }
+
   function renderFeed() {
     const feed = $("#feed");
     const favKeys = myFavKeys();
     const list = state.posts.filter((p) => matches(p, favKeys));
     const tokens = queryTokens();
     const q = String(state.query || "").trim();
+    /* 필터·검색·내 종목이 바뀌면 다시 5건부터 — 펼침 상태를 새 조건에 끌고 가지 않는다 */
+    const listKey = [state.category, state.importance || "", state.topic || "", state.watch || "",
+      state.favOnly ? "fav" : "", q, favKeys.join(",")].join("|");
+    if (listKey !== state.feedKey) { state.feedKey = listKey; state.feedExpanded = false; }
     const favBadgeKeys = favKeys;   // 카드마다 저장소를 다시 읽지 않도록 한 번만 고른다
     renderExchangeCount();
     renderSearchStatus(list.length, q);
@@ -1489,11 +1538,12 @@
       feed.innerHTML = '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>';
       return;
     }
-    feed.innerHTML = list.map((p, i) => `
+    const visible = state.feedExpanded ? list : list.slice(0, FEED_PAGE);
+    feed.innerHTML = visible.map((p, i) => `
       <article class="feed-item${imp(p) === "S" ? " is-s" : ""}" data-importance="${esc(imp(p))}" data-post-id="${esc(p.id)}" style="--i:${i}">
         <p class="feed-label">${labelLine(p)}${favBadge(p, favBadgeKeys)}</p>
         <h3><button class="post-title-btn" type="button" data-open-post="${esc(p.id)}">${highlight(p.title, q)}</button></h3>
-        <p class="feed-body">${esc(bodyText(p, 3))}</p>
+        <p class="feed-body">${esc(bodyText(p, 2))}</p>
         ${p.market_impact ? `<p class="impact-line"><span>시장 영향</span> ${esc(p.market_impact)}</p>` : ""}
         <div class="feed-foot">
           <span class="src-meta">출처 <b>${highlight(p.source_name || "공식 원문", q)}</b> <span class="dot" aria-hidden="true">·</span> <time datetime="${esc(p.verified_at)}" title="${esc(absTime(p.verified_at))} KST 확인">${esc(mdhm(p.verified_at))} KST</time></span>
@@ -1504,7 +1554,7 @@
           <span class="card-veil-hint">${esc(p.source_name || "공식 원문")} · ${esc(mdhm(p.verified_at))} KST 확인</span>
           <button class="card-more" type="button" data-open-post="${esc(p.id)}">더 보기</button>
         </div>
-      </article>`).join("");
+      </article>`).join("") + feedMoreHTML(list.length - visible.length, list.length);
   }
 
   function renderSearchStatus(count, q) {
@@ -1578,10 +1628,12 @@
   }
 
   /* ------------------------------------------------ 60초 자동 갱신 (탭이 보일 때만) */
-  /* 시세·게이지·롱숏은 조용히 다시 칠하고, 새 글은 화면을 밀지 않고 금색 알약으로 먼저 알린다. */
+  /* 시세·게이지·롱숏은 3초마다 조용히 다시 칠하고, 새 글은 화면을 밀지 않고 금색 알약으로 먼저 알린다. */
   const POLL_MS = 60000;
+  const LIVE_MS = 3000;         /* 상단 LIVE 바·파생지표 — 3초 (PR #51) */
   let pendingPosts = null;
   let lastPollAt = 0;
+  let liveBusy = false;
 
   function tabVisible() { return !document.hidden; }
 
@@ -1652,6 +1704,20 @@
     showToast("새 공식 속보를 반영했습니다.");
   }
 
+  async function pollLiveMarket() {
+    if (!tabVisible() || liveBusy) return;   /* 백그라운드 탭·중복 요청은 건너뛴다 */
+    liveBusy = true;
+    try {
+      const data = await getJSON(API.market, null);   /* 실시간 — 스냅샷으로 대체하지 않는다 */
+      if (data && data.items && data.items.length) renderTickerItems(data);
+      else if (data) renderMarketPulse(data);
+    } catch (err) {
+      /* 잠깐 끊기면 화면의 마지막 수치를 그대로 둔다 */
+    } finally {
+      liveBusy = false;
+    }
+  }
+
   function pollTick() {
     if (!tabVisible()) return;            // 백그라운드 탭에서는 요청도, 렌더도 하지 않는다
     lastPollAt = Date.now();
@@ -1661,9 +1727,12 @@
 
   function startLivePolling() {
     setInterval(pollTick, POLL_MS);
+    setInterval(pollLiveMarket, LIVE_MS);
     document.addEventListener("visibilitychange", () => {
       // 탭으로 돌아왔을 때 오래 묵은 화면이면 바로 한 번 맞춘다.
-      if (tabVisible() && Date.now() - lastPollAt > POLL_MS) pollTick();
+      if (!tabVisible()) return;
+      pollLiveMarket();
+      if (Date.now() - lastPollAt > POLL_MS) pollTick();
     });
     const pill = $("#newPill");
     if (pill) pill.addEventListener("click", applyPendingPosts);
@@ -2348,6 +2417,24 @@
     }
     return true;
   }
+
+  /* 최신 속보 '이전 속보 더 보기 / 접기' — 5건 너머를 펼치고 접는다 */
+  document.addEventListener("click", (e) => {
+    const more = e.target.closest && e.target.closest("[data-feed-more]");
+    if (!more) return;
+    e.preventDefault();
+    const open = more.dataset.feedMore === "open";
+    state.feedExpanded = open;
+    renderFeed();
+    if (open) {
+      trackExplore();
+      const firstNew = $$("#feed .feed-item")[FEED_PAGE];
+      if (firstNew) firstNew.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else {
+      const head = $("#breaking");
+      if (head) head.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
 
   /* 카드 제목·'더 보기'·'오늘의 한 장' 제목 → 모두 같은 모달 */
   document.addEventListener("click", (e) => {
