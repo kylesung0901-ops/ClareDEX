@@ -66,6 +66,9 @@ class FakePage:
 
     def on(self, event, handler):
         self.dialog_handlers.append((event, handler))
+        if event == "response":
+            for response in getattr(self, "response_events", []):
+                handler(response)
         if event == "dialog" and self.dialog_message is not None:
             handler(FakeDialog(self.dialog_message))
 
@@ -231,6 +234,345 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIn("nid.naver.com", message)
         self.assertIn("storage state", message)
 
+    def test_diagnostics_collects_toasts(self):
+        page = FakePage([EDITOR], diagnostics={
+            "url": EDITOR,
+            "popups": [],
+            "toasts": ["일시적인 오류가 발생했습니다. 다시 시도해 주세요."],
+            "text": "발행",
+        })
+        diag = np._publish_diagnostics(page)
+        self.assertEqual(diag["toasts"], ["일시적인 오류가 발생했습니다. 다시 시도해 주세요."])
+        message = np._publish_unverified_message(
+            page, [], ["HTTP 500 https://blog.naver.com/cryptobrothers/postwrite"]
+        )
+        self.assertIn("토스트", message)
+        self.assertIn("일시적인 오류", message)
+        self.assertIn("응답", message)
+        self.assertIn("HTTP 500", message)
+
+    def test_diagnostics_without_toasts_key_is_empty(self):
+        page = FakePage([EDITOR], diagnostics={"url": EDITOR, "popups": [], "text": ""})
+        self.assertEqual(np._publish_diagnostics(page)["toasts"], [])
+
+
+class FakeResponse:
+    """Playwright Response 흉내 — _response_note 가 보는 필드만 가진다."""
+
+    def __init__(self, url, status, payload=None, content_type="application/json", body=""):
+        self.url = url
+        self.status = status
+        self.headers = {"content-type": content_type}
+        self._payload = payload
+        self._body = body
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("JSON 아님")
+        return self._payload
+
+    def text(self):
+        return self._body
+
+
+class ResponseNoteTest(unittest.TestCase):
+    """발행 실패 진단을 보강하는 네이버 응답 수집."""
+
+    BLOG = "https://blog.naver.com/cryptobrothers/postwrite"
+
+    def test_http_error_is_noted(self):
+        note = np._response_note(FakeResponse(self.BLOG, 500, body="Internal Server Error"))
+        self.assertIn("HTTP 500", note)
+        self.assertIn("postwrite", note)
+
+    def test_error_json_with_200_is_noted(self):
+        note = np._response_note(FakeResponse(self.BLOG, 200, payload={"result": {"error": "로그인 필요"}}))
+        self.assertIn("에러 JSON", note)
+        self.assertIn("로그인 필요", note)
+
+    def test_ok_json_and_non_json_are_ignored(self):
+        self.assertIsNone(np._response_note(FakeResponse(self.BLOG, 200, payload={"result": {"logNo": 1}})))
+        self.assertIsNone(np._response_note(
+            FakeResponse(self.BLOG, 200, content_type="text/html", payload={"error": "x"})
+        ))
+
+    def test_other_host_is_ignored(self):
+        self.assertIsNone(np._response_note(FakeResponse("https://example.com/x", 500)))
+
+    def test_network_error_notes_keeps_latest_three(self):
+        responses = [FakeResponse(self.BLOG, 500, body=f"실패 {index}") for index in range(5)]
+        responses.insert(2, FakeResponse("https://blog.naver.com/ok", 200, payload={"logNo": 1}))
+        notes = np._network_error_notes(responses, limit=3)
+        self.assertEqual(len(notes), 3)
+        self.assertIn("실패 4", notes[-1])
+        self.assertIn("실패 2", notes[0])
+        self.assertTrue(all("HTTP 500" in note for note in notes))
+
+    def test_network_error_notes_empty_when_all_ok(self):
+        responses = [FakeResponse("https://blog.naver.com/ok", 200, payload={"result": {}})]
+        self.assertEqual(np._network_error_notes(responses), [])
+
+
+class UiEl:
+    """클릭·가시성·텍스트만 흉내내는 가짜 요소. 클릭은 공유 log 에 순서대로 쌓인다."""
+
+    def __init__(self, log, label, *, visible=True, blocked=False, text="", on_click=None):
+        self.log = log
+        self.label = label
+        self.visible = visible
+        self.blocked = blocked
+        self.text = text
+        self.on_click = on_click
+
+    def is_visible(self):
+        return self.visible
+
+    def is_attached(self):
+        return True
+
+    def inner_text(self, timeout=None):
+        return self.text
+
+    def click(self, timeout=None, force=False):
+        if self.blocked:
+            raise RuntimeError(f"click 차단: {self.label}")
+        self._fire()
+
+    def evaluate(self, script):
+        if self.blocked:
+            raise RuntimeError(f"js click 차단: {self.label}")
+        self._fire()
+        return True
+
+    def _fire(self):
+        self.log.append(self.label)
+        if self.on_click is not None:
+            self.on_click(self)
+
+    def bounding_box(self):
+        return None
+
+
+class UiLocator:
+    def __init__(self, elements):
+        self._elements = list(elements)
+
+    def count(self):
+        return len(self._elements)
+
+    def nth(self, index):
+        return self._elements[index]
+
+    @property
+    def first(self):
+        return self._elements[0]
+
+
+class UiKeyboard:
+    def __init__(self, log):
+        self.log = log
+
+    def press(self, key):
+        self.log.append(f"key:{key}")
+
+    def insert_text(self, text):
+        self.log.append(f"text:{text}")
+
+
+class UiPage:
+    """locator/get_by_role 만 흉내내는 가짜 페이지. mapping: {선택자: [UiEl]}"""
+
+    def __init__(self, mapping=None, frames=()):
+        self.mapping = dict(mapping or {})
+        self.frames = list(frames)
+        self.main_frame = self
+        self.log: list[str] = []
+        self.waits: list[int] = []
+        self.keyboard = UiKeyboard(self.log)
+
+    def locator(self, selector):
+        return UiLocator(self.mapping.get(selector, []))
+
+    def get_by_role(self, role, name=None, exact=False):
+        return UiLocator(self.mapping.get(f"role:{name}", []))
+
+    def wait_for_timeout(self, ms):
+        self.waits.append(ms)
+
+    def evaluate(self, script, *args):
+        return True
+
+
+class PopupDismissTest(unittest.TestCase):
+    """_dismiss_popups — 도움말 패널 우선 · 프레임 안 취소 버튼 · 재시도."""
+
+    def _page(self):
+        page = UiPage()
+
+        def close_popup(el):
+            # 실제 팝업은 취소를 누르면 제목·취소 버튼이 함께 사라진다.
+            page.popup_el.visible = False
+            page.cancel_el.visible = False
+
+        def hide_help(el):
+            el.visible = False
+
+        page.popup_el = UiEl(page.log, "popup", text="작성 중인 글이 있습니다")
+        page.cancel_el = UiEl(page.log, "cancel", on_click=close_popup)
+        page.help_el = UiEl(page.log, "help", on_click=hide_help)
+        page.mapping[".se-popup-title"] = [page.popup_el]
+        page.mapping[".se-popup-button-cancel"] = [page.cancel_el]
+        page.mapping[".se-help-panel-close-button"] = [page.help_el]
+        return page
+
+    def test_help_panel_closed_before_popup_cancel(self):
+        page = self._page()
+        closed = np._dismiss_popups(page)
+        self.assertEqual(page.log, ["help", "cancel"])
+        self.assertLess(page.log.index("help"), page.log.index("cancel"))
+        self.assertTrue(closed[0].startswith("도움말 패널 닫기"), closed)
+        self.assertTrue(any("임시저장 팝업 취소" in item for item in closed), closed)
+        self.assertFalse(np._popup_visible(page))
+
+    def test_retries_cancel_after_help_panel_closed_again(self):
+        page = UiPage()
+        state = {"help_clicks": 0}
+
+        def close_popup(el):
+            page.popup_el.visible = False
+            page.cancel_el.visible = False
+
+        def hide_help(el):
+            state["help_clicks"] += 1
+            if state["help_clicks"] >= 2:
+                # 두 번째 시도에서야 패널이 닫히고 팝업 '취소'가 눌린다.
+                el.visible = False
+                page.cancel_el.blocked = False
+
+        page.popup_el = UiEl(page.log, "popup", text="작성 중인 글이 있습니다")
+        page.cancel_el = UiEl(page.log, "cancel", blocked=True, on_click=close_popup)
+        page.help_el = UiEl(page.log, "help", on_click=hide_help)
+        page.mapping[".se-popup-title"] = [page.popup_el]
+        page.mapping[".se-popup-button-cancel"] = [page.cancel_el]
+        page.mapping[".se-help-panel-close-button"] = [page.help_el]
+
+        closed = np._dismiss_popups(page)
+        self.assertEqual(state["help_clicks"], 2)
+        self.assertEqual(page.log, ["help", "help", "cancel"])
+        self.assertFalse(np._popup_visible(page))
+        self.assertEqual([item for item in closed if item.startswith("도움말 패널 닫기")],
+                         ["도움말 패널 닫기(.se-help-panel-close-button · click)"])
+        self.assertTrue(any("임시저장 팝업 취소" in item for item in closed), closed)
+
+    def test_cancel_button_inside_frame(self):
+        page = UiPage()
+        frame = UiPage()
+        popup_el = UiEl(frame.log, "popup", text="작성 중인 글이 있습니다")
+
+        def close_popup(el):
+            popup_el.visible = False
+            cancel_el.visible = False
+
+        cancel_el = UiEl(frame.log, "cancel", on_click=close_popup)
+        frame.mapping[".se-popup-title"] = [popup_el]
+        frame.mapping[".se-popup-button-cancel"] = [cancel_el]
+        page.frames = [page, frame]
+
+        closed = np._dismiss_popups(page)
+        self.assertEqual(frame.log, ["cancel"])
+        self.assertIn("임시저장 팝업 취소(.se-popup-button-cancel · click)", closed)
+        self.assertFalse(np._popup_visible(page))
+
+    def test_nothing_to_dismiss_is_silent(self):
+        page = UiPage()
+        self.assertEqual(np._dismiss_popups(page), [])
+        self.assertEqual(page.log, [])
+        self.assertEqual(page.waits, [])
+
+
+class FillEditorTest(unittest.TestCase):
+    """_fill_editor — 본체가 뜬 뒤 늦게 오는 팝업을 800ms 기다렸다 닫고, 남으면 700ms 후 재시도."""
+
+    def _fill(self, page, popup_state):
+        title_el = UiEl(page.log, "title", text="제목")
+        body_el = UiEl(page.log, "body")
+        dismissals = []
+
+        def fake_dismiss(target):
+            dismissals.append(target)
+            return []
+
+        with mock.patch.object(np, "_wait_editor_ready", lambda page, timeout_ms=20000: True), \
+                mock.patch.object(np, "_find_title",
+                                  lambda page, timeout_ms=15000: (title_el, ".se-title-text")), \
+                mock.patch.object(np, "_type_into",
+                                  lambda page, el, text, allow_force=True: "click"), \
+                mock.patch.object(np, "_find_body",
+                                  lambda page, exclude=None, timeout_ms=10000:
+                                  (body_el, ".se-text-paragraph")), \
+                mock.patch.object(np, "_paste_body",
+                                  lambda page, el, html, text: "click+clipboard"), \
+                mock.patch.object(np, "_dismiss_popups", fake_dismiss), \
+                mock.patch.object(np, "_popup_visible", lambda page: popup_state["visible"]), \
+                mock.patch.object(np, "_ensure_title_text", lambda *args, **kwargs: ""):
+            np._fill_editor(page, {"seo_title": "제목", "body_text": "본문"})
+        return dismissals
+
+    def test_late_popup_is_dismissed_again_after_700ms(self):
+        page = UiPage()
+        dismissals = self._fill(page, {"visible": True})
+        self.assertEqual(len(dismissals), 2)
+        self.assertEqual(page.waits[0], 800)
+        self.assertIn(700, page.waits)
+
+    def test_popup_absent_dismisses_once(self):
+        page = UiPage()
+        dismissals = self._fill(page, {"visible": False})
+        self.assertEqual(len(dismissals), 1)
+        self.assertEqual(page.waits[0], 800)
+        self.assertNotIn(700, page.waits)
+
+
+class EnsureTitleTest(unittest.TestCase):
+    """발행 직전 제목 안전장치 — 제목란이 비었으면 다시 넣고, 들어 있으면 건드리지 않는다."""
+
+    def test_retypes_when_title_empty_after_popup_closed(self):
+        page = UiPage()
+        title_el = UiEl(page.log, "title", text="")
+        typed = []
+        state = {"visible": True}
+
+        def fake_type(target_page, el, text, allow_force=True):
+            typed.append((el.label, text, allow_force))
+            return "click"
+
+        with mock.patch.object(np, "_popup_visible", lambda target: state["visible"]), \
+                mock.patch.object(np, "_dismiss_popups", lambda target: state.update(visible=False) or []), \
+                mock.patch.object(np, "_find_title",
+                                  lambda target, timeout_ms=5000: (title_el, ".se-title-text")), \
+                mock.patch.object(np, "_type_into", fake_type):
+            result = np._ensure_title_text(page, title_el, ".se-title-text", "제목")
+
+        self.assertEqual(state["visible"], False)
+        self.assertEqual(typed, [("title", "제목", True)])
+        self.assertIn(".se-title-text", result)
+        self.assertIn("click", result)
+
+    def test_keeps_existing_title(self):
+        page = UiPage()
+        title_el = UiEl(page.log, "title", text="이미 들어간 제목")
+        typed = []
+
+        with mock.patch.object(np, "_popup_visible", lambda target: False), \
+                mock.patch.object(np, "_find_title",
+                                  lambda target, timeout_ms=5000: (title_el, ".se-title-text")), \
+                mock.patch.object(np, "_type_into",
+                                  lambda target, el, text, allow_force=True: typed.append(text) or "click"):
+            result = np._ensure_title_text(page, title_el, ".se-title-text", "제목")
+
+        self.assertEqual(result, "")
+        self.assertEqual(typed, [])
+
 
 class PublishDraftTest(unittest.TestCase):
     """publish_draft 의 발행 후 처리(폴링 결과 → 상태·스크린샷·메시지)를 확인한다."""
@@ -280,6 +622,17 @@ class PublishDraftTest(unittest.TestCase):
         self.assertEqual(outcome["status"], "login_expired")
         self.assertIn("nid.naver.com", outcome["message"])
         self.assertIn("login-expired", Path(outcome["shot"]).name)
+
+    def test_unverified_message_carries_network_error(self):
+        page = ClockPage([EDITOR] * 10, diagnostics={"url": EDITOR, "popups": [], "toasts": [], "text": ""})
+        page.response_events = [
+            FakeResponse("https://blog.naver.com/cryptobrothers/postwrite/save", 500,
+                         body="Internal Server Error")
+        ]
+        outcome = self._run(page)
+        self.assertEqual(outcome["status"], "failed")
+        self.assertIn("응답", outcome["message"])
+        self.assertIn("HTTP 500", outcome["message"])
 
     def test_second_click_missing_still_fails(self):
         page = FakePage([EDITOR])

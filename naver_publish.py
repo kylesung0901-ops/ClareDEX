@@ -363,73 +363,149 @@ def _page_text_len(page) -> int:
         return 0
 
 
+def _popup_scopes(page) -> list:
+    """page 와 그 하위 프레임들. 네이버 에디터는 팝업을 iframe 안에 그리는 경우가 있다.
+
+    page.locator 는 메인 프레임만 보므로, 프레임 안의 '취소' 버튼을 놓치지 않으려면
+    프레임마다 따로 찾아야 한다(메인 프레임은 page 와 겹치니 뺀다).
+    """
+    scopes = [page]
+    try:
+        main = page.main_frame
+    except Exception:  # noqa: BLE001
+        main = None
+    try:
+        frames = list(page.frames or [])
+    except Exception:  # noqa: BLE001
+        frames = []
+    for frame in frames:
+        if frame is None or frame is main or frame is page:
+            continue
+        scopes.append(frame)
+    return scopes
+
+
 def _popup_visible(page) -> bool:
-    """임시저장 복구 팝업이 아직 떠 있는지.
+    """임시저장 복구 팝업이 아직 떠 있는지(페이지·프레임 모두).
 
     아무 팝업(.se-popup-container)이나 잡으면 발행 설정 레이어의 '취소'를 눌러 버릴 수 있어,
     복구 팝업에만 있는 신호(제목 문구·취소 버튼 클래스)로 판단한다.
     """
-    for selector in EDITOR_POPUP_MARKERS:
-        if _visible_elements(page, selector, limit=3):
+    for scope in _popup_scopes(page):
+        for selector in EDITOR_POPUP_MARKERS:
+            if _visible_elements(scope, selector, limit=3):
+                return True
+        if _visible_elements(scope, f"text={EDITOR_POPUP_TEXT}", limit=3):
             return True
-    return bool(_visible_elements(page, f"text={EDITOR_POPUP_TEXT}", limit=3))
+    return False
+
+
+def _note(closed: list[str], label: str) -> None:
+    """닫기 로그에 같은 문구를 두 번 남기지 않는다(재시도 루프 대비)."""
+    if label not in closed:
+        closed.append(label)
+
+
+def _close_help_panel(page, closed: list[str]) -> bool:
+    """도움말 패널을 닫는다. 제목란·팝업 '취소' 버튼 위를 덮어 클릭을 가로막는 주범이다.
+
+    반환: 이번 호출에서 실제로 닫았으면 True.
+    """
+    for scope in _popup_scopes(page):
+        for selector in HELP_PANEL_CLOSE:
+            visible = _visible_elements(scope, selector, limit=3)
+            if not visible:
+                continue
+            how = _robust_click(visible[0], 3000)
+            if not how:
+                continue
+            page.wait_for_timeout(500)
+            _note(closed, f"도움말 패널 닫기({selector} · {how})")
+            return True
+    return False
+
+
+def _cancel_candidates(page) -> list[tuple[str, object]]:
+    """임시저장 복구 팝업의 '취소' 후보 — 페이지와 프레임을 함께 본다."""
+    found: list[tuple[str, object]] = []
+    seen: set[int] = set()
+    for scope in _popup_scopes(page):
+        for selector in EDITOR_POPUP_CANCEL:
+            for el in _visible_elements(scope, selector, limit=4):
+                if id(el) in seen:
+                    continue
+                seen.add(id(el))
+                found.append((selector, el))
+        try:
+            role_btn = scope.get_by_role("button", name="취소", exact=True)
+            for index in range(min(role_btn.count(), 4)):
+                el = role_btn.nth(index)
+                try:
+                    if not el.is_visible():
+                        continue
+                except Exception:  # noqa: BLE001
+                    continue
+                if id(el) in seen:
+                    continue
+                seen.add(id(el))
+                found.append(("role=button[취소]", el))
+        except Exception:  # noqa: BLE001
+            continue
+    return found
+
+
+def _cancel_popup_once(page, closed: list[str]) -> bool:
+    """취소 버튼 하나를 눌러 본다. 하나라도 눌렀으면 True."""
+    for selector, el in _cancel_candidates(page):
+        how = _robust_click(el, 3000)
+        if not how:
+            continue
+        page.wait_for_timeout(900)
+        _note(closed, f"임시저장 팝업 취소({selector} · {how})")
+        return True
+    return False
 
 
 def _dismiss_popups(page) -> list[str]:
-    """에디터 진입을 막는 임시저장 복구 팝업·도움말 패널을 닫는다. 없으면 조용히 넘어간다.
+    """에디터 진입을 막는 도움말 패널·임시저장 복구 팝업을 닫는다. 없으면 조용히 넘어간다.
 
     '취소' 는 복구하지 않고 새 글로 시작한다는 뜻 — 자동 발행에는 빈 에디터가 필요하다.
-    클릭이 오버레이에 막히면 force 클릭·JS 클릭까지 쓰고, 그래도 남으면 Esc 로 닫는다.
+
+    순서가 핵심이다. 도움말 패널(백드롭)이 팝업의 '취소' 버튼 위를 덮고 있으면 취소 클릭이
+    조용히 실패해 팝업이 그대로 남고, 발행 시점에야 닫혀 제목 입력이 무효가 된다
+    (VPS 로그 2026-12-03). → 도움말 패널 먼저 → 팝업 취소 → 남으면 패널 다시 닫고 재시도 → Esc.
     """
     closed: list[str] = []
 
-    def _cancel_candidates() -> list[tuple[str, object]]:
-        found: list[tuple[str, object]] = []
-        for selector in EDITOR_POPUP_CANCEL:
-            for el in _visible_elements(page, selector, limit=4):
-                found.append((selector, el))
-        try:
-            role_btn = page.get_by_role("button", name="취소", exact=True)
-            for index in range(min(role_btn.count(), 4)):
-                el = role_btn.nth(index)
-                if el.is_visible():
-                    found.append(("role=button[취소]", el))
-        except Exception:  # noqa: BLE001
-            pass
-        return found
+    # 1) 도움말 패널부터 — 팝업 버튼을 가로막는 백드롭을 먼저 걷어낸다.
+    _close_help_panel(page, closed)
 
+    # 2) 임시저장 복구 팝업 취소: page 뿐 아니라 프레임 안의 취소 버튼도 찾아 누른다.
     for _attempt in range(3):
         if not _popup_visible(page):
             break
-        acted = False
-        for selector, el in _cancel_candidates():
-            how = _robust_click(el, 3000)
-            if how:
-                page.wait_for_timeout(900)
-                closed.append(f"임시저장 팝업 취소({selector} · {how})")
-                acted = True
-                break
-        if not acted:
+        if _cancel_popup_once(page, closed):
+            continue
+        # 취소 버튼을 못 눌렀다 → 도움말 패널/백드롭이 되살아났는지 보고 한 번 더 시도한다.
+        if not _close_help_panel(page, closed):
+            break
+        if not _cancel_popup_once(page, closed):
             break
 
+    # 3) Esc 로 닫히는 팝업도 있다.
     if _popup_visible(page):
         try:
             page.keyboard.press("Escape")
             page.wait_for_timeout(700)
-            closed.append("임시저장 팝업 Esc")
+            label = "임시저장 팝업 Esc"
+            if _popup_visible(page):
+                label = "임시저장 팝업 Esc(효과 없음)"
+            _note(closed, label)
         except Exception:  # noqa: BLE001
             pass
 
-    # 도움말 패널: 제목란 위를 덮고 있으면 클릭이 막힌다.
-    for selector in HELP_PANEL_CLOSE:
-        visible = _visible_elements(page, selector, limit=3)
-        if not visible:
-            continue
-        how = _robust_click(visible[0], 3000)
-        if how:
-            page.wait_for_timeout(500)
-            closed.append(f"도움말 패널 닫기({selector} · {how})")
-            break
+    # 4) 이후 제목·본문 클릭이 막히지 않도록 마지막에 도움말 패널을 한 번 더 확인한다.
+    _close_help_panel(page, closed)
 
     if _popup_visible(page):
         log("[naver] 임시저장 팝업이 아직 남아 있습니다 → 제목란은 DOM focus 로 잡습니다.")
@@ -624,17 +700,28 @@ _DIAG_JS = """() => {
     };
     const selectors = ['.se-popup-container', '.layer_popup', '[class*="layer_popup"]',
                        '[class*="popup-container"]', '[role="alertdialog"]', '[role="alert"]'];
-    const popups = [];
-    for (const selector of selectors) {
-        for (const el of document.querySelectorAll(selector)) {
-            if (!visible(el)) continue;
-            const text = squash(el.innerText);
-            if (text && popups.indexOf(text) === -1) popups.push(text);
-            if (popups.length >= 3) break;
+    const collect = (list, out, limit) => {
+        for (const selector of list) {
+            for (const el of document.querySelectorAll(selector)) {
+                if (!visible(el)) continue;
+                const text = squash(el.innerText);
+                if (text && out.indexOf(text) === -1) out.push(text);
+                if (out.length >= limit) return;
+            }
+            if (out.length >= limit) return;
         }
-        if (popups.length >= 3) break;
+    };
+    const popups = [];
+    collect(selectors, popups, 3);
+    // 발행을 막은 이유는 대개 대화상자가 아니라 토스트·오류 문구로만 나온다.
+    const toasts = [];
+    collect(['.se-toast', '[class*="toast"]', '[class*="alert"]', '[class*="error_msg"]',
+             '[class*="error-msg"]', '[class*="errorMessage"]'], toasts, 3);
+    for (const text of popups) {
+        const index = toasts.indexOf(text);
+        if (index !== -1) toasts.splice(index, 1);
     }
-    return {url: location.href, popups: popups,
+    return {url: location.href, popups: popups, toasts: toasts,
             text: squash((document.body && document.body.innerText) || '').slice(0, 300)};
 }"""
 
@@ -658,11 +745,88 @@ def _publish_diagnostics(page) -> dict:
         text = _squash(str(raw))
         if text and text not in popups:
             popups.append(text)
-    return {"url": url, "popups": popups[:3], "text": _squash(str(data.get("text") or ""))[:200]}
+    toasts: list[str] = []
+    for raw in data.get("toasts") or []:
+        text = _squash(str(raw))
+        if text and text not in toasts and text not in popups:
+            toasts.append(text)
+    return {"url": url, "popups": popups[:3], "toasts": toasts[:3],
+            "text": _squash(str(data.get("text") or ""))[:200]}
 
 
-def _publish_unverified_message(page, dialogs=()) -> str:
-    """글 주소를 확인하지 못했을 때 남길 진단 메시지(URL·경고창·팝업·화면 일부)."""
+_RESPONSE_ERROR_KEY = re.compile(
+    r'"(?:error|errorCode|errorMessage|error_message|isError|resultCode|failReason)"'
+)
+
+
+def _response_note(response, *, limit: int = 200) -> str | None:
+    """발행 중 네이버 응답에서 실패 신호(4xx/5xx · 에러 JSON)만 뽑아 한 줄로 만든다.
+
+    네이버 에디터는 200 응답에 {result:{error:...}} 로 실패를 돌려주는 경우가 있어
+    상태코드만 보면 놓친다. 실패가 아니면 None.
+    """
+    try:
+        url = str(response.url or "")
+    except Exception:  # noqa: BLE001
+        return None
+    if not url or "naver.com" not in url:
+        return None
+    try:
+        status = int(response.status)
+    except Exception:  # noqa: BLE001
+        status = 0
+    if status >= 400:
+        detail = f"HTTP {status}"
+    elif 200 <= status < 300:
+        detail = "에러 JSON"
+    else:
+        return None
+    try:
+        headers = response.headers or {}
+    except Exception:  # noqa: BLE001
+        headers = {}
+    body = ""
+    if detail == "에러 JSON":
+        ctype = str(headers.get("content-type") or headers.get("Content-Type") or "").lower()
+        if "json" not in ctype:
+            return None
+        try:
+            payload = json.dumps(response.json(), ensure_ascii=False)
+        except Exception:  # noqa: BLE001
+            return None
+        if not _RESPONSE_ERROR_KEY.search(payload):
+            return None
+        body = payload[:limit]
+    if not body:
+        try:
+            body = (response.text() or "")
+        except Exception:  # noqa: BLE001
+            body = ""
+    return _squash(f"{detail} {url} {body}")[: max(60, limit + 60)]
+
+
+def _network_error_notes(responses, limit: int = 3) -> list[str]:
+    """모아 둔 응답에서 실패 신호만 뽑는다(최근 것부터 확인해 오래된 순서로 돌려준다)."""
+    notes: list[str] = []
+    try:
+        items = list(responses)[-12:]
+    except Exception:  # noqa: BLE001
+        items = []
+    for response in reversed(items):
+        try:
+            note = _response_note(response)
+        except Exception:  # noqa: BLE001
+            note = None
+        if not note or note in notes:
+            continue
+        notes.append(note)
+        if len(notes) >= limit:
+            break
+    return list(reversed(notes))
+
+
+def _publish_unverified_message(page, dialogs=(), network_errors=()) -> str:
+    """글 주소를 확인하지 못했을 때 남길 진단 메시지(URL·경고창·팝업·토스트·실패 응답·화면 일부)."""
     diag = _publish_diagnostics(page)
     parts = [
         f"발행 버튼은 눌렀지만 {PUBLISH_REDIRECT_TIMEOUT:.0f}초 안에 글 주소를 확인하지 못했습니다."
@@ -674,6 +838,12 @@ def _publish_unverified_message(page, dialogs=()) -> str:
         parts.append(f"경고창 '{text}'" if text else "경고창(빈 메시지)")
     for popup in diag["popups"]:
         parts.append(f"팝업 '{popup[:160]}'")
+    for toast in diag.get("toasts") or []:
+        parts.append(f"토스트 '{toast[:160]}'")
+    for error in list(network_errors)[-3:]:
+        text = _squash(str(error))[:200]
+        if text:
+            parts.append(f"응답 '{text}'")
     if diag["text"]:
         parts.append(f"화면 '{diag['text'][:160]}'")
     parts.append("네이버에서 직접 확인해 주세요.")
@@ -757,6 +927,45 @@ def _set_title_value(el, title: str) -> None:
     )
 
 
+def _title_text_of(el) -> str:
+    """제목란에 지금 들어 있는 글자(없거나 못 읽으면 빈 문자열)."""
+    try:
+        return (el.inner_text(timeout=2000) or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _ensure_title_text(page, title_el, title_selector: str, title: str) -> str:
+    """발행 직전 제목 확인 — 팝업이 이때 닫혔다면 js-value 제목이 사라질 수 있다.
+
+    팝업이 살아 있는 동안 DOM 으로 우회 입력한 제목(js-value)은 네이버 에디터 내부 상태에
+    반영되지 않아, 팝업이 닫힌 뒤 제목란이 비어 버리면 발행이 무효가 된다.
+    제목란이 비어 있으면 정상 입력으로 다시 넣는다(이미 들어 있으면 중복 입력하지 않는다).
+
+    반환: 재입력에 쓴 방법("click"/"force"/"dom-focus"/"js-value") 또는 ""(그대로 둠).
+    """
+    if not (title or "").strip():
+        return ""
+    if _popup_visible(page):
+        _dismiss_popups(page)
+    target = title_el
+    selector = title_selector
+    fresh, fresh_selector = _find_title(page, timeout_ms=5000)
+    if fresh is not None:
+        target, selector = fresh, fresh_selector
+    if _title_text_of(target):
+        return ""
+    how = _type_into(page, target, title, allow_force=not _popup_visible(page))
+    if not how:
+        try:
+            _set_title_value(target, title)
+            how = "js-value"
+        except Exception:  # noqa: BLE001
+            return ""
+    page.wait_for_timeout(400)
+    return f"{selector or title_selector} · {how}"
+
+
 def _fill_editor(page, draft: dict) -> None:
     title = (draft.get("seo_title") or draft.get("post_title") or "").strip()[:100]
     html = draft.get("body_html") or ""
@@ -766,8 +975,13 @@ def _fill_editor(page, draft: dict) -> None:
     if not _wait_editor_ready(page, timeout_ms=20000):
         log("[naver] 에디터 제목란이 늦게 뜹니다 → 팝업 정리 후 다시 확인")
 
-    # 2) 임시저장 복구 팝업·도움말 패널이 떠 있으면 제목·본문 클릭이 막힌다 → 먼저 확실히 닫는다.
+    # 2) '작성 중인 글이 있습니다' 팝업은 본체가 그려진 뒤 늦게 뜬다 → 800ms 기다렸다가 닫는다.
+    page.wait_for_timeout(800)
     _dismiss_popups(page)
+    if _popup_visible(page):
+        # 첫 시도에서 못 닫았으면 레이어가 다 그려질 시간을 주고 한 번 더 시도한다.
+        page.wait_for_timeout(700)
+        _dismiss_popups(page)
     if not _wait_editor_ready(page, timeout_ms=15000):
         raise RuntimeError("네이버 에디터가 열리지 않았습니다(제목란 없음).")
 
@@ -800,6 +1014,11 @@ def _fill_editor(page, draft: dict) -> None:
 
     how = _paste_body(page, body_el, html, text)
     log(f"[naver] 본문 입력 · {body_selector} · {how} · {len(text)}자")
+
+    # 5) 발행 직전 안전장치: 팝업이 그 사이 닫혔다면 js-value 제목이 비었을 수 있다 → 확인 후 재입력.
+    retyped = _ensure_title_text(page, title_el, title_selector, title)
+    if retyped:
+        log(f"[naver] 제목 재입력 · {retyped}")
 
 
 def publish_draft(draft: dict, headless: bool = True) -> dict:
@@ -843,6 +1062,19 @@ def publish_draft(draft: dict, headless: bool = True) -> dict:
             page.on("dialog", _on_dialog)
         except Exception:  # noqa: BLE001
             pass
+
+        # 발행이 막힌 이유는 4xx/5xx 나 에러 JSON 으로만 남는 경우가 많아 응답도 함께 모아 둔다.
+        # 핸들러 안에서 body 를 읽으면 발행 흐름을 막을 수 있어, 읽기는 실패 진단 시점에 한다.
+        network_responses: list = []
+
+        def _on_response(response) -> None:
+            if len(network_responses) < 12:
+                network_responses.append(response)
+
+        try:
+            page.on("response", _on_response)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             page.goto(EDITOR_URL.format(blog_id=BLOG_ID), wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(2500)
@@ -854,8 +1086,17 @@ def publish_draft(draft: dict, headless: bool = True) -> dict:
             result = _click_publish(page)
             if result != "ok":
                 shot = _screenshot(page, "publish-unconfirmed")
+                diag = _publish_diagnostics(page)
+                detail = [f"URL {diag['url']}"] if diag["url"] else []
+                detail += [f"팝업 '{p[:160]}'" for p in diag["popups"]]
+                detail += [f"토스트 '{t[:160]}'" for t in diag.get("toasts") or []]
+                detail += [f"응답 '{_squash(str(e))[:200]}'"
+                           for e in _network_error_notes(network_responses)]
+                message = "발행 설정 창의 최종 발행 버튼을 찾지 못했습니다."
+                if detail:
+                    message = f"{message} · " + " · ".join(detail)
                 return {"status": "failed", "url": None, "shot": shot,
-                        "message": "발행 설정 창의 최종 발행 버튼을 찾지 못했습니다."}
+                        "message": message}
             # 고정 3초 대기 + URL 1회 확인 대신, 최대 15초 동안 0.5초 간격으로 폴링한다.
             # 네이버가 발행 후 화면을 늦게 넘기거나 PostView 대신 blog.naver.com/{id}/<숫자> 로
             # 보내는 경우를 놓쳐 "글 주소를 확인하지 못했습니다" 가 반복됐다.
@@ -867,7 +1108,8 @@ def publish_draft(draft: dict, headless: bool = True) -> dict:
             if outcome != "published":
                 shot = _screenshot(page, "publish-unverified")
                 return {"status": "failed", "url": None, "shot": shot,
-                        "message": _publish_unverified_message(page, dialogs)}
+                        "message": _publish_unverified_message(
+                            page, dialogs, _network_error_notes(network_responses))}
             return {"status": "published", "url": url, "shot": None,
                     "message": f"발행 완료 ({round(time.time() - started, 1)}초)"}
         except Exception as exc:  # noqa: BLE001
