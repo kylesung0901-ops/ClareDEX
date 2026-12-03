@@ -1192,7 +1192,7 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
 .reserved-when em { display: block; font-style: normal; font-family: var(--sans); font-size: 10px; color: var(--muted); }
 .reserved-title { font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
 .reserved-fine { margin: 10px 0 0; font-size: 10.5px; color: var(--faint); line-height: 1.6; }
-/* --------------------------------------------------- 타점 비상벨 (메인 바) */
+/* --------------------------------------------------- 지표 조건 알림 (메인 바) */
 .alert-bar {
   position: relative; overflow: hidden;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -1223,7 +1223,7 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
   .alert-bar-main { font-size: 13.5px; }
 }
 
-/* ------------------------------------------------ 타점 비상벨 (가입 화면) */
+/* ------------------------------------------------ 지표 조건 알림 (가입 화면) */
 .alt-panel {
   margin: 4px 0 14px; padding: 13px 13px 11px;
   border: 1px solid #e6d9b8; border-radius: var(--radius);
@@ -1746,7 +1746,7 @@ body.modal-open { overflow: hidden; }
   .card-more { padding: 10px 16px; min-height: 40px; }
   /* 카드 제목도 손가락으로 누르기 쉽게 — 보이는 글자 위치는 그대로 두고 타깃만 넓힌다 */
   .post-title-btn { padding: 8px 0; margin: -8px 0; }
-  /* 타점 비상벨 직접 입력: 지표·조건은 나란히, 숫자·적용은 한 줄씩 */
+  /* 지표 조건 알림 직접 입력: 지표·조건은 나란히, 숫자·적용은 한 줄씩 */
   .alt-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .alt-custom select { width: 100%; }
   .alt-custom input, .alt-custom .btn-mini { grid-column: 1 / -1; width: 100%; }
@@ -2490,7 +2490,7 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
   .aha-cta { width: 100%; justify-content: center; }
 }
 
-/* 가입창 — 선택 입력·타점 비상벨은 접어 두고 3탭(자산·번호·인증번호)만 남긴다 */
+/* 가입창 — 선택 입력·지표 조건 알림은 접어 두고 3탭(자산·번호·인증번호)만 남긴다 */
 .opt-box {
   margin: 12px 0;
   border: 1px dashed var(--line-2);
@@ -2975,7 +2975,7 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
   .ev-remind { align-self: flex-start; }
 }
 
-/* ------------------------------------------------ 내 알림 설정 — 타점 비상벨 조건 */
+/* ------------------------------------------------ 내 알림 설정 — 지표 조건 알림 */
 .prefs-rule-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .prefs-rule-row select, .prefs-rule-input {
   height: 34px; min-width: 0; padding: 0 9px; border-radius: 9px;

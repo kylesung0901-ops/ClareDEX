@@ -233,7 +233,7 @@
        calendar_subscribe_ics   공식 일정 ICS 구독 버튼
        event_reminder_set       발표 10분 전 알림 예약
        watch_add / watch_remove 내 종목 담기·빼기
-       alert_rule_create / alert_rule_delete  타점 비상벨 조건 저장·끄기 */
+       alert_rule_create / alert_rule_delete  지표 조건 알림 저장·끄기 */
   var FEATURE_EVENTS = ["derivatives_panel_view", "exchange_notice_view", "calendar_subscribe_ics",
                         "event_reminder_set", "watch_add", "watch_remove",
                         "alert_rule_create", "alert_rule_delete"];

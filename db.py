@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS phone_auth_state (
     updated_at  TEXT NOT NULL
 );
 
--- 타점 비상벨: 회원이 정한 지표 조건(예: 김프 +3.0% 이상)을 넘으면 문자로 알린다.
+-- 지표 조건 알림: 회원이 정한 지표 조건(예: 김프 +3.0% 이상)을 넘으면 문자로 알린다.
 -- 무료 회원 1인당 활성 규칙 1개(active=1) 기본 정책 — 새로 설정하면 기존 활성 규칙은 꺼진다.
 CREATE TABLE IF NOT EXISTS alert_rules (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS alert_rules (
 CREATE INDEX IF NOT EXISTS idx_alert_rules_phone  ON alert_rules(phone, active);
 CREATE INDEX IF NOT EXISTS idx_alert_rules_active ON alert_rules(active);
 
--- 타점 비상벨 발송 이력 (같은 조건의 중복 발송·실패를 사실대로 남긴다)
+-- 지표 조건 알림 발송 이력 (같은 조건의 중복 발송·실패를 사실대로 남긴다)
 -- post_id 는 S/A등급 속보 문자(PR #24) 이력을 같은 표에 쌓기 위한 컬럼이다.
 --   · metric = 'post:{post_id}' · rule_id = NULL · importance = 'S'|'A'
 --   · 같은 번호에 같은 글을 두 번 보내지 않도록 (phone, post_id) 로 막는다
@@ -459,7 +459,7 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
             if column not in user_cols:
                 conn.execute(ddl)
         # S/A등급 속보 문자(PR #24): 같은 alert_logs 표에 글 단위 이력을 함께 쌓는다.
-        # 기존 타점 비상벨 기록은 그대로 두고 두 컬럼만 더한다(post_id 가 NULL 이면 기존 기록).
+        # 기존 지표 조건 알림 기록은 그대로 두고 두 컬럼만 더한다(post_id 가 NULL 이면 기존 기록).
         alert_cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_logs)")}
         for column, ddl in (
             ("post_id", "ALTER TABLE alert_logs ADD COLUMN post_id INTEGER"),
@@ -1727,7 +1727,7 @@ def naver_publish_stats(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-# ------------------------------------------------------------ 타점 비상벨
+# ------------------------------------------------------------ 지표 조건 알림
 
 def _alert_rule_dict(row: sqlite3.Row) -> dict[str, Any]:
     rule = dict(row)
@@ -1774,7 +1774,7 @@ def upsert_user_alert_rule(
     cooldown_minutes: int | None = None,
     user_id: int | None = None,
 ) -> dict[str, Any]:
-    """타점 비상벨 규칙을 저장한다(무료 회원 1인당 활성 1개).
+    """지표 조건 알림 규칙을 저장한다(무료 회원 1인당 활성 1개).
 
     같은 조건을 다시 저장하면 라벨만 고치고 쿨다운 기록은 그대로 둔다.
     조건(지표·연산자·임계치)이 달라지면 기존 활성 규칙을 끄고 새 규칙을 만든다.
@@ -2048,7 +2048,7 @@ def log_alert_delivery(
 ) -> int:
     """발송 1건을 alert_logs 에 남긴다.
 
-    타점 비상벨은 rule_id·observed_value 를, S/A등급 속보(PR #24)는 post_id·importance 를 쓴다.
+    지표 조건 알림은 rule_id·observed_value 를, S/A등급 속보(PR #24)는 post_id·importance 를 쓴다.
     """
     cur = conn.execute(
         """INSERT INTO alert_logs
@@ -2130,7 +2130,7 @@ def post_watch_assets(post: dict[str, Any], assets: Iterable[str] | None = None)
 
 
 def alert_rule_summaries(conn: sqlite3.Connection, phones: Iterable[str | None]) -> dict[str, dict[str, Any]]:
-    """관리자 회원 목록용: 휴대폰 → 활성 타점 알림 요약(없으면 키 없음)."""
+    """관리자 회원 목록용: 휴대폰 → 활성 지표 알림 요약(없으면 키 없음)."""
     wanted = [str(p).strip() for p in phones if str(p or "").strip()]
     if not wanted:
         return {}
@@ -2645,8 +2645,8 @@ MICRO_STAGE_RANK = {
     "event_reminder_set": 4,       # 발표 10분 전 알림 예약(비상벨·일정 단계)
     "watch_add": 2,                # 내 종목 담기(피드 탐색)
     "watch_remove": 2,             # 내 종목 빼기(피드 탐색)
-    "alert_rule_create": 4,        # 타점 비상벨 조건 저장(비상벨·일정 단계)
-    "alert_rule_delete": 4,        # 타점 비상벨 조건 끄기(비상벨·일정 단계)
+    "alert_rule_create": 4,        # 지표 알림 조건 저장(비상벨·일정 단계)
+    "alert_rule_delete": 4,        # 지표 알림 조건 끄기(비상벨·일정 단계)
     # PR #44 — 아침 브리핑 · 과거 반응 · 복기 · 텔레그램 연결
     "briefing_subscribe": 4,          # 아침 브리핑 알림 신청(알림 단계)
     "briefing_open": 2,               # 아침 브리핑을 실제로 엶

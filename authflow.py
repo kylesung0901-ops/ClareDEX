@@ -284,7 +284,7 @@ def send_sms(to: str, text: str) -> tuple[str, bool, str | None]:
 
 
 def send_sms_text(phone: str, text: str) -> dict:
-    """인증번호가 아닌 일반 문자(타점 비상벨 경보 등)를 보낸다.
+    """인증번호가 아닌 일반 문자(지표 조건 알림 경보 등)를 보낸다.
 
     자격증명이 없으면(test_mode) 예외 대신 ok=True·sent=False·test_mode=True 로 돌려준다.
     실제 발송이 실패하면 ok=False 와 사유를 담는다.

@@ -828,7 +828,7 @@ def server_checks(port: int) -> None:
               and "잠든 사이 내 종목" in signup_html,
               "STEP 2 서브카피: 잠든 사이 · 커뮤니티·뉴스가 돌기 전 기준선")
 
-        # --- 내 폰 잠금화면에 도착할 푸시 미리보기 (관심자산 + 타점 조건 실시간 반영)
+        # --- 내 폰 잠금화면에 도착할 푸시 미리보기 (관심자산 + 지표 조건 실시간 반영)
         form_at = signup_html.find('id="bellForm"')
         preview_at = signup_html.find('id="smsPreview"')
         phone_at = signup_html.find('id="phone"')
@@ -843,7 +843,7 @@ def server_checks(port: int) -> None:
               and signup_html.count("renderSmsPreview()") >= 3
               and "SMS_VALUE_PLACEHOLDER" in signup_html
               and "alertRule.metric" in signup_html and "Array.from(selected)" in signup_html,
-              "푸시 미리보기: 관심자산·타점 조건을 바꾸면 바로 갱신되는 JS",
+              "푸시 미리보기: 관심자산·지표 조건을 바꾸면 바로 갱신되는 JS",
               f"renderSmsPreview 호출 {signup_html.count('renderSmsPreview()')}곳")
         check("smsLine1" in signup_html and "smsLine2" in signup_html
               and "도착 보장" not in signup_html and "몇 분 전 도착" not in signup_html,
@@ -1640,7 +1640,7 @@ def server_checks(port: int) -> None:
         check(status == 201 and len(again["user"]["watchlist"]) == 6,
               "같은 이메일 재가입 시 관심자산 보존 (이메일 재인증 불필요)", str(again["user"]["watchlist"]))
 
-        # ------------------------------- 타점 비상벨: 가입과 동시에 조건 저장 (김프·공포탐욕·롱숏)
+        # ------------------------------- 지표 조건 알림: 가입과 동시에 조건 저장 (김프·공포탐욕·롱숏)
         status, _, raw = http(base + "/api/signup", "POST",
                               {"email": email, "name": "코인덕후", "phone": phone,
                                "alert_rule": {"metric": "kimp_pct", "operator": ">=", "threshold": 3.0,
@@ -1649,7 +1649,7 @@ def server_checks(port: int) -> None:
         saved_alert = alert_signup.get("alert_rule") or {}
         check(status == 201 and saved_alert.get("metric") == "kimp_pct"
               and saved_alert.get("operator") == ">=" and float(saved_alert.get("threshold") or 0) == 3.0,
-              "① POST /api/signup + alert_rule → 201 · 응답에 타점 조건",
+              "① POST /api/signup + alert_rule → 201 · 응답에 지표 조건",
               f"HTTP {status} · {saved_alert.get('label')}")
         with db.session() as conn:
             alert_row = conn.execute(
@@ -1688,7 +1688,7 @@ def server_checks(port: int) -> None:
         alerts_get = json.loads(raw)
         check(status == 200 and (alerts_get.get("alert_rule") or {}).get("label") == "김프 +3.0% 이상"
               and alerts_get.get("member") is True,
-              "GET /api/alerts?phone → 설정된 타점 조건 조회", f"HTTP {status}")
+              "GET /api/alerts?phone → 설정된 지표 조건 조회", f"HTTP {status}")
 
         status, _, raw = http(base + "/api/alerts", "POST",
                               {"phone": phone,
@@ -1708,7 +1708,7 @@ def server_checks(port: int) -> None:
         admin_rule_one = (admin_alert_items[0].get("alert_rule") if admin_alert_items else None) or {}
         check(status == 200 and admin_rule_one.get("metric") == "fng"
               and admin_rule_one.get("label"),
-              "관리자 회원 목록에 타점 비상벨 요약 표시",
+              "관리자 회원 목록에 지표 조건 알림 요약 표시",
               f"HTTP {status} · {admin_rule_one.get('label')}")
 
         status, _, raw = http(base + "/api/alerts", "POST", {"phone": phone, "active": False})
@@ -1716,7 +1716,7 @@ def server_checks(port: int) -> None:
         with db.session() as conn:
             off_rules = db.list_alert_rules_by_phone(conn, phone)
         check(status == 200 and end_alerts.get("alert_rule") is None and off_rules == [],
-              "POST /api/alerts {active:false} → 타점 비상벨 끄기", f"HTTP {status}")
+              "POST /api/alerts {active:false} → 지표 조건 알림 끄기", f"HTTP {status}")
 
         # ② 이미 다른 회원이 쓰는 이메일과 충돌하면 덮어쓰지 않고 409 로 안내
         other_phone = "010-3333-4444"
@@ -2442,7 +2442,7 @@ def collector_job_checks() -> None:
 
 
 def alert_engine_checks() -> None:
-    print("\n── 5. 타점 비상벨 엔진 — 임계치·쿨다운 ──────────────────")
+    print("\n── 5. 지표 조건 알림 엔진 — 임계치·쿨다운 ──────────────────")
     import authflow  # noqa: E402
     import collector  # noqa: E402
 
@@ -2534,7 +2534,7 @@ def alert_engine_checks() -> None:
             db.upsert_user_alert_rule(conn, phone=phone, metric="long_pct", operator=">=", threshold=65.0)
             active_now = db.list_alert_rules_by_phone(conn, phone)
             check(len(active_now) == 1 and active_now[0]["metric"] == "long_pct",
-                  "무료 회원 활성 타점 알림 1개 정책 — 새 조건이 기존을 대체",
+                  "무료 회원 활성 지표 알림 1개 정책 — 새 조건이 기존을 대체",
                   f"활성 {len(active_now)}개 · {active_now[0]['metric'] if active_now else '없음'}")
         finally:
             conn.execute("DELETE FROM alert_logs WHERE phone = ?", (phone,))
@@ -3650,11 +3650,11 @@ def static_checks() -> None:
     check(bool(snap_posts) and all(k in snap_posts[0] for k in ("importance", "category_label")),
           "posts.json: 정적 화면용 필드(importance·category_label)")
 
-    # ── 타점 비상벨(김프·공포탐욕·롱숏) 화면·프리셋·JS 문법
+    # ── 지표 조건 알림(김프·공포탐욕·롱숏) 화면·프리셋·JS 문법
     presets = ("🔥 김프 +3.0% 이상", "❄️ 역프 -0.5% 이하", "😱 공포탐욕 15 이하",
                "🤑 공포탐욕 75 이상", "⚖️ 롱 비율 65% 돌파")
     missing_presets = [p for p in presets if p not in signup_html]
-    check(not missing_presets, "가입 화면: 5가지 원클릭 타점 프리셋 칩",
+    check(not missing_presets, "가입 화면: 5가지 원클릭 지표 프리셋 칩",
           ", ".join(missing_presets) or "5/5")
     check("/api/market" in signup_html and 'id="alertNow"' in signup_html
           and all(f'data-metric="{m}"' in signup_html for m in config.ALERT_METRICS),
@@ -3666,11 +3666,16 @@ def static_checks() -> None:
           ("kimp_high", "kimp_low", "fng_low", "fng_high", "long_high")),
           "가입 화면: ?alert= 파라미터로 프리셋 자동 선택")
     check("alert_rule" in signup_html and "payload.alert_rule" in signup_html,
-          "가입 화면: 선택한 타점 조건을 /api/signup alert_rule 로 전송")
-    check('id="alertSummary"' in signup_html and "타점 비상벨 조건" in signup_html,
-          "가입 완료 화면에 설정된 타점 비상벨 조건 표시")
+          "가입 화면: 선택한 지표 조건을 /api/signup alert_rule 로 전송")
+    check('id="alertSummary"' in signup_html and "지표 조건 알림" in signup_html,
+          "가입 완료 화면에 설정된 지표 조건 알림 표시")
     check('alert=kimp_high' in index_html and "김프·공포탐욕·롱숏·펀딩비 1초 비상벨 설정" in index_html,
-          "메인 상단/관심자산 영역에 타점 비상벨 설정 바(펀딩비 포함)")
+          "메인 상단/관심자산 영역에 지표 조건 알림 설정 바(펀딩비 포함)")
+
+    # ── PR #53 — 리딩방·무등록 투자자문 오해 소지 문구('타점' · 권유성 '역지') 0건
+    legacy_words = [w for w in ("타점", "역지") if w in index_html or w in signup_html]
+    check(not legacy_words, "사용자 화면 문구: '타점'·'역지' 0건 (지표·지표 알림으로 교체)",
+          ", ".join(legacy_words) or "0건")
 
     # ── PR #21 내 알림 설정 모달 · 60초 자동 갱신 · 금색 알약 · 캐시 갱신
     check('id="prefsBtn"' in index_html and "내 알림 설정" in index_html,
