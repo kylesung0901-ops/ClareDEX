@@ -147,6 +147,16 @@ HELP_PANEL_CLOSE = (
     "[class*='help'] button[class*='close']",
     ".se-help-panel [class*='close']",
 )
+# 발행 설정 레이어(공개 범위·최종 발행)가 아직 화면에 있는지 판별하는 신호.
+# 최종 '발행' 을 눌렀는데 레이어가 그대로 남아 있으면 네이버가 발행을 거부한 것이다(제목/카테고리 누락 등).
+PUBLISH_LAYER_SELECTORS = (
+    "[class*='publish_layer']",
+    "[class*='publish-layer']",
+    "[class*='layer_publish']",
+    ".se-publish-layer",
+    ".se-publish-setting",
+)
+PUBLISH_LAYER_TEXTS = ("공개 범위", "발행 설정")
 # 에디터 본체가 그려졌는지 판단하는 신호 (제목란·편집 가능 영역)
 EDITOR_READY_SELECTORS = (
     ".se-title-text",
@@ -554,11 +564,109 @@ def _find_body(page, exclude=None, timeout_ms: int = 10000):
         page.wait_for_timeout(500)
 
 
-def _type_into(page, el, text: str, *, allow_force: bool = True) -> str:
-    """제목란에 글자를 넣는다: 일반 클릭 → force 클릭 → DOM focus 순서.
+# 클릭 뒤 이 포커스 상태면 '제목란을 잡았다' 로 보고 입력을 시도한다.
+TYPING_FOCUS_STATES = ("editable", "iframe", "inside")
 
-    클릭이 오버레이에 먹히면 포커스가 엉뚱한 곳으로 가므로, 클릭 뒤 포커스가 편집 영역인지
-    먼저 확인한 뒤에만 입력한다(팝업의 '확인' 등을 잘못 누르지 않게).
+
+def _focus_state(el) -> str:
+    """클릭 뒤 키보드 포커스가 제목 영역(또는 iframe)에 있는지 판정한다.
+
+    SmartEditor ONE 은 제목란을 iframe 안에 그리는 경우가 있어, 문서 activeElement 가 iframe 이면
+    그 안이 편집 영역일 가능성이 높다. 클릭 직후 _focused_editable 이 False 라고 바로 포기하면
+    2026-12-03 처럼 제목이 js-value 로 떨어지므로, 이 판정으로 한 번 더 확인한다.
+
+    반환: "editable"(편집 가능 요소) | "iframe" | "inside"(제목 요소 안) | ""(그 밖)
+    """
+    try:
+        return str(el.evaluate(
+            """(e) => {
+                const doc = e.ownerDocument || document;
+                const a = doc.activeElement;
+                if (!a) return '';
+                const tag = (a.tagName || '').toLowerCase();
+                if (tag === 'iframe' || tag === 'frame') return 'iframe';
+                if (a.isContentEditable ||
+                    (a.getAttribute && a.getAttribute('contenteditable') !== null)) {
+                    return 'editable';
+                }
+                if (a === e || (e.contains && e.contains(a)) || (a.contains && a.contains(e))) {
+                    return 'inside';
+                }
+                return '';
+            }"""
+        ) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _clipboard_paste_text(page, el, text: str) -> bool:
+    """클립보드에 글자를 넣고 Control+V 로 붙여넣는다 — 에디터 모델 반영용 폴백.
+
+    insert_text 는 keydown/input 만 만들어 ProseMirror(SmartEditor) 내부 문서가 받지 않을 수 있다.
+    paste 는 에디터가 직접 처리하므로 제목이 실제 글 상태에 들어간다.
+    붙여넣기 대상이 엉뚱한 곳(본문)이 되지 않도록 반드시 제목란에 포커스를 잡은 뒤에만 누른다.
+    """
+    if not (text or "").strip():
+        return False
+    try:
+        wrote = page.evaluate(
+            """async (value) => {
+                try {
+                    await navigator.clipboard.writeText(value);
+                    return 'clipboard';
+                } catch (err) {}
+                // 권한이 없으면 임시 textarea + execCommand('copy') 로 대체한다.
+                try {
+                    const area = document.createElement('textarea');
+                    area.value = value;
+                    area.setAttribute('readonly', '');
+                    area.style.position = 'fixed';
+                    area.style.top = '-1000px';
+                    (document.body || document.documentElement).appendChild(area);
+                    area.select();
+                    const ok = document.execCommand('copy');
+                    area.remove();
+                    return ok ? 'execCommand' : '';
+                } catch (err) {
+                    return '';
+                }
+            }""",
+            text,
+        )
+    except Exception:  # noqa: BLE001
+        return False
+    if not wrote:
+        return False
+    if not _dom_focus_end(el):
+        # 포커스를 제목란으로 못 돌리면 붙여넣기가 본문으로 갈 수 있다 → 중단.
+        return False
+    try:
+        page.keyboard.press("Control+V")
+    except Exception:  # noqa: BLE001
+        return False
+    page.wait_for_timeout(600)
+    return _has_text(el, text)
+
+
+def _type_text(page, el, text: str) -> str:
+    """지금 포커스에 글자를 넣는다 — insert_text → 클립보드 붙여넣기. 성공한 방법을 돌려준다."""
+    page.keyboard.insert_text(text)
+    page.wait_for_timeout(400)
+    if _has_text(el, text):
+        return "insert"
+    if _clipboard_paste_text(page, el, text):
+        return "paste"
+    return ""
+
+
+def _type_into(page, el, text: str, *, allow_force: bool = True) -> str:
+    """제목란에 글자를 넣는다: 일반 클릭 → force 클릭 → DOM focus → 클립보드 붙여넣기.
+
+    클릭이 오버레이에 먹히면 포커스가 엉뚱한 곳으로 가므로, 클릭 뒤 포커스가 제목 영역인지
+    먼저 확인한 뒤에만 입력한다(팝업의 '확인' 등을 잘못 누르지 않게). 다만 _focused_editable 이
+    False 여도 activeElement 가 iframe 이거나 제목 영역 안이면 입력을 시도한다(VPS 로그 2026-12-03:
+    포커스가 iframe 안에 있어 제목 입력이 매번 js-value 로 떨어졌다). 글자가 실제로 들어갔는지는
+    _has_text 로 확인하므로 잘못된 곳에 입력해도 그대로 성공 처리되지는 않는다.
     """
     modes = [("click", False)]
     if allow_force:
@@ -570,21 +678,47 @@ def _type_into(page, el, text: str, *, allow_force: bool = True) -> str:
             continue
         page.wait_for_timeout(300)
         if not _focused_editable(page):
-            continue
-        page.keyboard.insert_text(text)
-        page.wait_for_timeout(400)
-        if _has_text(el, text):
+            state = _focus_state(el)
+            if state not in TYPING_FOCUS_STATES:
+                continue
+            log(f"[naver] 클릭 후 포커스가 편집 영역 밖(activeElement={state}) → 입력 시도")
+        how = _type_text(page, el, text)
+        if how == "insert":
             return mode
+        if how == "paste":
+            return f"{mode}+clipboard"
     if _dom_focus_end(el):
-        page.keyboard.insert_text(text)
-        page.wait_for_timeout(400)
-        if _has_text(el, text):
+        how = _type_text(page, el, text)
+        if how == "insert":
             return "dom-focus"
+        if how == "paste":
+            return "dom-focus+clipboard"
     return ""
 
 
-def _click_publish(page) -> str:
-    """스마트에디터 ONE 의 '발행' 버튼 → 발행 설정 레이어의 최종 '발행' 까지 누른다."""
+def _publish_layer_visible(page) -> bool:
+    """발행 설정 레이어가 아직 화면에 있는지 — 남아 있으면 최종 발행이 거부된 것이다."""
+    try:
+        current = page.url or ""
+    except Exception:  # noqa: BLE001
+        current = ""
+    if _is_post_url(current) or "nid.naver.com" in current:
+        return False
+    for selector in PUBLISH_LAYER_SELECTORS:
+        if _visible_elements(page, selector, limit=3):
+            return True
+    for text in PUBLISH_LAYER_TEXTS:
+        if _visible_elements(page, f"text={text}", limit=2):
+            return True
+    return False
+
+
+def _click_publish(page, notes: list | None = None) -> str:
+    """스마트에디터 ONE 의 '발행' 버튼 → 발행 설정 레이어의 최종 '발행' 까지 누른다.
+
+    notes 를 주면 최종 버튼의 disabled 여부와 클릭 뒤 발행 설정 레이어가 남아 있는지를 기록한다
+    (발행이 거부되면 레이어가 닫히지 않은 채 토스트만 잠깐 든다).
+    """
     _dismiss_popups(page)
     name, btn = _pick_publish_button(page)
     if btn is None:
@@ -625,6 +759,17 @@ def _click_publish(page) -> str:
         page.wait_for_timeout(500)
     if confirm is None:
         return "second_click_missing"
+    # 발행이 거부된 경우 이 버튼이 disabled 인 채로 남아 있다 → 로그·메시지에 남긴다.
+    disabled = None
+    try:
+        disabled = bool(confirm.is_disabled())
+    except Exception:  # noqa: BLE001
+        disabled = None
+    if disabled is not None:
+        note = f"최종 발행 버튼 disabled={disabled}"
+        log(f"[naver] {note}")
+        if notes is not None:
+            notes.append(note)
     log(f"[naver] 최종 발행 버튼 클릭 · {confirm_name} · '{_label_of(confirm)}'")
     try:
         confirm.click(timeout=8000)
@@ -632,6 +777,11 @@ def _click_publish(page) -> str:
         log(f"[naver] 최종 발행 버튼 클릭 실패 · {exc}")
         return "second_click_missing"
     page.wait_for_timeout(2500)
+    if _publish_layer_visible(page):
+        note = "발행 설정 레이어가 클릭 후에도 남아 있음(발행이 거부됐을 수 있음)"
+        log(f"[naver] {note}")
+        if notes is not None:
+            notes.append(note)
     return "ok"
 
 
@@ -645,17 +795,59 @@ def _is_post_url(url: str) -> bool:
     return bool(POST_URL_RE.search(text))
 
 
+def _new_poll_diag() -> dict:
+    """_wait_published_url 이 폴링 중에 모은 화면 진단 버킷."""
+    return {"urls": [], "toasts": [], "popups": [], "texts": [], "samples": 0}
+
+
+def _sample_publish_screen(page, diag: dict | None) -> None:
+    """폴링 한 번마다 화면의 토스트/팝업 문구를 누적한다.
+
+    네이버 토스트("제목을 입력해 주세요", "카테고리를 선택해 주세요", 일일 한도 초과 등)는
+    2~3초 만에 사라져서 마지막에 한 번 읽으면 이미 없다. 그래서 0.5초 폴링 때마다
+    _DIAG_JS 로 샘플을 뜨고, 서로 다른 문구만 중복 없이 모은다.
+    """
+    if not isinstance(diag, dict):
+        return
+    diag["samples"] = int(diag.get("samples") or 0) + 1
+    try:
+        data = page.evaluate(_DIAG_JS) or {}
+    except Exception:  # noqa: BLE001
+        return
+    if not isinstance(data, dict):
+        return
+    for key in ("toasts", "popups"):
+        bucket = diag.setdefault(key, [])
+        for raw in data.get(key) or []:
+            text = _squash(str(raw))[:160]
+            if text and text not in bucket and len(bucket) < 6:
+                bucket.append(text)
+    text = _squash(str(data.get("text") or ""))[:120]
+    if text:
+        texts = diag.setdefault("texts", [])
+        if text not in texts and len(texts) < 3:
+            texts.append(text)
+    url = str(data.get("url") or "")
+    if url:
+        urls = diag.setdefault("urls", [])
+        if url not in urls and len(urls) < 4:
+            urls.append(url)
+
+
 def _wait_published_url(
     page,
     timeout_s: float | None = None,
     interval_s: float = PUBLISH_REDIRECT_INTERVAL,
+    diag: dict | None = None,
 ) -> tuple[str, str]:
     """최종 발행 버튼을 누른 뒤 글 주소로 넘어가는지 폴링한다.
 
     반환: ("published", 글주소) | ("login_expired", 현재주소) | ("unverified", 마지막 주소)
     · 0.5초 간격으로 URL 을 확인하고, PostView.naver 또는 blog.naver.com/{BLOG_ID}/<숫자> 면 성공.
     · 폴링 도중 nid.naver.com 으로 가면 세션 만료로 정확히 분류한다.
-    · 제한 시간 안에 확인되지 않으면 마지막 URL 을 돌려주고 호출부가 진단 메시지를 남긴다.
+    · diag 를 주면 매 회차 화면의 토스트/팝업 문구를 그 dict 에 누적한다(순식간에 사라지는
+      경고를 놓치지 않기 위해). 제한 시간 안에 확인되지 않으면 마지막 URL 을 돌려주고
+      호출부가 진단 메시자를 남긴다.
     """
     timeout = PUBLISH_REDIRECT_TIMEOUT if timeout_s is None else timeout_s
     deadline = time.time() + max(0.0, float(timeout))
@@ -671,6 +863,7 @@ def _wait_published_url(
             return "login_expired", current
         if _is_post_url(current):
             return "published", current
+        _sample_publish_screen(page, diag)
         remaining = deadline - time.time()
         if remaining <= 0:
             return "unverified", last_url
@@ -825,27 +1018,58 @@ def _network_error_notes(responses, limit: int = 3) -> list[str]:
     return list(reversed(notes))
 
 
-def _publish_unverified_message(page, dialogs=(), network_errors=()) -> str:
-    """글 주소를 확인하지 못했을 때 남길 진단 메시지(URL·경고창·팝업·토스트·실패 응답·화면 일부)."""
+def _publish_unverified_message(page, dialogs=(), network_errors=(), polled=None, notes=()) -> str:
+    """글 주소를 확인하지 못했을 때 남길 진단 메시지(URL·경고창·팝업·토스트·실패 응답·화면 일부).
+
+    polled 는 _wait_published_url 이 폴링 중에 모은 진단(_new_poll_diag) — 2~3초 만에 사라진
+    토스트도 여기서 '폴링 수집' 으로 함께 실린다. notes 는 발행 버튼 상태(disabled 여부,
+    발행 설정 레이어 잔류) 같은 _click_publish 기록이다.
+    """
     diag = _publish_diagnostics(page)
     parts = [
         f"발행 버튼은 눌렀지만 {PUBLISH_REDIRECT_TIMEOUT:.0f}초 안에 글 주소를 확인하지 못했습니다."
     ]
     if diag["url"]:
         parts.append(f"URL {diag['url']}")
+    seen: set[str] = set()
     for message in list(dialogs)[-3:]:
         text = _squash(str(message))[:120]
         parts.append(f"경고창 '{text}'" if text else "경고창(빈 메시지)")
+        if text:
+            seen.add(text)
     for popup in diag["popups"]:
         parts.append(f"팝업 '{popup[:160]}'")
+        seen.add(popup[:160])
     for toast in diag.get("toasts") or []:
         parts.append(f"토스트 '{toast[:160]}'")
+        seen.add(toast[:160])
+    # 폴링 중에만 보였던 문구 — 마지막 화면에는 이미 사라졌지만 발행을 막은 이유가 여기에 있다.
+    for toast in list((polled or {}).get("toasts") or []):
+        text = str(toast)[:160]
+        if not text or text in seen:
+            continue
+        parts.append(f"토스트(폴링 수집) '{text}'")
+        seen.add(text)
+    for popup in list((polled or {}).get("popups") or []):
+        text = str(popup)[:160]
+        if not text or text in seen:
+            continue
+        parts.append(f"팝업(폴링 수집) '{text}'")
+        seen.add(text)
+    for note in list(notes)[:4]:
+        text = _squash(str(note))[:120]
+        if text:
+            parts.append(f"상태 '{text}'")
     for error in list(network_errors)[-3:]:
         text = _squash(str(error))[:200]
         if text:
             parts.append(f"응답 '{text}'")
     if diag["text"]:
         parts.append(f"화면 '{diag['text'][:160]}'")
+    for text in list((polled or {}).get("texts") or [])[:2]:
+        text = str(text)[:120]
+        if text and text not in diag["text"] and f"화면 '{text}'" not in parts:
+            parts.append(f"화면(폴링) '{text}'")
     parts.append("네이버에서 직접 확인해 주세요.")
     return " · ".join(parts)
 
@@ -907,24 +1131,68 @@ def _paste_body(page, el, html: str, text: str) -> str:
     return f"{how}+text"
 
 
-def _set_title_value(el, title: str) -> None:
-    """마지막 수단: 에디터에 직접 값과 input 이벤트를 넣는다(클릭이 계속 막힐 때)."""
-    el.evaluate(
-        """(e, value) => {
-            let target = e;
-            if (!target.isContentEditable) {
-                target = e.querySelector(
-                    "[contenteditable='true'], [contenteditable=''], .se-text-paragraph, p"
-                ) || e;
-            }
-            try { target.focus(); } catch (err) {}
-            target.textContent = value;
-            target.dispatchEvent(new InputEvent('input', {
-                bubbles: true, inputType: 'insertText', data: value
-            }));
-        }""",
-        title,
-    )
+def _set_title_value(el, title: str) -> str:
+    """마지막 수단: 에디터에 직접 값을 넣는다. 쓴 방법("insertText"/"textContent"/"")을 돌려준다.
+
+    textContent 대입은 DOM 만 바뀌고 SmartEditor(ProseMirror) 내부 모델은 비어 있어, 발행할 때
+    "제목을 입력해 주세요" 로 되돌아갔다(VPS 로그 2026-12-03). → 브라우저 편집 명령
+    (selectAll + insertText)을 먼저 쓴다. execCommand 는 실제 편집 명령이라 에디터가 변경을
+    자기 문서에 반영한다. 단, 선택 범위를 제목 편집 호스트 안으로 한정한다 — 범위가 본문까지
+    번지면 insertText 가 본문을 지운다. 막히면 예전 방식(textContent + input)으로 대체한다.
+    """
+    try:
+        how = el.evaluate(
+            """(e, value) => {
+                const doc = e.ownerDocument || document;
+                let target = e;
+                if (!target.isContentEditable) {
+                    target = e.querySelector(
+                        "[contenteditable='true'], [contenteditable=''], .se-text-paragraph, p"
+                    ) || e;
+                }
+                try { target.focus(); } catch (err) {}
+
+                const hostOf = (node) => {
+                    let current = node;
+                    while (current && current !== doc.body && current !== doc.documentElement) {
+                        if (current.isContentEditable) return current;
+                        current = current.parentElement;
+                    }
+                    return null;
+                };
+                const scope = hostOf(target);
+                const scoped = !!scope && (scope === e || e.contains(scope));
+                if (scoped) {
+                    try {
+                        const selection = doc.defaultView.getSelection();
+                        const range = doc.createRange();
+                        range.selectNodeContents(scope);
+                        selection.removeAllRanges();
+                        selection.addRange(range);
+                    } catch (err) {}
+                    let selected = false;
+                    try { selected = doc.execCommand('selectAll', false, null); } catch (err) { selected = false; }
+                    if (selected) {
+                        try {
+                            if (doc.execCommand('insertText', false, value)) return 'insertText';
+                        } catch (err) {}
+                    }
+                }
+                try {
+                    target.textContent = value;
+                    target.dispatchEvent(new InputEvent('input', {
+                        bubbles: true, inputType: 'insertText', data: value
+                    }));
+                    return 'textContent';
+                } catch (err) {
+                    return '';
+                }
+            }""",
+            title,
+        )
+    except Exception:  # noqa: BLE001
+        how = ""
+    return str(how or "")
 
 
 def _title_text_of(el) -> str:
@@ -942,7 +1210,7 @@ def _ensure_title_text(page, title_el, title_selector: str, title: str) -> str:
     반영되지 않아, 팝업이 닫힌 뒤 제목란이 비어 버리면 발행이 무효가 된다.
     제목란이 비어 있으면 정상 입력으로 다시 넣는다(이미 들어 있으면 중복 입력하지 않는다).
 
-    반환: 재입력에 쓴 방법("click"/"force"/"dom-focus"/"js-value") 또는 ""(그대로 둠).
+    반환: 재입력에 쓴 방법("click"/"force"/"dom-focus"/"…+clipboard"/"js-value(insertText)") 또는 ""(그대로 둠).
     """
     if not (title or "").strip():
         return ""
@@ -958,8 +1226,8 @@ def _ensure_title_text(page, title_el, title_selector: str, title: str) -> str:
     how = _type_into(page, target, title, allow_force=not _popup_visible(page))
     if not how:
         try:
-            _set_title_value(target, title)
-            how = "js-value"
+            method = _set_title_value(target, title)
+            how = f"js-value({method})" if method else "js-value"
         except Exception:  # noqa: BLE001
             return ""
     page.wait_for_timeout(400)
@@ -994,11 +1262,11 @@ def _fill_editor(page, draft: dict) -> None:
         log(f"[naver] 제목 입력 · {title_selector} · {how}")
     else:
         try:
-            _set_title_value(title_el, title)
+            method = _set_title_value(title_el, title)
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(f"제목 입력란 클릭 실패({title_selector}): {exc}") from exc
         page.wait_for_timeout(400)
-        log(f"[naver] 제목 입력 · {title_selector} · js-value")
+        log(f"[naver] 제목 입력 · {title_selector} · js-value({method or 'none'})")
 
     page.wait_for_timeout(500)
 
@@ -1083,13 +1351,15 @@ def publish_draft(draft: dict, headless: bool = True) -> dict:
                 return {"status": "login_expired", "url": None, "shot": shot,
                         "message": "네이버 로그인 화면으로 넘어갔습니다. storage state 를 다시 만들어 주세요."}
             _fill_editor(page, draft)
-            result = _click_publish(page)
+            click_notes: list[str] = []
+            result = _click_publish(page, click_notes)
             if result != "ok":
                 shot = _screenshot(page, "publish-unconfirmed")
                 diag = _publish_diagnostics(page)
                 detail = [f"URL {diag['url']}"] if diag["url"] else []
                 detail += [f"팝업 '{p[:160]}'" for p in diag["popups"]]
                 detail += [f"토스트 '{t[:160]}'" for t in diag.get("toasts") or []]
+                detail += [f"상태 '{_squash(str(n))[:120]}'" for n in click_notes]
                 detail += [f"응답 '{_squash(str(e))[:200]}'"
                            for e in _network_error_notes(network_responses)]
                 message = "발행 설정 창의 최종 발행 버튼을 찾지 못했습니다."
@@ -1100,7 +1370,9 @@ def publish_draft(draft: dict, headless: bool = True) -> dict:
             # 고정 3초 대기 + URL 1회 확인 대신, 최대 15초 동안 0.5초 간격으로 폴링한다.
             # 네이버가 발행 후 화면을 늦게 넘기거나 PostView 대신 blog.naver.com/{id}/<숫자> 로
             # 보내는 경우를 놓쳐 "글 주소를 확인하지 못했습니다" 가 반복됐다.
-            outcome, url = _wait_published_url(page)
+            # 폴링할 때마다 화면 진단을 모아 2~3초 만에 사라지는 토스트도 메시지에 남긴다.
+            poll_diag = _new_poll_diag()
+            outcome, url = _wait_published_url(page, diag=poll_diag)
             if outcome == "login_expired":
                 shot = _screenshot(page, "login-expired")
                 return {"status": "login_expired", "url": None, "shot": shot,
@@ -1109,7 +1381,8 @@ def publish_draft(draft: dict, headless: bool = True) -> dict:
                 shot = _screenshot(page, "publish-unverified")
                 return {"status": "failed", "url": None, "shot": shot,
                         "message": _publish_unverified_message(
-                            page, dialogs, _network_error_notes(network_responses))}
+                            page, dialogs, _network_error_notes(network_responses),
+                            polled=poll_diag, notes=click_notes)}
             return {"status": "published", "url": url, "shot": None,
                     "message": f"발행 완료 ({round(time.time() - started, 1)}초)"}
         except Exception as exc:  # noqa: BLE001
