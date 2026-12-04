@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "other",
+  "framework": null,
+  "installCommand": "echo \"ClareDEX: no dependencies to install (Python app, static public/)\"",
   "buildCommand": "echo \"ClareDEX: static site (no build step) - serving public/\"",
   "outputDirectory": "public",
   "cleanUrls": true,
