@@ -159,89 +159,79 @@ class ThreadsRotationTest(unittest.TestCase):
 
 
 class ReelsScriptTest(unittest.TestCase):
+    """2026-12-04 사용자 벤치마크(바이럴 릴스 3편) 형식."""
+
     def setUp(self):
         self.script = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET)
 
-    def test_structure(self):
-        self.assertIn("\n", self.script["hook"])
+    def test_structure_matches_the_three_reference_reels(self):
+        self.assertLessEqual(len(self.script["title_lines"]), 2)
         self.assertEqual(len(self.script["scenes"]), 3)
-        self.assertTrue(self.script["template_id"])
-        # 0·2컷=움직이는 밈, 1컷=실제 지표 패널(사용자 지적: 정적 카드 대신 실제 숫자 줌인)
-        for index, scene in enumerate(self.script["scenes"]):
-            self.assertLessEqual(len(scene["caption"]), 24)
+        self.assertIn(self.script["audio_preset"],
+                      ("slowed_phonk", "trap", "lofi"))
+        for scene in self.script["scenes"]:
+            self.assertTrue(scene["giphy_query"], "가운데 컷까지 전부 GIPHY 밈 영상")
+            self.assertFalse(scene.get("panel") or scene.get("panel_path"))
+            self.assertLessEqual(len(scene["caption"]), 28)
             for label in scene["labels"]:
                 self.assertTrue(label["text"])
                 self.assertIn(label["pos"], ("tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"))
-            if index == 1:
-                self.assertTrue(scene.get("panel"), "가운데 컷은 실제 지표 패널이어야 합니다")
-                self.assertFalse(scene.get("chart_path"), "정적 요약 카드를 쓰지 않습니다")
-            else:
-                self.assertIn("no text", scene["prompt"])
+                self.assertIn(label.get("style"), ("dark", "light", "accent"))
 
-    def test_template_pool_is_rich(self):
-        ids = [t["id"] for t in sns_studio.REELS_TEMPLATES]
-        self.assertGreaterEqual(len(ids), 12)
+    def test_scenario_pool_is_rich(self):
+        ids = sns_studio.scenario_ids()
+        self.assertGreaterEqual(len(ids), 5)
         self.assertEqual(len(ids), len(set(ids)))
-        hooks = {t["hook"] for t in sns_studio.REELS_TEMPLATES}
-        self.assertEqual(len(hooks), len(ids), "템플릿마다 후킹이 달라야 합니다")
-        for tpl in sns_studio.REELS_TEMPLATES:
-            self.assertLessEqual(len(tpl["hook"]), 2, tpl["id"])
-            self.assertEqual(len(tpl["scenes"]), 3, tpl["id"])
-            for scene in tpl["scenes"]:
-                self.assertTrue(scene["meme_ids"], tpl["id"])
+        for item in sns_studio.REEL_SCENARIOS:
+            self.assertEqual(len(item["scenes"]), 3, item["id"])
+            self.assertTrue(item["titles"])
+            for lines in item["titles"]:
+                self.assertLessEqual(len(lines), 2, item["id"])
+            for scene in item["scenes"]:
+                self.assertTrue(scene["query"], item["id"])
                 self.assertTrue(scene["caption"])
-                self.assertLessEqual(len(scene["caption"]), 24)
 
-    def test_punchline_uses_live_data(self):
-        self.assertIn("공포탐욕 19", self.script["punch_data"])
-        self.assertIn("롱 76%", self.script["punch_data"])
-        self.assertIn("김프 +1.33%", self.script["punch_data"])
-        self.assertIn("아무도 안 팔았", self.script["punch_line"])
-        self.assertIn("claredex.com", self.script["caption"])
-        self.assertIn("#클레어덱스", self.script["caption"])
+    def test_caption_has_no_site_link_or_hashtags(self):
+        caption = self.script["caption"]
+        self.assertNotIn("claredex.com", caption)
+        self.assertNotIn("#", caption)
+        self.assertNotIn("http", caption)
 
-    def test_same_day_runs_never_repeat_a_template(self):
-        """같은 날 세 번 돌려도 템플릿이 겹치지 않는다 (사용자 지적: 똑같은 영상 3개)."""
+    def test_same_day_runs_never_repeat_a_scenario(self):
         recent: list[str] = []
         seen: list[str] = []
-        for run in range(6):
+        for run in range(5):
             script = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET,
                                                    recent_templates=recent, seed=f"run{run}")
-            self.assertNotIn(script["template_id"], recent, "최근 템플릿이 다시 나왔습니다")
+            self.assertNotIn(script["template_id"], recent)
             recent.append(script["template_id"])
             seen.append(script["template_id"])
         self.assertEqual(len(seen), len(set(seen)))
 
     def test_rotation_wraps_after_whole_pool(self):
-        ids = sns_studio.template_ids()
+        ids = sns_studio.scenario_ids()
         script = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET, recent_templates=ids)
         self.assertIn(script["template_id"], ids)
-        self.assertTrue(script["hook"])
 
-    def test_market_context_prefers_fear_template(self):
+    def test_market_context_prefers_a_matching_scenario(self):
         fear_market = json.loads(json.dumps(SAMPLE_MARKET))
         fear_market["values"]["fng"] = 9.0
         fear_market["values"]["long_pct"] = 71.0
         picked = {sns_studio.build_reels_script(MONDAY + timedelta(days=i), fear_market,
-                                                recent_templates=[])["template_id"]
-                  for i in range(4)}
-        self.assertTrue(picked & {"fear_buy", "account_night", "loss_cut_30min"}, picked)
+                                                recent_templates=[],
+                                                context=["폭락"])["template_id"]
+                  for i in range(3)}
+        self.assertTrue(picked & {"red_day", "we_are_whales", "started_scalping"}, picked)
 
-    def test_meme_ids_come_from_library_and_rotate(self):
-        import meme_library
-
-        library = meme_library.load_assets()
-        self.assertGreaterEqual(len(library), 8, "밈 자산이 없습니다 — tools/fetch_memes.py")
-        script = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET)
-        used = [s["meme_id"] for s in script["scenes"] if s["meme_id"]]
-        self.assertEqual(len(used), 2, "밈 2컷 + 지표 패널 1컷")
-        self.assertEqual(len(set(used)), 2, "한 릴스 안에서 같은 밈을 두 번 쓰지 않는다")
-        known = {a.id for a in library}
-        self.assertTrue(set(used) <= known, used)
-        again = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET,
-                                              recent_templates=[script["template_id"]],
-                                              recent_memes=used)
-        self.assertNotEqual(again["template_id"], script["template_id"])
+    def test_breaking_number_lands_in_title_and_badge(self):
+        script = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET,
+                                               title_lines=["비트코인 -8.53%", "오늘도 같이 맞은 우리"],
+                                               accent="-8.53%", accent_color="red")
+        self.assertEqual(script["title_lines"][0], "비트코인 -8.53%")
+        badge = [label for label in script["scenes"][0]["labels"] if label["style"] == "accent"]
+        self.assertTrue(badge)
+        self.assertEqual(badge[0]["text"], "-8.53%")
+        self.assertEqual(badge[0]["color"], "red")
 
     def test_no_banned_phrases(self):
         blob = json.dumps(self.script, ensure_ascii=False, default=str)
@@ -251,51 +241,46 @@ class ReelsScriptTest(unittest.TestCase):
         import giphy_clips
 
         self.assertEqual(giphy_clips.query_for_tags(["panic"]), "panic")
-        self.assertEqual(giphy_clips.query_for_tags(["fear", "fng"]), "scared")
-        self.assertTrue(self.script["scenes"][0]["giphy_query"])
-        self.assertTrue(self.script["scenes"][2]["giphy_query"])
-        self.assertFalse(self.script["scenes"][1]["giphy_query"], "가운데 컷은 지표 패널")
+        self.assertTrue(all(scene["giphy_query"] for scene in self.script["scenes"]))
 
 
 class ReelsLayoutTest(unittest.TestCase):
-    def test_safe_zones(self):
-        for size in ((1080, 1920), (540, 960)):
-            w, h = size
-            layout = sns_studio.reels_layout(size)
-            self.assertGreaterEqual(layout["hook_top"], int(h * 0.135))
-            self.assertLessEqual(layout["hook_bottom"], layout["top_h"])
-            self.assertLessEqual(layout["punch_bottom_limit"], h - int(h * 0.10))
-            self.assertEqual(layout["scene_h"], w)
-            self.assertGreater(layout["punch_bottom_limit"] - layout["punch_top"], 40)
-
-    def test_hook_never_overflows_band(self):
-        from PIL import Image, ImageDraw
-
-        for size in ((1080, 1920), (540, 960)):
-            w, h = size
-            layout = sns_studio.reels_layout(size)
-            band = layout["hook_bottom"] - layout["hook_top"]
-            canvas = Image.new("RGB", size)
-            draw = ImageDraw.Draw(canvas)
-            for script in ({"hook": "한 줄"}, {"hook": "아주 긴 후킹 문장을\n두 줄로 나눠도\n세 줄이 되어도"},
-                           {"hook": "\n".join(["아주 긴 문장 " * 3] * 3)}):
-                lines, font, total = sns_studio._hook_block(script, w, band, draw)
-                self.assertTrue(lines)
-                self.assertLessEqual(total, band, script["hook"])
-                self.assertLessEqual(len(lines), 5)
-
-    def test_punch_block_fits_above_bottom_bar(self):
-        from PIL import Image, ImageDraw
-
+    def test_bold_white_title_band_and_clip_band(self):
         w, h = 1080, 1920
         layout = sns_studio.reels_layout((w, h))
-        draw = ImageDraw.Draw(Image.new("RGB", (w, h)))
-        available = layout["punch_bottom_limit"] - layout["punch_top"] - 8
-        script = {"punch_data": "공포탐욕 12 · 롱 76% · 김프 +1.33%",
-                  "punch_line": "무서운데 아직 아무도 안 팔았습니다",
-                  "brand": "claredex.com · @claredex_kr"}
-        block = sns_studio._punch_block(script, w, available, draw)
-        self.assertLessEqual(block["total"], available)
+        self.assertGreaterEqual(layout["title_top"], int(h * 0.10))
+        self.assertLessEqual(layout["title_bottom"], int(h * 0.33))
+        self.assertGreaterEqual(layout["clip_top"], layout["title_bottom"] - 4)
+        self.assertLessEqual(layout["clip_bottom"], int(h * 0.75))
+        self.assertGreater(layout["clip_band_h"], int(h * 0.30))
+
+    def test_title_never_exceeds_two_lines(self):
+        from PIL import Image, ImageDraw
+
+        for size in ((1080, 1920), (540, 960)):
+            w, h = size
+            layout = sns_studio.reels_layout(size)
+            draw = ImageDraw.Draw(Image.new("RGB", size))
+            for titles in (["한 줄"], ["짧은 제목", "두 번째 줄"],
+                           ["아주 긴 제목 문장을 두 줄로 나눠도 넘치지 않게 " * 2]):
+                lines, font, total = sns_studio._title_block(
+                    {"title_lines": titles}, w, layout["title_h"], draw)
+                self.assertTrue(lines)
+                self.assertLessEqual(len(lines), 2)
+                self.assertLessEqual(total, layout["title_h"])
+
+    def test_caption_is_white_with_black_outline(self):
+        from PIL import Image, ImageDraw
+
+        w, h = 540, 960
+        frame = Image.new("RGB", (w, h), (0, 0, 0))
+        draw = ImageDraw.Draw(frame)
+        sns_studio._draw_caption(draw, "장투해야지 ㅇㅈ?", (0, 200, w, 700), w)
+        pixels = [frame.getpixel((x, y)) for y in range(400, 700) for x in range(0, w)]
+        whites = sum(1 for r, g, b in pixels if r > 230 and g > 230 and b > 230)
+        darks = sum(1 for r, g, b in pixels if r < 40 and g < 40 and b < 40)
+        self.assertGreater(whites, 300, "흰 글씨가 보이지 않습니다")
+        self.assertGreater(darks, 500, "검은 외곽선·배경이 보이지 않습니다")
 
 
 class IndicatorPanelTest(unittest.TestCase):
@@ -361,51 +346,14 @@ class IndicatorPanelTest(unittest.TestCase):
                     run = 0
         return best
 
-    def test_red_underline_is_drawn_over_the_panel_number(self):
+    def test_panel_zoom_crop_is_still_available_for_previews(self):
+        """지표 패널은 미리보기용으로 남아 있다 — 릴스 발행 컷에는 쓰지 않는다."""
         with tempfile.TemporaryDirectory(prefix="panel-") as tmp:
             tmp_path = Path(tmp)
-            script = sns_studio.build_reels_script(MONDAY, self._market())
-            panel = sns_studio.indicator_scene(self._market(), headline="비트코인 급락",
-                                               out_dir=tmp_path, stem="p", fetch=False)
-            script["scenes"][1].update(panel)
-            script["duration"] = 3.0
-            sources = self._sources(tmp_path, script)
-            fonts = {"bold": sns_studio._font(18), "base": sns_studio._font(14)}
-            layout = sns_studio.reels_layout((270, 480))
-            before = sns_studio._render_frame(1.12, script, sources, 3.0, (270, 480), fonts,
-                                              punch_at=2.0)
-            after = sns_studio._render_frame(1.95, script, sources, 3.0, (270, 480), fonts,
-                                             punch_at=2.0)
-            scene_top, scene_bottom = layout["top_h"], layout["top_h"] + layout["scene_h"]
-            early_run = self._longest_red_run(before, scene_top, scene_bottom)
-            late_run = self._longest_red_run(after, scene_top, scene_bottom)
-        self.assertLess(early_run, 25, f"밑줄 긋기 전에는 긴 빨간 줄이 없어야 합니다 ({early_run})")
-        self.assertGreater(late_run, 45, f"핵심 숫자 아래 빨간 밑줄이 그어져야 합니다 ({late_run})")
-
-    def _market(self) -> dict:
-        market = json.loads(json.dumps(SAMPLE_MARKET))
-        market["values"]["btc_delta_pct"] = -4.06
-        market["items"] = [{"key": "btc_krw", "value": 79_924_000.0, "delta": -4.06},
-                           {"key": "fear_greed", "value": 19.0},
-                           {"key": "kimchi_premium", "value": 1.33}]
-        return market
-
-    def test_panel_zooms_in_toward_the_number(self):
-        with tempfile.TemporaryDirectory(prefix="panel-") as tmp:
-            tmp_path = Path(tmp)
-            script = sns_studio.build_reels_script(MONDAY, self._market())
-            script["scenes"][1].update(sns_studio.indicator_scene(
-                self._market(), headline="비트코인 급락", out_dir=tmp_path, stem="z", fetch=False))
-            sources = self._sources(tmp_path, script)
-            panel_source = sources[1]
-            panel_source.frame(0.02, 3.0, 270)
-            first = panel_source.last_box
-            panel_source.frame(2.9, 3.0, 270)
-            last = panel_source.last_box
-        self.assertIsNotNone(first)
-        self.assertIsNotNone(last)
-        self.assertLess(last[2], first[2] - 1, "시간이 흐르면 더 좁게(확대) 잘라야 합니다")
-        self.assertGreater(last[3], 0)
+            panel = sns_studio.indicator_scene(SAMPLE_MARKET, headline="비트코인 급락",
+                                               out_dir=tmp_path, stem="z", fetch=False)
+            self.assertTrue(Path(panel["panel_path"]).is_file())
+            self.assertTrue(panel.get("zoom"))
 
 
 class NarrationTest(unittest.TestCase):
@@ -508,8 +456,8 @@ class ReelsRenderTest(unittest.TestCase):
             self.assertGreater(levels.get("max_db", -99), -6)
             self.assertGreater(levels.get("mean_db", -99), -30)
 
-    def test_thumbnail_has_punchline(self):
-        """썸네일은 펀치라인이 올라온 뒤 프레임이어야 한다 (하단 영역이 비어 있지 않음)."""
+    def test_thumbnail_shows_the_big_white_title(self):
+        """썸네일은 첫 컷 — 위쪽에 굵은 흰 제목이 보여야 한다(벤치마크와 같은 구성)."""
         from PIL import Image
 
         with tempfile.TemporaryDirectory(prefix="sns-test-") as tmp:
@@ -521,10 +469,10 @@ class ReelsRenderTest(unittest.TestCase):
             )
             img = Image.open(info["thumbnail"]).convert("RGB")
             w, h = img.size
-            bottom = img.crop((0, int(h * 0.78), w, h))
-            colors = bottom.getcolors(maxcolors=100000) or []
-            bright = sum(count for count, color in colors if sum(color) > 300)
-            self.assertGreater(bright, 200, "하단 펀치라인 영역이 비어 있습니다")
+            top = img.crop((0, int(h * 0.10), w, int(h * 0.33)))
+            colors = top.getcolors(maxcolors=100000) or []
+            bright = sum(count for count, color in colors if sum(color) > 600)
+            self.assertGreater(bright, 60, "위쪽 제목 영역이 비어 있습니다")
 
     def test_hook_pixels_live_below_instagram_header(self):
         """상단 후킹이 y>=0.135h 아래에서 시작하고, 그 위(헤더 자리)에는 글자가 없다."""
