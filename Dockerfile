@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 네이버 블로그 자동 발행용 브라우저 (실패해도 앱 자체는 뜨도록 별도 레이어)
 RUN python -m playwright install --with-deps chromium || echo "WARN: playwright chromium 설치 실패 — 네이버 발행은 playwright_missing 으로 기록됩니다"
 
-COPY config.py db.py authflow.py collector.py content.py thumbnail.py naver_drafts.py naver_publish.py sns_studio.py sns_autopilot.py insights_collector.py giphy_clips.py meme_library.py ig_reels_publish.py export_static.py utm.py push_service.py server.py verify.py ./
+COPY config.py db.py authflow.py collector.py content.py thumbnail.py naver_drafts.py naver_publish.py sns_studio.py sns_autopilot.py sns_schedule.py insights_collector.py giphy_clips.py meme_library.py ig_reels_publish.py export_static.py utm.py push_service.py server.py verify.py ./
 # PR #44 — 브리핑·단방향 텔레그램 봇 모듈과 공식 발표 이력(서버가 import 한다)
 COPY briefing.py telegram_alerts.py ./
 COPY calendar.json ./calendar.json

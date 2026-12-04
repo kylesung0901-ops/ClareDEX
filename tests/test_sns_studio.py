@@ -166,12 +166,17 @@ class ReelsScriptTest(unittest.TestCase):
         self.assertIn("\n", self.script["hook"])
         self.assertEqual(len(self.script["scenes"]), 3)
         self.assertTrue(self.script["template_id"])
-        for scene in self.script["scenes"]:
-            self.assertIn("no text", scene["prompt"])
+        # 0·2컷=움직이는 밈, 1컷=실제 지표 패널(사용자 지적: 정적 카드 대신 실제 숫자 줌인)
+        for index, scene in enumerate(self.script["scenes"]):
             self.assertLessEqual(len(scene["caption"]), 24)
             for label in scene["labels"]:
                 self.assertTrue(label["text"])
                 self.assertIn(label["pos"], ("tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"))
+            if index == 1:
+                self.assertTrue(scene.get("panel"), "가운데 컷은 실제 지표 패널이어야 합니다")
+                self.assertFalse(scene.get("chart_path"), "정적 요약 카드를 쓰지 않습니다")
+            else:
+                self.assertIn("no text", scene["prompt"])
 
     def test_template_pool_is_rich(self):
         ids = [t["id"] for t in sns_studio.REELS_TEMPLATES]
@@ -229,8 +234,8 @@ class ReelsScriptTest(unittest.TestCase):
         self.assertGreaterEqual(len(library), 8, "밈 자산이 없습니다 — tools/fetch_memes.py")
         script = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET)
         used = [s["meme_id"] for s in script["scenes"] if s["meme_id"]]
-        self.assertEqual(len(used), 3)
-        self.assertEqual(len(set(used)), 3, "한 릴스 안에서 같은 밈을 두 번 쓰지 않는다")
+        self.assertEqual(len(used), 2, "밈 2컷 + 지표 패널 1컷")
+        self.assertEqual(len(set(used)), 2, "한 릴스 안에서 같은 밈을 두 번 쓰지 않는다")
         known = {a.id for a in library}
         self.assertTrue(set(used) <= known, used)
         again = sns_studio.build_reels_script(MONDAY, SAMPLE_MARKET,
@@ -247,7 +252,9 @@ class ReelsScriptTest(unittest.TestCase):
 
         self.assertEqual(giphy_clips.query_for_tags(["panic"]), "panic")
         self.assertEqual(giphy_clips.query_for_tags(["fear", "fng"]), "scared")
-        self.assertTrue(all(s["giphy_query"] for s in self.script["scenes"]))
+        self.assertTrue(self.script["scenes"][0]["giphy_query"])
+        self.assertTrue(self.script["scenes"][2]["giphy_query"])
+        self.assertFalse(self.script["scenes"][1]["giphy_query"], "가운데 컷은 지표 패널")
 
 
 class ReelsLayoutTest(unittest.TestCase):
@@ -289,6 +296,177 @@ class ReelsLayoutTest(unittest.TestCase):
                   "brand": "claredex.com · @claredex_kr"}
         block = sns_studio._punch_block(script, w, available, draw)
         self.assertLessEqual(block["total"], available)
+
+
+class IndicatorPanelTest(unittest.TestCase):
+    """릴스 가운데 컷 — 정적 요약 카드 대신 실제 지표 패널 + 줌인 + 빨간 밑줄."""
+
+    SERIES = [83_531_000, 82_800_000, 82_100_000, 81_500_000, 80_600_000,
+              80_000_000, 79_500_000, 78_900_000]
+
+    def _panel(self, tmp: Path, **kwargs) -> dict:
+        market = json.loads(json.dumps(SAMPLE_MARKET))
+        market["values"]["btc_delta_pct"] = -4.06
+        market["items"] = [{"key": "btc_krw", "value": 79_924_000.0, "delta": -4.06},
+                           {"key": "fear_greed", "value": 19.0},
+                           {"key": "kimchi_premium", "value": 1.33}]
+        return sns_studio.render_indicator_panel(
+            market, headline="비트코인, 전일 대비 4%대 급락",
+            out_path=tmp / "panel.png", series=self.SERIES, fetch=False, **kwargs)
+
+    def test_panel_draws_real_values_and_marks_the_key_number(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory(prefix="panel-") as tmp:
+            panel = self._panel(Path(tmp))
+            with Image.open(panel["path"]) as image:
+                size = image.size
+        self.assertEqual(size, (1080, 1080))
+        self.assertTrue(panel["highlight"], "빨간 밑줄을 그을 핵심 숫자 좌표가 필요합니다")
+        self.assertEqual(panel["highlight"]["w"] > 100, True)
+        self.assertEqual([t["label"] for t in panel["tiles"]],
+                         ["공포탐욕", "김치프리미엄", "롱 / 숏"])
+        self.assertIn("7,992", panel["caption"])  # 실수치 그대로(7,992만원)
+        self.assertEqual(len(panel["series"]), len(self.SERIES))
+
+    def _sources(self, tmp: Path, script: dict):
+        from PIL import Image
+
+        blank = tmp / "blank.png"
+        Image.new("RGB", (270, 270), (20, 22, 28)).save(blank, "PNG")
+        sources = []
+        for scene in script["scenes"]:
+            if scene.get("panel_path"):
+                sources.append(sns_studio._MediaSource(
+                    {"kind": "image", "path": scene["panel_path"], "fit": "panel"}, scene))
+            else:
+                sources.append(sns_studio._MediaSource({"kind": "image", "path": str(blank),
+                                                        "fit": "cover"}, scene))
+        return sources
+
+    @staticmethod
+    def _longest_red_run(frame, top: int, bottom: int) -> int:
+        """한 줄에서 이어지는 빨간 픽셀의 최장 길이 — 빨간 밑줄을 찾는 데 쓴다."""
+        img = frame.convert("RGB")
+        w, h = img.size
+        best = 0
+        for y in range(max(0, top), min(h, bottom)):
+            run = 0
+            for x in range(w):
+                r, g, b = img.getpixel((x, y))
+                if r > 200 and g < 90 and b < 90:
+                    run += 1
+                    best = max(best, run)
+                else:
+                    run = 0
+        return best
+
+    def test_red_underline_is_drawn_over_the_panel_number(self):
+        with tempfile.TemporaryDirectory(prefix="panel-") as tmp:
+            tmp_path = Path(tmp)
+            script = sns_studio.build_reels_script(MONDAY, self._market())
+            panel = sns_studio.indicator_scene(self._market(), headline="비트코인 급락",
+                                               out_dir=tmp_path, stem="p", fetch=False)
+            script["scenes"][1].update(panel)
+            script["duration"] = 3.0
+            sources = self._sources(tmp_path, script)
+            fonts = {"bold": sns_studio._font(18), "base": sns_studio._font(14)}
+            layout = sns_studio.reels_layout((270, 480))
+            before = sns_studio._render_frame(1.12, script, sources, 3.0, (270, 480), fonts,
+                                              punch_at=2.0)
+            after = sns_studio._render_frame(1.95, script, sources, 3.0, (270, 480), fonts,
+                                             punch_at=2.0)
+            scene_top, scene_bottom = layout["top_h"], layout["top_h"] + layout["scene_h"]
+            early_run = self._longest_red_run(before, scene_top, scene_bottom)
+            late_run = self._longest_red_run(after, scene_top, scene_bottom)
+        self.assertLess(early_run, 25, f"밑줄 긋기 전에는 긴 빨간 줄이 없어야 합니다 ({early_run})")
+        self.assertGreater(late_run, 45, f"핵심 숫자 아래 빨간 밑줄이 그어져야 합니다 ({late_run})")
+
+    def _market(self) -> dict:
+        market = json.loads(json.dumps(SAMPLE_MARKET))
+        market["values"]["btc_delta_pct"] = -4.06
+        market["items"] = [{"key": "btc_krw", "value": 79_924_000.0, "delta": -4.06},
+                           {"key": "fear_greed", "value": 19.0},
+                           {"key": "kimchi_premium", "value": 1.33}]
+        return market
+
+    def test_panel_zooms_in_toward_the_number(self):
+        with tempfile.TemporaryDirectory(prefix="panel-") as tmp:
+            tmp_path = Path(tmp)
+            script = sns_studio.build_reels_script(MONDAY, self._market())
+            script["scenes"][1].update(sns_studio.indicator_scene(
+                self._market(), headline="비트코인 급락", out_dir=tmp_path, stem="z", fetch=False))
+            sources = self._sources(tmp_path, script)
+            panel_source = sources[1]
+            panel_source.frame(0.02, 3.0, 270)
+            first = panel_source.last_box
+            panel_source.frame(2.9, 3.0, 270)
+            last = panel_source.last_box
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(last)
+        self.assertLess(last[2], first[2] - 1, "시간이 흐르면 더 좁게(확대) 잘라야 합니다")
+        self.assertGreater(last[3], 0)
+
+
+class NarrationTest(unittest.TestCase):
+    """일레븐랩스 나레이션 — 키가 있으면 음성을 깔고, 없거나 실패하면 비트만 쓴다."""
+
+    def test_narration_text_drops_links_and_hashtags(self):
+        text = sns_studio.narration_text(
+            {"hook": "공포탐욕 6\n아직 안 팔았습니다", "punch_data": "공포탐욕 6 · 김프 +3.5%",
+             "punch_line": "숫자는 3초마다 바뀝니다 #코인",
+             "caption": "https://www.claredex.com/?utm_source=instagram"})
+        self.assertNotIn("http", text)
+        self.assertNotIn("#", text)
+        self.assertIn("공포탐욕 6", text)
+        self.assertIn("아직 안 팔았습니다", text)
+
+    def test_without_key_voice_is_off(self):
+        with mock.patch.dict(os.environ, {"ELEVENLABS_API_KEY": ""}, clear=False):
+            result = sns_studio.elevenlabs_voice("안녕", "/tmp/never.mp3")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "off")
+        self.assertEqual(result["reason"], "no_api_key")
+
+    def test_voice_request_writes_audio_and_reports_voice(self):
+        captured = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b"ID3" + b"0" * 4000
+
+        def fake_urlopen(request, timeout=0):
+            captured["url"] = request.full_url
+            captured["headers"] = dict(request.headers)
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        with tempfile.TemporaryDirectory(prefix="voice-") as tmp, \
+                mock.patch.object(sns_studio.urllib.request, "urlopen", fake_urlopen):
+            out = Path(tmp) / "voice.mp3"
+            result = sns_studio.elevenlabs_voice("오늘의 지표입니다", out, key="k-1",
+                                                 voice_id="v-9")
+            self.assertTrue(out.exists())
+        self.assertTrue(result["ok"], result)
+        self.assertIn("/v1/text-to-speech/v-9", captured["url"])
+        self.assertEqual(captured["body"]["text"], "오늘의 지표입니다")
+        self.assertEqual(result["voice_id"], "v-9")
+
+    def test_narration_mix_keeps_audio_alive(self):
+        with tempfile.TemporaryDirectory(prefix="voice-") as tmp:
+            tmp_path = Path(tmp)
+            beat = sns_studio._synthesize_beat(tmp_path / "beat.wav", 2.0, punch_at=1.2)
+            voice = sns_studio._synthesize_beat(tmp_path / "voice.wav", 1.2, punch_at=0.5)
+            mixed = sns_studio._mix_narration(beat, voice, tmp_path / "mix.wav", 2.0)
+            self.assertIsNotNone(mixed)
+            self.assertTrue(Path(mixed).exists())
+            self.assertGreater(Path(mixed).stat().st_size, 1000)
 
 
 class ReelsRenderTest(unittest.TestCase):

@@ -1949,34 +1949,37 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         else:
             source_status["alerts"] = "skip (시세 없음)"
 
-    # 두 온체인 인사이트 소스에 새 글이 올라오면 텔레그램·쓰레드에 바로 올린다(출처 비공개·ID 중복 차단).
-    # 릴스보다 먼저 돌려 캐시를 채워 두면 바로 뒤 autopilot 이 그 인사이트를 릴스 재료로 쓴다.
-    if str(os.environ.get("SNS_INSIGHTS_ENABLED", "1")).strip().lower() not in ("0", "false", "no", "off"):
+    # SNS 발행은 하나의 게이트 아래에서 한 번만 (`sns_schedule.run_cycle`).
+    #   · 일반 발행(텔레그램+쓰레드): 09:00~20:00 사이 날짜별 랜덤 2슬롯에서만, 20시 이후 금지
+    #   · 온체인 인사이트와 오토파일럿이 같은 사이클에 겹쳐 나가지 않는다(슬롯 1개 = 발행 1건)
+    #   · 같은 지표(공포탐욕·김프·청산·BTC/ETH 급등락)는 하루 한 번만
+    #   · BTC/ETH ±5%·S급 급변은 슬롯을 건너뛰고 텔레그램+쓰레드+릴스를 즉시 동시 발행
+    # 어떤 실패도 수집을 멈추지 않는다.
+    sns_on = any(str(os.environ.get(name, "1")).strip().lower()
+                 not in ("0", "false", "no", "off")
+                 for name in ("SNS_INSIGHTS_ENABLED", "SNS_AUTOPILOT_ENABLED"))
+    if sns_on:
         try:
-            import insights_collector
+            import sns_schedule
 
-            insight_result = insights_collector.check_and_publish(market=market_payload)
-            source_status["insights"] = (insight_result.get("summary")
-                                         or insight_result.get("reason") or "")[:160]
-            if insight_result.get("published"):
-                log(f"[insights] {insight_result.get('summary')}")
+            cycle = sns_schedule.run_cycle(market=market_payload, posts=published_posts)
+            gate = cycle.get("gate") or {}
+            source_status["sns"] = (f"{gate.get('mode') or cycle.get('mode')} · "
+                                    f"{(cycle.get('summary') or '')[:140]}").strip(" ·")
+            if cycle.get("insights") is not None:
+                insight_result = cycle["insights"]
+                source_status["insights"] = (insight_result.get("summary")
+                                             or insight_result.get("reason") or "")[:160]
+            if cycle.get("autopilot") is not None:
+                auto = cycle["autopilot"]
+                source_status["autopilot"] = (auto.get("summary") or auto.get("reason") or "")[:160]
+            if cycle.get("published"):
+                log(f"[sns] {cycle.get('summary')}")
+            else:
+                log(f"[sns] {cycle.get('summary')}")
         except Exception as exc:  # noqa: BLE001 — SNS 실패가 수집을 멈추지 않는다
-            source_status["insights"] = f"fail: {exc}"
-            log(f"[insights] 실패: {exc}")
-
-    # 새 S/A급 속보·급변이 있으면 텔레그램·쓰레드·인스타 릴스를 유동 발행한다(하루 최대 2회).
-    # 발행이 실패해도 수집 결과는 그대로 남긴다.
-    if str(os.environ.get("SNS_AUTOPILOT_ENABLED", "1")).strip().lower() not in ("0", "false", "no", "off"):
-        try:
-            import sns_autopilot
-
-            auto = sns_autopilot.run(posts=published_posts, market=market_payload)
-            source_status["autopilot"] = (auto.get("summary") or auto.get("reason") or "")[:160]
-            if auto.get("posted"):
-                log(f"[autopilot] {auto.get('summary')}")
-        except Exception as exc:  # noqa: BLE001 — SNS 실패가 수집을 멈추지 않는다
-            source_status["autopilot"] = f"fail: {exc}"
-            log(f"[autopilot] 실패: {exc}")
+            source_status["sns"] = f"fail: {exc}"
+            log(f"[sns] 실패: {exc}")
 
     total = db.count_posts(conn)
     log("")

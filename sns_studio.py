@@ -317,7 +317,7 @@ def _post_fact_reversal(m: dict) -> list[str]:
     if m.get("btc_krw"):
         delta = f" · {_pct(m['btc_delta_pct'])}" if m.get("btc_delta_pct") is not None else ""
         tail.append(f"비트 {_man(m['btc_krw'])}{delta}")
-    tail += ["", "오늘 숫자, claredex.com에서 3초.", _tag_line("fact_reversal")]
+    tail += ["", "오늘 숫자, 3초면 됩니다.", _tag_line("fact_reversal")]
     return lines + tail
 
 
@@ -394,7 +394,7 @@ def _post_breaking_three(m: dict, day: date) -> list[str]:
         for d_day, line in upcoming[:2]:
             tag = "D-day" if d_day == 0 else f"D-{d_day}"
             lines.append(f"{tag} {line}")
-    lines += ["", "3줄 읽는 데 30초, 원문은 claredex.com.", _tag_line("breaking_three")]
+    lines += ["", "3줄 읽는 데 30초.", _tag_line("breaking_three")]
     return lines
 
 
@@ -966,7 +966,7 @@ def _punch_lines(m: dict) -> tuple[str, str]:
     elif m.get("fng") is not None and m["fng"] >= 75:
         sentence = "다들 좋다고 할 때가 제일 위험합니다"
     elif m.get("kimp_pct") is not None:
-        sentence = "숫자는 claredex.com에 3초마다 갱신됩니다"
+        sentence = "숫자는 3초마다 바뀝니다"
     else:
         sentence = "오늘 숫자, 3초마다 갱신됩니다"
     return data_line, sentence
@@ -1048,6 +1048,15 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
             "tags": tags,
             "giphy_query": giphy_clips.query_for_tags(tags),
         })
+    # 가운데 컷은 밈 대신 **실제 지표 패널**(가격·변동률·공포탐욕·김프 + 줌인·빨간 밑줄).
+    # 정적 요약 카드·AI 그림이 아니라 지금 숫자 그대로다.
+    if len(scenes) >= 2:
+        middle = scenes[1]
+        scenes[1] = {**middle,
+                     "prompt": "", "labels": [], "tags": [], "giphy_query": "",
+                     "meme_id": "", "meme_path": "", "meme_kind": "", "meme_fit": "",
+                     "caption": str(middle.get("caption") or data_line)[:24],
+                     "panel": {"headline": "", "caption": data_line}}
     caption_lines = [
         hook.replace("\n", " "),
         "",
@@ -1087,14 +1096,15 @@ def build_insight_reels_script(insight: dict, day: date | None = None,
                                summary: dict | None = None,
                                seed: str | None = None,
                                recent_giphy: Sequence[str] | None = None) -> dict:
-    """온체인 인사이트 하이브리드 릴스 대본 — 밈 2컷 + 차트 1컷.
+    """온체인 인사이트 릴스 대본 — GIPHY 밈 2컷 + **실제 지표 패널** 1컷.
 
     1컷(0~3초) 움직이는 밈 + 한국어 POV 후킹 + '내 계좌' 라벨
-    2컷(3~6초) 인사이트 차트(어두운 배경에 또렷하게) + 핵심 데이터 한 줄
-    3컷(6~9초) 두 번째 반응 밈 + 실시간 클레어덱스 펀치라인
+    2컷(3~6초) 실제 지표 패널(업비트 30분봉·공포탐욕·김프 실수치) → 핵심 숫자로 줌인 + 빨간 밑줄
+    3컷(6~9초) 두 번째 반응 밈 + 실시간 지표 펀치라인
 
-    `recent_giphy`(최근 쓴 GIPHY 클립 ID)를 넘기면 1·3컷에서 같은 클립을 다시 쓰지 않는다.
-    1·3컷은 GIPHY 움직이는 밈(지정 태그 검색), 2컷은 우리가 그린 카드만 쓴다.
+    정적 요약 카드(`insights_collector` 가 그리는 1080×1080 PNG)는 **릴스에 넣지 않는다** —
+    사용자 지적(2026-12-04): "정적 요약 카드를 그대로 인용하지 말고 실제 지표를 줌인해라".
+    패널 그림은 렌더 단계(`generate_reels_video`)에서 그린다(대본 단계는 가벼우게 유지).
     """
     import giphy_clips
 
@@ -1110,28 +1120,24 @@ def build_insight_reels_script(insight: dict, day: date | None = None,
     if not hook_lines:
         hook_lines = [str(summary.get("title") or "온체인 지표")]
     hook = "\n".join(hook_lines)
-    # 2컷은 우리가 그린 카드만 쓴다 — 원문(서드파티) 차트 파일은 절대 쓰지 않는다.
-    chart_path = str(insight.get("image_path") or "")
-    if not chart_path.lower().endswith(".png") or not Path(chart_path).is_file():
-        try:
-            import insights_collector as ic
-
-            chart_path = str(ic.chart_path(ic.Insight.from_dict(dict(insight)),
-                                           summary=summary, market=m))
-        except Exception as exc:  # noqa: BLE001 — 카드가 없어도 릴스는 만든다
-            print(f"[sns_studio] 인사이트 카드 렌더 실패: {exc}", file=sys.stderr)
-            chart_path = ""
     data_line, sentence = _punch_lines(m)
     core = str((summary.get("lines") or [""])[0] or summary.get("title") or "")[:24]
     sentiment = _insight_mood(insight)
     first_tags = ["shock", "surprise"] if sentiment != "loss" else ["crying", "loss"]
     third_tags = ["deadpan", "this is fine"] if sentiment == "loss" else ["money", "greed"]
+    panel_spec = {
+        "headline": str(summary.get("title") or insight.get("title") or ""),
+        "caption": core,
+        "insight": {"id": str(insight.get("id") or ""),
+                    "title": str(insight.get("title") or ""),
+                    "summary": summary},
+    }
     scenes = [
         {"prompt": "", "caption": "", "labels": [{"text": "내 계좌", "pos": "br"}],
          "tags": first_tags, "giphy_query": giphy_clips.query_for_tags(first_tags),
          "meme_id": "", "meme_path": "", "meme_kind": "", "meme_fit": ""},
         {"prompt": "", "caption": core, "labels": [], "tags": [], "giphy_query": "",
-         "chart_path": chart_path, "still": False,
+         "panel": panel_spec, "still": False,
          "meme_id": "", "meme_path": "", "meme_kind": "", "meme_fit": ""},
         {"prompt": "", "caption": "", "labels": [{"text": "나", "pos": "bl"}],
          "tags": third_tags, "giphy_query": giphy_clips.query_for_tags(third_tags),
@@ -1140,7 +1146,8 @@ def build_insight_reels_script(insight: dict, day: date | None = None,
     punch_at = min(REELS_PUNCH_AT, max(0.0, duration - REELS_PUNCH_TAIL))
     caption_lines = [str(summary.get("title") or ""), ""]
     caption_lines += [f"· {line}" for line in (summary.get("lines") or [])[:3]]
-    caption_lines += ["", str(summary.get("takeaway") or ""), "", f"실시간 지표는 {utm.site_link('instagram')}",
+    caption_lines += ["", str(summary.get("takeaway") or ""),
+                      "", "실시간 지표는 " + utm.site_link("instagram"),
                       "#클레어덱스 #비트코인 #온체인 #코인 #릴스 #reels"]
     return {
         "date": day.isoformat(),
@@ -1162,7 +1169,6 @@ def build_insight_reels_script(insight: dict, day: date | None = None,
         "fps": REELS_FPS,
         "market": m,
         "insight_id": str(insight.get("id") or ""),
-        "chart_path": chart_path,
         "insight_summary": summary,
     }
 
@@ -1710,8 +1716,14 @@ def _chart_stage(img, size: int = 1210, aspect: float = 1.35):
 
 def _scene_crop(base, t_local: float, seg: float, out_size: int, pan_x: float = 0.0,
                 pan_y: float = 0.0, zoom_from: float = 1.0, zoom_to: float = 1.12,
-                still: bool = False):
-    """켄번즈 줌/팬. base 는 1210 정사각 이미지. 밈 사진은 still=True 로 흔들지 않는다."""
+                still: bool = False, focus: Sequence[float] | None = None,
+                record: Any = None):
+    """켄번즈 줌/팬. base 는 1210 정사각 이미지. 밈 사진은 still=True 로 흔들지 않는다.
+
+    `focus=(x,y)`(0~1 비율)를 주면 화면 중심을 그 지점으로 부드럽게 옮긴다 —
+    지표 패널에서 핵심 숫자로 다가가는 줌인이 된다. `record` 를 주면 이번 프레임의
+    크롭 상자(원본 좌표)를 `record.last_box` 에 남겨, 빨간 밑줄을 같은 변환으로 그린다.
+    """
     from PIL import Image
 
     progress = 0.0 if still else max(0.0, min(1.0, t_local / max(0.01, seg)))
@@ -1720,12 +1732,350 @@ def _scene_crop(base, t_local: float, seg: float, out_size: int, pan_x: float = 
     bw, bh = base.size
     cw = bw / zoom
     ch = bh / zoom
-    cx = bw / 2 + pan_x * (bw - cw) * 0.35
-    cy = bh / 2 + pan_y * (bh - ch) * 0.35
+    fx, fy = (focus[0], focus[1]) if focus else (0.5, 0.5)
+    fx = max(0.0, min(1.0, float(fx)))
+    fy = max(0.0, min(1.0, float(fy)))
+    # 줌 시작은 화면 중심, 끝은 초점 — 천천히 다가간다
+    cx_norm = 0.5 + (fx - 0.5) * eased
+    cy_norm = 0.5 + (fy - 0.5) * eased
+    cx = bw * cx_norm + pan_x * (bw - cw) * 0.35
+    cy = bh * cy_norm + pan_y * (bh - ch) * 0.35
     left = min(max(0.0, cx - cw / 2), bw - cw)
     top = min(max(0.0, cy - ch / 2), bh - ch)
     box = (left, top, left + cw, top + ch)
+    if record is not None:
+        record.last_box = (left, top, cw, ch)
     return base.crop(box).resize((out_size, out_size), Image.BILINEAR)
+
+
+# ------------------------------------------------------ 실제 지표 패널 (릴스 가운데 컷)
+# 사용자 요구(2026-12-04): 정적 요약 카드를 릴스에 그대로 넣지 말고, 실제 가격·변동률·
+# 공포탐욕·김프 같은 **실수치 기반 차트/지표 패널**을 부드럽게 줌인하며 핵심 숫자에
+# 빨간 밑줄·강조선을 그어라. 숫자는 업비트 30분봉·공포탐욕 API 에서 실제로 받아온다.
+PANEL_SIZE = (1080, 1080)
+PANEL_BG_TOP = (11, 13, 19)
+PANEL_BG_BOTTOM = (4, 5, 8)
+PANEL_RED = (255, 58, 58)
+PANEL_GREEN = (54, 214, 140)
+PANEL_GOLD = (255, 214, 64)
+PANEL_TEXT = (238, 240, 244)
+PANEL_MUTED = (146, 152, 164)
+PANEL_GRID = (255, 255, 255, 14)
+PRICE_SERIES_TTL_MIN = 25
+
+
+def _panel_font(size: int):
+    return _font(size)
+
+
+def _fit_font(draw, text: str, size: int, max_width: int, min_size: int = 40):
+    """폭에 맞을 때까지 폰트를 줄인다(패널 숫자가 잘리지 않게)."""
+    while size > min_size:
+        font = _panel_font(size)
+        if draw.textlength(text, font=font) <= max_width:
+            return font
+        size -= 4
+    return _panel_font(min_size)
+
+
+def _panel_canvas(size: tuple[int, int] = PANEL_SIZE):
+    from PIL import Image, ImageDraw
+
+    width, height = size
+    img = Image.new("RGB", (width, height), PANEL_BG_BOTTOM)
+    draw = ImageDraw.Draw(img)
+    for y in range(height):
+        ratio = y / max(1, height - 1)
+        color = tuple(int(PANEL_BG_TOP[i] + (PANEL_BG_BOTTOM[i] - PANEL_BG_TOP[i]) * ratio)
+                      for i in range(3))
+        draw.line([(0, y), (width, y)], fill=color)
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    odraw = ImageDraw.Draw(overlay)
+    step = max(48, width // 12)
+    for x in range(step, width, step):
+        odraw.line([(x, 0), (x, height)], fill=PANEL_GRID, width=1)
+    for y in range(step, height, step):
+        odraw.line([(0, y), (width, y)], fill=PANEL_GRID, width=1)
+    img = Image.alpha_composite(img.convert("RGBA"), overlay)
+    return img, ImageDraw.Draw(img, "RGBA")
+
+
+def price_series(*, count: int = 24, minutes: int = 30, fetch: bool = True,
+                 cache_path: str | Path | None = None) -> list[float]:
+    """실제 BTC/KRW 30분봉 종가 시계열(오래된 → 최신). 업비트 공개 API, 25분 캐시."""
+    path = Path(cache_path) if cache_path else ASSETS_DIR / "price_series.json"
+    cached: dict = {}
+    try:
+        if path.exists():
+            cached = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        cached = {}
+    points = [float(x) for x in (cached.get("points") or []) if isinstance(x, (int, float))]
+    stamps = [str(x) for x in (cached.get("labels") or [])]
+    try:
+        fetched_at = config.parse_kst(str(cached.get("at"))) if cached.get("at") else None
+    except Exception:  # noqa: BLE001
+        fetched_at = None
+    fresh = (fetched_at is not None and
+             (config.now_kst() - fetched_at) < timedelta(minutes=PRICE_SERIES_TTL_MIN))
+    if fetch and (not fresh or len(points) < 3):
+        url = ("https://api.upbit.com/v1/candles/minutes/"
+               f"{max(1, int(minutes))}?market=KRW-BTC&count={max(2, int(count))}")
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(request, timeout=8) as response:
+                rows = json.loads(response.read().decode("utf-8", "replace"))
+            rows = list(reversed(rows or []))          # 최신 → 오래된 순서를 뒤집는다
+            points = [float(row["trade_price"]) for row in rows
+                      if isinstance(row.get("trade_price"), (int, float))]
+            stamps = [str(row.get("candle_date_time_kst") or "") for row in rows]
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({"at": config.iso_kst(), "points": points,
+                                            "labels": stamps, "source": "upbit"},
+                                           ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+        except Exception as exc:  # noqa: BLE001 — 실패하면 캐시·글 이력으로 내려간다
+            print(f"[sns_studio] 시세 차트 실패: {exc}", file=sys.stderr)
+    if len(points) < 3 and not fetch:
+        return []
+    return points
+
+
+def _panel_tiles(m: dict, insight: dict | None = None) -> list[dict]:
+    """패널 하단 지표 타일 — 값이 실제로 있는 항목만."""
+    tiles: list[dict] = []
+    if m.get("fng") is not None:
+        tiles.append({"label": "공포탐욕", "value": _int_str(m["fng"]),
+                      "sub": str(m.get("fng_band") or ""),
+                      "accent": PANEL_RED if float(m["fng"]) <= 25 else
+                      (PANEL_GREEN if float(m["fng"]) >= 75 else PANEL_TEXT)})
+    if m.get("kimp_pct") is not None:
+        tiles.append({"label": "김치프리미엄", "value": _pct(m["kimp_pct"]),
+                      "sub": "국내가" + (" 프리미엄" if float(m["kimp_pct"]) >= 0 else " 할인"),
+                      "accent": PANEL_RED if float(m["kimp_pct"]) < 0 else PANEL_TEXT})
+    if m.get("long_pct") is not None:
+        tiles.append({"label": "롱 / 숏", "value": _long_short(m),
+                      "sub": "계정 비율", "accent": PANEL_TEXT})
+    elif m.get("funding_pct") is not None:
+        tiles.append({"label": "펀딩비", "value": f"{float(m['funding_pct']):+.4f}%",
+                      "sub": "8시간 정산", "accent": PANEL_TEXT})
+    if insight:
+        summary = insight.get("summary") or {}
+        line = str((summary.get("lines") or [""])[0] or "").strip()
+        if line and len(tiles) < 3:
+            tiles.append({"label": "온체인 지표", "value": line[:12], "sub": "",
+                          "accent": PANEL_GOLD})
+    return tiles[:3]
+
+
+def render_indicator_panel(market_data: dict | None, *, insight: dict | None = None,
+                           headline: str = "", out_path: str | Path | None = None,
+                           size: tuple[int, int] = PANEL_SIZE,
+                           series: Sequence[float] | None = None,
+                           fetch: bool = True) -> dict:
+    """실수치 기반 지표 패널(1080×1080) — 큰 현재값 + 변동률 + 실제 시세 차트 + 지표 타일.
+
+    반환값의 `highlight`(패널 픽셀 좌표)는 빨간 밑줄이 그어질 핵심 숫자의 자리다.
+    반투명 도형은 별도 레이어에 그려 합성한다(PIL 은 RGBA 캔버스에 그리면 알파가 남아
+    RGB 변환 시 흰색으로 날아간다).
+    """
+    from PIL import Image, ImageDraw
+
+    m = normalize_market(market_data)
+    width, height = size
+    scale = width / PANEL_SIZE[0]
+    img, _ = _panel_canvas((width, height))
+    img = img.convert("RGB")
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+
+    as_of = str(m.get("as_of") or config.iso_kst())
+    try:
+        as_of_text = config.fmt_kst(config.parse_kst(as_of), "%m.%d %H:%M") + " KST"
+    except Exception:  # noqa: BLE001
+        as_of_text = config.iso_kst()[:16].replace("T", " ")
+
+    # ---- 헤드라인(이슈·인사이트 한 줄)
+    head = _headline(headline or str((insight or {}).get("title") or ""))
+    head_font = _panel_font(int(32 * scale))
+    head_lines = _wrap(head, head_font, width - int(176 * scale), probe)[:2] if head else []
+    y = int(120 * scale) + int(42 * scale) * len(head_lines)
+
+    # ---- 히어로: BTC 현재가·변동률 (없으면 공포탐욕)
+    hero_top = max(y + int(18 * scale), int(210 * scale))
+    if m.get("btc_krw"):
+        label, value_text = "BTC / KRW", f"{float(m['btc_krw']) / 10_000:,.0f}만원"
+        delta = m.get("btc_delta_pct")
+    elif m.get("fng") is not None:
+        label, value_text = "공포탐욕지수", _int_str(m["fng"])
+        delta = None
+    else:
+        label, value_text = "오늘 지표", "—"
+        delta = None
+    value_font = _fit_font(probe, value_text, int(118 * scale), width - int(176 * scale),
+                           min_size=int(58 * scale))
+    value_top = hero_top + int(34 * scale)
+    delta_top = value_top + int(getattr(value_font, "size", 100) * 1.24)
+    highlight = None
+    delta_text = ""
+    delta_color = PANEL_TEXT
+    delta_font = _panel_font(int(62 * scale))
+    if delta is not None:
+        positive = float(delta) >= 0
+        delta_color = PANEL_GREEN if positive else PANEL_RED
+        delta_text = f"{'▲' if positive else '▼'} {float(delta):+.2f}%"
+        delta_y = min(delta_top + int(12 * scale), height - int(400 * scale))
+        delta_w = probe.textlength(delta_text, font=delta_font)
+        pad = int(12 * scale)
+        highlight = {"x": int(88 * scale) - pad, "y": delta_y - pad,
+                     "w": int(delta_w) + pad * 2, "h": int(62 * scale * 1.32)}
+        chart_top = delta_y + int(120 * scale)
+    else:
+        chart_top = delta_top + int(40 * scale)
+
+    # ---- 실제 시세 차트 (업비트 30분봉)
+    points = [float(x) for x in (series if series is not None else
+                                 price_series(count=24, fetch=fetch)) if isinstance(x, (int, float))]
+    chart_left, chart_right = int(88 * scale), width - int(88 * scale)
+    chart_bottom = min(height - int(300 * scale), chart_top + int(280 * scale))
+    coords: list[tuple[float, float]] = []
+    low = high = 0.0
+    if len(points) >= 3 and chart_bottom - chart_top > int(90 * scale):
+        low, high = min(points), max(points)
+        span = max(1.0, high - low)
+        step = (chart_right - chart_left) / max(1, len(points) - 1)
+        for i, point in enumerate(points):
+            coords.append((chart_left + step * i,
+                           chart_bottom - (point - low) / span * (chart_bottom - chart_top)))
+
+    # ---- 지표 타일
+    tiles = _panel_tiles(m, insight)
+    tile_boxes: list[tuple[int, int, int, int]] = []
+    if tiles:
+        gap = int(20 * scale)
+        tile_top = height - int(256 * scale)
+        tile_h = int(156 * scale)
+        tile_w = int((chart_right - chart_left - gap * (len(tiles) - 1)) / len(tiles))
+        for i in range(len(tiles)):
+            x0 = chart_left + i * (tile_w + gap)
+            tile_boxes.append((x0, tile_top, x0 + tile_w, tile_top + tile_h))
+
+    # ---- 반투명 도형 레이어
+    ld.line([(int(88 * scale), int(96 * scale)), (width - int(88 * scale), int(96 * scale))],
+            fill=(255, 255, 255, 30), width=max(1, int(1.5 * scale)))
+    if coords:
+        area = coords + [(chart_right, chart_bottom), (chart_left, chart_bottom)]
+        ld.polygon(area, fill=(255, 255, 255, 10))
+        base_y = coords[0][1]
+        x = chart_left
+        while x < chart_right:
+            ld.line([(x, base_y), (min(x + int(14 * scale), chart_right), base_y)],
+                    fill=(255, 255, 255, 46), width=1)
+            x += int(26 * scale)
+    for box in tile_boxes:
+        ld.rounded_rectangle(box, radius=int(18 * scale), fill=(255, 255, 255, 12),
+                             outline=(255, 255, 255, 30), width=max(1, int(1.5 * scale)))
+    img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
+    draw = ImageDraw.Draw(img)
+
+    # ---- 헤더: 브랜드(도메인 아님) + 기준 시각
+    brand_font = _panel_font(int(30 * scale))
+    draw.text((int(88 * scale), int(44 * scale)), "CLAREDEX", font=brand_font, fill=PANEL_GOLD)
+    draw.text((int(88 * scale) + draw.textlength("CLAREDEX", font=brand_font) + int(14 * scale),
+               int(48 * scale)), "LIVE", font=_panel_font(int(22 * scale)), fill=(150, 154, 164))
+    draw.text((width - int(88 * scale), int(48 * scale)), as_of_text,
+              font=_panel_font(int(22 * scale)), fill=PANEL_MUTED, anchor="ra")
+
+    # ---- 헤드라인
+    y = int(120 * scale)
+    for line in head_lines:
+        draw.text((int(88 * scale), y), line, font=head_font, fill=(214, 218, 226))
+        y += int(42 * scale)
+
+    # ---- 히어로 숫자·변동률
+    draw.text((int(88 * scale), hero_top), label, font=_panel_font(int(26 * scale)), fill=PANEL_MUTED)
+    draw.text((int(88 * scale), value_top), value_text, font=value_font, fill=PANEL_TEXT)
+    if highlight and delta_text:
+        draw.text((highlight["x"] + int(12 * scale), highlight["y"] + int(12 * scale)),
+                  delta_text, font=delta_font, fill=delta_color)
+        draw.text((highlight["x"] + highlight["w"] + int(12 * scale),
+                   highlight["y"] + int(16 * scale)),
+                  "전일 종가 대비", font=_panel_font(int(26 * scale)), fill=PANEL_MUTED)
+
+    # ---- 차트 선·마지막 점
+    if coords:
+        draw.line(coords, fill=(214, 220, 230), width=max(2, int(3 * scale)), joint="curve")
+        last_x, last_y = coords[-1]
+        last_color = PANEL_GREEN if points[-1] >= points[0] else PANEL_RED
+        draw.ellipse([last_x - int(9 * scale), last_y - int(9 * scale),
+                      last_x + int(9 * scale), last_y + int(9 * scale)], fill=last_color)
+        draw.ellipse([last_x - int(18 * scale), last_y - int(18 * scale),
+                      last_x + int(18 * scale), last_y + int(18 * scale)],
+                     outline=last_color, width=max(1, int(2 * scale)))
+        draw.text((chart_left, chart_bottom + int(10 * scale)),
+                  f"업비트 30분봉 · 12시간 · 최저 {low / 10_000:,.0f} / 최고 {high / 10_000:,.0f}만원",
+                  font=_panel_font(int(20 * scale)), fill=PANEL_MUTED)
+    else:
+        draw.text((chart_left, chart_top + int(20 * scale)), "시세 차트 준비 중",
+                  font=_panel_font(int(24 * scale)), fill=PANEL_MUTED)
+
+    # ---- 타일 글씨
+    for (x0, tile_top, x1, tile_bottom), tile in zip(tile_boxes, tiles):
+        draw.text((x0 + int(22 * scale), tile_top + int(20 * scale)), tile["label"],
+                  font=_panel_font(int(22 * scale)), fill=PANEL_MUTED)
+        tile_font = _fit_font(probe, tile["value"], int(50 * scale), (x1 - x0) - int(44 * scale),
+                              min_size=int(28 * scale))
+        draw.text((x0 + int(22 * scale), tile_top + int(50 * scale)), tile["value"],
+                  font=tile_font, fill=tile.get("accent") or PANEL_TEXT)
+        if tile.get("sub"):
+            draw.text((x0 + int(22 * scale), tile_top + int(118 * scale)), tile["sub"],
+                      font=_panel_font(int(20 * scale)), fill=PANEL_MUTED)
+
+
+    target = Path(out_path) if out_path else (
+        ASSETS_DIR / "panels" / f"panel_{config.now_kst().strftime('%Y%m%d_%H%M%S')}.png")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    img.save(target, "PNG")
+    focus = None
+    if highlight:
+        # 가로는 중앙을 유지한다 — 숫자에 다가가도 오른쪽 시각·타일이 잘리지 않게.
+        focus = [0.5, round((highlight["y"] + highlight["h"] / 2) / height, 4)]
+    caption_parts = []
+    if m.get("btc_krw"):
+        caption_parts.append(f"BTC {float(m['btc_krw']) / 10_000:,.0f}만원")
+    if m.get("btc_delta_pct") is not None:
+        caption_parts.append(f"{float(m['btc_delta_pct']):+.2f}%")
+    if m.get("fng") is not None:
+        caption_parts.append(f"공포탐욕 {_int_str(m['fng'])}")
+    return {"path": str(target), "highlight": highlight, "focus": focus,
+            "size": list(size), "tiles": tiles, "series": points[-24:],
+            "caption": " · ".join(part for part in caption_parts if part)[:60],
+            "values": {k: m.get(k) for k in ("btc_krw", "btc_delta_pct", "fng",
+                                             "kimp_pct", "long_pct", "eth_krw", "as_of")}}
+
+
+def indicator_scene(market_data: dict | None, *, insight: dict | None = None,
+                    headline: str = "", caption: str = "", out_dir: str | Path | None = None,
+                    stem: str = "panel", fetch: bool = True,
+                    zoom_from: float = 1.0, zoom_to: float = 1.12) -> dict:
+    """릴스 가운데 컷 — 실제 지표 패널 + 핵심 숫자로 다가가는 줌 + 빨간 밑줄 좌표."""
+    target = Path(out_dir or (ASSETS_DIR / "panels")) / f"{stem}.png"
+    try:
+        panel = render_indicator_panel(market_data, insight=insight, headline=headline,
+                                       out_path=target, fetch=fetch)
+    except Exception as exc:  # noqa: BLE001 — 패널이 없어도 릴스는 만든다
+        print(f"[sns_studio] 지표 패널 렌더 실패: {exc}", file=sys.stderr)
+        return {}
+    return {
+        "panel_path": panel["path"],
+        "panel_highlight": panel.get("highlight"),
+        "panel_caption": panel.get("caption") or caption,
+        "zoom": {"from": float(zoom_from), "to": float(zoom_to),
+                 "focus": panel.get("focus") or [0.5, 0.5]},
+    }
 
 
 _FRAME_CACHE: dict = {}
@@ -1744,6 +2094,7 @@ class _MediaSource:
         self.fps = int(self.item.get("fps") or 15)
         self.clip_duration = float(self.item.get("clip_duration") or 0.0)
         self.fit = str(self.item.get("fit") or "cover")
+        self.last_box: tuple[float, float, float, float] | None = None
         self._base = None
         self._last_index = -1
         self._last_image = None
@@ -1764,6 +2115,8 @@ class _MediaSource:
                     # 차트는 잘리면 안 된다(축·범례가 사라짐). 어두운 배경 위 카드로 올린다.
                     if fit == "chart":
                         self._base = _chart_stage(img)
+                    elif fit == "panel":
+                        self._base = img            # 실제 지표 패널 — 원본 그대로(정사각)
                     else:
                         self._base = _contain(img) if fit == "contain" else _square(img)
 
@@ -1789,10 +2142,17 @@ class _MediaSource:
             return cached
         if self._base is None:
             self._base = _compose_background((out_size, out_size))
+        if self.fit == "panel":
+            # 실제 지표 패널 — 핵심 숫자 쪽으로 천천히 줌인(빨간 밑줄 좌표 계산용으로 상자를 남긴다)
+            cfg = self.scene.get("zoom") or {}
+            return _scene_crop(self._base, t_local, seg, out_size,
+                               zoom_from=float(cfg.get("from") or 1.0),
+                               zoom_to=float(cfg.get("to") or 1.18),
+                               focus=cfg.get("focus") or None, record=self)
         if self.fit == "chart":
             # 차트는 고정된 그림이라 켄번즈 대신 아주 천천히 다가가는 줌만 준다
             return _scene_crop(self._base, t_local, seg, out_size, zoom_from=1.0,
-                              zoom_to=INSIGHT_CHART_ZOOM)
+                              zoom_to=INSIGHT_CHART_ZOOM, record=self)
         keep_still = still or self.kind == "image" and str(self.item.get("fit")) == "contain" \
             or bool(self.scene.get("still"))
         return _scene_crop(self._base, t_local, seg, out_size, still=keep_still)
@@ -1963,6 +2323,52 @@ def _draw_scene_labels(draw, labels: Sequence[dict], rect: tuple[int, int, int, 
                   fill=(12, 12, 14, int(255 * alpha)))
 
 
+def _draw_emphasis(draw, source: _MediaSource, scene: dict, rect: tuple[int, int, int, int],
+                   t_local: float) -> None:
+    """지표 패널의 핵심 숫자에 빨간 밑줄·빨간 강조선을 그린다(줌 변환을 그대로 따른다).
+
+    패널 원본 좌표 → 화면 좌표는 이번 프레임의 크롭 상자(`source.last_box`)로 계산한다.
+    0.25초에 시작해 0.45초 동안 왼쪽에서 오른쪽으로 그어지고, 다 그은 뒤에는 남는다.
+    """
+    highlight = (scene or {}).get("panel_highlight")
+    box = getattr(source, "last_box", None)
+    base = getattr(source, "_base", None)
+    if not highlight or box is None or base is None:
+        return
+    left, top, crop_w, crop_h = box
+    if crop_w <= 0 or crop_h <= 0:
+        return
+    x0_left, y0_top, x1_right, y1_bottom = rect
+    scale_x = (x1_right - x0_left) / crop_w
+    scale_y = (y1_bottom - y0_top) / crop_h
+    hx = x0_left + (float(highlight.get("x") or 0) - left) * scale_x
+    hy = y0_top + (float(highlight.get("y") or 0) - top) * scale_y
+    hw = float(highlight.get("w") or 0) * scale_x
+    hh = float(highlight.get("h") or 0) * scale_y
+    if hw <= 1 or hh <= 1:
+        return
+    if hx + hw < x0_left - 4 or hx > x1_right + 4:
+        return
+    width = max(2, int((x1_right - x0_left) * 0.006))
+    progress = max(0.0, min(1.0, (t_local - 0.25) / 0.45))
+    if progress <= 0:
+        return
+    end_x = hx + hw * progress
+    under_y = min(y1_bottom - width - 2, hy + hh + max(4, int(hh * 0.16)))
+    # 불투명 색으로 그린다 — 프레임이 RGBA 라 반투명 채우기는 알파만 남고 RGB 변환 때 진하게 나온다.
+    draw.line([(hx, under_y), (end_x, under_y)], fill=(126, 24, 24), width=width * 3)
+    draw.line([(hx, under_y), (end_x, under_y)], fill=(255, 45, 45), width=width)
+    # 같은 높이의 빨간 강조선은 숫자가 화면 왼쪽에서 멀 때만 그린다(숫자가 왼쪽 끝이면 밑줄만).
+    guide_y = int(hy + hh * 0.55)
+    if end_x - 6 > x0_left and hx - x0_left > (x1_right - x0_left) * 0.22:
+        draw.line([(x0_left, guide_y), (max(x0_left, end_x - 6), guide_y)],
+                  fill=(150, 30, 30), width=max(1, width // 2))
+    if progress >= 1.0:
+        dot = max(3, width)
+        draw.ellipse([end_x - dot, under_y - dot, end_x + dot, under_y + dot],
+                     fill=(255, 45, 45, 255))
+
+
 def _render_frame(t: float, script: dict, sources: Sequence[_MediaSource], duration: float,
                   size: tuple[int, int], fonts: dict, punch_at: float = REELS_PUNCH_AT,
                   thumbnail_mode: bool = False):
@@ -2013,7 +2419,9 @@ def _render_frame(t: float, script: dict, sources: Sequence[_MediaSource], durat
                            fill=(255, 214, 64))
 
     # ---- 씬 캡션 (컷 직후 바로) + 밈 POV 라벨
-    if t_local >= REELS_CAPTION_AT * 0.4:
+    # 지표 패널 컷은 캡션 바를 덧그리지 않는다 — 패널 자체에 헤드라인·숫자·타일이 있어
+    # 아래쪽 지표 타일을 가린다.
+    if t_local >= REELS_CAPTION_AT * 0.4 and not (script["scenes"][idx] or {}).get("panel_highlight"):
         caption = str((script["scenes"][idx] or {}).get("caption") or "")
         if caption:
             cap_font = _font(int(w * 0.040))
@@ -2030,6 +2438,10 @@ def _render_frame(t: float, script: dict, sources: Sequence[_MediaSource], durat
     labels = list((script["scenes"][idx] or {}).get("labels") or [])
     # 캡션 바와 겹치지 않게 라벨 영역의 아래쪽을 띄운다
     _draw_scene_labels(draw, labels, (0, top_h, w, top_h + scene_h - int(w * 0.125)), t_local, w)
+    # ---- 실제 지표 패널: 핵심 숫자 빨간 밑줄·강조선 (줌인과 함께)
+    if (script["scenes"][idx] or {}).get("panel_highlight"):
+        _draw_emphasis(draw, source, script["scenes"][idx] or {}, (0, top_h, w, top_h + scene_h),
+                       t_local)
 
     # ---- 하단 데이터 펀치라인 (세이프존 안)
     punch_top = layout["punch_top"]
@@ -2118,7 +2530,7 @@ def _giphy_sources(script: dict, *, allow_fetch: bool, report: dict | None = Non
     scenes = script.get("scenes") or []
     wanted: list[str] = []
     for scene in scenes:
-        if str(scene.get("chart_path") or ""):   # 차트 컷은 밈 대신 그림을 쓴다
+        if scene.get("panel") or str(scene.get("panel_path") or ""):   # 지표 패널 컷은 밈 대신 그림
             wanted.append("")
             continue
         wanted.append(str(scene.get("giphy_query") or giphy_clips.query_for_tags(scene.get("tags"))))
@@ -2160,6 +2572,93 @@ def _giphy_sources(script: dict, *, allow_fetch: bool, report: dict | None = Non
     return media
 
 
+def elevenlabs_key() -> str:
+    return str(os.environ.get("ELEVENLABS_API_KEY", "")).strip()
+
+
+def elevenlabs_voice_text_enabled() -> bool:
+    """키가 있어도 나레이션을 끄고 싶을 때 — `SNS_REELS_VOICE=0`."""
+    return str(os.environ.get("SNS_REELS_VOICE", "1")).strip().lower() not in (
+        "0", "false", "no", "off")
+
+
+def narration_text(script: dict, limit: int = 200) -> str:
+    """릴스 나레이션 문장 — 후킹 + 펀치라인에서 해시태그·링크를 걱어 모은다."""
+    hook = " ".join(line.strip() for line in str(script.get("hook") or "").split("\n")
+                     if line.strip())
+    punch = " ".join(str(script.get(key) or "").strip()
+                      for key in ("punch_data", "punch_line")).strip()
+    text = " ".join(part for part in (hook, punch) if part).strip()
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"#\S+", "", text)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    return text[:limit]
+
+
+def elevenlabs_voice(text: str, out_path: str | Path, *,
+                     key: str | None = None, voice_id: str | None = None,
+                     model_id: str | None = None, timeout: float = 45.0) -> dict:
+    """일레븐랩스 TTS — 실패해도 예외를 올리지 않고 이유만 돌려준다(비트로 계속)."""
+    key = (key if key is not None else elevenlabs_key()).strip()
+    if not key:
+        return {"ok": False, "status": "off", "reason": "no_api_key"}
+    text = str(text or "").strip()
+    if not text:
+        return {"ok": False, "status": "off", "reason": "empty_text"}
+    voice = (voice_id or os.environ.get("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")).strip()
+    model = (model_id or os.environ.get("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2")).strip()
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_128"
+    payload = json.dumps({"text": text, "model_id": model,
+                          "voice_settings": {"stability": 0.42, "similarity_boost": 0.8,
+                                             "style": 0.0, "use_speaker_boost": True}},
+                         ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(url, data=payload, method="POST",
+                                     headers={"xi-api-key": key, "Accept": "audio/mpeg",
+                                              "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            audio = response.read()
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:200]
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": False, "status": "error", "reason": f"http_{exc.code}", "error": detail}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "status": "error", "reason": "request_failed", "error": str(exc)[:200]}
+    if len(audio) < 2000:
+        return {"ok": False, "status": "error", "reason": "empty_audio",
+                "bytes": len(audio)}
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(audio)
+    return {"ok": True, "status": "ok", "path": str(target), "bytes": len(audio),
+            "voice_id": voice, "model_id": model, "chars": len(text)}
+
+
+def _mix_narration(beat: Path, voice: Path, out: Path, duration: float,
+                   voice_gain: float = 1.0, beat_gain: float = 0.30) -> Path | None:
+    """나레이션 + 비트를 한 트랙으로 믹스한다. 나레이션이 길면 최대 1.4배까지 당긴다."""
+    ff = ffmpeg_path()
+    probe = probe_media(voice)
+    voice_dur = float(probe.get("duration") or 0.0)
+    tempo = 1.0
+    if voice_dur > duration - 0.25:
+        tempo = min(1.4, voice_dur / max(0.5, duration - 0.35))
+    voice_filter = f"[1:a]atempo={tempo:.3f},volume={voice_gain:.2f}[v]" if tempo > 1.01 else \
+        f"[1:a]volume={voice_gain:.2f}[v]"
+    filt = (f"[0:a]volume={beat_gain:.2f}[b];{voice_filter};"
+            "[b][v]amix=inputs=2:duration=first:dropout_transition=0,alimiter=limit=0.95[out]")
+    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(beat),
+           "-i", str(voice), "-filter_complex", filt, "-map", "[out]",
+           "-t", f"{duration:.2f}", "-ar", "44100", "-ac", "2", str(out)]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0 or not out.exists():
+        return None
+    return out
+
+
 def generate_reels_video(out_path: str | Path, script: dict | None = None,
                          market_data: dict | None = None, *,
                          date: date | None = None,
@@ -2171,14 +2670,15 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
                          generate_images: bool = True,
                          giphy: bool = True,
                          use_memes: bool = True,
+                         panel_fetch: bool = True,
+                         voice: bool = True,
                          thumbnail_path: str | Path | None = None,
                          crf: int = 20) -> dict:
     """1080x1920 H.264+AAC MP4 를 실제로 만든다. 반환값에 경로·규격·썸네일이 들어 있다.
 
-    씬 소스 우선순위: GIPHY 움직이는 밈 → assets/memes/ 정지 밈 → AI 이미지 → 추상 배경.
+    씬 소스 우선순위: 실제 지표 패널 → GIPHY 움직이는 밈 → assets/memes/ 정지 밈 → AI 이미지 → 추상 배경.
+    음성은 `ELEVENLABS_API_KEY` 가 있으면 나레이션을 깔고, 없으면 합성 비트만 쓴다.
     """
-    from PIL import Image
-
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     script = script or build_reels_script(date, market_data, duration)
@@ -2201,12 +2701,26 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
                 fixed[i] = item
         media = fixed
 
-    # ①-2 인사이트 차트 — 밈보다 우선해서 그 컷만 차트로 채운다(비율 유지 + 미세 줌)
+    # ①-2 실제 지표 패널 — 가운데 컷은 지금 숫자(가격·변동률·공포탐욕·김프)로 그린다.
+    #    (정적 요약 카드 PNG 는 쓰지 않는다 — 사용자 지적: "정적 요약 카드를 그대로 인용하지 마라")
     for i, scene in enumerate(script.get("scenes") or []):
-        chart = Path(str(scene.get("chart_path") or ""))
-        if chart.is_file():
-            media[i] = {"kind": "image", "source": "insight", "path": str(chart), "fit": "chart"}
-            report.setdefault("charts", []).append(str(chart))
+        spec = scene.get("panel") or {}
+        if not scene.get("panel_path") and spec:
+            built = indicator_scene(
+                market_data or script.get("market") or {}, insight=spec.get("insight"),
+                headline=str(spec.get("headline") or ""),
+                caption=str(spec.get("caption") or scene.get("caption") or ""),
+                out_dir=Path(assets_dir) / "panels" if assets_dir else None,
+                stem=f"panel_{script.get('date')}_{script.get('template_id')}_{i}",
+                fetch=panel_fetch)
+            if built:
+                scene.update(built)
+                scene["caption"] = str(scene.get("caption") or built.get("panel_caption") or "")[:24]
+                report.setdefault("panels", []).append(built["panel_path"])
+        panel_path = Path(str(scene.get("panel_path") or ""))
+        if panel_path.is_file():
+            media[i] = {"kind": "image", "source": "indicator", "path": str(panel_path),
+                        "fit": "panel"}
 
     # ② 정지 밈 / ③ AI 이미지 / ④ 추상 배경
     for i, scene in enumerate(script.get("scenes") or []):
@@ -2252,10 +2766,24 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
     thumb_frame = int(round(min(duration - 0.2, punch_at + 0.7) * fps))
     thumbnail_path = Path(thumbnail_path) if thumbnail_path else out_path.with_name(out_path.stem + "_thumb.png")
     wav_path: Path | None = None
+    voice_info: dict = {"ok": False, "status": "off", "reason": "disabled" if not voice else "no_api_key"}
     code, stderr = 0, ""
     with tempfile.TemporaryDirectory(prefix="sns-reels-") as tmp:
         if audio:
             wav_path = _synthesize_beat(Path(tmp) / "beat.wav", duration, punch_at=punch_at)
+            # 일레븐랩스 키가 있으면 실제 나레이션을 깔고 비트는 낮게 믹스한다.
+            if voice and elevenlabs_key() and elevenlabs_voice_text_enabled():
+                text = narration_text(script)
+                spoken = elevenlabs_voice(text, Path(tmp) / "voice.mp3")
+                voice_info = spoken
+                if spoken.get("ok"):
+                    mixed = _mix_narration(Path(tmp) / "beat.wav", Path(spoken["path"]),
+                                           Path(tmp) / "mix.wav", duration)
+                    if mixed is not None:
+                        wav_path = mixed
+                    else:
+                        voice_info = {**spoken, "status": "mix_failed", "ok": False}
+                        print("[sns_studio] 나레이션 믹스 실패 — 비트만 사용", file=sys.stderr)
         cmd = [ffmpeg_path(), "-y", "-hide_banner", "-loglevel", "error",
                "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
                "-r", str(fps), "-i", "pipe:0"]
@@ -2295,7 +2823,9 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
         "audio": bool(wav_path),
         "audio_levels": levels,
         "audio_ok": bool(levels.get("max_db", -999) > -40) if audio else False,
-        "image_source": ("insight" if "insight" in sources_used else
+        "voice": voice_info,
+        "image_source": ("indicator" if "indicator" in sources_used else
+                         "insight" if "insight" in sources_used else
                          "giphy" if "giphy" in sources_used else
                          next((s for s in sources_used if s in ("meme", "cli", "gemini_api")),
                               "fallback")),
@@ -2307,6 +2837,7 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
         "meme_ids": [m.get("meme_id") for m in media if m.get("meme_id")],
         "insight_id": script.get("insight_id"),
         "charts": report.get("charts") or [],
+        "panels": report.get("panels") or [],
         "template_id": script.get("template_id"),
         "layout": {k: v for k, v in reels_layout(size).items() if v is not None},
         "script": {k: script.get(k) for k in ("date", "template_id", "hook", "punch_data",

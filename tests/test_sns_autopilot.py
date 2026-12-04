@@ -23,7 +23,9 @@ if str(ROOT) not in sys.path:
 
 import config  # noqa: E402
 import ig_reels_publish as ig  # noqa: E402
+import sns_studio  # noqa: E402
 import sns_autopilot as sa  # noqa: E402
+from unittest import mock  # noqa: E402
 
 DAY = date(2026, 11, 30)  # 월요일 — fact_reversal 포맷
 NOW = datetime(2026, 11, 30, 10, 15, tzinfo=config.KST)
@@ -240,7 +242,8 @@ class ContentTest(unittest.TestCase):
         self.assertEqual(len(set(ids)), 3, ids)
         self.assertEqual(len({s["hook"] for s in (first, second, third)}), 3)
         self.assertEqual(len(first["giphy_queries"]), 3)
-        self.assertTrue(all(first["giphy_queries"]))
+        self.assertEqual([bool(q) for q in first["giphy_queries"]], [True, False, True],
+                         "가운데 컷은 지표 패널이라 GIPHY 를 쓰지 않는다")
 
     def test_threads_text_is_trimmed_on_line_boundary(self):
         long_issue = {"headline": "가" * 200, "hook_line": "", "url": ""}
@@ -248,6 +251,156 @@ class ContentTest(unittest.TestCase):
         text = content["threads"]["text"]
         self.assertLessEqual(len(text), sa.THREADS_TEXT_LIMIT)
         self.assertFalse(text.endswith("\n"))
+
+
+class SiteMentionTest(unittest.TestCase):
+    """사용자 지적: 본문과 링크에 claredex.com 이 여러 번 겹쳐 나왔다 — 글당 맨 마지막 1회만."""
+
+    def test_body_mentions_are_stripped_and_one_link_stays_last(self):
+        issue = sa.issues_from_market(MARKET, NOW)[0]
+        noisy = ["김프 +4.21%까지 왔습니다", "숫자는 claredex.com에서 3초마다 갱신됩니다",
+                 "https://www.claredex.com/?utm_source=threads", "",
+                 "자세한 지표는 claredex.com", "#클레어덱스 #비트코인"]
+        with mock.patch.object(sns_studio, "generate_threads_post",
+                               return_value={"lines": noisy, "format_id": "fact_reversal",
+                                             "format_name": "팩트체크", "weekday": "금"}):
+            content = sa.build_content(issue, MARKET, DAY)
+        for key in ("threads", "telegram"):
+            text = content[key]["text"]
+            self.assertEqual(text.count("claredex.com"), 1, text)
+            self.assertTrue(text.splitlines()[-1].startswith("https://www.claredex.com/"),
+                            "우리 링크는 맨 마지막 한 줄")
+            self.assertNotIn("숫자는", text.splitlines()[-1])
+            self.assertIn("#클레어덱스", text, "해시태그 브랜드는 남긴다")
+
+    def test_permalink_issue_links_the_post_itself(self):
+        issue = {"key": "post:1", "headline": "8-K 수시공시", "hook_line": "",
+                 "url": "https://www.sec.gov/x", "permalink": "https://www.claredex.com/p/12"}
+        content = sa.build_content(issue, MARKET, DAY)
+        self.assertIn("/p/12", content["threads"]["text"].splitlines()[-1])
+        self.assertIn("utm_source=telegram", content["telegram"]["text"].splitlines()[-1])
+        self.assertEqual(content["threads"]["text"].count("claredex.com"), 1)
+
+    def test_external_source_link_kept_in_body(self):
+        issue = {"key": "post:2", "headline": "연준 성명", "hook_line": "",
+                 "url": "https://www.federalreserve.gov/x"}
+        content = sa.build_content(issue, MARKET, DAY)
+        text = content["telegram"]["text"]
+        self.assertIn("federalreserve.gov", text)
+        self.assertEqual(text.count("claredex.com"), 1)
+
+
+class BreakingDecideTest(unittest.TestCase):
+    def test_bypass_limits_publishes_immediately(self):
+        blocked = sa.decide(state(count=2, last=NOW), now=NOW, market=MARKET)
+        forced = sa.decide(state(count=2, last=NOW), now=NOW, market=MARKET, bypass_limits=True)
+        self.assertEqual(blocked["reason"], "daily_limit")
+        self.assertTrue(forced["publish"], forced)
+
+    def test_blocked_topics_skip_the_indicator(self):
+        decision = sa.decide(state(count=0, last=NOW - timedelta(hours=6)), now=NOW,
+                             market=MARKET, blocked_topics=["fng", "kimp"])
+        self.assertTrue(decision["publish"])
+        self.assertEqual(decision["issue"]["topic"], "btc_move")
+        none_left = sa.decide(state(count=0, last=NOW - timedelta(hours=6)), now=NOW,
+                              market=MARKET, blocked_topics=["fng", "kimp", "btc_move"])
+        self.assertFalse(none_left["publish"])
+        self.assertEqual(none_left["reason"], "no_new_issue")
+
+    def test_gate_closed_skips_without_network(self):
+        with env(), tempfile.TemporaryDirectory() as tmp:
+            result = sa.run(market=MARKET, posts=[], now=NOW,
+                            state_path=Path(tmp) / "state.json", use_lock=False,
+                            gate={"mode": "wait", "reason": "after_hours",
+                                  "summary": "20:00 이후 — 일반 발행하지 않는다"})
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(result["reason"], "after_hours")
+        self.assertFalse(result["posted"])
+
+    def test_breaking_forces_video_and_three_channels(self):
+        calls = {}
+
+        def fake_threads(text):
+            calls["threads"] = text
+            return {"ok": True, "status": "published", "post_id": "th-1"}
+
+        def fake_telegram(text):
+            calls["telegram"] = text
+            return {"ok": True, "status": "published", "message_id": 7}
+
+        def fake_instagram(path, caption, **kw):
+            calls["instagram"] = caption
+            return {"ok": True, "status": "published", "media_id": "ig-1"}
+
+        def fake_video(issue, market, day, **kw):
+            calls["video"] = True
+            path = Path(kw.get("out_dir") or tmp) / "reel.mp4"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"0" * 4096)
+            return {"ok": True, "status": "rendered", "path": str(path), "caption": "캡션",
+                    "url": ig.public_video_url(path), "template_id": "insight_hybrid"}
+
+        crash = {"values": {"btc_krw": 65_000_000.0, "fng": 6},
+                 "items": [{"key": "btc_krw", "value": 65_000_000.0, "delta": -5.4},
+                           {"key": "fear_greed", "value": 6}]}
+        with env(THREADS_ACCESS_TOKEN="t", TELEGRAM_BOT_TOKEN="b", TELEGRAM_CHANNEL_ID="-100",
+                 INSTAGRAM_ACCESS_TOKEN="i", IG_USER_ID="178"), \
+                tempfile.TemporaryDirectory() as tmp:
+            result = sa.run(market=crash, posts=[], now=NOW, breaking=True,
+                            state_path=Path(tmp) / "state.json", use_lock=False, use_insight=False,
+                            gate={"mode": "breaking", "reason": "breaking_signal", "topic_used": [],
+                                  "breaking": {"headline": "BTC 5.40% 급락", "topic": "btc_move"}},
+                            publish_map={"threads": fake_threads, "telegram": fake_telegram,
+                                         "instagram": fake_instagram},
+                            render_video=fake_video, video_dir=Path(tmp) / "media")
+        self.assertTrue(result["posted"], result)
+        self.assertEqual(set(calls) >= {"threads", "telegram", "instagram", "video"}, True)
+        self.assertEqual(result["channels"]["instagram"]["status"], "published")
+
+
+class ReelsOnlyTest(unittest.TestCase):
+    """인사이트가 슬롯을 가져간 날에도 인스타 릴스는 이어서 올라간다(글은 두 번 나가지 않는다)."""
+
+    def test_reels_only_publishes_instagram_and_skips_text(self):
+        calls = {}
+
+        def fake_video(issue, market, day, **kw):
+            path = Path(tmp) / "reel.mp4"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"0" * 4096)
+            return {"ok": True, "status": "rendered", "path": str(path), "caption": "캡션",
+                    "url": ig.public_video_url(path), "template_id": "insight_hybrid",
+                    "giphy_ids": ["g-1"], "insight_id": "n-1"}
+
+        def fake_instagram(path, caption, **kw):
+            calls["instagram"] = (str(path), caption)
+            return {"ok": True, "status": "published", "media_id": "ig-9"}
+
+        with env(THREADS_ACCESS_TOKEN="t", TELEGRAM_BOT_TOKEN="b", TELEGRAM_CHANNEL_ID="-100",
+                 INSTAGRAM_ACCESS_TOKEN="i", IG_USER_ID="178"), \
+                tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "state.json"
+            state = sa.empty_state()
+            state["date"] = NOW.date().isoformat()
+            sa.save_state(state, state_path)
+            result = sa.run(market=MARKET, posts=[], now=NOW, state_path=state_path,
+                            use_lock=False, reels_only=True,
+                            insight={"id": "n-1", "title": "고래 예치금 감소",
+                                     "summary": {"title": "고래 예치금 감소", "lines": ["9월 이후 68.6% 감소"],
+                                                 "takeaway": "방향이 먼저", "hook_lines": ["고래가 빼고 있다"]}},
+                            publish_map={"threads": lambda text: calls.setdefault("threads", text),
+                                         "telegram": lambda text: calls.setdefault("telegram", text),
+                                         "instagram": fake_instagram},
+                            render_video=fake_video, video_dir=Path(tmp) / "media")
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertTrue(result["posted"], result)
+        self.assertTrue(result.get("reels_only"))
+        self.assertIn("instagram", calls)
+        self.assertNotIn("threads", calls, "릴스만 올리는 경로는 글을 다시 쓰지 않는다")
+        self.assertNotIn("telegram", calls)
+        self.assertEqual(saved["count"], 0, "텔레그램·쓰레드 횟수는 인사이트가 이미 셌다")
+        self.assertEqual(saved["recent_giphy_ids"], ["g-1"])
+        self.assertEqual(saved["history"][-1]["kind"], "reel")
 
 
 class DryRunTest(unittest.TestCase):

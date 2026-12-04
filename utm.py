@@ -16,6 +16,7 @@ SNS·블로그에서 우리 사이트로 오는 링크에 utm_source 가 붙어 
 """
 from __future__ import annotations
 
+import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import config
@@ -88,3 +89,69 @@ def source_for(channel: str) -> str:
     """채널 이름을 utm_source 값으로 정규화한다(모르는 채널은 소문자 그대로)."""
     key = str(channel or "").strip().lower()
     return CHANNEL_SOURCES.get(key, key)
+
+
+# ------------------------------------------------------------- 사이트 언급은 1회만
+# 사용자 지적(2026-12-04): 본문과 링크에 claredex.com 이 여러 번 겹쳐 나오고
+# "숫자는 claredex.com에서 3초마다 갱신됩니다" 같은 문장이 매번 붙었다.
+# 규칙: 본문에서는 주소·브랜드 언급을 지우고, 글 맨 마지막에 링크 1개만 남긴다.
+SITE_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?claredex\.com(?:/[^\s)\]}>\"']*)?",
+                         re.IGNORECASE)
+BRAND_RE = re.compile(r"(?<![#\w])클레어덱스(?:\s*\.?com)?", re.IGNORECASE)
+_TRAILING_PUNCT = " 	,·-—:/|()[]"
+
+
+def count_site_mentions(text: str) -> int:
+    """본문에 나온 claredex.com 언급 수(링크 포함)."""
+    return len(SITE_URL_RE.findall(str(text or "")))
+
+
+def strip_site_mentions(text: str) -> str:
+    """본문에서 우리 주소·브랜드 언급을 걷어낸다(해시태그 #클레어덱스 는 남긴다).
+
+    주소가 섞인 줄은 통째로 버린다 — "숫자는 claredex.com에서 3초마다 갱신됩니다" 처럼
+    주소를 빼면 "숫자는 에서 3초마다…" 로 깨지는 CTA 줄을 남기지 않기 위해서다.
+    """
+    kept: list[str] = []
+    for raw in str(text or "").split("\n"):
+        line = raw.rstrip()
+        if SITE_URL_RE.search(line):
+            continue
+        if BRAND_RE.search(line):
+            line = BRAND_RE.sub("", line)
+            line = re.sub(r"\s{2,}", " ", line).strip(_TRAILING_PUNCT)
+            if len(re.sub(r"[^0-9A-Za-z가-힣]", "", line)) < 2:
+                continue
+        kept.append(line)
+    text = "\n".join(kept)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def one_link(lines, link: str = "", *, tail=(), limit: int | None = None) -> str:
+    """본문 줄 + (해시태그 같은 tail) + 맨 마지막 링크 1개로 글을 조립한다.
+
+    본문에 섞인 주소·브랜드 언급은 먼저 지우고, 링크는 마지막에 한 번만 붙인다.
+    `limit`(글자 수)을 넘으면 뒤쪽 본문 줄부터 덜어낸다 — 링크·tail 은 남긴다.
+    """
+    body = [strip_site_mentions(str(x)) for x in (lines or [])]
+    while body and not body[0].strip():
+        body.pop(0)
+    while body and not body[-1].strip():
+        body.pop()
+    tail_lines = [strip_site_mentions(str(x)) for x in (tail or [])]
+    tail_lines = [x for x in tail_lines if x.strip()]
+    link = str(link or "").strip()
+
+    def assemble(rows: list[str]) -> str:
+        parts = list(rows)
+        if tail_lines:
+            parts += [""] + tail_lines
+        if link:
+            parts += ["", link]
+        return "\n".join(parts).strip()
+
+    text = assemble(body)
+    while limit and len(text) > limit and len(body) > 1:
+        body = body[:-1]
+        text = assemble(body)
+    return text

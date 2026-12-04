@@ -222,12 +222,16 @@ python3 sns_studio.py week --market cache          # 7일치 한 번에
 1. **템플릿 15종 로테이션** — `REELS_TEMPLATES`. 요일 하나로 고정하지 않고
    시장 상태(공포탐욕·김프·급변) + 최근 사용 이력(`recent_reel_templates`)으로 고른다.
    → 같은 날 두 번 돌려도 후킹·씬·템플릿이 겹치지 않는다.
-2. **움직이는 밈 3컷 (각 3.0초)** — `giphy_clips.py`
+2. **움직이는 밈 2컷 + 실제 지표 패널 1컷 (각 3.0초)** — `giphy_clips.py` · `sns_studio.render_indicator_panel`
    - `assets/memes/giphy_cache/<GIPHY ID>.mp4` 에 캐시. `recent_giphy_ids` 로 연속 재사용 금지.
    - GIPHY 공식 API 키(`GIPHY_API_KEY`)가 있으면 API, 없으면 giphy.com 검색 페이지에서
      클립 ID 를 뽑아 `i.giphy.com/<id>.mp4` 로 내려받는다 — 키 없이도 동작.
    - 클립은 ffmpeg 로 1080×1080 프레임(15fps)으로 미리 구워 `data/sns_assets/giphy_frames/` 에 캐시.
-     정사각에 가까운 클립은 꽉 채우고, 가로로 긴 클립은 원본 비율 유지 + 블러 여백(자막·인물 안 잘림).
+   - **가운데 컷은 정적 요약 카드가 아니라 실제 지표 패널**이다 (2026-12-04 사용자 지적:
+     "정적 요약 카드를 그대로 인용하지 말고 실제 지표를 줌인해라"). 업비트 30분봉 12시간
+     가격 차트 + 현재가·변동률 + 공포탐욕·김프·롱숏 타일을 실수치로 그리고, 컷이 흐르는 동안
+     핵심 숫자(변동률) 쪽으로 천천히 줌인하면서 **빨간 밑줄·빨간 강조선**을 긋는다
+     (`_draw_emphasis` · 줌 1.0→1.12 · 0.25초부터 0.45초 동안 자라남).
    - GIPHY 가 막히면 `assets/memes/*.jpg`(정지 밈 24종) → Gemini/AI 이미지 → 자체 생성 밈 카드 순으로 폴백.
 3. **씬 위 POV 라벨** — `나` · `내 친구` · `내 계좌` 같은 흰 라운드 박스 라벨을 밈 위에 얹는다
    (히트 릴스 51.5만/41.1만/25.4만 회 형식). 캡션 바와 겹치지 않는 위치에만 놓는다.
@@ -237,17 +241,45 @@ python3 sns_studio.py week --market cache          # 7일치 한 번에
 5. **하단 펀치라인 세이프존** — `공포탐욕 12 · 롱 73% · 김프 +1.02%` + 한 문장을
    `y ≤ h − 0.10h`(인스타 하단 UI 바 위)에 맞춘다. 자리가 모자라면 폰트 → 브랜드 순으로 줄인다.
 6. **오디오** — 120BPM 다크 신스 비트(킥·햇·서브베이스·패드, 펀치 임팩트) → AAC 160k.
+   `ELEVENLABS_API_KEY` 가 있으면 후킹·펀치라인을 나레이션으로 읽어 비트 위에 낮게 믹스한다
+   (`ELEVENLABS_VOICE_ID` 기본 `21m00Tcm4TlvDq8ikWAM`, `ELEVENLABS_MODEL_ID` 기본
+   `eleven_multilingual_v2`, 나레이션을 끄려면 `SNS_REELS_VOICE=0`). 키가 없거나 호출이 실패하면
+   조용히 비트만 쓰고 `info["voice"]` 에 이유를 남긴다.
    `audio_levels`(`max_db`/`mean_db`)로 실제 음량을 재서 무음 릴스(🔇)를 막는다.
 7. **알고리즘 길이** — 9.0초 · 3컷 × 3.0초 · 30fps · `+faststart` (완주율·반복재생 목표).
 
 - 한글은 `NotoSansCJKkr`(없으면 시스템 한글 폰트)로만 그린다. 폰트를 못 찾으면 렌더를 중단한다.
 - ffmpeg 는 `SNS_FFMPEG` → `imageio_ffmpeg` 바이너리 → `PATH` 순으로 찾는다.
-- 렌더 결과의 `scene_sources` 가 씬별로 `giphy` | `meme` | `cli` | `gemini_api` | `fallback` 을 알려준다.
+- 렌더 결과의 `scene_sources` 가 씬별로 `giphy` | `indicator` | `meme` | `cli` | `gemini_api` | `fallback` 을 알려준다.
 - 밈 자산 갱신: `python3 tools/fetch_memes.py` (없는 것만) — `assets/memes/` 에 파일을 직접 넣어도 된다.
 
 ```bash
 python3 sns_studio.py reels --date 2026-12-01 --market live \
   --out ../downloads/claredex_reels_20261201.mp4
+```
+
+## SNS 발행 게이트 (`sns_schedule.py`) — 하루 랜덤 2슬롯 · 20시 마감 · 긴급속보 3채널
+
+사용자 지적(2026-12-04): "12:02에 인사이트와 오토파일럿이 동시에 나갔고, 저녁 8시 이후에도
+같은 지표를 두 번 말했다. 큰 급변은 그때 텔레그램+쓰레드+릴스로 바로 나가야 한다."
+
+| 규칙 | 값 |
+|---|---|
+| 일반 발행 창 | 09:00~20:00 KST · 날짜별 **랜덤 2슬롯**(최소 3시간 간격, `data/sns_schedule.json` 에 고정) |
+| 20:00 이후 | 일반 발행 없음 (`after_hours`) — 긴급속보만 |
+| 한 슬롯 | 한 건 — `insights_collector` 가 먼저 시도하고, 못 올리면 `sns_autopilot` 이 이어받는다 |
+| 쿨다운 | 두 모듈 합산 `SNS_PUBLISH_COOLDOWN_HOURS` (기본 **3시간**) |
+| 지표 중복 | 공포탐욕·김프·청산·BTC/ETH 급등락 등 같은 키는 **하루 한 번** (`topic_of`) |
+| 긴급속보 | BTC/ETH **±5%**(`SNS_BREAKING_MOVE_PCT`) · 김프 ±5% · 긴급 키워드 S급 속보 → 슬롯·시간 무시하고 **텔레그램+쓰레드+인스타 릴스 즉시 동시** (같은 이슈 키는 다시 안 올림) |
+| 주소 표기 | 본문의 `claredex.com`·브랜드 문구는 지우고 **글 맨 마지막 링크 1개만** (`utm.one_link`) |
+
+`collector.py` 는 매 수집 주기마다 `sns_schedule.run_cycle()` 하나만 부른다 — 두 모듈이
+같은 사이클에 겹쳐 나가는 일이 없다. 슬롯은 발행 전에 원장에 먼저 예약(`claim`)되고, 실패하면
+`release` 로 되돌려 유예 시간(기본 60분) 안의 다음 실행이 다시 시도한다.
+
+```bash
+python3 sns_schedule.py status        # 오늘 슬롯·사용 여부·판정
+python3 sns_schedule.py plan --date 2026-12-04
 ```
 
 ## SNS 오토파일럿 (`sns_autopilot.py`) — 속보에 맞춘 하루 최대 2회 유동 발행
@@ -269,6 +301,7 @@ python3 sns_studio.py reels --date 2026-12-01 --market live \
 > 텔레그램·쓰레드는 **`insights_collector` 발행분과 합산해 하루 2건**이다. 이미 찼으면 두 채널만
 > `skipped (daily_limit)` 로 건너뛰고, **인스타 릴스는 자기 상한(2건·4시간)대로 계속 올린다.**
 > `python3 sns_autopilot.py status` 의 `텔레그램·쓰레드 합산` 줄이 그 값이다.
+> 실제 발행 시각은 `sns_schedule.py` 의 랜덤 2슬롯이 정한다(위 게이트 참고).
 
 발행이 하나도 성공하지 못하면(네트워크·토큰 오류) 일일 횟수를 소모하지 않고 다음 실행에서 다시 시도한다.
 같은 순간 두 실행이 겹치면 `data/sns_autopilot.lock` 으로 한 번만 발행한다.
@@ -289,6 +322,7 @@ python3 sns_studio.py reels --date 2026-12-01 --market live \
   - `IG_GRAPH_BASE` 를 설정하면 둘 다 무시하고 그 주소를 쓴다 (버전까지 포함, 끝 `/` 는 제거). 예) `IG_GRAPH_BASE=https://graph.instagram.com/v21.0`
   - IG 토큰을 `graph.facebook.com` 으로 보내면 `code 190 · Invalid OAuth access token - Cannot parse access token` 이 난다.
 - MP4 생성은 인스타 자격증명이 있을 때만 한다 (`SNS_AUTOPILOT_VIDEO=always` 면 채널과 무관하게 생성).
+  **긴급속보(BTC/ETH ±5% 등)는 자격증명과 무관하게 항상 렌더**해 두고, 인스타 토큰이 있으면 바로 올린다.
 
 ```bash
 python3 sns_autopilot.py status                 # 오늘 횟수·쿨다운·채널 준비 상태

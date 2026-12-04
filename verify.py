@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import config
@@ -3922,6 +3922,172 @@ def static_checks() -> None:
     js_syntax_check(index_html, "index.html")
 
 
+def schedule_checks() -> None:
+    """SNS 발행 게이트 — 랜덤 2슬롯 · 20시 마감 · 지표 중복 · 긴급속보 3채널 (2026-12-04)."""
+    print("\n── 6-2. SNS 발행 게이트 — 랜덤 2슬롯 · 20시 마감 · 긴급속보 3채널 ──")
+    import random
+    import sns_schedule as sc  # noqa: E402
+    import sns_autopilot as sa  # noqa: E402
+
+    day = config.now_kst().date()
+
+    def kst(hour: int, minute: int = 0) -> datetime:
+        return datetime(day.year, day.month, day.day, hour, minute, tzinfo=config.KST)
+
+    bad = []
+    for offset in range(30):
+        slots = sc.random_slots(day + timedelta(days=offset), rng=random.Random(offset))
+        minutes = sorted(int(a) * 60 + int(b) for a, b in (s.split(":") for s in slots))
+        if len(minutes) != 2 or minutes[0] < 9 * 60 or minutes[-1] > 20 * 60 \
+                or minutes[1] - minutes[0] < 180:
+            bad.append(slots)
+    check(not bad, "하루 랜덤 2슬롯 — 09:00~20:00 사이, 최소 3시간 간격(30일 표본)",
+          str(bad[:2]) if bad else "30일 모두 통과")
+
+    market = {"values": {"btc_krw": 79_924_000.0, "fng": 12, "kimp_pct": 4.21},
+              "items": [{"key": "btc_krw", "value": 79_924_000.0, "delta": -3.5},
+                        {"key": "fear_greed", "value": 12},
+                        {"key": "kimchi_premium", "value": 4.21}]}
+    crash = {"values": dict(market["values"], btc_krw=65_000_000.0),
+             "items": [{"key": "btc_krw", "value": 65_000_000.0, "delta": -5.4},
+                       {"key": "fear_greed", "value": 12}]}
+    saved_env = {name: os.environ.get(name) for name in (
+        "SNS_SCHEDULE_STATE_FILE", "SNS_AUTOPILOT_STATE_FILE", "INSIGHTS_SEEN_FILE")}
+    with tempfile.TemporaryDirectory(prefix="claredex-schedule-") as tmp:
+        state_path = Path(tmp) / "schedule.json"
+        os.environ["SNS_SCHEDULE_STATE_FILE"] = str(state_path)
+        os.environ["SNS_AUTOPILOT_STATE_FILE"] = str(Path(tmp) / "autopilot.json")
+        os.environ["INSIGHTS_SEEN_FILE"] = str(Path(tmp) / "seen.json")
+        try:
+            state = sc.load_state(state_path)
+            state["days"][day.isoformat()] = {"slots": ["10:00", "15:00"], "used": []}
+            sc.save_state(state, state_path)
+
+            inside = sc.evaluate(now=kst(10, 5), market=market, path=state_path)
+            outside = sc.evaluate(now=kst(12, 30), market=market, path=state_path)
+            evening = sc.evaluate(now=kst(20, 30), market=market, path=state_path)
+            check(inside["mode"] == "general" and outside["reason"] == "no_slot"
+                  and evening["reason"] == "after_hours",
+                  "일반 발행은 슬롯 안에서만 · 20:00 이후에는 하지 않는다",
+                  f"10:05 {inside['mode']} · 12:30 {outside['reason']} · 20:30 {evening['reason']}")
+
+            sc.record(kst(10, 6), owner="insights", kind="general", slot=0, topic="kimp",
+                      headline="김치프리미엄 +4.21%",
+                      channels={"threads": "published"}, path=state_path)
+            repeat = sc.evaluate(now=kst(15, 2), market=market, path=state_path)
+            blocked = sa.decide(sa.empty_state(), now=kst(15, 2), market=market,
+                                blocked_topics=["kimp", "fng"])
+            sc.record(kst(15, 3), owner="autopilot", kind="general", slot=1, topic="fng",
+                      channels={"threads": "published"}, path=state_path)
+            capped = sc.evaluate(now=kst(15, 4), market=market, path=state_path)
+            check(sc.topic_used(kst(12, 0), "kimp", state_path)
+                  and blocked.get("issue", {}).get("topic") == "btc_move"
+                  and repeat["count"] == 1
+                  and capped["count"] == 2 and capped["reason"] == "daily_limit",
+                  "같은 지표(김프)는 하루 한 번 · 일반 발행은 하루 2건",
+                  f"지표 재사용 차단 → {blocked.get('issue', {}).get('topic')} · {capped['count']}/2")
+
+            signal = sc.breaking_signal(crash, [], kst(23, 10))
+            night = sc.evaluate(now=kst(23, 10), market=crash, path=state_path)
+            slow = sc.breaking_signal(market, [], kst(2, 0))
+            check(signal is not None and night["mode"] == "breaking" and slow is None,
+                  "긴급속보는 ±5% 급변만 — 밤 11시에도 슬롯·20시 제한을 건너뛴다",
+                  (signal or {}).get("headline", "없음"))
+        finally:
+            for name, value in saved_env.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+    # 긴급속보 = 텔레그램+쓰레드+릴스 즉시 (인사이트는 건너뛴다)
+    with tempfile.TemporaryDirectory(prefix="claredex-breaking-") as tmp:
+        path = Path(tmp) / "schedule.json"
+        state = sc.load_state(path)
+        state["days"][day.isoformat()] = {"slots": ["10:00", "15:00"], "used": []}
+        sc.save_state(state, path)
+        calls: list[str] = []
+        seen: dict = {}
+
+        def fake_autopilot(**kwargs):
+            calls.append("autopilot")
+            seen.update(kwargs)
+            return {"ok": True, "posted": True, "issue": {"headline": "BTC 5.40% 급락"},
+                    "channels": {"telegram": "published", "threads": "published",
+                                 "instagram": "published"}, "summary": "3채널 발행"}
+
+        original_insights, original_autopilot = sc._run_insights, sc._run_autopilot
+        sc._run_insights = lambda **kwargs: calls.append("insights") or {"published": False}
+        sc._run_autopilot = fake_autopilot
+        try:
+            result = sc.run_cycle(market=crash, posts=[], now=kst(23, 10), path=path)
+        finally:
+            sc._run_insights, sc._run_autopilot = original_insights, original_autopilot
+        entries = sc.load_state(path)["days"][day.isoformat()]["used"]
+        check(result["published"] and calls == ["autopilot"] and seen.get("breaking") is True
+              and entries and set(entries[-1]["channels"]) == {"telegram", "threads", "instagram"},
+              "긴급속보 — 인사이트는 건너뛰고 텔레그램+쓰레드+릴스를 즉시 동시 발행",
+              f"{calls} · {sorted((entries[-1]['channels'] if entries else {}))}")
+
+    # 같은 지표 반복 차단 + 주소 1회 — 두 모듈 본문 공통
+    issue = {"key": "shock:kimp_high:2026-12-04", "headline": "김치프리미엄 +4.21%",
+             "hook_line": "지금 김프 +4.21%", "url": config.WEB_URL}
+    content = sa.build_content(issue, market, day)
+    texts = (content["threads"]["text"], content["telegram"]["text"])
+    check(all(text.count("claredex.com") == 1 for text in texts)
+          and all(text.splitlines()[-1].startswith("https://www.claredex.com/") for text in texts),
+          "본문에 claredex.com 은 1회 — 맨 마지막 링크 하나만",
+          " · ".join(str(text.count("claredex.com")) for text in texts))
+
+    # 릴스 — 밈 2컷 + 실제 지표 패널(줌인·빨간 밑줄)
+    import sns_studio as studio  # noqa: E402
+
+    with tempfile.TemporaryDirectory(prefix="claredex-reel-frame-") as tmp:
+        script = studio.build_reels_script(day, market)
+        script["scenes"][1].update(studio.indicator_scene(
+            dict(market, values=dict(market["values"], btc_delta_pct=-4.06)),
+            headline="비트코인 급락", out_dir=Path(tmp), stem="verify", fetch=False))
+        from PIL import Image as _Image  # noqa: E402
+
+        blank = Path(tmp) / "blank.png"
+        _Image.new("RGB", (270, 270), (18, 20, 26)).save(blank, "PNG")
+        sources = []
+        for scene in script["scenes"]:
+            if scene.get("panel_path"):
+                sources.append(studio._MediaSource(
+                    {"kind": "image", "path": scene["panel_path"], "fit": "panel"}, scene))
+            else:
+                sources.append(studio._MediaSource(
+                    {"kind": "image", "path": str(blank), "fit": "cover"}, scene))
+        fonts = {"bold": studio._font(18), "base": studio._font(14)}
+        layout = studio.reels_layout((270, 480))
+        top, bottom = layout["top_h"], layout["top_h"] + layout["scene_h"]
+
+        def longest_red(frame) -> int:
+            img = frame.convert("RGB")
+            best = run = 0
+            for y in range(top, bottom):
+                for x in range(img.size[0]):
+                    r, g, b = img.getpixel((x, y))
+                    if r > 200 and g < 90 and b < 90:
+                        run += 1
+                        best = max(best, run)
+                    else:
+                        run = 0
+            return best
+
+        before = studio._render_frame(1.12, script, sources, 3.0, (270, 480), fonts, punch_at=2.0)
+        before_source = sources[1]
+        before_box = before_source.last_box
+        after = studio._render_frame(1.95, script, sources, 3.0, (270, 480), fonts, punch_at=2.0)
+        after_box = before_source.last_box
+        early_run, late_run = longest_red(before), longest_red(after)
+    check(early_run < 25 < late_run and before_box and after_box
+          and after_box[2] < before_box[2] - 1,
+          "지표 패널 — 시간이 흐르면 핵심 숫자로 줌인하며 빨간 밑줄이 그어진다",
+          f"줌 {before_box[2]:.0f}→{after_box[2]:.0f}px · 빨간줄 {early_run}→{late_run}px")
+
+
 def insights_checks() -> None:
     print("\n── 6-1. 온체인 인사이트 — 2소스 수집 · 출처 비공개 · 즉시 발행 ──")
     import insights_collector as ic  # noqa: E402
@@ -4094,14 +4260,36 @@ def insights_checks() -> None:
         item.summary = sample.summary
         script = sns_studio.build_insight_reels_script(item.as_dict(), None, {"values": {"fng": 12}})
         labels = [label["text"] for label in script["scenes"][0]["labels"]]
-        check(len(script["scenes"]) == 3 and script["scenes"][1]["chart_path"] == str(chart)
+        check(len(script["scenes"]) == 3
+              and not any(scene.get("chart_path") for scene in script["scenes"])
+              and bool(script["scenes"][1].get("panel"))
               and labels == ["내 계좌"] and script["scenes"][2]["labels"][0]["text"] == "나",
-              "릴스 대본 — 밈·차트·밈 3컷 + 나/내 계좌 라벨(2컷은 자체 카드)", "/".join(
-                  [scene["giphy_query"] or "차트" for scene in script["scenes"]]))
+              "릴스 대본 — 밈·실제 지표 패널·밈 3컷, 정적 요약 카드는 쓰지 않는다", "/".join(
+                  [scene["giphy_query"] or "지표 패널" for scene in script["scenes"]]))
         check(ic.source_leaks(script["caption"] + script["hook"]) == [],
               "릴스 캡션·후킹에도 출처 0건", script["template_id"])
+        check(script["caption"].count("claredex.com") == 1,
+              "릴스 캡션의 우리 주소는 1회만", f"{script['caption'].count('claredex.com')}회")
 
-        # GIPHY 연동 — 인사이트 릴스도 1·3컷은 GIPHY 움직이는 밈, 2컷은 자체 카드.
+        # 실제 지표 패널 — 숫자는 실수치, 핵심 숫자에 빨간 밑줄 좌표가 붙는다.
+        with tempfile.TemporaryDirectory(prefix="claredex-panel-") as panel_dir:
+            panel = sns_studio.render_indicator_panel(
+                {"values": {"btc_krw": 79_924_000.0, "btc_delta_pct": -4.06, "fng": 12.0,
+                            "kimp_pct": 4.21, "long_pct": 71.0}},
+                headline="비트코인, 전일 대비 4%대 급락",
+                out_path=Path(panel_dir) / "panel.png",
+                series=[80_200_000, 79_900_000, 79_500_000, 79_100_000, 78_700_000],
+                fetch=False)
+            from PIL import Image as _Image  # noqa: E402
+
+            with _Image.open(panel["path"]) as panel_image:
+                panel_size = panel_image.size
+        check(panel_size == (1080, 1080) and bool(panel.get("highlight"))
+              and "7,992" in panel["caption"] and len(panel.get("tiles") or []) >= 2,
+              "지표 패널 — 실수치(7,992만원·-4.06%)·차트·지표 타일 + 빨간 밑줄 좌표",
+              panel["caption"])
+
+        # GIPHY 연동 — 인사이트 릴스도 1·3컷은 GIPHY 움직이는 밈, 2컷은 실제 지표 패널.
         import inspect  # noqa: E402
 
         with_recent = sns_studio.build_insight_reels_script(
@@ -4115,15 +4303,13 @@ def insights_checks() -> None:
               and bool(script["scenes"][0]["giphy_query"])
               and bool(script["scenes"][2]["giphy_query"])
               and not script["scenes"][1]["giphy_query"],
-              "GIPHY 우선 — 1·3컷 움직이는 밈(GIPHY) + 2컷 자체 카드, 최근 클립은 다시 안 쓴다",
+              "GIPHY 우선 — 1·3컷 움직이는 밈(GIPHY) + 2컷 실수치 지표 패널, 최근 클립은 다시 안 쓴다",
               f"기본 giphy={giphy_default} · 최근 클립 {len(with_recent['recent_giphy_ids'])}개 전달")
 
     collector_text = (config.BASE_DIR / "collector.py").read_text(encoding="utf-8")
-    check("insights_collector.check_and_publish" in collector_text
-          and "SNS_INSIGHTS_ENABLED" in collector_text
-          and collector_text.index("insights_collector.check_and_publish")
-          < collector_text.index("sns_autopilot.run"),
-          "collector.py — 매 수집 주기마다 인사이트 확인·발행(릴스보다 먼저)")
+    check("sns_schedule.run_cycle" in collector_text and "SNS_INSIGHTS_ENABLED" in collector_text,
+          "collector.py — SNS 발행은 통합 게이트(sns_schedule.run_cycle) 한 번으로")
+    schedule_checks()
     dockerfile = (config.BASE_DIR / "Dockerfile").read_text(encoding="utf-8")
     check("insights_collector.py" in dockerfile and "/app/public/media/insights" in dockerfile,
           "Dockerfile — 새 모듈 COPY · 공개 미디어 디렉터리")
