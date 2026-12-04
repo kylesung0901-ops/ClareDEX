@@ -70,7 +70,7 @@
 .claredex-install__mark i{width:12px;height:12px;background:#f2c94c;transform:rotate(45deg);border-radius:1px}
 .claredex-install__copy{flex:1 1 auto;min-width:0}
 .claredex-install__title{display:block;font-weight:700;font-size:13.5px;letter-spacing:-.01em}
-.claredex-install__sub{display:block;margin-top:2px;color:#c7d0e0;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.claredex-install__sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-top:2px;color:#c7d0e0;font-size:11.5px;line-height:1.35;overflow:hidden}
 .claredex-install__actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
 .claredex-install__go{border:0;border-radius:9px;background:#f2c94c;color:#0b1120;font-weight:800;font-size:12.5px;padding:9px 14px;cursor:pointer}
 .claredex-install__go:disabled{opacity:.6}
@@ -136,7 +136,7 @@
   function offerPush() {
     const status = pushStatus();
     if (!status || !status.supported || status.permission === "granted") { hide(); return; }
-    setCopy("잠금화면 알림까지 켤까요?", "잠금화면에서 속보를 바로 받습니다", "알림 켜기");
+    setCopy("잠금화면 알림까지 켤까요?", "속보를 잠금화면에서 받습니다", "알림 켜기");
     show();
   }
 
