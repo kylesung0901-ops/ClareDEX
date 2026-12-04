@@ -2171,6 +2171,7 @@ ALERT_STATUS_LABELS = {
     "test_mode": "테스트 발송",
     "failed": "발송 실패",
     "quiet_hours": "야간 보류",
+    "no_subscription": "푸시 미연결",
 }
 ALERT_EMPTY_TEXT = "아직 발송된 알림이 없습니다 — 조건이 감지되면 3초 안에 도착합니다"
 
@@ -4033,12 +4034,14 @@ def queued_digest_groups(conn: sqlite3.Connection, since_iso: str) -> list[dict[
 
 def mark_digest_sent(conn: sqlite3.Connection, ids: list[int], status: str = "digest_sent",
                      delivered_at: str | None = None) -> int:
+    """아침 묶음 행의 상태를 바꾼다 — 실제로 나간(digest_sent) 때만 발송 시각을 채운다."""
     if not ids:
         return 0
     placeholders = ",".join("?" for _ in ids)
+    stamp = delivered_at if status == "digest_sent" else None
     cur = conn.execute(
         f"UPDATE alert_deliveries SET status = ?, delivered_at = ? WHERE id IN ({placeholders})",
-        [status, delivered_at or config.iso_kst(), *[int(i) for i in ids]],
+        [status, stamp, *[int(i) for i in ids]],
     )
     conn.commit()
     return int(cur.rowcount or 0)

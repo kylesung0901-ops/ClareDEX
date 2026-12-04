@@ -345,10 +345,20 @@ class DeliveryModeTest(unittest.TestCase):
         _tmp_db(self)
         self.phone = "01077778888"
         self.sent: list[tuple[str, str]] = []
+        self.pushes: list[dict] = []
 
     def _send(self, phone, text):
         self.sent.append((phone, text))
         return {"ok": True, "sent": True, "mode": "stub"}
+
+    def _push_send(self, sub, payload):
+        """웹 푸시 발송 스텁 — 문자(SMS)는 이제 쓰지 않는다."""
+        self.pushes.append(payload)
+        return {"ok": True, "status": 201, "expired": False, "error": None}
+
+    def _subscribe(self, conn) -> None:
+        db.save_push_subscription(conn, endpoint="https://push.example.com/digest",
+                                  p256dh="p" * 64, auth="a" * 16, user_phone=self.phone)
 
     def _member(self, conn, **prefs):
         user = db.upsert_user(conn, email=None, phone=self.phone, phone_verified=True,
@@ -366,6 +376,7 @@ class DeliveryModeTest(unittest.TestCase):
         day = datetime(2026, 12, 2, 10, 0, tzinfo=config.KST)
         with db.session() as conn:
             user = self._member(conn, delivery_mode="daily_digest", sms_enabled=True)
+            self._subscribe(conn)
             self._rule(conn)
             result = collector.evaluate_market_alerts(conn, hit, send_fn=self._send, now=day)
             self.assertEqual(result["sent"], 0)
@@ -376,9 +387,9 @@ class DeliveryModeTest(unittest.TestCase):
             self.assertEqual(len(group[0]["items"]), 1)
             # 아침 08:00 에 한 통으로 나간다
             morning = day.replace(hour=8, minute=5)
-            sent = collector.dispatch_daily_digests(conn, now=morning, send_fn=self._send)
+            sent = collector.dispatch_daily_digests(conn, now=morning, send_fn=self._push_send)
             self.assertEqual(sent["sent"], 1)
-            self.assertIn("아침 요약", self.sent[0][1])
+            self.assertTrue(self.pushes and "아침 요약" in self.pushes[0]["title"], self.pushes)
             self.assertEqual(db.queued_digest_groups(conn, config.iso_kst(morning - timedelta(hours=24))), [])
             self.assertEqual(db.member_delivery_mode(conn, self.phone), "daily_digest")
             self.assertEqual(int(user["id"]) > 0, True)
@@ -389,9 +400,9 @@ class DeliveryModeTest(unittest.TestCase):
             db.queue_digest_delivery(conn, phone=self.phone, channel="sms", kind="breaking",
                                      detail="[S] 테스트 속보")
             result = collector.dispatch_daily_digests(conn, now=datetime(2026, 12, 2, 14, 0, tzinfo=config.KST),
-                                                      send_fn=self._send)
+                                                      send_fn=self._push_send)
         self.assertEqual(result["skipped"], "not_window")
-        self.assertEqual(self.sent, [])
+        self.assertEqual(self.pushes, [])
 
     def test_custom_quiet_window(self) -> None:
         hit = {"values": {"kimchi_premium": 3.42, "fear_greed": 50, "long_pct": 55.0}}
@@ -528,7 +539,7 @@ class StaticMarkupTest(unittest.TestCase):
                        "미래를 예측하지 않습니다", "아침 브리핑 받기",
                        "실시간", "하루 한 번", "조용 시간", "텔레그램 연결"):
             self.assertIn(needle, html, needle)
-        self.assertIn("assets/track.js?v=20261203v51", html)
+        self.assertIn("assets/track.js?v=20261204v55", html)
 
     def test_home_and_signup_and_admin(self) -> None:
         home = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")

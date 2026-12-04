@@ -127,11 +127,8 @@ WATCHLIST_ASSET_TAGS = {
     "코스피": ["코스피", "KOSPI", "KRX"],
     "연준·금리": ["연준", "금리", "FOMC", "CPI", "PCE"],
 }
-# 문자 앞머리·링크. 한 통(SMS 90바이트)에 들어가는 길이로 자릅니다.
-BREAKING_ALERT_SMS_LABELS = {"S": "S긴급", "A": "A주요"}
+# 속보 등급 표기 — 푸시 제목과 '내 알림' 이력에 쓴다(문자 발송은 없다).
 BREAKING_ALERT_API_LABELS = {"S": "S긴급 속보", "A": "A주요 속보"}
-BREAKING_ALERT_LINK = "claredex.com/#post-{id}"
-BREAKING_ALERT_MAX_BYTES = 90
 BREAKING_ALERT_LEVELS = ("S", "A")
 
 
@@ -194,7 +191,7 @@ def iso_kst(dt: datetime | None = None) -> str:
 
 
 def breaking_alert_label(importance: str | None) -> str:
-    """속보 문자 제목 — S 는 'S긴급 속보', A 는 'A주요 속보'."""
+    """속보 등급 표기 — S 는 'S긴급 속보', A 는 'A주요 속보'(푸시 제목·알림 이력)."""
     return BREAKING_ALERT_API_LABELS.get(str(importance or "").upper(), "속보")
 
 

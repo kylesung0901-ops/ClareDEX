@@ -4,6 +4,8 @@
   · 인증번호 6자리는 소금(salt) + SHA-256 해시로만 DB 에 저장한다.
   · 5분 만료 · 5회 입력 제한 · 재발송 30초 대기 · 10분에 6회 발송 제한.
   · 이메일은 SMTP 또는 Resend, 문자는 Solapi·Aligo·CoolSMS 를 .env 자격증명이 있을 때만 쓴다.
+  · 문자(SMS)는 **본인인증 번호(OTP) 전용**이다. 속보·비상벨·일정·시세 같은 회원 알림은
+    문자로 보내지 않는다(웹 푸시 push_service · 설정된 경우 텔레그램 사본만). send_sms 는 issue() 만 부른다.
   · 자격증명이 없으면 "보냈다"고 말하지 않는다. delivery_mode="unconfigured" 와 함께
     화면에서 확인할 수 있는 테스트용 인증번호(preview_code)를 돌려주고 그 사실을 문구로 알린다.
   · 이메일은 선택이다. 휴대폰 번호 1개만 인증해도 /api/signup 이 회원을 만들고,
@@ -124,9 +126,9 @@ def delivery_status() -> dict:
             "configured": sms != "unconfigured",
             "sender": masked_phone(os.environ.get("SMS_SENDER")) if sms != "unconfigured" else "",
             "note": {
-                "solapi": "Solapi 문자 API 로 실제 문자를 발송합니다.",
-                "coolsms": "CoolSMS 문자 API 로 실제 문자를 발송합니다.",
-                "aligo": "Aligo 문자 API 로 실제 문자를 발송합니다.",
+                "solapi": "Solapi 문자 API — 가입·비밀번호 재설정 인증번호(OTP) 전용입니다.",
+                "coolsms": "CoolSMS 문자 API — 가입·비밀번호 재설정 인증번호(OTP) 전용입니다.",
+                "aligo": "Aligo 문자 API — 가입·비밀번호 재설정 인증번호(OTP) 전용입니다.",
                 "unconfigured": "SMS_PROVIDER·SMS_API_KEY·SMS_API_SECRET·SMS_SENDER 가 없어 실제 문자가 나가지 않습니다.",
             }[sms],
         },
@@ -270,6 +272,10 @@ def _send_sms_aligo(to: str, text: str) -> tuple[bool, str]:
 
 
 def send_sms(to: str, text: str) -> tuple[str, bool, str | None]:
+    """(delivery_mode, ok, error). unconfigured 이면 ok=False, error=None.
+
+    본인인증 번호(OTP) 발송 전용이다 — 회원 알림(속보·비상벨·일정)은 문자로 보내지 않는다.
+    """
     mode = sms_mode()
     if mode == "solapi":
         ok, detail = _send_sms_solapi(to, text)
@@ -281,33 +287,6 @@ def send_sms(to: str, text: str) -> tuple[str, bool, str | None]:
         ok, detail = _send_sms_aligo(to, text)
         return mode, ok, None if ok else detail
     return "unconfigured", False, None
-
-
-def send_sms_text(phone: str, text: str) -> dict:
-    """인증번호가 아닌 일반 문자(지표 조건 알림 경보 등)를 보낸다.
-
-    자격증명이 없으면(test_mode) 예외 대신 ok=True·sent=False·test_mode=True 로 돌려준다.
-    실제 발송이 실패하면 ok=False 와 사유를 담는다.
-    """
-    target = normalize_phone(phone)
-    if not target:
-        return {"ok": False, "sent": False, "test_mode": False, "mode": "invalid",
-                "error": "휴대폰 번호 형식을 확인해 주세요."}
-    body = (text or "").strip()
-    if not body:
-        return {"ok": False, "sent": False, "test_mode": False, "mode": "invalid",
-                "error": "문자 내용이 비어 있습니다."}
-    mode, ok, error = send_sms(target, body)
-    if mode == "unconfigured":
-        return {"ok": True, "sent": False, "test_mode": True, "mode": mode,
-                "target": masked_phone(target), "text": body,
-                "message": "문자 발송 채널 미설정 · 테스트 모드(실제 발송 안 함)"}
-    if not ok:
-        return {"ok": False, "sent": False, "test_mode": False, "mode": mode,
-                "target": masked_phone(target), "text": body,
-                "error": error or "문자 발송에 실패했습니다."}
-    return {"ok": True, "sent": True, "test_mode": False, "mode": mode,
-            "target": masked_phone(target), "text": body, "message": "문자 발송 완료"}
 
 
 # ------------------------------------------------------------------ OTP 저장
