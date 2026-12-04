@@ -7,6 +7,8 @@ public/ 정적 파일 + JSON API.
                              세션이 있으면 콘솔 본문(console.html · KPI · 회원 · 콘텐츠 · 수집기 · 보안)
   GET  /sitemap.xml          메인·가입·글 고유 주소(/p/<id>)를 담은 사이트맵 (동적 생성)
   GET  /robots.txt           크롤러 규칙 (/·허용, /admin/·/api/ 차단 + sitemap 위치)
+  GET  /manifest.webmanifest  PWA 설치 매니페스트 (이름·아이콘·start_url=?utm_source=pwa)
+  GET  /sw.js                Service Worker — 웹 푸시 + 오프라인 껍데기(PWA 설치 조건)
   GET  /p/<id>, /p/<id>-<slug>  글 1건 서버 렌더링 — 3초 결론·핵심 수치·영향 자산·원문 시각·OG·NewsArticle
   GET  /api/ticker           실시간 지표 (실패 시 data/market_cache.json 폴백)
   GET  /api/market           가입 화면용 현재 지표 + 지표 조건 알림 지표(kimp_pct·fng·long_pct)
@@ -3555,8 +3557,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": "not found"}, 404)
             return
         if route == "/sw.js":
-            # 웹 푸시 Service Worker — 오래된 워커가 캐시에 남지 않도록 매번 재검증시킨다.
+            # 웹 푸시·오프라인 껍데기 Service Worker — 오래된 워커가 캐시에 남지 않도록 매번 재검증시킨다.
             self._send_file(config.PUBLIC_DIR / "sw.js", no_store=True)
+            return
+        if route == "/manifest.webmanifest":
+            # PWA 설치 조건 — 이름·아이콘·시작 주소는 public/manifest.webmanifest 한 곳에서 관리한다.
+            self._send_file(config.PUBLIC_DIR / "manifest.webmanifest")
             return
 
         target = (config.PUBLIC_DIR / route.lstrip("/")).resolve()

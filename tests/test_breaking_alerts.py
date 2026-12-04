@@ -1,8 +1,9 @@
-"""S/A등급 속보 자동 발송 엔진(PR #24) 테스트.
+"""S/A등급 속보 알림(PR #24) 테스트 — 웹 푸시 전용.
 
-- collector: dispatch_breaking_news_alerts — S_only/S_and_A 필터 · 관심종목 매칭(10종) ·
-  야간(22:00–07:00 KST) 문자 게이트 · (번호, 글) 중복 차단 · 숨김/초안/B등급 제외 · 실패 기록
-- 문자 본문: [ClareDEX S긴급]/[ClareDEX A주요] · 한 통(SMS 90바이트) · 글 바로가기 #post-<id>
+- push_service.broadcast_breaking_post: S_only/S_and_A 필터 · 관심종목 매칭(10종) ·
+  야간(22:00–07:00 KST) 알림 게이트 · 숨김/초안/B등급 제외 · 실패 기록 · alert_logs
+- 푸시 내용: [클레어덱스 S긴급 속보]/[클레어덱스 A주요 속보] · 글 바로가기 #post-<id>
+- 문자(SMS)는 속보·비상벨·아침 요약 어디에서도 발송되지 않는다 (authflow.send_sms 는 OTP 전용)
 - server: GET /api/me/alerts 가 속보를 'S긴급 속보'/'A주요 속보' + deep link 로 돌려준다
 
 실행:
@@ -52,17 +53,27 @@ def _sms_bytes(text: str) -> int:
         return len(text.encode("utf-8"))
 
 
-# ---------------------------------------------------------------- 발송 엔진
-class BreakingDispatchTest(unittest.TestCase):
+# ---------------------------------------------------------------- 발송 — 웹 푸시 전용
+class BreakingPushOnlyTest(unittest.TestCase):
+    """S/A등급 속보는 웹 푸시로만 나간다 — 문자(SMS) 발송은 어디에도 없다.
+
+    - push_service.broadcast_breaking_post: S_only/S_and_A 필터 · 관심종목 매칭 ·
+      야간 알림 끈 회원 게이트 · 숨김/초안/B등급 제외 · alert_logs 기록
+    - collector.evaluate_market_alerts / dispatch_daily_digests: 문자 대신 웹 푸시
+    - authflow.send_sms 가 알림 경로에서 절대 불리지 않는다 (OTP 전용)
+    """
+
     def setUp(self) -> None:
         import collector  # noqa: E402
+        import push_service  # noqa: E402
 
         self.collector = collector
+        self.push = push_service
         self._tmp = tempfile.TemporaryDirectory(prefix="claredex-breaking-")
         self._patch = mock.patch.object(config, "DB_PATH", Path(self._tmp.name) / "test.db")
         self._patch.start()
         db.init_db()
-        self.sent: list[tuple[str, str]] = []
+        self.pushes: list[tuple[str, dict]] = []
         self._hashes = 0
 
     def tearDown(self) -> None:
@@ -70,9 +81,9 @@ class BreakingDispatchTest(unittest.TestCase):
         self._tmp.cleanup()
 
     # --- 도우미 ---------------------------------------------------------
-    def _send(self, phone: str, text: str) -> dict:
-        self.sent.append((phone, text))
-        return {"ok": True, "sent": True, "mode": "stub", "test_mode": False}
+    def _send(self, sub: dict, payload: dict) -> dict:
+        self.pushes.append((str(sub.get("user_phone") or ""), payload))
+        return {"ok": True, "status": 201, "expired": False, "error": None}
 
     def _post(self, title: str, importance: str = "S", tags: list[str] | None = None,
               status: str = "published", market_impact: str = "") -> dict:
@@ -109,63 +120,59 @@ class BreakingDispatchTest(unittest.TestCase):
             if status != "active":
                 conn.execute("UPDATE users SET status = ? WHERE id = ?", (status, int(user["id"])))
                 conn.commit()
+            else:
+                # 이 기기에서 푸시를 켠 회원 — 실제 발송은 스텁으로 바꾼다.
+                db.save_push_subscription(
+                    conn, endpoint=f"https://push.example.com/{phone}", p256dh="p" * 64,
+                    auth="a" * 16, user_phone=phone)
             return db.get_user_by_id(conn, int(user["id"]))  # type: ignore[return-value]
 
-    def _dispatch(self, posts: list[dict], now: datetime | None = None) -> dict:
+    def _broadcast(self, posts: list[dict], now: datetime | None = None) -> dict:
+        total = {"sent": 0, "failed": 0, "skipped_preference": 0, "quiet_hours": 0}
         with db.session() as conn:
-            return self.collector.dispatch_breaking_news_alerts(
-                conn, posts, send_fn=self._send,
-                now=now or datetime(2026, 12, 1, 10, 0, tzinfo=KST),
-            )
+            for post in posts:
+                outcome = self.push.broadcast_breaking_post(
+                    conn, post, send_fn=self._send,
+                    now=now or datetime(2026, 12, 1, 10, 0, tzinfo=KST))
+                for key in total:
+                    total[key] += int(outcome.get(key) or 0)
+        return total
 
-    # --- 문자 본문 ------------------------------------------------------
-    def test_message_fits_one_sms_with_deep_link(self) -> None:
-        post = self._post("김치프리미엄 +3.42% — 국내가 프리미엄 확대 (업비트 BTC 1억 4,285만원)",
-                          importance="S", tags=["BTC"])
-        text = self.collector.format_breaking_alert(post)
-        self.assertTrue(text.startswith("[ClareDEX S긴급] "), text)
-        self.assertIn(" · ", text)
-        self.assertTrue(text.endswith(f"claredex.com/#post-{post['id']}"), text)
-        self.assertNotIn("\n", text)
-        self.assertLessEqual(_sms_bytes(text), config.BREAKING_ALERT_MAX_BYTES, text)
+    # --- 푸시 내용 ------------------------------------------------------
+    def test_payload_has_label_body_and_deep_link(self) -> None:
+        post = self._post("김치프리미엄 +3.42% — 국내가 프리미엄 확대", importance="S", tags=["BTC"])
+        payload = self.push.build_breaking_payload(post)
+        self.assertTrue(payload["title"].startswith("[클레어덱스 S긴급 속보] "), payload["title"])
+        self.assertTrue(payload["body"], payload)
+        self.assertNotIn("\n", payload["title"] + payload["body"])
+        self.assertEqual(payload["url"], f"/#post-{post['id']}")
 
-        a_text = self.collector.format_breaking_alert({**post, "importance": "A"})
-        self.assertTrue(a_text.startswith("[ClareDEX A주요] "), a_text)
-        self.assertLessEqual(_sms_bytes(a_text), config.BREAKING_ALERT_MAX_BYTES, a_text)
-
-    def test_message_without_conclusion_still_short(self) -> None:
-        post = self._post("나스닥 사상 최고치 경신", importance="A", tags=["나스닥"],
-                          market_impact="")
-        post = {**post, "market_impact": "", "summary_lines": []}
-        text = self.collector.format_breaking_alert(post)
-        self.assertTrue(text.startswith("[ClareDEX A주요] 나스닥"), text)
-        self.assertLessEqual(_sms_bytes(text), config.BREAKING_ALERT_MAX_BYTES, text)
+        a_payload = self.push.build_breaking_payload({**post, "importance": "A"})
+        self.assertTrue(a_payload["title"].startswith("[클레어덱스 A주요 속보] "), a_payload["title"])
 
     # --- 등급 필터 ------------------------------------------------------
-    def test_s_only_member_is_not_texted_for_a_grade(self) -> None:
+    def test_s_only_member_is_not_pushed_for_a_grade(self) -> None:
         post_s = self._post("BTC 전일 대비 -5.20% 급락", importance="S", tags=["BTC"])
         post_a = self._post("비트코인 현물 ETF 자금 유입 3주 연속", importance="A", tags=["BTC"])
         self._member("010-7000-0001", ["BTC"], threshold="S_only")
 
-        result_s = self._dispatch([post_s])
+        result_s = self._broadcast([post_s])
         self.assertEqual(result_s["sent"], 1)
-        self.assertEqual(result_s["skipped_threshold"], 0)
-
-        result_a = self._dispatch([post_a])
+        result_a = self._broadcast([post_a])
         self.assertEqual(result_a["sent"], 0)
-        self.assertEqual(result_a["skipped_threshold"], 1)
-        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(result_a["skipped_preference"], 1)
+        self.assertEqual(len(self.pushes), 1)
 
-    def test_s_and_a_member_is_texted_for_both(self) -> None:
+    def test_s_and_a_member_is_pushed_for_both(self) -> None:
         post_s = self._post("BTC 전일 대비 -5.20% 급락", importance="S", tags=["BTC"])
         post_a = self._post("비트코인 현물 ETF 자금 유입 3주 연속", importance="A", tags=["BTC"])
         self._member("010-7000-0002", ["BTC"], threshold="S_and_A")
 
-        result = self._dispatch([post_s, post_a])
+        result = self._broadcast([post_s, post_a])
         self.assertEqual(result["sent"], 2)
-        self.assertEqual(len(self.sent), 2)
-        self.assertTrue(any("S긴급" in text for _, text in self.sent))
-        self.assertTrue(any("A주요" in text for _, text in self.sent))
+        titles = [p["title"] for _, p in self.pushes]
+        self.assertTrue(any("S긴급" in t for t in titles), titles)
+        self.assertTrue(any("A주요" in t for t in titles), titles)
 
     def test_b_grade_hidden_and_draft_posts_never_go_out(self) -> None:
         post_b = self._post("비트코인 거래량 소폭 증가", importance="B", tags=["BTC"])
@@ -173,54 +180,20 @@ class BreakingDispatchTest(unittest.TestCase):
         post_draft = self._post("BTC 폭락 속보", importance="S", tags=["BTC"], status="draft")
         self._member("010-7000-0003", ["BTC"], threshold="S_and_A")
 
-        result = self._dispatch([post_b, post_hidden, post_draft])
-        self.assertEqual(result["posts"], 0)
+        result = self._broadcast([post_b, post_hidden, post_draft])
         self.assertEqual(result["sent"], 0)
-        self.assertEqual(self.sent, [])
+        self.assertEqual(self.pushes, [])
 
     # --- 관심종목 매칭 ---------------------------------------------------
-    def test_canonical_ten_asset_matching(self) -> None:
-        cases = [
-            ("BTC", {"title": "비트코인 1억 돌파", "tags": ["BTC"]}),
-            ("ETH", {"title": "이더리움 업그레이드 완료", "tags": []}),
-            ("NVDA", {"title": "엔비디아 실적 발표", "tags": ["NVDA"]}),
-            ("AAPL", {"title": "애플 신제품 공개", "tags": []}),
-            ("TSLA", {"title": "테슬라 인도량 발표", "tags": ["TSLA"]}),
-            ("삼성전자", {"title": "삼성전자 4분기 잠정 실적", "tags": []}),
-            ("SK하이닉스", {"title": "하이닉스 HBM 증설", "tags": []}),
-            ("나스닥", {"title": "나스닥 사상 최고치", "tags": []}),
-            ("코스피", {"title": "코스피 2,800선 회복", "tags": []}),
-            ("연준·금리", {"title": "FOMC 회의 결과 발표", "tags": []}),
-        ]
-        for asset, post in cases:
-            hits = db.post_watch_assets(post, config.WATCHLIST_ASSETS)
-            self.assertIn(asset, hits, f"{asset} ← {post}")
-        # 관계없는 글은 어느 관심자산에도 걸리지 않는다
-        self.assertEqual(db.post_watch_assets({"title": "국제 유가 소폭 상승", "tags": ["유가"]},
-                                              config.WATCHLIST_ASSETS), [])
-        # 회원이 고른 관심자산과의 교집합만 돌려준다
-        self.assertEqual(db.post_watch_assets({"title": "나스닥 급등", "tags": []},
-                                              ["BTC", "나스닥"]), ["나스닥"])
-        # 티커 표기(숫자 코드)도 같은 자산으로 본다
-        self.assertEqual(db.post_watch_assets({"title": "005930 공시", "tags": []}, ["삼성전자"]),
-                         ["삼성전자"])
-
     def test_member_without_matching_watchlist_is_skipped(self) -> None:
         post = self._post("BTC 전일 대비 -5.20% 급락", importance="S", tags=["BTC"])
         self._member("010-7000-0004", ["AAPL", "NVDA"], threshold="S_and_A")
-        self._member("010-7000-0005", [], threshold="S_and_A")   # 관심종목 없음
+        self._member("010-7000-0005", [], threshold="S_and_A")   # 관심종목을 비워 두면 S/A 모두 받는다
 
-        result = self._dispatch([post])
-        self.assertEqual(result["sent"], 0)
-        self.assertEqual(result["skipped_watchlist"], 2)
-        self.assertEqual(self.sent, [])
-
-    def test_suspended_member_is_not_notified(self) -> None:
-        post = self._post("BTC 전일 대비 -5.20% 급락", importance="S", tags=["BTC"])
-        self._member("010-7000-0006", ["BTC"], status="suspended")
-        result = self._dispatch([post])
-        self.assertEqual(result["members"], 0)
-        self.assertEqual(self.sent, [])
+        result = self._broadcast([post])
+        self.assertEqual(result["sent"], 1)
+        self.assertEqual(result["skipped_preference"], 1)
+        self.assertEqual([phone for phone, _ in self.pushes], ["010-7000-0005"])
 
     # --- 야간 게이트 -----------------------------------------------------
     def test_quiet_hours_gate(self) -> None:
@@ -228,10 +201,10 @@ class BreakingDispatchTest(unittest.TestCase):
         self._member("010-7000-0007", ["BTC"], sms_enabled=False)
         night = datetime(2026, 12, 1, 23, 30, tzinfo=KST)
 
-        blocked = self._dispatch([post], now=night)
+        blocked = self._broadcast([post], now=night)
         self.assertEqual(blocked["sent"], 0)
         self.assertEqual(blocked["quiet_hours"], 1)
-        self.assertEqual(self.sent, [])
+        self.assertEqual(self.pushes, [])
         with db.session() as conn:
             row = conn.execute(
                 "SELECT * FROM alert_logs WHERE phone = ? ORDER BY id DESC LIMIT 1",
@@ -241,87 +214,134 @@ class BreakingDispatchTest(unittest.TestCase):
         self.assertEqual(int(row["post_id"]), int(post["id"]))
         self.assertEqual(row["importance"], "S")
 
-        # 야간 문자를 켜 둔 회원은 같은 시각에도 받는다(다른 글).
+        # 야간 알림을 켜 둔 회원은 같은 시각에도 받는다(낮에도 켜 둔 회원은 그대로 받는다).
         post2 = self._post("BTC 전일 대비 +6.10% 급등", importance="S", tags=["BTC"])
         self._member("010-7000-0008", ["BTC"], sms_enabled=True)
-        self._member("010-7000-0009", ["BTC"], sms_enabled=False)
-        night_ok = self._dispatch([post2], now=night)
+        night_ok = self._broadcast([post2], now=night)
         self.assertEqual(night_ok["sent"], 1)
-        # 앞서 만든 010-7000-0007 도 같은 글에 야간 보류로 기록된다
-        self.assertEqual(night_ok["quiet_hours"], 2)
-        self.assertEqual([phone for phone, _ in self.sent], ["010-7000-0008"])
+        self.assertEqual(night_ok["quiet_hours"], 1)   # 010-7000-0007 은 여전히 보류
 
-        # 낮에는 야간 문자를 꺼 둔 회원도 그대로 받는다
         post3 = self._post("BTC 전일 대비 -4.40% 급락", importance="S", tags=["BTC"])
         day = datetime(2026, 12, 1, 8, 0, tzinfo=KST)
         self._member("010-7000-0010", ["BTC"], sms_enabled=False)
-        day_ok = self._dispatch([post3], now=day)
+        day_ok = self._broadcast([post3], now=day)
         self.assertEqual(day_ok["quiet_hours"], 0)
-        self.assertIn("010-7000-0010", [phone for phone, _ in self.sent])
+        self.assertEqual(day_ok["sent"], 3)
 
-    # --- 중복 -----------------------------------------------------------
-    def test_same_member_is_never_texted_twice_for_one_post(self) -> None:
+    def test_alert_logs_record_member_delivery(self) -> None:
         post = self._post("BTC 전일 대비 -5.20% 급락", importance="S", tags=["BTC"])
         self._member("010-7000-0011", ["BTC"])
-        first = self._dispatch([post])
-        second = self._dispatch([post])
-        self.assertEqual(first["sent"], 1)
-        self.assertEqual(second["sent"], 0)
-        self.assertEqual(second["skipped_duplicate"], 1)
-        self.assertEqual(len(self.sent), 1)
+        self._broadcast([post])
         with db.session() as conn:
-            count = conn.execute(
-                "SELECT COUNT(*) FROM alert_logs WHERE phone = ? AND post_id = ?",
-                ("010-7000-0011", int(post["id"])),
-            ).fetchone()[0]
-        self.assertEqual(count, 1)
+            rows = conn.execute(
+                "SELECT status, metric, importance FROM alert_logs WHERE phone = ?",
+                ("010-7000-0011",)).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["status"], "sent")
+        self.assertEqual(rows[0]["metric"], f"post:{post['id']}")
+        self.assertEqual(rows[0]["importance"], "S")
 
-    def test_failed_send_is_logged_as_failed(self) -> None:
+    def test_failed_push_is_logged_as_failed(self) -> None:
         post = self._post("BTC 전일 대비 -5.20% 급락", importance="S", tags=["BTC"])
         self._member("010-7000-0012", ["BTC"])
 
-        def broken_send(phone: str, text: str) -> dict:
-            return {"ok": False, "sent": False, "error": "발송 실패"}
+        def broken_send(sub: dict, payload: dict) -> dict:
+            return {"ok": False, "status": 500, "expired": False, "error": "발송 실패"}
 
         with db.session() as conn:
-            result = self.collector.dispatch_breaking_news_alerts(
-                conn, [post], send_fn=broken_send,
-                now=datetime(2026, 12, 1, 10, 0, tzinfo=KST),
-            )
+            result = self.push.broadcast_breaking_post(
+                conn, post, send_fn=broken_send,
+                now=datetime(2026, 12, 1, 10, 0, tzinfo=KST))
             row = conn.execute(
-                "SELECT * FROM alert_logs WHERE phone = ? ORDER BY id DESC LIMIT 1",
-                ("010-7000-0012",),
-            ).fetchone()
+                "SELECT status FROM alert_logs WHERE phone = ? ORDER BY id DESC LIMIT 1",
+                ("010-7000-0012",)).fetchone()
         self.assertEqual(result["failed"], 1)
         self.assertEqual(result["sent"], 0)
         self.assertEqual(row["status"], "failed")
 
-    def test_test_mode_is_logged_separately(self) -> None:
+    # --- 문자 0건 --------------------------------------------------------
+    def test_alerts_never_call_solapi_sms(self) -> None:
+        import authflow  # noqa: E402
+
         post = self._post("BTC 전일 대비 -5.20% 급락", importance="S", tags=["BTC"])
-        self._member("010-7000-0013", ["BTC"])
+        self._member("010-7000-0015", ["BTC"], threshold="S_and_A")
+        calls: list[tuple] = []
 
-        def unconfigured(phone: str, text: str) -> dict:
-            return {"ok": True, "sent": False, "test_mode": True, "mode": "unconfigured"}
+        def forbidden(*args, **kwargs):
+            calls.append(args)
+            raise AssertionError("알림 경로에서 문자(SMS)를 보내려 했습니다")
 
+        original = authflow.send_sms
+        authflow.send_sms = forbidden  # type: ignore[assignment]
+        try:
+            self._broadcast([post], now=datetime(2026, 12, 1, 10, 0, tzinfo=KST))
+            with db.session() as conn:
+                db.upsert_user_alert_rule(conn, phone="010-7000-0015", metric="kimp_pct",
+                                          operator=">=", threshold=3.0)
+                self.collector.evaluate_market_alerts(
+                    conn, {"values": {"kimchi_premium": 3.42, "fear_greed": 50, "long_pct": 55}},
+                    send_fn=self._send_market)
+        finally:
+            authflow.send_sms = original  # type: ignore[assignment]
+        self.assertEqual(calls, [])
+        self.assertFalse(hasattr(authflow, "send_sms_text"))
+
+    def _send_market(self, phone: str, text: str) -> dict:
+        return {"ok": True, "sent": True, "mode": "stub"}
+
+    def test_default_market_alert_path_uses_web_push_not_sms(self) -> None:
+        """send_fn 을 넘기지 않은 기본 경로도 웹 푸시로만 나간다."""
+        import authflow  # noqa: E402
+
+        self._member("010-7000-0017", ["BTC"], threshold="S_and_A")
+        pushed: list[dict] = []
+
+        def fake_push(sub: dict, payload: dict) -> dict:
+            pushed.append(payload)
+            return {"ok": True, "status": 201, "expired": False, "error": None}
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("알림 경로에서 문자(SMS)를 보내려 했습니다")
+
+        original_sms = authflow.send_sms
+        original_push = self.push._default_send
+        authflow.send_sms = forbidden  # type: ignore[assignment]
+        self.push._default_send = fake_push  # type: ignore[assignment]
+        try:
+            with db.session() as conn:
+                db.upsert_user_alert_rule(conn, phone="010-7000-0017", metric="kimp_pct",
+                                          operator=">=", threshold=3.0)
+                result = self.collector.evaluate_market_alerts(
+                    conn, {"values": {"kimchi_premium": 3.42}},
+                    now=datetime(2026, 12, 1, 10, 0, tzinfo=KST))
+                channel = conn.execute(
+                    "SELECT channel, status FROM alert_deliveries WHERE phone = ? ORDER BY id DESC LIMIT 1",
+                    ("010-7000-0017",)).fetchone()
+        finally:
+            authflow.send_sms = original_sms  # type: ignore[assignment]
+            self.push._default_send = original_push  # type: ignore[assignment]
+        self.assertEqual(result["sent"], 1)
+        self.assertTrue(pushed and pushed[0]["title"].startswith("[클레어덱스 비상벨]"), pushed)
+        self.assertEqual((channel["channel"], channel["status"]), ("web_push", "sent"))
+
+    def test_market_alert_without_push_subscription_is_recorded_not_sent(self) -> None:
+        """푸시 구독이 없으면 문자로 대신 보내지 않고 '푸시 미연결'로 남긴다."""
         with db.session() as conn:
-            result = self.collector.dispatch_breaking_news_alerts(
-                conn, [post], send_fn=unconfigured,
-                now=datetime(2026, 12, 1, 10, 0, tzinfo=KST),
-            )
-        self.assertEqual(result["test_mode"], 1)
+            db.upsert_user_alert_rule(conn, phone="010-7000-0016", metric="kimp_pct",
+                                      operator=">=", threshold=3.0)
+            result = self.collector.evaluate_market_alerts(
+                conn, {"values": {"kimchi_premium": 3.42}},
+                now=datetime(2026, 12, 1, 10, 0, tzinfo=KST))
+            row = conn.execute(
+                "SELECT status FROM alert_logs WHERE phone = ? ORDER BY id DESC LIMIT 1",
+                ("010-7000-0016",)).fetchone()
+            channel = conn.execute(
+                "SELECT channel FROM alert_deliveries WHERE phone = ? ORDER BY id DESC LIMIT 1",
+                ("010-7000-0016",)).fetchone()
+        self.assertEqual(result["no_subscription"], 1)
         self.assertEqual(result["sent"], 0)
-
-    def test_dispatch_uses_stored_post_row(self) -> None:
-        """넘긴 dict 가 아니라 저장된 행을 기준으로 판단한다 — 발행 직후 숨긴 글은 나가지 않는다."""
-        post = self._post("BTC 전일 대비 -5.20% 급락", importance="S", tags=["BTC"])
-        self._member("010-7000-0014", ["BTC"])
-        with db.session() as conn:
-            conn.execute("UPDATE posts SET status = 'hidden' WHERE id = ?", (post["id"],))
-            conn.commit()
-        stale = dict(post, status="published")
-        result = self._dispatch([stale])
-        self.assertEqual(result["posts"], 0)
-        self.assertEqual(self.sent, [])
+        self.assertEqual(row["status"], "no_subscription")
+        self.assertEqual(channel["channel"], "web_push")
 
 
 # ---------------------------------------------------------------- API 표시

@@ -234,6 +234,95 @@ def build_event_reminder_payload(reminder: dict) -> dict:
     }
 
 
+def build_alert_payload(message: str, *, kind: str = "market_alert",
+                        url: str = "/#alerts", tag: str | None = None) -> dict:
+    """지표 조건 알림·아침 요약 1건 → Service Worker 알림 JSON.
+
+    문자(SMS) 대신 이 푸시만 나간다. 메시지는 `[클레어덱스 비상벨] 조건 · 관측값·기준값·시각`
+    모양을 그대로 쓰고, 첫 구간을 제목·나머지를 본문으로 나눠 잠금화면에서 한눈에 읽히게 한다.
+    """
+    text = " ".join(str(message or "").split())
+    title, _, rest = text.partition(" · ")
+    if kind == "digest":
+        body = rest or "밤사이 쌓인 알림을 한 번에 정리했습니다."
+        url = url or "/#breaking"
+    else:
+        body = f"{rest} · 지금 확인하세요" if rest else "지금 확인하세요"
+    return {
+        "title": _clip(title or "[클레어덱스 알림]", 90),
+        "body": _clip(body, 140),
+        "url": url,
+        "tag": tag or f"claredex-{kind}",
+        "kind": kind,
+        "icon": PUSH_ICON,
+        "badge": PUSH_ICON,
+        "sent_at": config.iso_kst(),
+    }
+
+
+def send_alert_to_phone(conn, phone: str, payload: dict,
+                        send_fn: Callable[[dict, dict], dict] | None = None) -> dict:
+    """이 번호로 켜 둔 웹 푸시 구독으로만 알림을 보낸다 — 문자(SMS) 발송은 없다.
+
+    구독 만료(404/410)는 active=0 으로 내린다. 구독이 없으면 no_subscription=True 로 돌려
+    호출한 쪽이 '이 기기에서 푸시를 켜야 받는다'는 사실을 그대로 남길 수 있게 한다.
+    """
+    import db  # 순환 임포트 방지
+
+    phone = str(phone or "").strip()
+    result = {"ok": False, "total": 0, "sent": 0, "failed": 0, "expired": 0,
+              "no_subscription": False}
+    subscriptions = db.list_push_subscriptions(conn, active_only=True, phone=phone) if phone else []
+    result["total"] = len(subscriptions)
+    if not subscriptions:
+        result["no_subscription"] = True
+        return result
+    when = config.iso_kst()
+    for row in subscriptions:
+        outcome = _safe_send(send_fn, _subscription_dict(row), payload)
+        if outcome.get("ok"):
+            result["sent"] += 1
+            db.mark_push_sent(conn, str(row.get("endpoint")), when)
+        else:
+            result["failed"] += 1
+            if outcome.get("expired"):
+                result["expired"] += 1
+                db.deactivate_push_subscription(conn, str(row.get("endpoint")))
+    result["ok"] = result["sent"] > 0
+    return result
+
+
+def mirror_telegram(conn, member: dict | None, text: str, kind: str,
+                    reference: str | None = None, now: datetime | None = None) -> bool:
+    """텔레그램을 연결한 회원에게 같은 알림을 한 번 더 보낸다(설정 안 됐으면 조용히 건너뜀)."""
+    if not member:
+        return False
+    chat = str(member.get("telegram_chat_id") or "").strip()
+    if not chat:
+        return False
+    try:
+        import telegram_alerts
+
+        if not telegram_alerts.configured():
+            return False
+        result = telegram_alerts.send_message(chat, text)
+    except Exception as exc:  # noqa: BLE001 — 텔레그램 실패가 푸시 발송을 막지 않는다
+        result = {"ok": False, "error": str(exc)}
+    ok = bool(result.get("ok"))
+    try:
+        import db
+
+        db.log_delivery(
+            conn, channel="telegram", kind=kind, status="sent" if ok else "failed",
+            user_id=member.get("id"), phone=member.get("phone"), reference=reference,
+            detail=(text[:200] if ok else str(result.get("error") or "발송 실패")),
+            when=now, delivered_at=config.iso_kst(now) if ok else None,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return ok
+
+
 def send_event_reminder(conn, reminder: dict,
                         send_fn: Callable[[dict, dict], dict] | None = None) -> dict:
     """예약한 회원 번호의 푸시 구독으로 '발표 N분 전' 알림을 보낸다(문자 발송 없음)."""
@@ -385,6 +474,7 @@ def broadcast_breaking_post(conn, post: dict, send_fn: Callable[[dict, dict], di
     when = config.iso_kst(now_dt)
     quiet = is_quiet_hours(now_dt)
     members: dict[str, dict | None] = {}
+    phone_state: dict[str, dict] = {}
     for row in subscriptions:
         phone = str(row.get("user_phone") or "").strip()
         member = None
@@ -392,32 +482,60 @@ def broadcast_breaking_post(conn, post: dict, send_fn: Callable[[dict, dict], di
             if phone not in members:
                 members[phone] = db.get_user_by_phone(conn, phone)
             member = members[phone]
+        state = phone_state.setdefault(phone, {"sent": 0, "failed": 0, "quiet": False,
+                                              "skipped": False})
         if member:
             threshold = db.normalize_alert_threshold(member.get("alert_threshold"))
             if threshold == "S_only" and level != "S":
                 result["skipped_preference"] += 1
+                state["skipped"] = True
                 continue
             watchlist = member.get("watchlist") or []
             if watchlist and not db.post_watch_assets(resolved, watchlist):
                 result["skipped_preference"] += 1
+                state["skipped"] = True
                 continue
-            # 야간 알림을 끈 회원은 밤에 깨우지 않는다(문자 발송과 같은 규칙).
+            # 야간 알림을 끈 회원은 밤에 깨우지 않는다(문자 대신 푸시에도 같은 규칙).
             sms_enabled = member.get("sms_enabled")
             sms_enabled = True if sms_enabled is None else bool(int(sms_enabled))
             if quiet and not sms_enabled:
                 result["quiet_hours"] += 1
+                state["quiet"] = True
                 continue
         outcome = _safe_send(send_fn, _subscription_dict(row), payload)
         if outcome.get("ok"):
             result["sent"] += 1
+            state["sent"] += 1
             if outcome.get("test_mode"):
                 result["test_mode"] += 1
             db.mark_push_sent(conn, str(row.get("endpoint")), when)
         else:
             result["failed"] += 1
+            state["failed"] += 1
             if outcome.get("expired"):
                 result["expired"] += 1
                 db.deactivate_push_subscription(conn, str(row.get("endpoint")))
+
+    # 번호(회원)별 기록: '내 알림 → 최근 알림' 한 줄과, 연결된 텔레그램 사본.
+    # 문자(SMS)는 보내지 않는다 — 이 사이트의 알림은 웹 푸시(+텔레그램 사본)뿐이다.
+    message = f"{payload['title']} · {payload['body']}"
+    post_key = f"post:{result['post_id']}"
+    for phone, state in phone_state.items():
+        member = members.get(phone)
+        if not member or state["skipped"]:
+            continue
+        if state["sent"]:
+            status = "sent"
+        elif state["failed"]:
+            status = "failed"
+        else:
+            status = "quiet_hours"
+        db.log_alert_delivery(
+            conn, None, phone, post_key, None, message, status, when,
+            post_id=result["post_id"], importance=level,
+        )
+        if status == "sent":
+            mirror_telegram(conn, member, message, "breaking", post_key, now_dt)
     return result
 
 

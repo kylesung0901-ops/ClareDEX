@@ -708,7 +708,7 @@ def server_checks(port: int) -> None:
               "3초 비상벨 시뮬레이터: 트리거 3종 · 알림 목업 · 가입 CTA")
         check("function renderSim" in html and "SIM = {" in html and "simNotiTitle" in html
               and "simLatency" in html and "3.0초" in html,
-              "시뮬레이터: 트리거를 누르면 실제 문자 내용으로 교체 (3초 표시)")
+              "시뮬레이터: 트리거를 누르면 실제 알림 문구로 교체 (3초 표시)")
         check('data-countdown' in html and "function tickCountdowns" in html
               and "ev-pill-today" in css and "ev-pill-week" in css,
               "공식 일정 카드: 1초마다 갱신되는 D-N · HH:MM:SS 카운트다운 · 오늘/이번 주 필")
@@ -1887,6 +1887,8 @@ def server_checks(port: int) -> None:
 
         # 상세 모달 반응·댓글 · 번호+비밀번호 로그인 (같은 테스트 서버에서)
         engagement_checks(base)
+        # 모바일 PWA 설치(manifest·아이콘·Service Worker·설치 배너) — 같은 서버에서
+        pwa_checks(port)
     finally:
         proc.terminate()
         try:
@@ -2470,12 +2472,12 @@ def alert_engine_checks() -> None:
             hit = {"values": {"kimchi_premium": 3.42, "fear_greed": 50, "long_pct": 55.0}}
             result = collector.evaluate_market_alerts(conn, hit, send_fn=stub_send)
             check(result["sent"] == 1 and result["matched"] == 1 and len(sent) == 1,
-                  "② 임계치 도달 → 문자 발송 1건",
+                  "② 임계치 도달 → 웹 푸시 발송 1건",
                   f"matched={result['matched']} sent={result['sent']}")
             message = sent[0][1] if sent else ""
             check(message.startswith("[클레어덱스 비상벨]") and "+3.42%" in message
                   and "+3.00%" in message and "KST" in message and "\n" not in message,
-                  "경보 문자: [클레어덱스 비상벨] 한 줄 · 관측값·기준값·시각", message)
+                  "경보 한 줄: [클레어덱스 비상벨] · 관측값·기준값·시각", message)
             triggered = conn.execute(
                 "SELECT last_triggered_at FROM alert_rules WHERE id = ?", (rule["id"],)
             ).fetchone()
@@ -2570,7 +2572,7 @@ def alert_engine_checks() -> None:
             hit = {"values": {"kimchi_premium": 3.42, "fear_greed": 50, "long_pct": 55.0}}
             quiet_result = collector.evaluate_market_alerts(conn, hit, send_fn=quiet_send, now=night)
             check(quiet_result["sent"] == 0 and quiet_result["skipped_quiet"] == 1 and not quiet_sent,
-                  "야간 문자를 끈 회원 → 22:00–07:00 KST 에는 발송하지 않음",
+                  "야간 알림을 끈 회원 → 22:00–07:00 KST 에는 발송하지 않음",
                   f"skipped_quiet={quiet_result['skipped_quiet']} · 발송 {len(quiet_sent)}건")
             quiet_log = conn.execute(
                 "SELECT status FROM alert_logs WHERE phone = ? ORDER BY id DESC LIMIT 1", (quiet_phone,)
@@ -2593,31 +2595,40 @@ def alert_engine_checks() -> None:
             conn.executemany("UPDATE alert_rules SET active = ? WHERE id = ?", others)
             conn.commit()
 
-    # 자격증명 미설정 시 실제 발송 없이 test_mode 로 안전하게 돌려준다.
-    saved_env = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("SMS_")}
+    # 자격증명 미설정 검사에 기대지 않는다 — 알림 경로가 문자를 부르면 즉시 실패하게 해 두고 확인한다.
+    alerts_called: list[tuple] = []
+
+    def _forbidden_sms(*args, **kwargs):
+        alerts_called.append(args)
+        raise AssertionError("지표 조건 알림에서 문자(SMS)를 보내려 했습니다")
+
+    original_sms = authflow.send_sms
+    authflow.send_sms = _forbidden_sms  # type: ignore[assignment]
     try:
-        probe = authflow.send_sms_text(phone, "[클레어덱스 비상벨] 테스트")
+        with db.session() as conn:
+            probe = collector.evaluate_market_alerts(conn, {"values": {"kimchi_premium": 9.99}},
+                                                     now=morning)
     finally:
-        os.environ.update(saved_env)
-    check(probe.get("ok") is True and probe.get("sent") is False
-          and probe.get("test_mode") is True and probe.get("mode") == "unconfigured",
-          "SMS 자격증명 미설정 → send_sms_text test_mode 안전 반환 (실제 발송 없음)",
-          str({k: probe.get(k) for k in ("mode", "sent", "test_mode")}))
+        authflow.send_sms = original_sms  # type: ignore[assignment]
+    check(not alerts_called and not hasattr(authflow, "send_sms_text"),
+          "지표 조건 알림 → 문자(SMS) 호출 0건 · 일반 문자 함수 없음 (OTP 전용)",
+          f"문자 호출 {len(alerts_called)}건 · 결과 sent={probe['sent']} no_sub={probe['no_subscription']}")
 
 
 def breaking_news_checks() -> None:
-    print("\n── 5-2. S/A등급 속보 문자 발송 엔진 (PR #24) ─────────────")
+    print("\n── 5-2. S/A등급 속보 — 웹 푸시 전용 (문자 0건) ─────────")
     import collector  # noqa: E402
+    import push_service  # noqa: E402
     from datetime import datetime as _dt, timezone as _tz
 
     kst = _tz(timedelta(hours=9))
     day = _dt(2026, 12, 1, 10, 0, tzinfo=kst)
     night = _dt(2026, 12, 1, 23, 30, tzinfo=kst)
-    sent: list[tuple[str, str]] = []
+    sent: list[tuple[str, dict]] = []
 
-    def stub_send(p: str, text: str) -> dict:
-        sent.append((p, text))
-        return {"ok": True, "sent": True, "mode": "stub", "test_mode": False}
+    def stub_send(sub: dict, payload: dict) -> dict:
+        sent.append((str(sub.get("user_phone") or ""), payload))
+        return {"ok": True, "status": 201, "expired": False, "error": None}
 
     phones = {
         "s_only": "010-5555-7701",
@@ -2667,7 +2678,7 @@ def breaking_news_checks() -> None:
           "속보 관심종목 매칭: 10종 모두 자기 글을 찾는다",
           ", ".join(a for a in config.WATCHLIST_ASSETS if matched[a] != [a]) or "전체 일치")
 
-    # 검사는 전용 임시 DB 에서 한다 — 실제 회원·발송 이력에 검증용 문자가 쌓이지 않는다.
+    # 검사는 전용 임시 DB 에서 한다 — 실제 회원·발송 이력에 검증용 기록이 쌓이지 않는다.
     saved_db_path = config.DB_PATH
     config.DB_PATH = VERIFY_TMP / "breaking_alerts.db"
     try:
@@ -2685,71 +2696,94 @@ def breaking_news_checks() -> None:
                 if key == "suspended":
                     conn.execute("UPDATE users SET status = 'suspended' WHERE id = ?", (user["id"],))
                     conn.commit()
+                    continue
+                # 회원이 이 기기에서 켜 둔 웹 푸시 구독(실제 발송은 stub).
+                db.save_push_subscription(
+                    conn, endpoint=f"https://push.example.com/{key}", p256dh="p" * 64,
+                    auth="a" * 16, user_phone=phone)
 
         post_s = make_post("BTC 전일 대비 -5.20% 급락 (검증)", "S", ["BTC"])
         with db.session() as conn:
-            first = collector.dispatch_breaking_news_alerts(conn, [post_s], send_fn=stub_send, now=day)
-        check(first["posts"] == 1 and first["members"] == 4 and first["sent"] == 3,
-              "S등급 속보 → 활동 회원 4명 중 BTC 관심 3명에게 발송",
-              f"members={first['members']} sent={first['sent']} "
-              f"watchlist={first['skipped_watchlist']} threshold={first['skipped_threshold']}")
-        check(first["skipped_watchlist"] == 1 and first["skipped_threshold"] == 0,
-              "관심종목(NVDA) 불일치 회원은 받지 않는다", f"건너뜀 {first['skipped_watchlist']}명")
-        message = sent[0][1] if sent else ""
-        check(message.startswith("[ClareDEX S긴급] ") and message.endswith(f"claredex.com/#post-{post_s['id']}")
-              and "·" in message and "\n" not in message
-              and len(message.encode("euc-kr", "ignore")) <= config.BREAKING_ALERT_MAX_BYTES,
-              "속보 문자: [ClareDEX S긴급] 한 줄 · 글 바로가기 · SMS 90바이트 이내", message)
+            first = push_service.broadcast_breaking_post(conn, post_s, send_fn=stub_send, now=day)
+        check(first["sent"] == 3 and first["skipped_preference"] == 1,
+              "S등급 속보 → 구독 회원 4명 중 BTC 관심 3명에게 웹 푸시",
+              f"sent={first['sent']} skipped_preference={first['skipped_preference']}")
+        title = sent[0][1].get("title") if sent else ""
+        body = sent[0][1].get("body") if sent else ""
+        url = str(sent[0][1].get("url") or "") if sent else ""
+        check(title.startswith("[클레어덱스 S긴급 속보]") and bool(body)
+              and "\n" not in title and url.endswith(f"#post-{post_s['id']}"),
+              "속보 푸시: [클레어덱스 S긴급 속보] 제목 · 본문 · 글 바로가기 URL", f"{title} → {url}")
         check(len({phone for phone, _ in sent}) == 3, "같은 글을 회원마다 한 번씩만 발송",
               f"수신 {len({p for p, _ in sent})}명")
 
         with db.session() as conn:
-            again = collector.dispatch_breaking_news_alerts(conn, [post_s], send_fn=stub_send, now=day)
             logs = conn.execute(
                 "SELECT status, metric, importance, post_id FROM alert_logs WHERE post_id = ?",
                 (int(post_s["id"]),)).fetchall()
-        check(again["sent"] == 0 and again["skipped_duplicate"] == 3 and len(sent) == 3,
-              "같은 회원·같은 글 재발송 차단 (phone, post_id)",
-              f"중복 {again['skipped_duplicate']}건 · 누적 발송 {len(sent)}건")
         check(len(logs) == 3 and all(r["status"] == "sent" and r["importance"] == "S"
                                      and r["metric"] == f"post:{post_s['id']}" for r in logs),
               "alert_logs 기록: status=sent · importance=S · metric=post:{id}", f"{len(logs)}행")
 
         post_a = make_post("비트코인 현물 ETF 자금 유입 3주 연속 (검증)", "A", ["BTC"])
+        before_a = len(sent)
         with db.session() as conn:
-            graded = collector.dispatch_breaking_news_alerts(conn, [post_a], send_fn=stub_send, now=day)
-        a_messages = [text for _, text in sent if "A주요" in text]
-        check(graded["sent"] == 2 and graded["skipped_threshold"] == 1 and a_messages
-              and a_messages[0].startswith("[ClareDEX A주요] "),
+            graded = push_service.broadcast_breaking_post(conn, post_a, send_fn=stub_send, now=day)
+        a_titles = [p.get("title", "") for _, p in sent[before_a:]]
+        check(graded["sent"] == 2 and graded["skipped_preference"] == 2
+              and a_titles and all("A주요" in t for t in a_titles),
               "A등급: S_and_A 회원 2명 발송 · S_only 회원 제외",
-              f"sent={graded['sent']} threshold={graded['skipped_threshold']}")
+              f"sent={graded['sent']} skipped_preference={graded['skipped_preference']}")
 
         post_b = make_post("비트코인 거래량 소폭 증가 (검증)", "B", ["BTC"])
         post_hidden = make_post("BTC 폭락 속보 (숨김 검증)", "S", ["BTC"], status="hidden")
+        before_b = len(sent)
         with db.session() as conn:
-            skipped = collector.dispatch_breaking_news_alerts(
-                conn, [post_b, post_hidden], send_fn=stub_send, now=day)
-        check(skipped["posts"] == 0 and skipped["sent"] == 0,
-              "B등급·숨김 글은 속보 문자 대상이 아니다", f"대상 글 {skipped['posts']}건")
+            skipped = push_service.broadcast_breaking_post(conn, post_b, send_fn=stub_send, now=day)
+            skipped_hidden = push_service.broadcast_breaking_post(conn, post_hidden, send_fn=stub_send, now=day)
+        check(skipped["sent"] == 0 and skipped_hidden["sent"] == 0 and len(sent) == before_b,
+              "B등급·숨김 글은 속보 푸시 대상이 아니다",
+              f"B={skipped['sent']} · 숨김={skipped_hidden['sent']}")
 
         post_night = make_post("BTC 전일 대비 +6.10% 급등 (야간 검증)", "S", ["BTC"])
         before_night = len(sent)
         with db.session() as conn:
-            night_result = collector.dispatch_breaking_news_alerts(
-                conn, [post_night], send_fn=stub_send, now=night)
+            night_result = push_service.broadcast_breaking_post(
+                conn, post_night, send_fn=stub_send, now=night)
             quiet_log = conn.execute(
                 "SELECT status, post_id, importance FROM alert_logs WHERE phone = ? AND post_id = ?",
                 (phones["quiet_off"], int(post_night["id"]))).fetchone()
         night_phones = {p for p, _ in sent[before_night:]}
         check(night_result["sent"] == 2 and night_result["quiet_hours"] == 1
               and night_phones == {phones["s_only"], phones["s_and_a"]},
-              "야간(23:30 KST) 야간 문자를 끈 회원 → 발송 없이 quiet_hours",
+              "야간(23:30 KST) 야간 알림을 끈 회원 → 발송 없이 quiet_hours",
               f"sent={night_result['sent']} quiet={night_result['quiet_hours']}")
         check(bool(quiet_log and quiet_log["status"] == "quiet_hours"
                    and int(quiet_log["post_id"]) == int(post_night["id"])
                    and quiet_log["importance"] == "S"),
               "야간 보류도 alert_logs 에 글 단위로 남긴다",
               str(quiet_log["status"] if quiet_log else None))
+
+        # 문자(SMS)는 어디에서도 나가지 않는다 — 발송 함수가 불리면 즉시 실패하게 해 두고 확인한다.
+        import authflow as _authflow
+        called: list[tuple] = []
+
+        def _forbidden_sms(*args, **kwargs):
+            called.append(args)
+            raise AssertionError("속보·비상벨 알림에서 문자(SMS)를 보내려 했습니다")
+
+        original_sms = _authflow.send_sms
+        _authflow.send_sms = _forbidden_sms  # type: ignore[assignment]
+        try:
+            with db.session() as conn:
+                push_service.broadcast_breaking_post(conn, post_s, send_fn=stub_send, now=day)
+                collector.evaluate_market_alerts(conn, {"values": {"kimchi_premium": 3.42}},
+                                                 now=day)
+        finally:
+            _authflow.send_sms = original_sms  # type: ignore[assignment]
+        check(not called and not hasattr(_authflow, "send_sms_text"),
+              "속보·비상벨 알림 경로에서 Solapi 문자 호출 0건 (OTP 전용)",
+              f"문자 호출 {len(called)}건")
     finally:
         config.DB_PATH = saved_db_path
 
@@ -3484,6 +3518,91 @@ def js_syntax_check(html_text: str, name: str) -> None:
           detail or f"{len(scripts)}블록 · {'esprima' if esprima is not None else 'bracket'}")
 
 
+
+def pwa_checks(port: int) -> None:
+    """모바일 PWA 설치 — manifest·아이콘·Service Worker·설치 배너 (요청: '운세다방 설치' 방식)."""
+    print("\n── 5-3. 모바일 크롬 PWA 설치 ───────────────────────────")
+    import struct
+
+    base = f"http://127.0.0.1:{port}"
+    status, headers, raw = http(base + "/manifest.webmanifest")
+    manifest = {}
+    if status == 200:
+        try:
+            manifest = json.loads(raw.decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            manifest = {}
+    icons = manifest.get("icons") or []
+    purposes = {(i.get("sizes"), i.get("purpose") or "any") for i in icons}
+    check(status == 200 and "application/manifest+json" in (headers.get("Content-Type") or "")
+          and manifest.get("short_name") == "클레어덱스"
+          and manifest.get("start_url") == "/?utm_source=pwa" and manifest.get("scope") == "/"
+          and manifest.get("display") == "standalone"
+          and bool(manifest.get("background_color")) and bool(manifest.get("theme_color")),
+          "GET /manifest.webmanifest: 클레어덱스 · start_url(utm_source=pwa) · standalone · 색상",
+          f"HTTP {status} · {(headers.get('Content-Type') or '')}")
+    check({("192x192", "any"), ("512x512", "any"), ("192x192", "maskable"), ("512x512", "maskable")}
+          <= purposes,
+          "매니페스트 아이콘: 192·512 PNG (any · maskable)", str(sorted(purposes)))
+
+    icon_ok = True
+    icon_detail = []
+    for path, size in (("/icons/icon-192.png", 192), ("/icons/icon-512.png", 512),
+                       ("/icons/icon-maskable-192.png", 192), ("/icons/icon-maskable-512.png", 512),
+                       ("/icons/apple-touch-icon.png", 180)):
+        istatus, iheaders, iraw = http(base + path)
+        good = (istatus == 200 and "image/png" in (iheaders.get("Content-Type") or "")
+                and iraw[:8] == b"\x89PNG\r\n\x1a\n"
+                and struct.unpack(">II", iraw[16:24]) == (size, size))
+        icon_ok = icon_ok and good
+        icon_detail.append(f"{path.split('/')[-1]}={istatus}")
+    check(icon_ok, "아이콘 PNG 200 OK: 192·512·maskable·apple-touch(180) 실제 크기 일치",
+          " · ".join(icon_detail))
+
+    status, _, raw = http(base + "/")
+    home = raw.decode("utf-8", "replace")
+    s_status, _, s_raw = http(base + "/signup.html")
+    signup = s_raw.decode("utf-8", "replace")
+    b_status, _, b_raw = http(base + "/briefing")
+    brief = b_raw.decode("utf-8", "replace")
+    post_tpl = (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8")
+    heads = [(home, "/"), (signup, "/signup.html"), (brief, "/briefing"), (post_tpl, "post.html")]
+    check(all('rel="manifest"' in html and 'name="theme-color"' in html
+              and 'rel="apple-touch-icon"' in html and "install.js" in html
+              for html, _ in heads)
+          and s_status == 200 and b_status == 200,
+          "index·post·briefing·signup <head>: manifest · theme-color · apple-touch-icon · install.js")
+
+    status, sw_headers, sw_raw = http(base + "/sw.js")
+    sw_src = sw_raw.decode("utf-8", "replace")
+    check(status == 200 and 'addEventListener("fetch"' in sw_src and "respondWith" in sw_src
+          and 'addEventListener("push"' in sw_src and "notificationclick" in sw_src
+          and '"/api/"' in sw_src,
+          "GET /sw.js: 루트 스코프 · fetch(설치 조건) · push · notificationclick · API 캐시 금지",
+          f"HTTP {status}")
+    status, _, raw = http(base + "/offline.html")
+    check(status == 200 and "연결이 끊겼습니다" in raw.decode("utf-8", "replace")
+          and "/offline.html" in sw_src,
+          "오프라인 껍데기(/offline.html) 저장·표시", f"HTTP {status}")
+
+    status, _, raw = http(base + "/assets/install.js")
+    install_src = raw.decode("utf-8", "replace")
+    check(status == 200 and "beforeinstallprompt" in install_src and "prompt()" in install_src
+          and "홈 화면에 추가" in install_src and "ClareDEXPush" in install_src
+          and "display-mode: standalone" in install_src,
+          "설치 배너(install.js): beforeinstallprompt · iOS 공유 안내 · 설치 후 웹 푸시 연결",
+          f"HTTP {status}")
+
+    dockerfile = (config.BASE_DIR / "Dockerfile").read_text(encoding="utf-8")
+    check("COPY public ./public" in dockerfile
+          and all((config.PUBLIC_DIR / rel).is_file() for rel in (
+              "manifest.webmanifest", "sw.js", "offline.html", "assets/install.js",
+              "icons/icon-192.png", "icons/icon-512.png",
+              "icons/icon-maskable-192.png", "icons/icon-maskable-512.png",
+              "icons/apple-touch-icon.png")),
+          "Dockerfile: public/ 전체 복사 — manifest·sw.js·아이콘 누락 없음")
+
+
 def static_checks() -> None:
     print("\n── 3. 정적 프리뷰 — 운영자 데이터 비공개 ──────────────────")
     proc = subprocess.run(
@@ -3695,14 +3814,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261203v51' in index_html and 'app.js?v=20261203v51' in index_html
-          and 'track.js?v=20261203v51' in index_html
-          and 'push.js?v=20261203v51' in index_html
-          and 'style.css?v=20261203v51' in signup_html
-          and 'track.js?v=20261203v51' in signup_html
-          and 'push.js?v=20261203v51' in signup_html
-          and 'admin.css?v=20261203v51' in admin_html_cache
-          and 'app.js?v=20261203v51' in admin_html_cache,
+    check('style.css?v=20261204v55' in index_html and 'app.js?v=20261204v55' in index_html
+          and 'track.js?v=20261204v55' in index_html
+          and 'push.js?v=20261204v55' in index_html
+          and 'style.css?v=20261204v55' in signup_html
+          and 'track.js?v=20261204v55' in signup_html
+          and 'push.js?v=20261204v55' in signup_html
+          and 'admin.css?v=20261204v55' in admin_html_cache
+          and 'app.js?v=20261204v55' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v44 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,

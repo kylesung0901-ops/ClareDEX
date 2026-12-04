@@ -1276,8 +1276,8 @@ def alert_cooldown_left(rule: dict, now: datetime | None = None) -> int:
     return max(0, int(minutes * 60 - elapsed))
 
 
-# 야간(22:00–07:00 KST) 문자 — 회원이 '내 알림 설정'에서 끄면 그 시간대에는 보내지 않고 기록만 남긴다.
-# 회원으로 등록되지 않은 번호·기본값은 지금까지처럼 받는다(기존 회원의 야간 문자를 끄지 않는다).
+# 야간(22:00–07:00 KST) 알림 — 회원이 '내 알림 설정'에서 끄면 그 시간대에는 보내지 않고 기록만 남긴다.
+# 회원으로 등록되지 않은 번호·기본값은 지금까지처럼 받는다(기본 동작을 바꾸지 않는다).
 QUIET_START_HOUR = 22
 QUIET_END_HOUR = 7
 
@@ -1298,35 +1298,50 @@ def is_quiet_hours_for(conn, phone: str | None, when: datetime | None = None) ->
 
 def send_telegram_mirror(conn, member: dict | None, text: str, kind: str,
                          reference: str | None = None, now: datetime | None = None) -> bool:
-    """텔레그램을 연결한 회원에게 같은 알림을 한 번 더 보낸다(설정 안 됐으면 조용히 건너뜀)."""
-    if not member:
-        return False
-    chat = str(member.get("telegram_chat_id") or "").strip()
-    if not chat:
-        return False
-    try:
-        import telegram_alerts
+    """텔레그램을 연결한 회원에게 같은 알림을 한 번 더 보낸다(설정 안 됐으면 조용히 건너뜀).
 
-        if not telegram_alerts.configured():
-            return False
-        result = telegram_alerts.send_message(chat, text)
-    except Exception as exc:  # noqa: BLE001 — 텔레그램 실패가 문자 발송을 막지 않는다
-        result = {"ok": False, "error": str(exc)}
-    ok = bool(result.get("ok"))
-    try:
-        db.log_delivery(
-            conn, channel="telegram", kind=kind, status="sent" if ok else "failed",
-            user_id=member.get("id"), phone=member.get("phone"), reference=reference,
-            detail=(text[:200] if ok else str(result.get("error") or "발송 실패")),
-            when=now, delivered_at=config.iso_kst(now) if ok else None,
-        )
-    except Exception:  # noqa: BLE001
-        pass
-    return ok
+    발송·기록은 push_service.mirror_telegram 한 곳에서 한다(속보 푸시도 같은 함수를 쓴다).
+    """
+    import push_service  # 순환 임포트 방지
+
+    return push_service.mirror_telegram(conn, member, text, kind, reference, now)
+
+
+def _push_alert(conn, phone: str, message: str, kind: str = "market_alert",
+                reference: str | None = None, now: datetime | None = None,
+                member: dict | None = None) -> dict:
+    """기존 알림 1건을 웹 푸시로만 보낸다(문자 발송 없음).
+
+    `send_fn` 훅과 같은 모양({"ok", "sent", "test_mode", "no_subscription"})을 돌려줘
+    호출한 쪽이 발송 결과·사유를 그대로 기록할 수 있게 한다.
+    """
+    import push_service  # 순환 임포트 방지
+
+    payload = push_service.build_alert_payload(
+        message, kind=kind,
+        url="/#alerts" if kind != "digest" else "/#breaking",
+        tag=f"claredex-{kind}",
+    )
+    outcome = push_service.send_alert_to_phone(conn, phone, payload)
+    ok = bool(outcome.get("sent"))
+    status = "sent" if ok else ("no_subscription" if outcome.get("no_subscription") else "failed")
+    db.log_delivery(
+        conn, channel="web_push", kind=kind, status=status, phone=phone,
+        user_id=(member or {}).get("id"), reference=reference, detail=message,
+        when=now, delivered_at=config.iso_kst(now) if ok else None,
+    )
+    if ok:
+        send_telegram_mirror(conn, member, message, kind, reference, now)
+    return {"ok": ok, "sent": ok, "test_mode": False,
+            "no_subscription": bool(outcome.get("no_subscription")),
+            "subscriptions": outcome.get("total"), "failed": outcome.get("failed")}
 
 
 def dispatch_daily_digests(conn, now: datetime | None = None, send_fn=None) -> dict:
-    """하루 한 번 요약 모드 회원의 쌓인 알림을 아침(08:00 KST) 한 통으로 보낸다."""
+    """하루 한 번 요약 모드 회원의 쌓인 알림을 아침(08:00 KST) 웹 푸시 한 통으로 보낸다.
+
+    문자(SMS)는 보내지 않는다 — 이 기기에서 켜 둔 웹 푸시 구독으로만 나간다.
+    """
     now = now or config.now_kst()
     result = {"ok": True, "sent": 0, "failed": 0, "groups": 0, "skipped": None}
     if now.hour != db.DELIVERY_DIGEST_HOUR:
@@ -1344,29 +1359,26 @@ def dispatch_daily_digests(conn, now: datetime | None = None, send_fn=None) -> d
         conn.commit()
     if not groups:
         return result
-    if send_fn is None:
-        import authflow
+    import push_service  # 순환 임포트 방지
 
-        send_fn = authflow.send_sms_text
     for group in groups:
         items = group.get("items") or []
-        head = f"[ClareDEX 아침 요약] 밤사이 알림 {len(items)}건"
+        head = f"[클레어덱스 아침 요약] 밤사이 알림 {len(items)}건"
         details = [str(i.get("detail") or "") for i in items if i.get("detail")]
-        body = _clip_sms(" · ".join(details[:3]), max(20, config.BREAKING_ALERT_MAX_BYTES - _sms_bytes(head) - 8))
-        message = f"{head} · {body}" if body else head
+        message = " · ".join([head] + details[:3]) if details else head
+        payload = push_service.build_alert_payload(
+            message, kind="digest", url="/#breaking", tag="claredex-digest")
         try:
-            sent = send_fn(group["phone"], message)
+            outcome = push_service.send_alert_to_phone(conn, group["phone"], payload, send_fn=send_fn)
         except Exception as exc:  # noqa: BLE001
-            sent = {"ok": False, "error": str(exc)}
-        if isinstance(sent, bool):
-            sent = {"ok": sent, "sent": sent}
-        ok = bool(isinstance(sent, dict) and sent.get("ok"))
-        db.mark_digest_sent(conn, group["ids"], "digest_sent" if ok else "failed",
-                            delivered_at=config.iso_kst(now))
-        db.log_delivery(conn, channel="sms", kind="digest",
-                        status="sent" if ok else "failed", phone=group["phone"],
-                        user_id=group.get("user_id"), reference=f"digest:{len(items)}",
-                        detail=message, when=now,
+            outcome = {"ok": False, "sent": 0, "failed": 1, "error": str(exc)}
+        ok = bool(outcome.get("sent"))
+        status = "sent" if ok else ("no_subscription" if outcome.get("no_subscription") else "failed")
+        db.mark_digest_sent(conn, group["ids"], "digest_sent" if ok else "missed",
+                            delivered_at=config.iso_kst(now) if ok else None)
+        db.log_delivery(conn, channel="web_push", kind="digest", status=status,
+                        phone=group["phone"], user_id=group.get("user_id"),
+                        reference=f"digest:{len(items)}", detail=message, when=now,
                         delivered_at=config.iso_kst(now) if ok else None)
         if ok:
             result["sent"] += 1
@@ -1392,23 +1404,30 @@ def format_alert_message(rule: dict, observed: float, when: datetime | None = No
 
 def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
                             now: datetime | None = None) -> dict:
-    """활성 지표 조건 알림 규칙과 현재 지표를 비교해 조건 도달 시 문자를 보낸다.
+    """활성 지표 조건 알림 규칙과 현재 지표를 비교해 조건 도달 시 웹 푸시를 보낸다.
 
-    · send_fn(phone, text) 는 기본이 authflow.send_sms_text 이며, 테스트에서는 스텁을 넣는다.
+    · 문자(SMS)는 보내지 않는다 — 회원이 이 기기에서 켜 둔 웹 푸시로만 나간다.
+    · send_fn(phone, text) 는 테스트용 발송 훅이며, 기본은 `_push_alert`(웹 푸시) 이다.
     · 쿨다운(cooldown_minutes, 기본 360분) 안의 같은 규칙은 다시 보내지 않는다.
-    · 발송에 성공(또는 테스트 모드)했을 때만 last_triggered_at 을 갱신한다. 실패는 alert_logs 에 남긴다.
+    · 발송에 성공했을 때만 last_triggered_at 을 갱신한다. 실패는 alert_logs 에 남긴다.
     """
     now = now or config.now_kst()
-    if send_fn is None:
-        import authflow  # 순환 임포트 방지: 호출 시점에만 가져온다
-        send_fn = authflow.send_sms_text
+    default_push = send_fn is None
+    if default_push:
+        def send_fn(phone: str, text: str) -> dict:  # 웹 푸시 전용 (문자 없음)
+            member = None
+            try:
+                member = db.get_user_by_phone(conn, phone)
+            except Exception:  # noqa: BLE001
+                member = None
+            return _push_alert(conn, phone, text, kind="market_alert", now=now, member=member)
 
     observed_all = alert_metric_values(market_payload)
     rules = db.list_active_alert_rules(conn)
     result: dict = {
         "ok": True, "checked": 0, "matched": 0, "sent": 0, "test_mode": 0,
         "skipped_cooldown": 0, "skipped_quiet": 0, "digest_queued": 0, "failed": 0,
-        "missing_metrics": [], "triggers": [],
+        "no_subscription": 0, "missing_metrics": [], "triggers": [],
     }
     missing: set[str] = set()
     for rule in rules:
@@ -1440,7 +1459,7 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
         # 하루 한 번 요약 모드: 지금 보내지 않고 아침 묶음에 쌓아 둔다(버리지 않는다).
         if db.member_delivery_mode(conn, rule["phone"]) == "daily_digest":
             db.queue_digest_delivery(
-                conn, phone=rule["phone"], channel="sms", kind="market_alert",
+                conn, phone=rule["phone"], channel="web_push", kind="market_alert",
                 reference=f"rule:{rule['id']}", detail=message,
                 user_id=(member or {}).get("id"), when=now,
             )
@@ -1458,7 +1477,7 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
                 conn, int(rule["id"]), rule["phone"], metric, observed, message,
                 "quiet_hours", config.iso_kst(now),
             )
-            db.log_delivery(conn, channel="sms", kind="market_alert", status="quiet_hours",
+            db.log_delivery(conn, channel="web_push", kind="market_alert", status="quiet_hours",
                             phone=rule["phone"], user_id=(member or {}).get("id"),
                             reference=f"rule:{rule['id']}", detail=message, when=now)
             result["triggers"].append({
@@ -1474,13 +1493,16 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
             sent = {"ok": sent, "sent": sent}
         sent = sent if isinstance(sent, dict) else {"ok": False, "error": "발송 결과를 확인할 수 없습니다."}
         ok = bool(sent.get("ok"))
+        no_subscription = bool(sent.get("no_subscription"))
         if ok:
-            status = "sent" if sent.get("sent") else "test_mode"
+            status = "sent"
             db.mark_alert_rule_triggered(conn, int(rule["id"]), config.iso_kst(now))
-            if status == "sent":
-                result["sent"] += 1
-            else:
-                result["test_mode"] += 1
+            result["sent"] += 1
+        elif no_subscription:
+            # 이 번호로 켜 둔 웹 푸시가 없다 — 1분 루프마다 다시 판정하지 않게 쿨다운을 걸고 사유를 남긴다.
+            status = "no_subscription"
+            db.mark_alert_rule_triggered(conn, int(rule["id"]), config.iso_kst(now))
+            result["no_subscription"] += 1
         else:
             status = "failed"
             result["failed"] += 1
@@ -1488,11 +1510,13 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
             conn, int(rule["id"]), rule["phone"], metric, observed, message, status,
             config.iso_kst(now),
         )
-        db.log_delivery(conn, channel="sms", kind="market_alert", status=status,
+        db.log_delivery(conn, channel="web_push", kind="market_alert", status=status,
                         phone=rule["phone"], user_id=(member or {}).get("id"),
                         reference=f"rule:{rule['id']}", detail=message, when=now,
                         delivered_at=config.iso_kst(now) if status == "sent" else None)
-        if status == "sent":
+        if status == "sent" and not default_push:
+            # 테스트 훅으로 보낸 경우에도 텔레그램 사본은 같은 규칙으로 보낸다
+            # (기본 웹 푸시 경로는 _push_alert 안에서 이미 보냈다 — 두 번 보내지 않는다)
             send_telegram_mirror(conn, member, message, "market_alert",
                                  f"rule:{rule['id']}", now)
         result["triggers"].append({
@@ -1502,232 +1526,9 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
     result["missing_metrics"] = sorted(missing)
     log(
         f"[비상벨] 활성 규칙 {len(rules)}개 · 판정 {result['checked']}개 · 조건 도달 {result['matched']}개 "
-        f"· 발송 {result['sent']}건(테스트 {result['test_mode']}) · 쿨다운 {result['skipped_cooldown']}건 "
-        f"· 야간 보류 {result['skipped_quiet']}건 · 아침 묶음 {result['digest_queued']}건 · 실패 {result['failed']}건"
-    )
-    return result
-
-
-# ------------------------------------------------------------------ S/A등급 속보 문자 (PR #24)
-# 새로 발행된 S/A등급 속보를 회원 관심종목·알림 등급에 맞춰 문자로 보낸다.
-# · S: 'S긴급', A: 'A주요' — 한 통(SMS 90바이트)에 들어가게 제목과 결론을 자른다
-# · 같은 번호에 같은 글은 한 번만 — alert_logs 의 (phone, post_id) 로 막는다
-BREAKING_MESSAGE_SEP = " · "
-
-
-def _one_line(value: object, limit: int = 400) -> str:
-    """문자에 넣을 1줄 값 — 줄바꿈·중복 공백을 없애고 너무 길면 자른다(잘린 자는 뒤에서 다시 맞춘다)."""
-    return " ".join(str(value or "").split())[:limit]
-
-
-def _sms_bytes(text: str) -> int:
-    """SMS 길이 기준 바이트 — 글자마다 EUC-KR 로 못 적는 글자는 UTF-8 로 세(짧은 쪽 기준)."""
-    total = 0
-    for ch in text:
-        try:
-            total += len(ch.encode("euc-kr"))
-        except UnicodeEncodeError:
-            total += len(ch.encode("utf-8"))
-    return total
-
-
-# 문자에 들어가면 EUC-KR 로는 나갈 수 없는 글자(—·스마트따옴표 등)를 가까운 글자로 바꾼다.
-_SMS_CHAR_MAP = {
-    "—": "-", "–": "-", "―": "-", "‒": "-",
-    "“": '"', "”": '"', "‘": "'", "’": "'",
-    "•": "*", "‧": "·", "∙": "·", "\u00a0": " ",
-}
-
-
-def _sms_safe(text: str) -> str:
-    """SMS(EUC-KR)로 나갈 수 있는 글자만 남긴다 — 못 쓰는 기호는 가까운 글자로, 이모지는 버린다."""
-    out: list[str] = []
-    for ch in text:
-        try:
-            ch.encode("euc-kr")
-        except UnicodeEncodeError:
-            out.append(_SMS_CHAR_MAP.get(ch, ""))
-            continue
-        out.append(ch)
-    return "".join(out)
-
-
-def _clip_sms(text: str, budget: int) -> str:
-    """budget 바이트 안으로 자른다(넘치면 … 붙임)."""
-    text = _sms_safe(_one_line(text))
-    if budget <= 0:
-        return ""
-    if _sms_bytes(text) <= budget:
-        return text
-    ellipsis = "…"
-    room = budget - _sms_bytes(ellipsis)
-    out = ""
-    for ch in text:
-        if _sms_bytes(out + ch) > room:
-            break
-        out += ch
-    out = out.rstrip(" ,·-—")
-    return f"{out}{ellipsis}" if out else ""
-
-
-def format_breaking_alert(post: dict, max_bytes: int | None = None) -> str:
-    """문자 1통으로 나가는 속보 — `[ClareDEX S긴급] 제목 · 결론 claredex.com/#post-{id}`."""
-    level = str(post.get("importance") or "").upper()
-    tag = config.BREAKING_ALERT_SMS_LABELS.get(level, "속보")
-    post_id = post.get("id")
-    link = config.BREAKING_ALERT_LINK.format(id=post_id if post_id is not None else 0)
-    head = f"[ClareDEX {tag}] "
-    tail = f" {link}"
-    budget = (int(max_bytes) if max_bytes else config.BREAKING_ALERT_MAX_BYTES) \
-        - _sms_bytes(head) - _sms_bytes(tail)
-    title = _one_line(post.get("title"))
-    summary = post.get("summary_lines") or []
-    if isinstance(summary, str):
-        summary = [summary]
-    conclusion = _one_line(post.get("market_impact")) or _one_line(summary[0] if summary else "")
-    if conclusion and budget > _sms_bytes(BREAKING_MESSAGE_SEP) + 8:
-        title_budget = max(8, budget - _sms_bytes(BREAKING_MESSAGE_SEP) - 12)
-        title_text = _clip_sms(title, title_budget)
-        rest = budget - _sms_bytes(title_text) - _sms_bytes(BREAKING_MESSAGE_SEP)
-        conclusion_text = _clip_sms(conclusion, rest)
-        body = (f"{title_text}{BREAKING_MESSAGE_SEP}{conclusion_text}"
-                if conclusion_text else title_text)
-    else:
-        body = _clip_sms(title, budget)
-    return f"{head}{body}{tail}"
-
-
-def dispatch_breaking_news_alerts(conn, new_posts: list[dict], send_fn=None,
-                                 now: datetime | None = None) -> dict:
-    """새로 발행된 S/A등급 속보를 회원별로 문자 발송한다.
-
-    · 대상 글: importance 가 S/A 이고 status 가 published 인 글만(숨김·초안은 보내지 않는다).
-    · 대상 회원: 활동 중(정지 아님)·휴대폰 있음·관심종목 있음.
-    · alert_threshold: 'S_only' 는 S 만, 'S_and_A' 는 S·A 모두.
-    · 관심종목: 글 제목·태그·종목명이 회원 관심자산(config.WATCHLIST_ASSET_TAGS)과 겹칠 때만.
-    · 야간(22:00–07:00 KST)에 야간 문자를 끈 회원(sms_enabled=0)은 보내지 않고 quiet_hours 로 남긴다.
-    · 같은 번호·같은 글은 두 번 보내지 않는다(alert_logs 의 post_id).
-    · send_fn(phone, text) 기본값은 authflow.send_sms_text(테스트에서는 스텁).
-    """
-    now = now or config.now_kst()
-    if send_fn is None:
-        import authflow  # 순환 임포트 방지: 호출 시점에만 가져온다
-        send_fn = authflow.send_sms_text
-
-    result: dict = {
-        "ok": True, "posts": 0, "members": 0, "matched": 0, "sent": 0,
-        "test_mode": 0, "quiet_hours": 0, "digest_queued": 0, "skipped_duplicate": 0,
-        "skipped_threshold": 0, "skipped_watchlist": 0, "failed": 0, "triggers": [],
-    }
-
-    candidates: list[dict] = []
-    for post in new_posts or []:
-        if not isinstance(post, dict):
-            continue
-        resolved = post
-        post_id = post.get("id")
-        if post_id is not None:
-            try:
-                # 저장된 행을 기준으로 본다 — 발행 직후 숨김·초안으로 바뀌었으면 보내지 않는다.
-                stored = db.get_post(conn, int(post_id))
-                if stored:
-                    resolved = stored
-            except Exception:  # noqa: BLE001 — 조회 실패는 넘긴 값으로 판단한다
-                resolved = post
-        if str(resolved.get("status") or "published") != "published":
-            continue
-        if str(resolved.get("importance") or "").upper() not in config.BREAKING_ALERT_LEVELS:
-            continue
-        candidates.append(resolved)
-    result["posts"] = len(candidates)
-    if not candidates:
-        return result
-
-    members = db.list_alert_members(conn)
-    result["members"] = len(members)
-    for post in candidates:
-        importance = str(post.get("importance")).upper()
-        message = format_breaking_alert(post)
-        metric = f"post:{int(post.get('id') or 0)}"
-        for member in members:
-            threshold = db.normalize_alert_threshold(member.get("alert_threshold"))
-            if threshold == "S_only" and importance != "S":
-                result["skipped_threshold"] += 1
-                continue
-            watchlist = member.get("watchlist") or []
-            if not db.post_watch_assets(post, watchlist):
-                result["skipped_watchlist"] += 1
-                continue
-            phone = str(member.get("phone") or "").strip()
-            if not phone:
-                continue
-            result["matched"] += 1
-            post_id = int(post.get("id") or 0)
-            if db.breaking_alert_logged(conn, phone, post_id):
-                result["skipped_duplicate"] += 1
-                continue
-            # 하루 한 번 요약 모드: 아침 묶음에 쌓아 두고 지금은 보내지 않는다.
-            if db.normalize_delivery_mode(member.get("delivery_mode")) == "daily_digest":
-                db.queue_digest_delivery(
-                    conn, phone=phone, channel="sms", kind="breaking",
-                    reference=f"post:{post_id}", detail=message,
-                    user_id=member.get("id"), when=now,
-                )
-                result["digest_queued"] += 1
-                result["triggers"].append({
-                    "post_id": post_id, "phone": phone, "importance": importance,
-                    "status": "digest_queued", "message": message,
-                })
-                continue
-            sms_enabled = member.get("sms_enabled")
-            sms_enabled = True if sms_enabled is None else bool(int(sms_enabled))
-            if is_quiet_hours_for(conn, phone, now):
-                db.log_alert_delivery(
-                    conn, None, phone, metric, None, message, "quiet_hours",
-                    config.iso_kst(now), post_id=post_id, importance=importance,
-                )
-                db.log_delivery(conn, channel="sms", kind="breaking", status="quiet_hours",
-                                phone=phone, user_id=member.get("id"), reference=f"post:{post_id}",
-                                detail=message, when=now)
-                result["quiet_hours"] += 1
-                result["triggers"].append({
-                    "post_id": post_id, "phone": phone, "importance": importance,
-                    "status": "quiet_hours", "message": message,
-                })
-                continue
-            try:
-                sent = send_fn(phone, message)
-            except Exception as exc:  # noqa: BLE001 — 한 건 실패가 전체를 멈추지 않는다
-                sent = {"ok": False, "error": str(exc)}
-            if isinstance(sent, bool):
-                sent = {"ok": sent, "sent": sent}
-            sent = sent if isinstance(sent, dict) else {
-                "ok": False, "error": "발송 결과를 확인할 수 없습니다."}
-            if sent.get("ok"):
-                status = "sent" if sent.get("sent") else "test_mode"
-                result[status] += 1
-            else:
-                status = "failed"
-                result["failed"] += 1
-            db.log_alert_delivery(
-                conn, None, phone, metric, None, message, status,
-                config.iso_kst(now), post_id=post_id, importance=importance,
-            )
-            db.log_delivery(conn, channel="sms", kind="breaking", status=status, phone=phone,
-                            user_id=member.get("id"), reference=f"post:{post_id}",
-                            detail=message, when=now,
-                            delivered_at=config.iso_kst(now) if status == "sent" else None)
-            if status == "sent":
-                send_telegram_mirror(conn, member, message, "breaking", f"post:{post_id}", now)
-            result["triggers"].append({
-                "post_id": post_id, "phone": phone, "importance": importance,
-                "status": status, "message": message,
-            })
-    log(
-        f"[속보 문자] S/A 글 {result['posts']}건 · 대상 회원 {result['members']}명 "
-        f"· 조건 일치 {result['matched']}건 · 발송 {result['sent']}건(테스트 {result['test_mode']}) "
-        f"· 야간 보류 {result['quiet_hours']}건 · 아침 묶음 {result['digest_queued']}건 · 중복 {result['skipped_duplicate']}건 "
-        f"· 실패 {result['failed']}건"
+        f"· 발송 {result['sent']}건 · 푸시 미연결 {result['no_subscription']}건 "
+        f"· 쿨다운 {result['skipped_cooldown']}건 · 야간 보류 {result['skipped_quiet']}건 "
+        f"· 아침 묶음 {result['digest_queued']}건 · 실패 {result['failed']}건"
     )
     return result
 
@@ -2106,27 +1907,13 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         except Exception as exc:  # noqa: BLE001
             log(f"[공포탐욕] 상태 갱신 실패: {exc}")
 
-    # 초안(draft)으로 보류한 글은 문자·푸시·SNS 로 내보내지 않는다 — 공개된 글만 나간다.
+    # 초안(draft)으로 보류한 글은 푸시·SNS 로 내보내지 않는다 — 공개된 글만 나간다.
     published_posts = [p for p in new_posts if p.get("status") != "draft"]
     if len(published_posts) != len(new_posts):
         log(f"[품질] 초안 {len(new_posts) - len(published_posts)}건은 알림·SNS 발행에서 제외")
 
-    # 새로 발행된 S/A등급 속보를 회원 관심종목·알림 등급에 맞춰 문자로 보낸다.
-    # 문자 쪽 예외가 전체 수집을 멈추지 않게 따로 감싼다.
     if published_posts:
-        try:
-            breaking = dispatch_breaking_news_alerts(conn, published_posts)
-            source_status["breaking"] = (
-                f"posts {breaking['posts']} · matched {breaking['matched']} "
-                f"· sent {breaking['sent']} · test {breaking['test_mode']} "
-                f"· quiet {breaking['quiet_hours']} · dup {breaking['skipped_duplicate']} "
-                f"· fail {breaking['failed']}"
-            )
-        except Exception as exc:  # noqa: BLE001
-            source_status["breaking"] = f"fail: {exc}"
-            log(f"[속보 문자] 발송 실패: {exc}")
-
-        # 같은 S/A등급 속보를 이 사이트의 웹 푸시 구독자에게도 보낸다(PR #35).
+        # 새로 발행된 S/A등급 속보는 이 사이트의 웹 푸시 구독자에게만 보낸다(PR #35 · 문자 없음).
         # 푸시 쪽 예외가 전체 수집을 멈추지 않게 따로 감싸고, 결과는 수집 상태에 남긴다.
         try:
             import push_service
