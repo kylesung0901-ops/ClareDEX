@@ -89,7 +89,7 @@ def insight(ident: str = "q-1", *, published: datetime | None = None, body: str 
 def temp_env(**values):
     keys = ("INSIGHTS_SEEN_FILE", "INSIGHTS_CACHE_FILE", "INSIGHTS_FRESH_HOURS",
             "INSIGHTS_MEDIA_DIR", "INSIGHTS_MIN_SCORE", "INSIGHTS_DAILY_LIMIT",
-            "INSIGHTS_COOLDOWN_HOURS", "SNS_AUTOPILOT_STATE_FILE",
+            "INSIGHTS_COOLDOWN_HOURS", "SNS_AUTOPILOT_STATE_FILE", "SNS_SCHEDULE_STATE_FILE",
             "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "CLAREDEX_PUBLIC_BASE_URL")
     saved = {key: os.environ.get(key) for key in keys}
     try:
@@ -755,7 +755,7 @@ class ReelsTest(unittest.TestCase):
         Image.new("RGB", (1080, 1080), (30, 32, 40)).save(path, "PNG")
         return path
 
-    def test_script_is_three_cuts_with_chart_in_the_middle(self):
+    def test_script_is_three_cuts_with_indicator_panel_in_the_middle(self):
         with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp:
             chart = self._chart(Path(tmp))
             item = insight()
@@ -764,15 +764,17 @@ class ReelsTest(unittest.TestCase):
             script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
         self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
         self.assertEqual(len(script["scenes"]), 3)
-        self.assertEqual(script["scenes"][1]["chart_path"], str(chart))
+        # 정적 요약 카드는 쓰지 않는다 — 가운데 컷은 실제 지표 패널
+        self.assertNotIn("chart_path", script["scenes"][1])
+        self.assertFalse(any(scene.get("chart_path") for scene in script["scenes"]))
+        self.assertTrue(script["scenes"][1]["panel"], "가운데 컷은 실수치 지표 패널")
         self.assertEqual([label["text"] for label in script["scenes"][0]["labels"]], ["내 계좌"])
         self.assertEqual([label["text"] for label in script["scenes"][2]["labels"]], ["나"])
         self.assertTrue(script["scenes"][0]["giphy_query"])
         self.assertTrue(script["scenes"][2]["giphy_query"])
         self.assertEqual(script["scenes"][1]["giphy_query"], "")
         self.assertGreaterEqual(script["punch_at"], 5.0)
-        self.assertIn("claredex.com", script["caption"])
-        self.assertIn("claredex.com", script["hook"] + script["caption"])
+        self.assertEqual(script["caption"].count("claredex.com"), 1, "주소는 글당 한 번만")
 
     def test_autopilot_prefers_insight_script(self):
         with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp, \
@@ -781,30 +783,28 @@ class ReelsTest(unittest.TestCase):
             item.summary = ic.summarize(item, MARKET)
             script = sa.prepare_reels_script(None, MARKET, date(2026, 12, 1),
                                              insight=item.as_dict())
-            # 카드가 없으면 릴스가 직접 우리 카드를 그린다(원문 차트 금지)
-            card = Path(script["scenes"][1]["chart_path"])
-            self.assertTrue(card.is_file(), script["scenes"][1]["chart_path"])
-            self.assertTrue(card.name.endswith(".png"))
         self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
         self.assertEqual(script["insight_id"], item.id)
         self.assertEqual(len(script["hook"].split("\n")), 3)
+        self.assertFalse(any(scene.get("chart_path") for scene in script["scenes"]))
+        self.assertTrue(script["scenes"][1]["panel"]["headline"])
 
-    def test_render_uses_chart_as_middle_scene(self):
+    def test_render_uses_indicator_panel_as_middle_scene(self):
         with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp:
-            chart = self._chart(Path(tmp))
             item = insight()
-            item.image_path = str(chart)
             item.summary = ic.summarize(item, MARKET)
             script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
             out = Path(tmp) / "reel.mp4"
             info = sns_studio.generate_reels_video(
                 out, script=script, market_data=MARKET, size=(270, 480), fps=10,
-                duration=3.0, giphy=False, generate_images=False,
-                thumbnail_path=Path(tmp) / "thumb.png")
+                duration=3.0, giphy=False, generate_images=False, panel_fetch=False,
+                voice=False, thumbnail_path=Path(tmp) / "thumb.png")
             self.assertTrue(info["ok"], info)
-            self.assertEqual(info["scene_sources"], ["fallback", "insight", "fallback"])
-            self.assertEqual(info["image_source"], "insight")
-            self.assertTrue(info["charts"])
+            self.assertEqual(info["scene_sources"], ["fallback", "indicator", "fallback"])
+            self.assertEqual(info["image_source"], "indicator")
+            self.assertTrue(info["panels"], "지표 패널 PNG 가 실제로 그려져야 합니다")
+            self.assertTrue(Path(info["panels"][0]).is_file())
+            self.assertFalse(info["charts"], "정적 요약 카드는 쓰지 않습니다")
 
     def test_freshest_for_reels_skips_recent_ids(self):
         with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
@@ -827,11 +827,12 @@ class ReelsTest(unittest.TestCase):
             script = sns_studio.build_insight_reels_script(
                 item.as_dict(), date(2026, 12, 1), MARKET, recent_giphy=["clip-1", "clip-2"])
         self.assertEqual(script["recent_giphy_ids"], ["clip-1", "clip-2"])
-        # 1·3컷은 GIPHY 움직이는 밈, 2컷은 우리가 그린 카드
+        # 1·3컷은 GIPHY 움직이는 밈, 2컷은 실수치 지표 패널(정적 카드 아님)
         self.assertTrue(script["scenes"][0]["giphy_query"])
         self.assertTrue(script["scenes"][2]["giphy_query"])
         self.assertEqual(script["scenes"][1]["giphy_query"], "")
-        self.assertEqual(script["scenes"][1]["chart_path"], str(chart))
+        self.assertTrue(script["scenes"][1]["panel"])
+        self.assertNotIn("chart_path", script["scenes"][1])
 
     def test_autopilot_passes_recent_giphy_into_insight_reels(self):
         with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp, \
@@ -852,7 +853,7 @@ class ReelsTest(unittest.TestCase):
         self.assertIn("GIPHY", sns_studio.generate_reels_video.__doc__ or "")
 
     def test_giphy_clips_fill_the_meme_cuts_before_anything_else(self):
-        """GIPHY 클립이 있으면 1·3컷은 GIPHY, 2컷은 자체 카드 — AI 이미지·정지 밈이 앞서지 않는다."""
+        """GIPHY 클립이 있으면 1·3컷은 GIPHY, 2컷은 실제 지표 패널 — AI 이미지·정지 밈이 앞서지 않는다."""
         with tempfile.TemporaryDirectory(prefix="insight-giphy-") as tmp:
             chart = self._chart(Path(tmp))
             clip = self._chart(Path(tmp)).with_name("clip.png")
@@ -871,18 +872,88 @@ class ReelsTest(unittest.TestCase):
                 info = sns_studio.generate_reels_video(
                     Path(tmp) / "reel.mp4", script=script, market_data=MARKET,
                     size=(270, 480), fps=10, duration=3.0, generate_images=False,
+                    panel_fetch=False, voice=False,
                     thumbnail_path=Path(tmp) / "thumb.png")
         self.assertTrue(info["ok"], info)
-        self.assertEqual(info["scene_sources"], ["giphy", "insight", "giphy"])
+        self.assertEqual(info["scene_sources"], ["giphy", "indicator", "giphy"])
+
+
+class GateTest(unittest.TestCase):
+    """발행 게이트 — 슬롯이 닫혔거나 오늘 이미 다룬 지표면 인사이트도 나가지 않는다."""
+
+    def _pubs(self, calls):
+        def published(text, *args, **kwargs):
+            calls.append(text)
+            return {"ok": True, "status": "published", "post_id": "1", "message_id": 1}
+
+        return {"telegram": published, "threads": published}
+
+    def test_gate_closed_skips_before_any_fetch(self):
+        with temp_env(), tempfile.TemporaryDirectory(prefix="gate-") as tmp:
+            called: list[int] = []
+
+            def fetch():
+                called.append(1)
+                return [insight()], []
+
+            result = ic.check_and_publish(
+                now=NOW, market=MARKET, state_path=Path(tmp) / "seen.json",
+                cache_path=Path(tmp) / "cache.json", fetch=fetch, chart=False,
+                publishers=self._pubs([]),
+                gate={"mode": "wait", "reason": "after_hours",
+                      "summary": "20:00 이후 — 일반 발행하지 않는다"})
+        self.assertEqual(result["reason"], "after_hours")
+        self.assertEqual(called, [], "게이트가 닫혔으면 수집도 하지 않는다")
+        self.assertFalse(result["published"])
+
+    def test_repeat_topic_skips_publication(self):
+        import sns_schedule
+
+        calls: list[str] = []
+        summary = {"title": "공포탐욕 12 — 극단적 공포", "lines": ["12 · 극단적 공포", "롱 71%"],
+                   "takeaway": "", "hook_lines": [], "engine": "test"}
+        with temp_env(), tempfile.TemporaryDirectory(prefix="gate-") as tmp:
+            sched = Path(tmp) / "schedule.json"
+            os.environ["SNS_SCHEDULE_STATE_FILE"] = str(sched)
+            sns_schedule.record(NOW, owner="autopilot", kind="general", slot=0, topic="fng",
+                                channels={"threads": "published"}, path=sched)
+            with mock.patch.object(ic, "summarize", return_value=summary):
+                result = ic.check_and_publish(
+                    now=NOW, market=MARKET, state_path=Path(tmp) / "seen.json",
+                    cache_path=Path(tmp) / "cache.json", fetch=lambda: ([insight()], []),
+                    chart=False, publishers=self._pubs(calls),
+                    gate={"mode": "general", "reason": "slot_open", "summary": "슬롯 열림",
+                          "state_file": str(sched), "topic_used": ["fng"]})
+        self.assertEqual(result["reason"], "repeat_topic")
+        self.assertFalse(result["published"])
+        self.assertEqual(calls, [], "같은 지표는 하루 두 번 말하지 않는다")
+
+    def test_open_slot_publishes_and_keeps_one_site_link(self):
+        calls: list[str] = []
+        with temp_env(), tempfile.TemporaryDirectory(prefix="gate-") as tmp:
+            result = ic.check_and_publish(
+                now=NOW, market=MARKET, state_path=Path(tmp) / "seen.json",
+                cache_path=Path(tmp) / "cache.json", fetch=lambda: ([insight()], []),
+                chart=False, publishers=self._pubs(calls),
+                gate={"mode": "general", "reason": "slot_open", "summary": "슬롯 열림"})
+        self.assertTrue(result["published"], result)
+        self.assertTrue(calls)
+        for text in calls:
+            self.assertEqual(text.count("claredex.com"), 1, text)
+            self.assertTrue(text.splitlines()[-1].startswith("https://www.claredex.com/"))
 
 
 class WiringTest(unittest.TestCase):
     def test_collector_runs_insight_check_every_cycle(self):
+        """collector 는 게이트(`sns_schedule.run_cycle`) 하나로 두 모듈을 한 번에 돌린다."""
         source = (ROOT / "collector.py").read_text(encoding="utf-8")
-        self.assertIn("insights_collector.check_and_publish", source)
+        self.assertIn("sns_schedule.run_cycle", source)
         self.assertIn("SNS_INSIGHTS_ENABLED", source)
-        self.assertLess(source.index("insights_collector.check_and_publish"),
-                        source.index("sns_autopilot.run"))
+        schedule = (ROOT / "sns_schedule.py").read_text(encoding="utf-8")
+        self.assertIn("insights_collector.check_and_publish", schedule)
+        self.assertIn("sns_autopilot.run", schedule)
+        self.assertLess(schedule.index("insights_collector.check_and_publish"),
+                        schedule.index("sns_autopilot.run"))
 
     def test_autopilot_state_keeps_recent_insight_ids(self):
         state = sa.empty_state()

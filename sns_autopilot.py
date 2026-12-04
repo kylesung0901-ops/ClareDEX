@@ -240,6 +240,16 @@ def _post_age_minutes(post: dict, now: datetime) -> float | None:
     return (now - stamp).total_seconds() / 60.0
 
 
+def _topic_of(*texts: Any) -> str:
+    """문구 → 지표 키(공포탐욕·김프·청산·BTC 급등락 …). 게이트가 없으면 빈 값."""
+    try:
+        import sns_schedule
+
+        return sns_schedule.topic_of(*texts)
+    except Exception:  # noqa: BLE001 — 분류 실패가 발행을 막지 않게
+        return ""
+
+
 def _post_permalink(post: dict) -> str:
     """글의 고유 주소(/p/<id>) — 글 번호가 없는 항목은 빈 문자열."""
     post_id = post.get("id")
@@ -274,6 +284,7 @@ def issues_from_posts(posts: Sequence[dict], now: datetime,
             "key": f"post:{identity}",
             "kind": "post",
             "importance": importance,
+            "topic": _topic_of(headline),
             "title": headline,
             "headline": headline,
             "hook_line": f"오늘 속보 · {_clean(headline, 26)}",
@@ -317,6 +328,8 @@ def issues_from_market(market: dict | None, now: datetime) -> list[dict]:
             "key": f"shock:{rule.get('id')}:{day}",
             "kind": "shock",
             "importance": importance,
+            "topic": {"price": "eth_move" if str(rule.get("symbol", "")).upper() == "ETH" else "btc_move",
+                      "kimp": "kimp", "fng": "fng"}.get(str(kind), ""),
             "title": text,
             "headline": _clean(text),
             "hook_line": hook,
@@ -341,19 +354,33 @@ def collect_issues(posts: Sequence[dict] | None = None, market: dict | None = No
     return issues
 
 
-def choose_issue(issues: Sequence[dict], state: dict) -> dict | None:
-    """아직 발행하지 않은 이슈 중 가장 급한 하나."""
+def choose_issue(issues: Sequence[dict], state: dict,
+                 blocked_topics: Sequence[str] | None = None) -> dict | None:
+    """아직 발행하지 않은 이슈 중 가장 급한 하나.
+
+    `blocked_topics`(오늘 이미 쓴 지표 키)는 건너뛴다 — 같은 지표를 하루에 두 번 말하지 않는다.
+    """
     used = set(state.get("posted_keys") or [])
+    blocked = {str(x) for x in (blocked_topics or []) if x}
     for issue in issues:
-        if issue["key"] not in used:
-            return issue
+        if issue["key"] in used:
+            continue
+        if blocked and str(issue.get("topic") or "") in blocked:
+            continue
+        return issue
     return None
 
 
 def decide(state: dict, *, now: datetime | None = None, force: bool = False,
            ignore_cooldown: bool = False, posts: Sequence[dict] | None = None,
-           market: dict | None = None, max_age_minutes: int | None = None) -> dict:
-    """발행 여부 판정. 상태는 바꾸지 않는다."""
+           market: dict | None = None, max_age_minutes: int | None = None,
+           bypass_limits: bool = False,
+           blocked_topics: Sequence[str] | None = None) -> dict:
+    """발행 여부 판정. 상태는 바꾸지 않는다.
+
+    `bypass_limits=True` 는 긴급속보용 — 하루 상한·쿨다운을 건너뛰고 지금 바로 올린다
+    (같은 이벤트 키·같은 지표 중복 방지는 그대로 유지).
+    """
     now = now or config.now_kst()
     normalize_state(state, now)
     count = int(state.get("count") or 0)
@@ -367,10 +394,10 @@ def decide(state: dict, *, now: datetime | None = None, force: bool = False,
         "issue": None,
         "candidates": [],
     }
-    if count >= limit:
+    if count >= limit and not bypass_limits:
         return {**base, "ok": True, "publish": False, "reason": "daily_limit",
                 "detail": f"오늘 이미 {count}건 발행(상한 {limit}건)"}
-    if not ignore_cooldown:
+    if not ignore_cooldown and not bypass_limits:
         left = base["cooldown_left_s"]
         if left > 0:
             return {**base, "ok": True, "publish": False, "reason": "cooldown",
@@ -378,7 +405,7 @@ def decide(state: dict, *, now: datetime | None = None, force: bool = False,
 
     issues = collect_issues(_db_posts(12) if posts is None else posts, market, now, max_age_minutes)
     base["candidates"] = [i["key"] for i in issues[:8]]
-    issue = choose_issue(issues, state)
+    issue = choose_issue(issues, state, blocked_topics)
     if issue is None and force:
         day = now.date().isoformat()
         issue = {
@@ -394,15 +421,16 @@ def decide(state: dict, *, now: datetime | None = None, force: bool = False,
         }
     if issue is None:
         return {**base, "ok": True, "publish": False, "reason": "no_new_issue",
-                "detail": "새 S/A급 속보·급변이 없습니다"}
+                "detail": ("새 S/A급 속보·급변이 없습니다" if not blocked_topics
+                           else "새 소식이 없거나 오늘 이미 다룬 지표입니다")}
     return {**base, "ok": True, "publish": True, "reason": "ready", "detail": issue["headline"],
             "issue": issue}
 
 
 # ------------------------------------------------------------------ 텍스트 생성
 def _with_site_link(lines: Sequence[str], link: str) -> str:
-    """본문 줄 + 빈 줄 + 클레어덱스 UTM 링크(Threads 본문 상한을 재는 데 같이 쓴다)."""
-    return "\n".join(list(lines) + ["", link]).strip()
+    """본문 줄 + 맨 마지막 우리 링크 1개 — 예전 헬퍼(호환용)."""
+    return utm.one_link(lines, link)
 
 
 def permalink_path_of(url: str) -> str:
@@ -413,7 +441,11 @@ def permalink_path_of(url: str) -> str:
 
 
 def build_content(issue: dict | None, market: dict | None, day) -> dict:
-    """쓰레드 글·텔레그램 글·릴스 캡션을 한 번에 만든다(네트워크 없음)."""
+    """쓰레드 글·텔레그램 글·릴스 캡션을 한 번에 만든다(네트워크 없음).
+
+    우리 주소(claredex.com)는 **글당 맨 마지막 한 번만** — 본문에 섞인 주소·브랜드 문구는
+    `utm.one_link` 가 걷어낸다(사용자 지적: 본문과 링크에 같은 주소가 여러 번 겹쳤다).
+    """
     base = sns_studio.generate_threads_post(day, market)
     body_lines = [line for line in base.get("lines") or []]
     headline = (issue or {}).get("headline") or ""
@@ -424,22 +456,19 @@ def build_content(issue: dict | None, market: dict | None, day) -> dict:
     threads_link = utm.site_link("threads")
     if permalink:
         threads_link = utm.site_link("threads", path=permalink_path_of(permalink))
-    threads_lines = lead + body_lines
-    # 우리 주소 한 줄은 반드시 남긴다(유입 채널을 어드민 에서 구분하려면 utm_source 가 필요하다).
-    while len(_with_site_link(threads_lines, threads_link)) > THREADS_TEXT_LIMIT and len(threads_lines) > 2:
-        threads_lines = threads_lines[:-1]
-    threads_text = _with_site_link(threads_lines, threads_link)
+    threads_text = utm.one_link(lead + body_lines, threads_link, limit=THREADS_TEXT_LIMIT)
 
     link = (issue or {}).get("url") or config.WEB_URL
     telegram_link = utm.tag_url(link, "telegram")
     if permalink:
         telegram_link = utm.tag_url(permalink, "telegram")
-    telegram_lines = ([f"🔴 {headline}"] if headline else []) + [""] + body_lines + \
-                     ["", f"전문 → {telegram_link}"]
+    telegram_body = ([f"🔴 {headline}"] if headline else []) + [""] + body_lines
     if not utm.is_site_url(link) and not permalink:
-        # 원문 출처 링크는 그대로 두고, 클레어덱스 유입 링크를 한 줄 더 붙인다.
-        telegram_lines.append(f"3초 정리 → {utm.site_link('telegram')}")
-    telegram_text = "\n".join(telegram_lines).strip()
+        # 원문 출처(외부) 링크는 본문 줄로 남기고, 우리 주소는 맨 마지막에 한 번만 붙는다.
+        telegram_body = telegram_body + ["", f"전문 → {link}"]
+        telegram_text = utm.one_link(telegram_body, utm.site_link("telegram"))
+    else:
+        telegram_text = utm.one_link(telegram_body, telegram_link)
 
     return {
         "threads": {
@@ -478,8 +507,11 @@ def _accepts_kwarg(func: Callable[..., Any], name: str) -> bool:
 
 
 def insight_for_reels(state: dict, *, market: dict | None = None,
-                      chart: bool = True) -> dict | None:
-    """가장 신선한 온체인 인사이트 한 건 — 릴스 가운데 컷(차트)과 후킹 재료."""
+                      chart: bool = False) -> dict | None:
+    """가장 신선한 온체인 인사이트 한 건 — 릴스 패널·후킹 재료.
+
+    릴스는 정적 카드를 쓰지 않으므로 기본 `chart=False` — 카드 PNG 를 그리는 시간을 아킨다.
+    """
     try:
         import insights_collector
 
@@ -822,6 +854,139 @@ def _summary(results: dict) -> str:
 
 
 # -------------------------------------------------------------------- 실행 본체
+def _remember_reel(state: dict, video_meta: dict) -> None:
+    """최근 쓴 템플릿·밈·GIPHY 클립·인사이트 ID 를 상태에 남긴다(다음 릴스가 겹치지 않게)."""
+    if not video_meta:
+        return
+    if video_meta.get("template_id"):
+        templates = [t for t in (state.get("recent_reel_templates") or [])
+                     if t != video_meta["template_id"]]
+        templates.append(str(video_meta["template_id"]))
+        state["recent_reel_templates"] = templates[-REEL_TEMPLATE_KEEP:]
+    memes = list(state.get("recent_meme_assets") or [])
+    for mid in video_meta.get("meme_ids") or []:
+        if mid and mid in memes:
+            memes.remove(mid)
+        memes.append(str(mid))
+    state["recent_meme_assets"] = [m for m in memes if m][-REEL_MEME_KEEP:]
+    giphies = list(state.get("recent_giphy_ids") or [])
+    for gid in video_meta.get("giphy_ids") or []:
+        if gid and gid in giphies:
+            giphies.remove(gid)
+        giphies.append(str(gid))
+    state["recent_giphy_ids"] = [g for g in giphies if g][-REEL_MEME_KEEP:]
+    insights_used = list(state.get("recent_insight_ids") or [])
+    if video_meta.get("insight_id"):
+        insights_used = [x for x in insights_used if x != video_meta["insight_id"]]
+        insights_used.append(str(video_meta["insight_id"]))
+    state["recent_insight_ids"] = insights_used[-REEL_INSIGHT_KEEP:]
+
+
+def _reel_step(*, issue: dict | None, bundle: dict, day, now: datetime, state: dict,
+               ready: dict, publishers: dict[str, Callable[..., dict]],
+               video_dir: str | Path | None, render_video: Callable[..., dict] | None,
+               insight: dict | None, use_insight: bool, want_video: bool,
+               fallback_caption: str = "") -> tuple[dict[str, dict], dict | None]:
+    """릴스 MP4 렌더 + 인스타 업로드 — 한 사이클의 ③단계. 실패해도 예외를 올리지 않는다."""
+    results: dict[str, dict] = {}
+    if not want_video:
+        results["instagram"] = {"ok": False, "status": "skipped", "reason": "video_disabled"}
+        return results, None
+    try:  # bind mount 로 빈 public/media/reels 여도 렌더·업로드 전에 만든다
+        ig_reels_publish.ensure_media_dir(video_dir or config.REELS_MEDIA_DIR)
+    except OSError as exc:  # noqa: BLE001 — 렌더러가 직접 처리하게 남기고 기록만
+        log(f"릴스 디렉터리 생성 실패: {exc}")
+    # 매일 새 온체인 소식이 릴스에 반영되도록 가장 신선한 인사이트를 먼저 고른다
+    reel_insight = insight if insight is not None else (
+        insight_for_reels(state, market=bundle) if use_insight else None)
+    render = render_video or generate_reel
+    render_kwargs: dict[str, Any] = {}
+    if reel_insight is not None and _accepts_kwarg(render, "insight"):
+        render_kwargs["insight"] = reel_insight
+    video = render(
+        issue, bundle, day,
+        out_dir=video_dir or config.REELS_MEDIA_DIR, stem=reel_stem(now),
+        recent_templates=state.get("recent_reel_templates"),
+        recent_memes=state.get("recent_meme_assets"),
+        recent_giphy=state.get("recent_giphy_ids"),
+        **render_kwargs)
+    video_meta = {k: video.get(k) for k in ("ok", "status", "path", "url", "error",
+                                            "size_bytes", "image_source", "image_models",
+                                            "template_id", "giphy_ids", "meme_ids",
+                                            "scene_sources", "audio_ok", "audio_levels",
+                                            "insight_id", "panels")}
+    log(f"릴스 렌더: {video.get('status')} · 이미지 {video.get('image_source') or '?'} "
+        f"{'/'.join(video.get('image_models') or []) or ''}".strip())
+    if video.get("ok") and ready.get("instagram", {}).get("ready"):
+        publish_ig = publishers.get("instagram") or ig_reels_publish.publish_reels_to_instagram
+        try:
+            staged = ig_reels_publish.stage_video(video["path"], video_dir or config.REELS_MEDIA_DIR)
+            results["instagram"] = publish_ig(staged, video.get("caption") or fallback_caption)
+        except Exception as exc:  # noqa: BLE001
+            results["instagram"] = {"ok": False, "status": "error", "error": str(exc)}
+        log(f"인스타: {results['instagram'].get('status')} "
+            f"{results['instagram'].get('error') or results['instagram'].get('media_id') or ''}".strip())
+    elif video.get("ok"):
+        results["instagram"] = {"ok": False, "status": "skipped",
+                                "reason": "missing_credentials",
+                                "missing": (ready.get("instagram") or {}).get("missing") or [],
+                                "video": video.get("path")}
+    else:
+        results["instagram"] = {"ok": False, "status": "error", "reason": "render_failed",
+                                "error": video.get("error")}
+    return results, video_meta
+
+
+def _reels_only_run(*, issue: dict | None, market: dict | None, posts: Sequence[dict] | None,
+                    now: datetime, day, state: dict, path: Path,
+                    video_dir: str | Path | None, render_video: Callable[..., dict] | None,
+                    insight: dict | None, use_insight: bool,
+                    publish_map: dict[str, Callable[..., dict]] | None) -> dict:
+    """이미 텔레그램·쓰레드로 나간 슬롯의 **릴스만** 올린다 — 한 슬롯 = 한 사건, 세 채널.
+
+    인사이트가 일반 슬롯을 가져갔을 때도 인스타 릴스가 끊기지 않게 하는 경로다.
+    하루 텔레그램·쓰레드 횟수는 건드리지 않는다(이미 인사이트가 기록했다).
+    """
+    ready = readiness()
+    bundle = market_bundle(market, posts, live=True)
+    reel_results, video_meta = _reel_step(
+        issue=issue, bundle=bundle, day=day, now=now, state=state, ready=ready,
+        publishers=dict(publish_map or {}), video_dir=video_dir, render_video=render_video,
+        insight=insight, use_insight=use_insight, want_video=True,
+        fallback_caption=str((issue or {}).get("headline") or (insight or {}).get("title") or ""))
+    posted = any((value or {}).get("ok") and (value or {}).get("status") == "published"
+                 for value in reel_results.values())
+    result = {**empty_run_result(day, now), "reels_only": True,
+              "channels": {k: _result_brief(v) for k, v in reel_results.items()},
+              "video": video_meta, "posted": posted,
+              "status": "published" if posted else "skipped",
+              "issue": issue, "summary": _summary(reel_results)}
+    if posted:
+        state = normalize_state(load_state(path), now)
+        _remember_reel(state, video_meta or {})
+        entry = {"at": config.iso_kst(now), "key": (issue or {}).get("key"),
+                 "headline": (issue or {}).get("headline"),
+                 "channels": {k: ((v or {}).get("status") or "") for k, v in reel_results.items()},
+                 "video": (video_meta or {}).get("path"), "kind": "reel",
+                 "template_id": (video_meta or {}).get("template_id"),
+                 "giphy_ids": (video_meta or {}).get("giphy_ids") or [],
+                 "insight_id": (video_meta or {}).get("insight_id")}
+        state["history"] = (list(state.get("history") or []) + [entry])[-HISTORY_KEEP:]
+        state["last_result"] = entry
+        state["last_post_at"] = config.iso_kst(now)
+        save_state(state, path)
+    return result
+
+
+def empty_run_result(day, now: datetime) -> dict:
+    """게이트에서 막혔을 때 돌려줄 최소 결과(스키마는 run 과 같다)."""
+    return {"ok": True, "posted": False, "status": "skipped", "reason": "", "detail": "",
+            "date": day.isoformat(), "now": config.iso_kst(now), "count": 0,
+            "limit": daily_limit(), "quota_left": 0, "cooldown_left_s": 0,
+            "issue": None, "candidates": [], "channels": {}, "texts": {},
+            "video": None, "dry_run": False, "summary": ""}
+
+
 def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None = None,
         ignore_cooldown: bool = False, posts: Sequence[dict] | None = None,
         market: dict | None = None, now: datetime | None = None,
@@ -831,9 +996,15 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         video_dir: str | Path | None = None,
         max_age_minutes: int | None = None,
         insight: dict | None = None,
-        use_insight: bool = True) -> dict:
+        use_insight: bool = True,
+        breaking: bool = False,
+        reels_only: bool = False,
+        gate: dict | None = None) -> dict:
     """한 번 판정하고, 조건이 맞으면 쓰레드·텔레그램·릴스(+인스타)를 발행한다.
 
+    `gate`(sns_schedule.evaluate 결과)를 받으면 슬롯·20시 마감·지표 중복을 먼저 따른다.
+    `breaking=True`(긴급속보)는 슬롯·하루 상한·쿨다운을 건너뛰고 텔레그램+쓰레드+릴스를
+    지금 바로 올린다 — 단, 같은 이슈 키와 오늘 다룬 지표는 다시 올리지 않는다.
     어떤 실패에서도 예외를 올리지 않는다 — collector 안에서 불려도 수집을 멈추지 않는다.
     """
     now = now or config.now_kst()
@@ -845,9 +1016,23 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         except Exception as exc:  # noqa: BLE001
             log(f"시세 확인 실패 — 급변 감지 없이 진행: {exc}")
             market = {}
+    blocked_topics = [str(x) for x in ((gate or {}).get("topic_used") or []) if x]
+    if gate is not None and not dry_run and not force:
+        if gate.get("mode") not in ("general", "breaking", ""):
+            return {**empty_run_result(day, now), "status": "skipped",
+                    "reason": gate.get("reason") or "gate_closed",
+                    "summary": f"발행 게이트: {gate.get('summary') or '지금은 발행 시간이 아닙니다'}",
+                    "gate": {"mode": gate.get("mode"), "reason": gate.get("reason")},
+                    "dry_run": dry_run}
     state = normalize_state(load_state(path), now)
+    if reels_only and not dry_run:
+        return _reels_only_run(issue=None, market=market, posts=posts, now=now, day=day,
+                              state=state, path=path, video_dir=video_dir,
+                              render_video=render_video, insight=insight,
+                              use_insight=use_insight, publish_map=publish_map)
     decision = decide(state, now=now, force=force, ignore_cooldown=ignore_cooldown,
-                      posts=posts, market=market, max_age_minutes=max_age_minutes)
+                      posts=posts, market=market, max_age_minutes=max_age_minutes,
+                      bypass_limits=breaking, blocked_topics=blocked_topics)
     result: dict[str, Any] = {
         "ok": True,
         "posted": False,
@@ -866,6 +1051,7 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         "texts": {},
         "video": None,
         "dry_run": dry_run,
+        "breaking": bool(breaking),
     }
     if not decision["publish"]:
         result["summary"] = decision.get("detail") or decision["reason"]
@@ -929,7 +1115,8 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         # 잠금 뒤 상태를 다시 읽어 다른 실행이 먼저 올렸는지 확인한다.
         state = normalize_state(load_state(path), now)
         decision = decide(state, now=now, force=force, ignore_cooldown=ignore_cooldown,
-                          posts=posts, market=market, max_age_minutes=max_age_minutes)
+                          posts=posts, market=market, max_age_minutes=max_age_minutes,
+                          bypass_limits=breaking, blocked_topics=blocked_topics)
         if not decision["publish"]:
             result.update({"status": "skipped", "reason": decision["reason"],
                            "detail": decision.get("detail", ""),
@@ -949,10 +1136,11 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         # 인스타 릴스는 별도 상한(2건)·쿨다운을 그대로 쓰므로 남아 있으면 오늘도 올린다.
         social = social_quota(state, now)
         result["social"] = social
+        social_allow = social["allow"] or breaking      # 긴급속보는 합산 상한도 건너뛴다
 
         results: dict[str, dict] = {}
         # ① 쓰레드
-        if not social["allow"] and ready["threads"]["ready"]:
+        if not social_allow and ready["threads"]["ready"]:
             results["threads"] = {"ok": False, "status": "skipped", "reason": "daily_limit",
                                   "detail": (f"텔레그램·쓰레드 합산 {social['count']}/{social['limit']}건"
                                              " — 인사이트 발행 포함")}
@@ -967,7 +1155,7 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
                                   "missing": ready["threads"]["missing"]}
 
         # ② 텔레그램
-        if not social["allow"] and ready["telegram"]["ready"]:
+        if not social_allow and ready["telegram"]["ready"]:
             results["telegram"] = {"ok": False, "status": "skipped", "reason": "daily_limit",
                                    "detail": (f"텔레그램·쓰레드 합산 {social['count']}/{social['limit']}건"
                                               " — 인사이트 발행 포함")}
@@ -981,56 +1169,17 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
             results["telegram"] = {"ok": False, "status": "skipped", "reason": "missing_credentials",
                                    "missing": ready["telegram"]["missing"]}
 
-        # ③ 릴스 MP4 + 인스타 업로드
-        want_video = with_video if with_video is not None else (
+        # ③ 릴스 MP4 + 인스타 업로드 — 긴급속보는 토큰 설정과 무관하게 렌더까지 한다
+        want_video = True if breaking else (with_video if with_video is not None else (
             ready["instagram"]["ready"] or
-            str(os.environ.get("SNS_AUTOPILOT_VIDEO", "")).lower() in ("1", "true", "always", "yes"))
-        if want_video:
-            try:  # bind mount 로 빈 public/media/reels 여도 렌더·업로드 전에 만든다
-                ig_reels_publish.ensure_media_dir(video_dir or config.REELS_MEDIA_DIR)
-            except OSError as exc:  # noqa: BLE001 — 렌더러가 직접 처리하게 남기고 기록만
-                log(f"릴스 디렉터리 생성 실패: {exc}")
-            # 매일 새 온체인 소식이 릴스에 반영되도록 가장 신선한 인사이트를 먼저 고른다
-            reel_insight = insight if insight is not None else (
-                insight_for_reels(state, market=bundle) if use_insight else None)
-            render = render_video or generate_reel
-            render_kwargs: dict[str, Any] = {}
-            if reel_insight is not None and _accepts_kwarg(render, "insight"):
-                render_kwargs["insight"] = reel_insight
-            video = render(
-                issue, bundle, day,
-                out_dir=video_dir or config.REELS_MEDIA_DIR, stem=reel_stem(now),
-                recent_templates=state.get("recent_reel_templates"),
-                recent_memes=state.get("recent_meme_assets"),
-                recent_giphy=state.get("recent_giphy_ids"),
-                **render_kwargs)
-            result["video"] = {k: video.get(k) for k in ("ok", "status", "path", "url", "error",
-                                                          "size_bytes", "image_source", "image_models",
-                                                          "template_id", "giphy_ids", "meme_ids",
-                                                          "scene_sources", "audio_ok", "audio_levels",
-                                                          "insight_id")}
-            log(f"릴스 렌더: {video.get('status')} · 이미지 {video.get('image_source') or '?'} "
-                f"{'/'.join(video.get('image_models') or []) or ''}".strip())
-            if video.get("ok") and ready["instagram"]["ready"]:
-                publish_ig = publishers.get("instagram") or ig_reels_publish.publish_reels_to_instagram
-                try:
-                    staged = ig_reels_publish.stage_video(video["path"], video_dir or config.REELS_MEDIA_DIR)
-                    results["instagram"] = publish_ig(staged, video.get("caption") or
-                                                      content["threads"]["text"])
-                except Exception as exc:  # noqa: BLE001
-                    results["instagram"] = {"ok": False, "status": "error", "error": str(exc)}
-                log(f"인스타: {results['instagram'].get('status')} "
-                    f"{results['instagram'].get('error') or results['instagram'].get('media_id') or ''}".strip())
-            elif video.get("ok"):
-                results["instagram"] = {"ok": False, "status": "skipped",
-                                        "reason": "missing_credentials",
-                                        "missing": ready["instagram"]["missing"],
-                                        "video": video.get("path")}
-            else:
-                results["instagram"] = {"ok": False, "status": "error", "reason": "render_failed",
-                                        "error": video.get("error")}
-        else:
-            results["instagram"] = {"ok": False, "status": "skipped", "reason": "video_disabled"}
+            str(os.environ.get("SNS_AUTOPILOT_VIDEO", "")).lower() in ("1", "true", "always", "yes")))
+        reel_results, video_meta = _reel_step(
+            issue=issue, bundle=bundle, day=day, now=now, state=state, ready=ready,
+            publishers=publishers, video_dir=video_dir, render_video=render_video,
+            insight=insight, use_insight=use_insight, want_video=want_video,
+            fallback_caption=(content.get("threads") or {}).get("text") or "")
+        results.update(reel_results)
+        result["video"] = video_meta
 
         result["channels"] = {k: _result_brief(v) for k, v in results.items()}
         success = _published_any(results)
@@ -1051,28 +1200,7 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
                 "video": (result.get("video") or {}).get("path"),
             }
             video_meta = result.get("video") or {}
-            if video_meta.get("template_id"):
-                templates = [t for t in (state.get("recent_reel_templates") or [])
-                             if t != video_meta["template_id"]]
-                templates.append(str(video_meta["template_id"]))
-                state["recent_reel_templates"] = templates[-REEL_TEMPLATE_KEEP:]
-            memes = list(state.get("recent_meme_assets") or [])
-            for mid in video_meta.get("meme_ids") or []:
-                if mid and mid in memes:
-                    memes.remove(mid)
-                memes.append(str(mid))
-            state["recent_meme_assets"] = [m for m in memes if m][-REEL_MEME_KEEP:]
-            giphies = list(state.get("recent_giphy_ids") or [])
-            for gid in video_meta.get("giphy_ids") or []:
-                if gid and gid in giphies:
-                    giphies.remove(gid)
-                giphies.append(str(gid))
-            state["recent_giphy_ids"] = [g for g in giphies if g][-REEL_MEME_KEEP:]
-            insights_used = list(state.get("recent_insight_ids") or [])
-            if video_meta.get("insight_id"):
-                insights_used = [x for x in insights_used if x != video_meta["insight_id"]]
-                insights_used.append(str(video_meta["insight_id"]))
-            state["recent_insight_ids"] = insights_used[-REEL_INSIGHT_KEEP:]
+            _remember_reel(state, video_meta)
             entry["template_id"] = video_meta.get("template_id")
             entry["giphy_ids"] = video_meta.get("giphy_ids") or []
             entry["insight_id"] = video_meta.get("insight_id")
@@ -1083,8 +1211,8 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
                            "last_post_at": state["last_post_at"]})
         else:
             reasons = {str((info or {}).get("reason") or "failed") for info in results.values()}
-            if not social["allow"] and reasons <= {"daily_limit", "missing_credentials",
-                                                    "video_disabled"}:
+            if not social_allow and reasons <= {"daily_limit", "missing_credentials",
+                                                "video_disabled"}:
                 result.update({"posted": False, "status": "skipped", "reason": "daily_limit",
                                "detail": (f"텔레그램·쓰레드 합산 {social['count']}/{social['limit']}건"
                                            " — 인스타 릴스도 올라가지 못했습니다")})
@@ -1129,12 +1257,23 @@ def status(now: datetime | None = None, state_path: str | Path | None = None) ->
         "recent_meme_assets": (state.get("recent_meme_assets") or [])[-8:],
         "recent_insight_ids": (state.get("recent_insight_ids") or [])[-8:],
         "insights": _insights_status(),
+        "schedule": _schedule_status(),
         "channels": ready,
         "instagram": ig_reels_publish.check_setup(),
         "reels_dir": str(config.REELS_MEDIA_DIR),
         "public_base_url": config.PUBLIC_BASE_URL,
         "state_file": str(path),
     }
+
+
+def _schedule_status() -> dict:
+    """발행 게이트 현황(오늘 슬롯·사용 여부) — 실패해도 상태 조회를 막지 않는다."""
+    try:
+        import sns_schedule
+
+        return sns_schedule.status()
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)[:120]}
 
 
 def _insights_status() -> dict:

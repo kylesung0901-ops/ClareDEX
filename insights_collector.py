@@ -1742,7 +1742,7 @@ def summarize(insight: Insight | dict, market: dict | None = None) -> dict:
         lines.append(price)
     if not lines:
         market_line = _market_line(market)
-        lines.append(market_line or "숫자는 claredex.com에서 3초마다 갱신됩니다")
+        lines.append(market_line or "오늘 숫자는 3초마다 바뀝니다")
     sentiment = _sentiment(body)
     qualifier = ""
     for fact in facts:
@@ -1886,24 +1886,20 @@ def _body_lines(summary: dict) -> list[str]:
 
 
 def build_threads_text(summary: dict) -> str:
+    """쓰레드 본문 — 제목·본문·한 줄 결론 뒤에 우리 링크는 **맨 마지막 한 번만**.
+
+    본문에 섞인 claredex.com·브랜드 언급과 해시태그 줄의 중복 링크는 `utm.one_link` 가 걷어낸다.
+    """
     lines = [summary["title"], ""] + _body_lines(summary)
-    link = utm.site_link("threads")
-    tail = ["", _safe_line(summary["takeaway"]), "", link, HASHTAGS]
-    text = "\n".join([x for x in lines + tail if x is not None]).strip()
-    while len(text) > TEXT_LIMIT_THREADS and lines:
-        lines = lines[:-1]
-        text = "\n".join([x for x in lines + tail if x is not None]).strip()
-    return text
+    tail = [_safe_line(summary["takeaway"]), HASHTAGS]
+    return utm.one_link(lines, utm.site_link("threads"), tail=tail, limit=TEXT_LIMIT_THREADS)
 
 
 def build_telegram_caption(summary: dict) -> str:
-    body = [f"📊 {summary['title']}", ""]
-    body += [f"• {line}" for line in _body_lines(summary)]
-    body += ["", _safe_line(summary["takeaway"]), "", utm.site_link("telegram")]
-    text = "\n".join(body).strip()
-    if len(text) > CAPTION_LIMIT_TELEGRAM:
-        text = text[:CAPTION_LIMIT_TELEGRAM].rstrip() + "…"
-    return text
+    body = [f"📊 {summary['title']}", ""] + [f"• {line}" for line in _body_lines(summary)]
+    tail = [_safe_line(summary["takeaway"])]
+    return utm.one_link(body, utm.site_link("telegram"), tail=tail,
+                        limit=CAPTION_LIMIT_TELEGRAM)
 
 
 def prepare(insight: Insight, *, market: dict | None = None, chart: bool = True) -> Insight:
@@ -2217,10 +2213,13 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
                       publishers: dict[str, Callable[..., dict]] | None = None,
                       fetch: Callable[[], tuple[list[Insight], list[str]]] | None = None,
                       max_publish: int | None = None,
-                      chart: bool = True, force: bool = False) -> dict:
+                      chart: bool = True, force: bool = False,
+                      gate: dict | None = None) -> dict:
     """새 인사이트 중 **가장 중요한 1건**을 골라 텔레그램·쓰레드에 바로 올린다.
 
     collector.py 가 10~15분마다 부른다. 예외를 올리지 않는다.
+    `gate`(sns_schedule.evaluate 결과)를 받으면 그 판정을 먼저 따릅니다 — 슬롯이 닫혔거나
+    20시가 지났으면 수집도 하지 않고, 하루 상한·쿨다운은 게이트가 두 모듈 합산으로 봅니다.
     하루 상한(기본 2건, sns_autopilot 과 합산)과 최소 간격(4시간)을 지키고,
     중요도 점수(min_score(), 기본 3점) 미달인 글은 발행하지 않고 '본 것'으로만 남긴다.
     `force=True`(CLI `--force`)는 상한·쿨다운을 우회해 수동 점검에 쓴다.
@@ -2230,12 +2229,18 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
                               "status": "idle", "reason": "", "summary": "", "dry_run": dry_run,
                               "ids": [], "channels": {}, "errors": [], "scores": []}
     try:
+        if gate is not None and not force and not dry_run:
+            result["gate"] = {"mode": gate.get("mode"), "reason": gate.get("reason")}
+            if gate.get("mode") not in ("general", "breaking"):
+                result.update({"status": "skipped", "reason": gate.get("reason") or "gate_closed",
+                               "summary": f"발행 게이트: {gate.get('summary') or '지금은 발행 시간이 아님'}"})
+                return result
         # 하루 상한·쿨다운 — 이미 찼으면 수집도 하지 않고 즉시 종료한다(네트워크·상태 변화 없음).
         existing = load_seen(state_path)
         result["today_count"] = daily_publish_count(existing, now)
         result["daily_limit"] = daily_limit()
         result["cooldown_left_s"] = cooldown_left(existing, now)
-        if not force and not dry_run:
+        if not force and not dry_run and gate is None:
             if result["today_count"] >= daily_limit():
                 result.update({"status": "skipped", "reason": "daily_limit",
                                "summary": (f"오늘 이미 {result['today_count']}건 발행"
@@ -2312,6 +2317,26 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
         result["score"] = chosen[0][0]
         result["reasons"] = chosen[0][1]
         summary = lead.summary or summarize(lead, market)
+        # 같은 지표 키(공포탐욕·김프·청산·BTC 급등락 …)는 하루 한 번만 — 두 모듈 합산.
+        if gate is not None and not force:
+            try:
+                import sns_schedule
+
+                topic = sns_schedule.topic_of(summary.get("title"), summary.get("takeaway"),
+                                              " ".join(summary.get("lines") or []))
+                if topic and sns_schedule.topic_blocked(topic, now,
+                                                        (gate or {}).get("state_file")):
+                    handled = [item.id for _, _, item in chosen]
+                    state = load_seen(state_path)
+                    state["ids"] = list(state.get("ids") or []) + handled
+                    state["last_check"] = _kst_iso(now)
+                    save_seen(state, state_path)
+                    result.update({"status": "skipped", "reason": "repeat_topic",
+                                   "summary": (f"오늘 같은 지표({topic})를 이미 발행 — "
+                                               "다음 소식으로 넘긴다")})
+                    return result
+            except Exception as exc:  # noqa: BLE001 — 중복 판정 실패가 발행을 막지 않게
+                log(f"지표 중복 판정 실패: {exc}")
         threads_text = build_threads_text(summary)
         telegram_text = build_telegram_caption(summary)
         leaks = source_leaks(threads_text) + source_leaks(telegram_text) + source_leaks(
@@ -2324,6 +2349,8 @@ def check_and_publish(*, market: dict | None = None, now: datetime | None = None
         result["insight"] = {"id": lead.id, "source": lead.source, "published_at": lead.published_at,
                              "title": lead.title[:120], "score": chosen[0][0],
                              "reasons": chosen[0][1]}
+        # 같은 슬롯에서 인스타 릴스를 이어 올릴 수 있게 준비된 인사이트를 넘긴다.
+        result["prepared"] = lead.as_dict()
         if leaks:
             result.update({"ok": False, "status": "blocked", "reason": "source_leak",
                            "summary": f"출처 표기 감지로 발행 중단: {', '.join(leaks[:4])}"})
