@@ -804,7 +804,7 @@ def sample_package(market: dict | None = None, *, now: datetime | None = None,
     signal = {
         "kind": "price", "symbol": "BTC", "topic": "btc_move", "importance": "S",
         "rule_id": "btc_move_breaking",
-        "headline": f"비트코인 {abs(move):.2f}% {direction}",
+        "headline": f"비트코인 {float(move):+.2f}% {direction}",
         "observed": float(move), "price": btc, "values": values,
         "at": config.iso_kst(now), "key": f"breaking:btc_move:{now.date().isoformat()}",
         "item": items.get("btc_krw") or {},
