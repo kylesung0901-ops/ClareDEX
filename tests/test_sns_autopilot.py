@@ -233,6 +233,24 @@ class PublishTest(unittest.TestCase):
         self.assertIn("sendMessage", captured["url"])
 
 
+class CandleFallbackTest(unittest.TestCase):
+    def test_bithumb_is_used_when_upbit_is_blocked(self) -> None:
+        rows = [{"t": str(i), "open": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i,
+                 "close": 100.5 + i} for i in range(5)]
+        with mock.patch.object(sb, "_fetch_upbit", side_effect=RuntimeError("403")), \
+                mock.patch.object(sb, "_fetch_bithumb", return_value=rows), \
+                mock.patch.object(sb.config, "now_kst", return_value=NOW):
+            got = sb.candles("BTC", fetch=True, cache_path=Path(self.tmp.name) / "c.json")
+        self.assertEqual(len(got), 5)
+        self.assertTrue(sb._series_stats(got)["delta_pct"] > 0)
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="claredex-candles-")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+
 class StudioSourceTest(unittest.TestCase):
     def test_no_static_card_or_panel_in_script(self) -> None:
         script = sns_studio.build_reels_script(DAY, MARKET)

@@ -195,9 +195,42 @@ def detect(market: dict | None = None, posts: Sequence[dict] | None = None,
 
 
 # --------------------------------------------------------------------------- 실시세 분봉
+def _fetch_upbit(symbol: str, count: int, minutes: int) -> list[dict]:
+    url = ("https://api.upbit.com/v1/candles/minutes/"
+           f"{max(1, int(minutes))}?market=KRW-{symbol}&count={max(2, int(count))}")
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(request, timeout=8) as response:
+        payload = json.loads(response.read().decode("utf-8", "replace"))
+    return [{
+        "t": str(row.get("candle_date_time_kst") or ""),
+        "open": float(row.get("opening_price") or 0),
+        "high": float(row.get("high_price") or 0),
+        "low": float(row.get("low_price") or 0),
+        "close": float(row.get("trade_price") or 0),
+    } for row in reversed(payload or []) if isinstance(row, dict)]
+
+
+def _fetch_bithumb(symbol: str, count: int, minutes: int) -> list[dict]:
+    """업비트가 해외 IP 에서 막힐 때(403) 쓰는 두 번째 실시세 경로."""
+    unit = {1: "1m", 3: "3m", 5: "5m", 10: "10m", 15: "15m", 30: "30m",
+            60: "1h", 240: "4h"}.get(int(minutes), "30m")
+    url = f"https://api.bithumb.com/public/candlestick/{symbol}_KRW/{unit}"
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(request, timeout=8) as response:
+        payload = json.loads(response.read().decode("utf-8", "replace"))
+    rows = (payload or {}).get("data") or []
+    out: list[dict] = []
+    for row in rows[-max(2, int(count)):]:          # [ts, open, close, high, low, volume]
+        if not isinstance(row, (list, tuple)) or len(row) < 5:
+            continue
+        out.append({"t": str(row[0]), "open": float(row[1]), "close": float(row[2]),
+                    "high": float(row[3]), "low": float(row[4])})
+    return out
+
+
 def candles(symbol: str = "BTC", *, count: int = 48, minutes: int = 30,
             fetch: bool = True, cache_path: str | Path | None = None) -> list[dict]:
-    """업비트 KRW 분봉(오래된 → 최신). 실패하면 캐시, 그것도 없으면 빈 목록."""
+    """원화 분봉(오래된 → 최신). 업비트 → 빗썸 → 캐시 순서로 내려간다."""
     symbol = (symbol or "BTC").upper()
     path = Path(cache_path) if cache_path else (sns_studio.ASSETS_DIR / f"breaking_candles_{symbol}.json")
     cached: dict = {}
@@ -216,27 +249,23 @@ def candles(symbol: str = "BTC", *, count: int = 48, minutes: int = 30,
         return bool(rows) and (config.now_kst() - stamp) < timedelta(minutes=CANDLE_TTL_MINUTES)
 
     if fetch and not fresh():
-        url = ("https://api.upbit.com/v1/candles/minutes/"
-               f"{max(1, int(minutes))}?market=KRW-{symbol}&count={max(2, int(count))}")
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(request, timeout=8) as response:
-                payload = json.loads(response.read().decode("utf-8", "replace"))
-            rows = [{
-                "t": str(row.get("candle_date_time_kst") or ""),
-                "open": float(row.get("opening_price") or 0),
-                "high": float(row.get("high_price") or 0),
-                "low": float(row.get("low_price") or 0),
-                "close": float(row.get("trade_price") or 0),
-            } for row in reversed(payload or []) if isinstance(row, dict)]
+        fetched: list[dict] = []
+        for name, loader in (("upbit", _fetch_upbit), ("bithumb", _fetch_bithumb)):
             try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps({"at": config.iso_kst(), "rows": rows},
-                                           ensure_ascii=False), encoding="utf-8")
-            except OSError:
-                pass
-        except Exception as exc:  # noqa: BLE001 — 차트를 못 받아도 속보는 만든다
-            log(f"분봉 조회 실패({symbol}): {exc}")
+                fetched = loader(symbol, count, minutes)
+            except Exception as exc:  # noqa: BLE001 — 한 경로가 막혀도 다음 경로
+                log(f"분봉 조회 실패({name} {symbol}): {exc}")
+                fetched = []
+            if len(fetched) >= 3:
+                rows = fetched
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps({"at": config.iso_kst(), "source": name,
+                                                "rows": rows}, ensure_ascii=False),
+                                    encoding="utf-8")
+                except OSError:
+                    pass
+                break
     return rows
 
 
