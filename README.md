@@ -258,53 +258,52 @@ python3 sns_studio.py reels --date 2026-12-01 --market live \
   --out ../downloads/claredex_reels_20261201.mp4
 ```
 
-## SNS 발행 게이트 (`sns_schedule.py`) — 하루 랜덤 2슬롯 · 20시 마감 · 긴급속보 3채널
+## SNS 발행 게이트 (`sns_schedule.py`) — **급속보 전용**
 
-사용자 지적(2026-12-04): "12:02에 인사이트와 오토파일럿이 동시에 나갔고, 저녁 8시 이후에도
-같은 지표를 두 번 말했다. 큰 급변은 그때 텔레그램+쓰레드+릴스로 바로 나가야 한다."
+사용자 지시(2026-12-04 17:48): "개 의미가 없어 / **완전 급속보일때만 올리는것이고**
+계속 클레어덱스 홈페이지 주소 같이 올리면서 이런 프레젠테이션 화면같은거 올리지 말라니까?"
+
+일반 글·랜덤 슬롯 발행은 **없다**. 급속보일 때만 텔레그램+쓰레드+인스타 릴스로 나간다.
 
 | 규칙 | 값 |
 |---|---|
-| 일반 발행 창 | 09:00~20:00 KST · 날짜별 **랜덤 2슬롯**(최소 3시간 간격, `data/sns_schedule.json` 에 고정) |
-| 20:00 이후 | 일반 발행 없음 (`after_hours`) — 긴급속보만 |
-| 한 슬롯 | 한 건 — `insights_collector` 가 먼저 시도하고, 못 올리면 `sns_autopilot` 이 이어받는다 |
-| 쿨다운 | 두 모듈 합산 `SNS_PUBLISH_COOLDOWN_HOURS` (기본 **3시간**) |
-| 지표 중복 | 공포탐욕·김프·청산·BTC/ETH 급등락 등 같은 키는 **하루 한 번** (`topic_of`) |
-| 긴급속보 | BTC/ETH **±5%**(`SNS_BREAKING_MOVE_PCT`) · 김프 ±5% · 긴급 키워드 S급 속보 → 슬롯·시간 무시하고 **텔레그램+쓰레드+인스타 릴스 즉시 동시** (같은 이슈 키는 다시 안 올림) |
-| 주소 표기 | 본문의 `claredex.com`·브랜드 문구는 지우고 **글 맨 마지막 링크 1개만** (`utm.one_link`) |
+| 나가는 때 | BTC/ETH 24시간 **±5%**(`SNS_BREAKING_MOVE_PCT`) · 김프 +5%/-2% · 긴급 키워드 S급 속보 |
+| 나가는 곳 | 텔레그램 + 쓰레드 + 인스타 릴스 (세 채널 동시) |
+| 지표 중복 | 같은 키(btc_move·eth_move·kimp·macro)는 **하루 한 번** — 더 움직여도 반복하지 않는다 |
+| 최소 간격 | 급속보끼리 `SNS_BREAKING_MIN_GAP_MIN` (기본 **30분**) |
+| 주소 표기 | **넣지 않는다** — 본문에 `claredex.com`·UTM·해시태그·브랜드 홍보 0건 |
+| 온체인 인사이트 | SNS 발행 **중지** — `insights_collector.check_and_publish` 는 `disabled` 로 끝난다 |
 
-`collector.py` 는 매 수집 주기마다 `sns_schedule.run_cycle()` 하나만 부른다 — 두 모듈이
-같은 사이클에 겹쳐 나가는 일이 없다. 슬롯은 발행 전에 원장에 먼저 예약(`claim`)되고, 실패하면
-`release` 로 되돌려 유예 시간(기본 60분) 안의 다음 실행이 다시 시도한다.
+`collector.py` 는 매 수집 주기마다 `sns_schedule.run_cycle()` 하나만 부른다. 게이트가 급속보라고
+판정하면 `sns_autopilot.run(breaking=True)` 이 세 채널로 한 번 올리고, 아니면 아무것도 하지 않는다.
 
 ```bash
-python3 sns_schedule.py status        # 오늘 슬롯·사용 여부·판정
-python3 sns_schedule.py plan --date 2026-12-04
+python3 sns_schedule.py status        # 오늘 발행 기록·판정
+python3 sns_schedule.py check         # 지금 급속보인지
 ```
 
-## SNS 오토파일럿 (`sns_autopilot.py`) — 속보에 맞춘 하루 최대 2회 유동 발행
+## 급속보 본문·그래픽 (`sns_breaking.py`)
 
-"시간을 딱 정하지 말고, 그 속보에 맞게 유동적으로 하루에 2개" 요구를 그대로 옮긴 스케줄러다.
-`collector.py` 가 새 S/A급 속보·급변을 넣으면 같은 실행 안에서 판정하고, 조건이 맞을 때만
-**텔레그램 · 쓰레드 · 인스타 릴스**를 한 묶음으로 발행한다.
+- **본문** — 사실 3~4줄(`build_copy`): ① 무슨 일 ② 24시간 전 가격 → 지금 가격 ③ 24시간 저점/고점
+  ④ 같이 볼 숫자(김프·공포탐욕). 링크·해시태그·브랜드 없음(`check_copy` 로 발행 전 검사).
+- **그래픽** — 고정 틀에 숫자만 바꾸는 카드가 아니다(`render_visual`). 업비트 KRW 30분봉 48개를
+  받아와 캔들·움직임 구간·저점·현재가·24시간 전 기준선을 그 속보 숫자로 매번 새로 그린다
+  (1080×1350, 쓰레드·텔레그램 사진). `GEMINI_API_KEY`/`GOOGLE_API_KEY` 가 있으면 속보 맥락
+  배경을 만들어 아주 옅게 깔고, 없으면 같은 차트를 그대로 쓴다.
 
-### 판정 규칙 (`data/sns_autopilot_state.json`)
+```bash
+python3 sns_breaking.py check                 # 지금 급속보인지
+python3 sns_breaking.py sample --out /tmp/x   # 샘플 본문·이미지 생성(발행 없음)
+```
+
+## SNS 오토파일럿 (`sns_autopilot.py`) — 급속보 3채널 발행
 
 | 항목 | 값 |
 |---|---|
-| 하루 발행 상한 | `SNS_AUTOPILOT_DAILY_LIMIT` (기본 **2**) |
-| 최소 간격(쿨다운) | `SNS_AUTOPILOT_COOLDOWN_HOURS` (기본 **4시간**) |
-| 이슈 키(dedupe) | 급변 `shock:{규칙}:{날짜}` · 속보 `post:{source_hash}` — 같은 이슈는 다시 올리지 않음 |
-| 트리거 | 김프 +3.0%/-0.5% · 공포탐욕 15/75 · BTC·ETH ±3% (`content.SHOCK_RULES`) 또는 최근 2시간 내 S/A급 공시·속보 |
-| 기록 | 날짜(`date`) · `count` · `last_post_at` · `posted_keys` · `history`(최근 30건) |
-
-> 텔레그램·쓰레드는 **`insights_collector` 발행분과 합산해 하루 2건**이다. 이미 찼으면 두 채널만
-> `skipped (daily_limit)` 로 건너뛰고, **인스타 릴스는 자기 상한(2건·4시간)대로 계속 올린다.**
-> `python3 sns_autopilot.py status` 의 `텔레그램·쓰레드 합산` 줄이 그 값이다.
-> 실제 발행 시각은 `sns_schedule.py` 의 랜덤 2슬롯이 정한다(위 게이트 참고).
-
-발행이 하나도 성공하지 못하면(네트워크·토큰 오류) 일일 횟수를 소모하지 않고 다음 실행에서 다시 시도한다.
-같은 순간 두 실행이 겹치면 `data/sns_autopilot.lock` 으로 한 번만 발행한다.
+| 발행 조건 | 게이트가 급속보라고 판정했을 때만 (`breaking=True`) |
+| 이슈 키(dedupe) | `breaking:{지표}:{날짜}` · `breaking:post:{hash}` — 같은 사건은 다시 올리지 않음 |
+| 기록 | `last_post_at` · `posted_keys` · `history`(최근 30건) |
+| 실패 | 채널이 모두 실패하면 상태를 소모하지 않고 다음 실행에서 재시도 |
 
 ### 발행 채널 (없는 채널은 건너뛴다)
 
@@ -335,89 +334,44 @@ python3 ig_reels_publish.py --check             # 인스타 토큰·공개 주�
 운영자 콘솔에서는 `GET /api/admin/sns-autopilot` 로 같은 상태를 본다. `collector` 훅은
 `SNS_AUTOPILOT_ENABLED=0` 으로 끌 수 있다.
 
-## 온체인 인사이트 (`insights_collector.py`) — 매일 나오는 2개 소스를 텔레그램·쓰레드·릴스로
+## 온체인 인사이트 (`insights_collector.py`) — 수집·요약만, **SNS 발행은 중지**
 
-"이 2개 사이트에서 매일매일 새로운 소식이 나와. 그 내용으로 진행해야 돼" 요구를 옮긴 수집기다.
-`collector.py` 가 **10~15분마다 도는 수집 주기 안에서** 두 소스를 확인하고, 새 글 중 **가장 중요한 1건**을
-**우리가 직접 그린 인포그래픽 카드**와 함께 **텔레그램 · 쓰레드**에 올린다 — 텔레그램·쓰레드 합산 **하루 2건**, 두 건 사이 4시간.
+사용자 지시(2026-12-04 17:48): "완전 급속보일때만 올리는것이고 … 이미 툴에 있는거 숫자만 바꿔서 하지 말록"
 
-| 항목 | 값 |
-|---|---|
-| 소스 1 | `adlerinsight.substack.com` 노트 — `/api/v1/notes` JSON(+`/feed` RSS 보조) |
-| 소스 2 | `cryptoquant.com/ko/insights/quicktake` — 목록 HTML + 상세 페이지 본문(차트 이미지는 받지 않는다) |
-| 중복 | `data/insights_seen.json` 의 글 ID — 같은 글은 두 번 올리지 않는다 |
-| 신선도 | `INSIGHTS_FRESH_HOURS` (기본 **36시간**) — 그보다 오래된 미발행분은 조용히 건너뛴다 |
-| 중요도 기준 | `INSIGHTS_MIN_SCORE` (기본 **3점**) — 미달인 단순 소감·잡담은 발행하지 않고 '본 것'으로만 남긴다 |
-| 한 실행 상한 | `INSIGHTS_MAX_PUBLISH_PER_RUN` (기본 **1**) — 후보 중 점수가 가장 높은 1건만 |
-| 하루 상한 | `INSIGHTS_DAILY_LIMIT` (기본 **2**) — `sns_autopilot` 의 텔레그램·쓰레드 발행분과 **합산** |
-| 최소 간격 | `INSIGHTS_COOLDOWN_HOURS` (기본 **4시간**) — 마지막 발행(`sns_autopilot` 포함) 후 4시간 |
-| 끄기 | `SNS_INSIGHTS_ENABLED=0` |
-
-### 진짜 중요한 정보만 (`score_insight`)
-
-"진짜 중요한정보만" 요구에 따라 점수(0~10)를 매기고 기준 미달은 내보내지 않는다.
-
-| 가점 | 내용 |
-|---|---|
-| 핵심 시장 키워드 | 고래 · 기관 · ETF · 거래소 · 스테이블코인 · 청산 · 손실 · SOPR · MVRV · LTH/STH · 연준 · 금리 · FOMC · 미결제약정 · 펀딩비 · 순유입 · 보유량 · 채굴자 · 공포탐욕 · 물가 · 관세 · 침체 — 1개 +2, 최대 +4 |
-| 구체 수치 | 달러·BTC 수량·% 변화 1개 +1, 2개 이상 +2 |
-| 큰 폭 변동 | \|변동\| 10% 이상이면 +2 |
-| 극단 신호 | 최고/최저 · 이후 처음 · 돌파 · 붕괴 · 급증/급감 +2 |
-| 감점 | 본문 60자 미만의 단문 -2 |
-
-같은 날 여러 글이 있으면 **점수가 가장 높은 1건**만 올린다(동점이면 최신). 하루 2건이 모두 나가거나 4시간이 안 지났으면 `skipped`(reason `daily_limit`/`cooldown`)로 즉시 끝나고, 수동 점검은 `--force` 로만 우회한다.
-
-### 출처는 밝히지 않는다
-
-발행 문구(제목·본문·캡션·릴스 후킹)에는 사이트명·작성자·핸들·원문 링크가 **한 글자도** 남지 않는다.
-`insights_collector.source_leaks()` 가 남은 토큰을 찾고, 하나라도 걸리면 그 글은 발행하지 않고
-`blocked` 로 기록한다(`strip_source_mentions` 로 먼저 지운다). `Dockerfile`·`verify.py`·테스트가
-같은 목록(`SOURCE_BANLIST`)을 함께 검사한다.
-
-### 요약 방식
-
-`ANTHROPIC_API_KEY` 또는 `GEMINI_API_KEY` 가 `.env` 에 있으면 LLM 이 JSON
-(`title`·`hook_lines`·`lines`·`takeaway`)을 만들고, 없으면 **오프라인 템플릿**이 본문의 숫자·지표를
-뽑아 한국어로 만든다(예: `손실 구간 물량 54.76% — 2018년 12월 이후 최고`). 어느 경로든 결과는 같은
-정리기(`_finalize_summary`)를 지나므로 출처가 남지 않는다.
-
-### 차트 카드는 우리가 그린다 (원문 차트 0장 · 저작권 0)
-
-원문 사이트의 차트 이미지는 **내려받지도, 잘라 쓰지도, 게시하지도 않는다.** 대신 `render_insight_chart()`
-가 본문의 숫자·방향만 읽어 **1080×1080 인포그래픽 카드**를 Pillow 로 직접 그린다
-(Midnight Obsidian `#0B101B` + Champagne Gold `#F5C542` + emerald/crimson).
-
-| 데이터 모양 | 그리는 그림 |
-|---|---|
-| 두 시점 비교(`-$10.96B → -$5.54B`, `-109.6억 → -55.4억`) | 막대 2개 + 변화율(`49.45% 축소`) + 시점 라벨 |
-| 0~100 비중(`54.76%`, `71%`) | 눈금 있는 가로 게이지 + 50% 기준선 |
-| 변화율(`23% 하락`) | 큰 숫자 + 계단형 꺾은선 |
-| 단일 수치(`0.3694`) + `~ 이후 최고/최저` | 점선 타임라인 + '지금' 마커 |
-| 시장 공포탐욕(숫자가 없는 글) | 반원 게이지(5구간) |
-| 지표 2~3개 | 가로 막대 비교 |
-
-제목은 한국어 한 줄, 아래에 데이터 불릿 2~3줄, 금색 테두리의 takeaway 박스, 맨 아래
-`CLAREDEX · ON-CHAIN BRIEF` 배지. 카드에 그려지는 **모든 문구**는 `strip_source_mentions` 를 지나고
-`source_leaks` 로 한 번 더 검사한다 — 남으면 그 문구는 그리지 않는다.
-
-### 발행 모양
-
-- 카드는 `public/media/insights/{제목}-{id}.png` 로 저장되어
-  `https://www.claredex.com/media/insights/...` 로 공개된다(텔레그램·쓰레드·릴스 2컷이 같은 한 장을 쓴다).
-- **텔레그램**: 이미지가 있으면 `sendPhoto`(사진 + 짧은 캡션), 없으면 `sendMessage`.
-- **쓰레드**: 이미지가 있으면 `media_type=IMAGE` + `image_url`, 없으면 `TEXT`.
-- **인스타 릴스**: `sns_autopilot` 이 릴스를 만들 때 `data/insights_cache.json` 의 가장 신선한
-  인사이트(최근 릴스에 안 쓴 것)를 골라 **밈 2컷 + 차트 1컷** 하이브리드로 만든다.
-  차트 컷은 어두운 배경 카드에 또렷하게 올리고 아주 천천히 줌인한다.
+- **SNS 발행 중지** — `check_and_publish()` 는 `status=disabled` 로 즉시 끝난다(네트워크·상태 변경 없음).
+  `SNS_PUBLISH_ENABLED=False` 이며 환경변수로 되살릴 수 없다. 급속보만 `sns_breaking` 이 내보낸다.
+- **정적 카드 제거** — `CLARADEX ON-CHAIN BRIEF` 틀에 숫자만 바꿔 끼우던 1080×1080 카드 생성·첨부
+  (`render_insight_chart`·`insight_chart_spec`·`chart_path`)를 **완전히 삭제**했다.
+- **수집·요약은 남긴다** — 두 소스에서 글을 읽어 한국어 요약을 만드는 기능(`fetch_all`·`summarize`·
+  `score_insight`)은 사이트 콘텐츠 재료로 쓸 수 있게 그대로 둔다. 원문 차트는 여전히 내려받지 않는다.
+- 출처 표기 금지·중복 ID·신선도 규칙도 그대로다.
 
 ```bash
-python3 insights_collector.py check               # 수집·중복 확인만 (발행 없음)
-python3 insights_collector.py fetch --json        # 두 소스에서 지금 보이는 글
-python3 insights_collector.py publish --dry-run   # 발행 문구 미리보기(네트워크·상태 변경 없음)
-python3 insights_collector.py publish             # 가장 중요한 새 글 1건을 텔레그램·쓰레드로
-python3 insights_collector.py publish --force     # 하루 상한·쿨다운 무시 (수동 점검)
-python3 insights_collector.py publish --json      # 판정 근거(점수·이유·오늘 건수)까지 JSON 으로
-python3 insights_collector.py status              # 본 글 수·마지막 확인·최근 발행
+python3 insights_collector.py fetch --json    # 두 소스에서 지금 보이는 글
+python3 insights_collector.py check            # 수집·요약만 (SNS 발행 없음)
+python3 insights_collector.py status
+```
+
+## 인스타 릴스 (`sns_studio.py`) — 벤치마크 3편 형식
+
+사용자가 클레어덱스(@claredex_kr)의 실제 바이럴 릴스 3편을 기준으로 지정했다
+("우리는 억단위 투자자" · "코인러 하나도 안 부러워" · "코인 단타를 시작한 나 :").
+
+| 요소 | 규칙 |
+|---|---|
+| 화면 | 9:16 검은 캔버스. 위쪽에 **크고 굵은 흰색 제목 1~2줄**(노란 요약 도배 없음) |
+| 가운데 | **GIPHY 밈 영상 클립 3컷** — 지표 패널·정적 카드 없음. 원본 비율 유지(자르지 않음) |
+| 배지 | 둥근 알약: 검은 배지+흰 글씨 `[나] [내 친구]`, 흰 배지+검은 글씨 `[내 계좌]`, 숫자는 색 글씨(`+7%`) |
+| 자막 | 밈 아래 경계 안쪽 **굵은 흰 글씨 + 검은 외곽선** 한 줄 (`"장투해야지 ㅇㅈ?"`) |
+| BGM | `slowed_phonk`(66BPM 묵직한 808·카우벨) · `trap`(140BPM 롤링 햇) · `lofi`(82BPM 바이닐) 합성 |
+| 캡션 | 속보 본문 그대로 — 주소·해시태그 없음 |
+
+`build_reels_script()` 가 시나리오(제목·3컷·배지·자막·무드)를 만들고, `generate_reels_video()` 가
+GIPHY 클립을 받아 `_render_frame()` 으로 프레임을 그린다. 급속보 릴스는 실제 숫자를 제목과 배지에
+얹는다(`비트코인 -7.60%` / `-7.60%`). ElevenLabs 키가 있으면 짧은 나레이션을 비트 위에 낮게 믹스한다.
+
+```bash
+python3 sns_studio.py reels --date 2026-12-04 --market live --out /tmp/reel.mp4
 ```
 
 ### Meta 토큰 준비 (인스타 릴스)
@@ -563,11 +517,11 @@ python3 naver_drafts.py --check   # 초안 문맥 검사만(생성 없이)
 
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **577/577 통과** · `python3 -m pytest` → **376 passed**
+`python3 verify.py` → **644/644 통과** · `python3 -m pytest` → **567 passed**
 - 글 품질 엔진(PR #37): 템플릿 상용구 없는 3초 결론·핵심 수치·영향 자산 구조, 원문 수치 미확인 → `draft` 보류(문자·푸시·SNS 제외), 품질 점수 감점(상용구·수치 부재·사건 미확인·문장 반복), CTA 성과 보드(버튼별 클릭→가입→인증), 리드 상태/메모 PATCH, 히어로·오늘의 한 장 편집기 → 첫 HTML 반영, 네이버 초안 문맥 경고 — `tests/test_quality_editorial_leads.py` 20개
-- 하루 2건 · 중요도 선별 · GIPHY 릴스: `score_insight()` 점수(핵심 키워드/구체 수치/큰 폭 변동/극단 신호 — 단문 감점)로 후보를 추리고 최상위 1건만 발행, 기준 미달은 `seen` 에만 기록(다시 평가 안 함), `INSIGHTS_DAILY_LIMIT=2`·`INSIGHTS_COOLDOWN_HOURS=4` + `sns_autopilot` 텔레그램·쓰레드 발행분과 합산한 하루 2건, `--force` 우회, `sns_autopilot` 은 합산 상한이 차면 두 채널만 `daily_limit` 으로 건너뛰고 인스타 릴스는 별도 상한대로 발행, 인사이트 릴스에 `recent_giphy` 전달(같은 GIPHY 클립 재사용 금지) · `giphy=True` 기본(1·3컷 GIPHY, 2컷 자체 카드) — `tests/test_insights_collector.py` `ImportanceFilterTest`/`DailyLimitTest`/`ReelsTest`, `tests/test_sns_autopilot.py` `SocialQuotaTest`
+- 급속보 전용 발행(2026-12-04): 일반·랜덤 슬롯 제거, `insights_collector` SNS 발행 `disabled`, 같은 지표 하루 1회·최소 30분 간격, BTC/ETH ±5%·김프 급변·S급 긴급 속보만 텔레그램+쓰레드+릴스 — `tests/test_sns_schedule.py` 15개
 - 방문자 · 유입경로(봇 제외): 봇 판별(빈 UA·크롤러 18종·`navigator.webdriver`·prefetch, CUBOT 기기명 오탐 없음), 레퍼러/UTM 분류(`l.instagram.com`·`threads.net`·`t.me`·`m.search.naver.com`·`google.com`·직접·기타), 세션 여정 진행(최고 단계 유지·중복 breadcrumb 방지·페이지뷰 정의·가입 완료 회원 표시), 분석 페이로드(요약·일별 14일·유입/UTM/레퍼러·6단계 퍼널·최근 여정·빈 DB 0), `POST /api/track` 사람 200/봇 미기록/잘못된 단계 400, `GET /api/admin/analytics` 401, 봇 페이지 GET 카운터 증가·`/api/health`·`/admin/` 제외, 계측 스크립트·관리자 탭 존재 — `tests/test_visitor_analytics.py` 38개
-- 온체인 자체 차트(PR #32): 원문 차트 이미지 내려받기·게시 경로 제거(`og:image` 미수집 · `Insight.image_url` 필드 삭제), `render_insight_chart()` 1080×1080 PNG 실파일(20KB↑), 숫자 모양에 따른 그림 선택(비교 막대·게이지·꺾은선·타임라인·반원 게이지), 카드 문구 출처 0건, 예전 `.jpg` 카드 자동 교체, 외부 이미지 요청 0회 — `tests/test_insights_collector.py` `ChartRenderTest` 5개
+- 급속보 본문·그래픽: 링크·해시태그·브랜드 0건(3~4줄), 고정 카드 대신 업비트 30분봉 캔들·저점·현재가를 매번 새로 그리는 `sns_breaking.render_visual`(1080×1350 PNG), 정적 `ON-CHAIN BRIEF` 카드 코드 삭제 — `tests/test_sns_autopilot.py` · `tests/test_insights_collector.py`
 - 온체인 LLM 프롬프트: `LLM_PROMPT.format()` 이 JSON 예시 중괄호(`{{"title": …}}`) 때문에 `KeyError: '"title"'` 로 죽던 문제 수정, `GEMINI_API_KEY` 를 넣은 `_llm_summary()` 호출(프롬프트 치환·응답 파싱·`llm:gemini` 엔진)·본문의 중괄호 안전·키 없음/네트워크 실패 시 템플릿 폴백 — `tests/test_insights_collector.py` `LlmPromptTest` 4개
 - S/A등급 속보 문자(PR #24): `S_only`/`S_and_A` 필터, 관심종목 10종 매칭, 야간(23:30 KST) 야간 문자를 끈 회원 미발송 + `quiet_hours` 기록, 같은 회원·같은 글 중복 차단, 숨김·초안·B등급 제외, 실패·테스트 모드 기록, 문자 1통(90바이트)·`#post-<id>` 링크, `GET /api/me/alerts` 의 `S긴급 속보`/`A주요 속보` 라벨·`post_url` — `tests/test_breaking_alerts.py` 17개
 - 개인화·공유·중복 정리(PR #23): `GET /api/me/alerts` 401(쿠키 없음)·200(최신순·10건 상한·상태 라벨·빈 상태 문구), `GET /api/admin/posts/duplicates` 401·200(최신 1건 유지 · 숨길 후보), `db.post_title_key`/`duplicate_post_groups`, OG·Twitter 메타태그와 실재하는 1200×630 `og:image`, 배지·최근 알림 마크업 — `tests/test_personalization_og.py` 15개

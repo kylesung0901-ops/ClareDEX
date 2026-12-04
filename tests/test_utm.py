@@ -67,37 +67,35 @@ class TagUrlTest(unittest.TestCase):
 
 
 class PublisherTaggingTest(unittest.TestCase):
-    """외부 채널로 나가는 글에 실제로 utm_source 가 붙었는지."""
+    """2026-12-04 부터 SNS 글에는 우리 주소를 붙이지 않는다(사용자 지시).
 
-    def test_sns_autopilot_threads_and_telegram(self) -> None:
+    UTM 은 네이버 블로그처럼 주소가 실제로 필요한 곳에만 남는다. 쓰레드·텔레그램·릴스는
+    사람들이 궁금해하는 내용만 쓰고 링크를 넣지 않는다.
+    """
+
+    def test_sns_autopilot_breaking_copy_has_no_site_link(self) -> None:
         content = sns_autopilot.build_content(
-            {"headline": "테스트 속보", "url": "https://www.sec.gov/Archives/edgar/x.htm"},
+            {"kind": "price", "symbol": "BTC", "observed": -5.42, "price": 75_000_000,
+             "headline": "비트코인 5.42% 급락", "values": {}},
             None, None)
-        self.assertIn("utm_source=threads", content["threads"]["text"])
-        self.assertIn("utm_source=telegram", content["telegram"]["text"])
-        # 원문 링크는 그대로 남고, 우리 사이트 유입 링크가 한 줄 더 붙는다
-        self.assertIn("https://www.sec.gov/Archives/edgar/x.htm", content["telegram"]["text"])
+        for text in (content["threads"]["text"], content["telegram"]["text"]):
+            self.assertNotIn("claredex.com", text)
+            self.assertNotIn("http", text)
+            self.assertNotIn("#", text)
+            self.assertLessEqual(len(text), 500)
 
-    def test_sns_autopilot_own_url_is_tagged_in_place(self) -> None:
-        content = sns_autopilot.build_content(
-            {"headline": "테스트 속보", "url": "https://www.claredex.com/"}, None, None)
-        self.assertIn("utm_source=telegram", content["telegram"]["text"])
-        self.assertEqual(content["telegram"]["text"].count("utm_source=telegram"), 1)
-
-    def test_sns_studio_threads_post_and_reels_caption(self) -> None:
-        post = sns_studio.generate_threads_post()
-        self.assertIn("utm_source=threads", post["text"])
-        self.assertLessEqual(len(post["text"]), 500)  # Threads 본문 상한
+    def test_reels_caption_has_no_site_link(self) -> None:
         reels = sns_studio.build_reels_script()
-        self.assertIn("utm_source=instagram", reels.get("caption") or "")
-        insight = {"id": "ins-1", "title": "온체인 요약", "lines": ["a", "b"], "takeaway": "결론"}
-        reels2 = sns_studio.build_insight_reels_script(insight, summary=insight)
-        self.assertIn("utm_source=instagram", reels2.get("caption") or "")
+        caption = reels.get("caption") or ""
+        self.assertNotIn("claredex.com", caption)
+        self.assertNotIn("http", caption)
+        self.assertNotIn("#", caption)
 
-    def test_insights_collector_threads_and_telegram(self) -> None:
+    def test_insights_copy_has_no_site_link(self) -> None:
         summary = {"title": "온체인 요약", "lines": ["a", "b"], "takeaway": "결론"}
-        self.assertIn("utm_source=threads", ic.build_threads_text(summary))
-        self.assertIn("utm_source=telegram", ic.build_telegram_caption(summary))
+        for text in (ic.build_threads_text(summary), ic.build_telegram_caption(summary)):
+            self.assertNotIn("claredex.com", text)
+            self.assertNotIn("http", text)
 
     def test_naver_draft_links_are_tagged(self) -> None:
         post = {

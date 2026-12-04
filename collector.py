@@ -1949,15 +1949,14 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         else:
             source_status["alerts"] = "skip (시세 없음)"
 
-    # SNS 발행은 하나의 게이트 아래에서 한 번만 (`sns_schedule.run_cycle`).
-    #   · 일반 발행(텔레그램+쓰레드): 09:00~20:00 사이 날짜별 랜덤 2슬롯에서만, 20시 이후 금지
-    #   · 온체인 인사이트와 오토파일럿이 같은 사이클에 겹쳐 나가지 않는다(슬롯 1개 = 발행 1건)
-    #   · 같은 지표(공포탐욕·김프·청산·BTC/ETH 급등락)는 하루 한 번만
-    #   · BTC/ETH ±5%·S급 급변은 슬롯을 건너뛰고 텔레그램+쓰레드+릴스를 즉시 동시 발행
+    # SNS 발행은 하나의 게이트에서 한 번만 (`sns_schedule.run_cycle`).
+    #   · **급속보 전용** — 일반 글·랜덤 슬롯 발행은 없다(2026-12-04 사용자 지시).
+    #   · BTC/ETH 24시간 ±5% · 김프 급변 · S급 긴급 속보만 텔레그램+쓰레드+릴스로 즉시.
+    #   · 같은 지표는 하루 한 번, 급속보끼리도 최소 30분 간격.
+    #   · 온체인 인사이트(insights_collector)는 SNS 로 나가지 않는다.
     # 어떤 실패도 수집을 멈추지 않는다.
-    sns_on = any(str(os.environ.get(name, "1")).strip().lower()
-                 not in ("0", "false", "no", "off")
-                 for name in ("SNS_INSIGHTS_ENABLED", "SNS_AUTOPILOT_ENABLED"))
+    sns_on = str(os.environ.get("SNS_AUTOPILOT_ENABLED", "1")).strip().lower() \
+        not in ("0", "false", "no", "off")
     if sns_on:
         try:
             import sns_schedule

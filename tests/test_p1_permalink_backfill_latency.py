@@ -300,21 +300,15 @@ class KrStatsTest(unittest.TestCase):
 class PublishLinkTest(unittest.TestCase):
     """텔레그램·네이버 초안 링크가 글 고유 주소(/p/<id>)를 쓴다."""
 
-    def test_autopilot_issue_has_permalink_and_uses_it(self) -> None:
-        post = {
-            "id": 42, "title": "엔비디아(NVDA), 8-K 수시공시 제출 (2026-11-23)",
-            "source_url": "https://www.sec.gov/Archives/edgar/data/1/x", "importance": "S",
-            "published_at": config.iso_kst(), "source_hash": "abc",
-        }
-        issues = sns_autopilot.issues_from_posts([post], config.now_kst(), max_age_minutes=600)
-        self.assertTrue(issues)
-        expected = f"{config.PUBLIC_BASE_URL.rstrip('/')}/p/42"
-        self.assertEqual(issues[0]["permalink"], expected)
-        self.assertEqual(issues[0]["url"], expected)
-        built = sns_autopilot.build_content(issues[0], None, config.now_kst().date())
-        self.assertIn("/p/42", built["telegram"]["text"])
-        self.assertIn("utm_source=telegram", built["telegram"]["text"].replace("&amp;", "&"))
-        self.assertIn("/p/42", built["threads"]["text"])
+    def test_breaking_copy_has_no_permalink_or_utm(self) -> None:
+        """2026-12-04: SNS 글에는 링크를 넣지 않는다 — 글 고유 주소도 예외가 아니다."""
+        signal = {"kind": "price", "symbol": "BTC", "observed": -5.42, "price": 75_000_000,
+                  "headline": "비트코인 5.42% 급락", "values": {}}
+        built = sns_autopilot.build_content(signal, None, config.now_kst().date())
+        for text in (built["threads"]["text"], built["telegram"]["text"]):
+            self.assertNotIn("/p/42", text)
+            self.assertNotIn("utm_source", text)
+            self.assertNotIn("claredex.com", text)
 
     def test_naver_draft_web_link_is_permalink(self) -> None:
         post = {

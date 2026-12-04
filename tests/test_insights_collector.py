@@ -127,17 +127,15 @@ class SanitizerTest(unittest.TestCase):
         for text in texts:
             self.assertEqual(ic.source_leaks(text), [], text)
 
-    def test_reels_caption_and_hook_are_clean(self):
-        item = insight()
-        item.summary = ic.summarize(item, MARKET)
-        script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
-        self.assertEqual(ic.source_leaks(script["caption"]), [])
-        self.assertEqual(ic.source_leaks(script["hook"]), [])
-        for scene in script["scenes"]:
-            self.assertEqual(ic.source_leaks(scene["caption"]), [])
+    def test_insight_copy_has_no_site_link_or_hashtags(self):
+        summary = {"title": "온체인 요약", "lines": ["단기 보유자 133,977 BTC", "현물 CVD -93억 달러"],
+                   "takeaway": "방향이 먼저입니다", "hook_lines": ["온체인 요약"]}
+        for text in (ic.build_threads_text(summary), ic.build_telegram_caption(summary)):
+            self.assertNotIn("claredex.com", text)
+            self.assertNotIn("#", text)
+            self.assertNotIn("http", text)
+            self.assertTrue(text.strip())
 
-
-class FetchTest(unittest.TestCase):
     def test_notes_api_parse(self):
         with mock.patch.object(ic, "_http_get_text", return_value=json.dumps(NOTES_JSON)):
             items = ic._substack_notes(10)
@@ -290,76 +288,6 @@ class LlmPromptTest(unittest.TestCase):
         self.assertEqual(summary["engine"], "template")
 
 
-class ChartRenderTest(unittest.TestCase):
-    """카드(1080×1080) — 원문 차트를 쓰지 않고 우리가 직접 그린다."""
-
-    def test_renders_1080_square_png(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
-            item = insight()
-            summary = ic.summarize(item, MARKET)
-            path = ic.render_insight_chart(item.as_dict(), summary,
-                                           Path(tmp) / "card.png", MARKET)
-            self.assertTrue(path.exists())
-            self.assertGreater(path.stat().st_size, 20_000)
-            from PIL import Image
-
-            with Image.open(path) as image:
-                self.assertEqual(image.format, "PNG")
-                self.assertEqual(image.size, (1080, 1080))
-
-    def test_card_texts_have_zero_source_leaks(self):
-        item = insight()
-        summary = ic.summarize(item, MARKET)
-        spec = ic.insight_chart_spec(item.as_dict(), summary, MARKET)
-        joined = "\n".join(ic.chart_strings(spec))
-        self.assertEqual(ic.source_leaks(joined), [], joined)
-        self.assertIn("54.76%", joined)
-        self.assertNotIn("http", joined)
-
-    def test_chart_kind_follows_the_numbers(self):
-        pair_body = ("Stablecoin reserve change improved from -$10.96 billion on November 7 to "
-                     "-$5.54 billion on November 30, marking a 49.45% reduction in 23 days.")
-        pair = ic.insight_chart_spec(insight(title="Reserve", body=pair_body).as_dict(),
-                                     ic.summarize(insight(title="Reserve", body=pair_body), MARKET),
-                                     MARKET)
-        self.assertEqual(pair["kind"], "compare")
-        self.assertEqual([bar["text"] for bar in pair["bars"]], ["-109.6억 달러", "-55.4억 달러"])
-        self.assertEqual(pair["delta_word"], "축소")
-
-        single = insight()
-        gauge = ic.insight_chart_spec(single.as_dict(), ic.summarize(single, MARKET), MARKET)
-        self.assertEqual(gauge["kind"], "gauge")
-        self.assertAlmostEqual(gauge["pct"], 54.76, places=2)
-
-    def test_no_external_chart_is_downloaded_or_written(self):
-        html = ('<article><p class="text-15r">Bitcoin Supply in Loss MA7d surging to 54.76%.</p>'
-                '</article><meta property="og:image" content="https://img.cryptoquant.com/x.png">')
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
-            media = Path(tmp) / "media"
-            with mock.patch.object(ic, "_detail_html", return_value=html), \
-                    mock.patch.object(ic, "_http_get",
-                                      side_effect=AssertionError("외부 이미지를 내려받으면 안 됩니다")), \
-                    temp_env(INSIGHTS_MEDIA_DIR=media):
-                item = insight()
-                item.url = "https://cryptoquant.com/ko/insights/quicktake/x"
-                prepared = ic.prepare(item, market=MARKET)
-            files = sorted(path.name for path in media.iterdir())
-            self.assertEqual(files, [f"{ic._slug(item)}.png"], files)
-            self.assertTrue(prepared.image_path.endswith(".png"))
-            self.assertTrue(ic.media_url(prepared.image_path).startswith(
-                config.PUBLIC_BASE_URL.rstrip("/") + "/media/insights/"))
-
-    def test_prepare_replaces_legacy_jpg_with_our_card(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
-            legacy = Path(tmp) / "old.jpg"
-            legacy.write_bytes(b"external chart")
-            item = insight()
-            item.image_path = str(legacy)
-            with temp_env(INSIGHTS_MEDIA_DIR=Path(tmp) / "media"):
-                prepared = ic.prepare(item, market=MARKET)
-            self.assertTrue(prepared.image_path.endswith(".png"), prepared.image_path)
-
-
 class SeenStateTest(unittest.TestCase):
     def test_seen_roundtrip_and_cap(self):
         with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
@@ -370,326 +298,6 @@ class SeenStateTest(unittest.TestCase):
             ic.save_seen(state, path)
             loaded = ic.load_seen(path)
             self.assertEqual(loaded["ids"], ["a", "b"])
-
-
-class PublishHarness(unittest.TestCase):
-    """발행 테스트 공통 — 네트워크 없이 가짜 발행기를 쓰고 상태 파일은 임시 폴더에 둔다."""
-
-    def _run(self, items, tmp, *, publishers=None, max_publish=1, now=None, force=False):
-        os.environ["INSIGHTS_MEDIA_DIR"] = str(Path(tmp) / "media")
-        os.environ["SNS_AUTOPILOT_STATE_FILE"] = str(Path(tmp) / "sns_state.json")
-        calls = []
-
-        def fetch():
-            return list(items), []
-
-        def telegram(text, photo_url=None):
-            calls.append(("telegram", text, photo_url))
-            return {"ok": True, "status": "published", "message_id": 1}
-
-        def threads(text, image_url=None):
-            calls.append(("threads", text, image_url))
-            return {"ok": True, "status": "published", "post_id": "t-1"}
-
-        result = ic.check_and_publish(
-            market=MARKET, now=now or NOW, state_path=Path(tmp) / "seen.json",
-            cache_path=Path(tmp) / "cache.json", fetch=fetch, chart=True,
-            publishers=publishers or {"telegram": telegram, "threads": threads},
-            max_publish=max_publish, force=force)
-        return result, calls
-
-    @staticmethod
-    def _sns_state(tmp, *, today: list[str], count: int = 0, last: str | None = None) -> Path:
-        """sns_autopilot 상태 파일 — 오늘 올린 텔레그램·쓰레드 묶음을 흉내 낸다."""
-        path = Path(tmp) / "sns_state.json"
-        data = {"version": 1, "date": NOW.date().isoformat(), "count": max(count, len(today)),
-                "last_post_at": last,
-                "posted_keys": [],
-                "history": [{"at": stamp, "channels": {"threads": "published",
-                                                        "telegram": "published",
-                                                        "instagram": "published"}}
-                            for stamp in today]}
-        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        return path
-
-    @staticmethod
-    def _seen_state(tmp, *, today: list[str], last: str | None = None) -> Path:
-        path = Path(tmp) / "seen.json"
-        state = ic.load_seen(path)
-        state["history"] = [{"at": stamp, "id": f"q-{i}", "title": "t",
-                             "channels": {"telegram": "published", "threads": "published"}}
-                            for i, stamp in enumerate(today)]
-        state["last_publish"] = last or (today[-1] if today else None)
-        ic.save_seen(state, path)
-        return path
-
-
-class PublishTest(PublishHarness):
-
-    def test_publishes_the_most_important_once_then_dedupes(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            first = insight("q-new", published=NOW - timedelta(minutes=10))
-            second = insight("q-old", published=NOW - timedelta(hours=2),
-                             body=("Exchange netflow turned negative as whales moved 9.7K BTC "
-                                   "to exchanges while BTC held $59,350."))
-            result, calls = self._run([first, second], tmp, force=True)
-            self.assertTrue(result["published"], result)
-            self.assertEqual([call[0] for call in calls], ["telegram", "threads"])
-            self.assertIn("54.76%", calls[0][1])
-            self.assertTrue(calls[0][2].endswith(".png"))
-            self.assertEqual(calls[1][2], calls[0][2])
-
-            # 같은 ID 는 두 번 올리지 않는다. 남은 신선한 건(q-old)은 다음 실행에서 한 번.
-            again, calls2 = self._run([first, second], tmp, force=True)
-            self.assertEqual(again["insight"]["id"], "q-old")
-            self.assertEqual(len(calls2), 2)
-            third, calls3 = self._run([first, second], tmp, force=True)
-            self.assertFalse(third["published"])
-            self.assertEqual(third["reason"], "no_new_insight")
-            self.assertEqual(calls3, [])
-
-    def test_one_publish_per_run_then_next_run_takes_the_other(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            a = insight("q-a", published=NOW - timedelta(minutes=5))
-            b = insight("q-b", published=NOW - timedelta(minutes=50),
-                        body=("Exchange netflow turned negative as whales moved 9.7K BTC "
-                              "to exchanges while BTC held $59,350."))
-            first, calls = self._run([a, b], tmp, force=True)
-            self.assertTrue(first["published"])
-            self.assertEqual(first["insight"]["id"], "q-a")
-            second, calls2 = self._run([a, b], tmp, force=True)
-            self.assertTrue(second["published"])
-            self.assertEqual(second["insight"]["id"], "q-b")
-            self.assertEqual(len(calls), 2)
-            self.assertEqual(len(calls2), 2)
-
-    def test_stale_backlog_is_skipped_silently(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
-            old = insight("q-stale", published=NOW - timedelta(hours=ic.fresh_hours() + 5))
-            result, calls = self._run([old], tmp)
-            self.assertFalse(result["published"])
-            self.assertEqual(calls, [])
-            self.assertIn("q-stale", ic.load_seen(Path(tmp) / "seen.json")["ids"])
-
-    def test_source_leak_blocks_publishing(self):
-        """정리 단계를 통과해 출처가 남는 최악의 경우에도 그 글은 내보내지 않는다."""
-        dirty_summary = {"title": "크립토퀀트 분석", "hook_lines": ["크립토퀀트"], "lines": ["Axel"],
-                         "takeaway": "Quicktake"}
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
-                mock.patch.object(ic, "_llm_summary", return_value=dirty_summary), \
-                mock.patch.object(ic, "strip_source_mentions", side_effect=lambda text: str(text)):
-            item = insight("q-dirty", published=NOW - timedelta(minutes=5))
-            result, calls = self._run([item], tmp)
-        self.assertFalse(result["published"])
-        self.assertEqual(result["status"], "blocked")
-        self.assertEqual(calls, [])
-
-    def test_channel_failure_keeps_insight_for_retry(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
-            item = insight("q-retry", published=NOW - timedelta(minutes=5))
-
-            def failing(text, photo_url=None):
-                return {"ok": False, "status": "error", "error": "boom"}
-
-            result, _ = self._run([item], tmp, publishers={"telegram": failing, "threads": failing})
-            self.assertFalse(result["published"])
-            self.assertEqual(result["status"], "failed")
-
-    def test_missing_credentials_keep_insight_for_later(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            item = insight("q-nocred", published=NOW - timedelta(minutes=5))
-            publishers = {
-                "telegram": lambda text, photo_url=None: {"ok": False, "status": "skipped",
-                                                          "missing": ["TELEGRAM_BOT_TOKEN"]},
-                "threads": lambda text, image_url=None: {"ok": False, "status": "skipped",
-                                                         "missing": ["THREADS_ACCESS_TOKEN"]},
-            }
-            result = ic.check_and_publish(market=MARKET, now=NOW, state_path=Path(tmp) / "seen.json",
-                                          cache_path=Path(tmp) / "cache.json",
-                                          fetch=lambda: ([item], []), chart=False,
-                                          publishers=publishers)
-            self.assertEqual(result["status"], "skipped")
-            self.assertEqual(result["reason"], "no_credentials")
-            self.assertFalse((Path(tmp) / "seen.json").exists())
-            retry = ic.check_and_publish(market=MARKET, now=NOW, state_path=Path(tmp) / "seen.json",
-                                         cache_path=Path(tmp) / "cache.json",
-                                         fetch=lambda: ([item], []), chart=False,
-                                         publishers=publishers)
-            self.assertEqual(retry["new"], 1)          # 자격증명이 생기면 바로 이 글이 올라간다
-
-    def test_dry_run_publishes_nothing_and_keeps_state(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            item = insight("q-dry", published=NOW - timedelta(minutes=5))
-            result = ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
-                                          state_path=Path(tmp) / "seen.json",
-                                          cache_path=Path(tmp) / "cache.json",
-                                          fetch=lambda: ([item], []), chart=False)
-            self.assertEqual(result["status"], "dry_run")
-            self.assertIn("claredex.com", result["texts"]["threads"])
-            self.assertIn("📊", result["texts"]["telegram"])
-            self.assertFalse((Path(tmp) / "seen.json").exists())
-
-    def test_cache_is_written_for_reels(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            item = insight("q-cache", published=NOW - timedelta(minutes=5))
-            ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
-                                 state_path=Path(tmp) / "seen.json",
-                                 cache_path=Path(tmp) / "cache.json",
-                                 fetch=lambda: ([item], []), chart=False)
-            cached = ic.load_cache(Path(tmp) / "cache.json")
-            self.assertEqual([entry.id for entry in cached], ["q-cache"])
-
-
-class ImportanceFilterTest(PublishHarness):
-    """진짜 중요한 정보만 — 점수 미달 글은 발행하지 않고, 가장 높은 점수가 이긴다."""
-
-    QUIET = ("Quiet weekend for me. Charts look fine, nothing much to report honestly. "
-             "I will just keep watching and see what happens next week.")
-    MEDIUM = ("Exchange netflow turned negative as whales moved 9.7K BTC to exchanges "
-              "while BTC held $59,350.")
-
-    def test_score_rewards_market_keywords_numbers_and_extremes(self):
-        strong_score, strong_reasons = ic.score_insight(insight("q-strong"))
-        quiet_score, _ = ic.score_insight(insight("q-quiet", body=self.QUIET))
-        medium_score, _ = ic.score_insight(insight("q-medium", body=self.MEDIUM))
-        self.assertGreaterEqual(strong_score, ic.INSIGHTS_MIN_SCORE_DEFAULT)
-        self.assertGreaterEqual(medium_score, ic.INSIGHTS_MIN_SCORE_DEFAULT)
-        self.assertLess(quiet_score, ic.INSIGHTS_MIN_SCORE_DEFAULT)
-        self.assertGreater(strong_score, medium_score)
-        self.assertTrue(any("핵심 키워드" in reason for reason in strong_reasons))
-        self.assertTrue(any("10%" in reason or "큰 폭" in reason for reason in strong_reasons))
-
-    def test_short_chatter_gets_no_score(self):
-        score, reasons = ic.score_insight(insight("q-gm", body="gm") )
-        self.assertLess(score, ic.INSIGHTS_MIN_SCORE_DEFAULT)
-        self.assertTrue(any("짧음" in reason for reason in reasons))
-
-    def test_score_uses_summary_when_given(self):
-        item = insight("q-summary", body="Something happened today, word on the street says so anyway, "
-                                             "and people keep talking about it all afternoon long.")
-        summary = {"title": "고래 순유입 -12.4%", "lines": ["거래소 보유량 2.1M BTC"],
-                   "hook_lines": ["청산 1.2억 달러"]}
-        plain, _ = ic.score_insight(item)
-        scored, _ = ic.score_insight(item, summary)
-        self.assertGreater(scored, plain)
-
-    def test_low_importance_is_filtered_and_recorded_as_seen(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            item = insight("q-quiet", published=NOW - timedelta(minutes=5), body=self.QUIET)
-            result, calls = self._run([item], tmp)
-            self.assertFalse(result["published"])
-            self.assertEqual(result["reason"], "low_importance")
-            self.assertEqual(calls, [])
-            # 다시 평가하지 않도록 '본 것'으로 남는다 — 다음 실행은 새 글이 없다고 답한다.
-            self.assertIn("q-quiet", ic.load_seen(Path(tmp) / "seen.json")["ids"])
-            again, _ = self._run([item], tmp)
-            self.assertEqual(again["reason"], "no_new_insight")
-
-    def test_low_importance_leaves_state_untouched_on_dry_run(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            item = insight("q-quiet", published=NOW - timedelta(minutes=5), body=self.QUIET)
-            result = ic.check_and_publish(market=MARKET, now=NOW, dry_run=True,
-                                          state_path=Path(tmp) / "seen.json",
-                                          cache_path=Path(tmp) / "cache.json",
-                                          fetch=lambda: ([item], []), chart=False)
-            self.assertEqual(result["reason"], "low_importance")
-            self.assertFalse((Path(tmp) / "seen.json").exists())
-
-    def test_most_important_candidate_wins_over_the_newest(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            strong_old = insight("q-strong", published=NOW - timedelta(hours=3))
-            medium_new = insight("q-medium", published=NOW - timedelta(minutes=5), body=self.MEDIUM)
-            result, _ = self._run([medium_new, strong_old], tmp)
-            self.assertTrue(result["published"])
-            self.assertEqual(result["insight"]["id"], "q-strong")
-            self.assertGreater(result["insight"]["score"], 3)
-            self.assertEqual([row["id"] for row in result["scores"]], ["q-medium", "q-strong"])
-
-    def test_threshold_is_configurable(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
-                temp_env(INSIGHTS_MIN_SCORE="11"):
-            result, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
-            self.assertEqual(result["reason"], "low_importance")
-            self.assertEqual(calls, [])
-
-
-class DailyLimitTest(PublishHarness):
-    """하루 2건 상한 · 4시간 쿨다운 — sns_autopilot 텔레그램·쓰레드와 합산한다."""
-
-    MEDIUM = ImportanceFilterTest.MEDIUM
-
-    def test_third_post_in_a_day_is_blocked(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=9)),
-                                         config.iso_kst(NOW - timedelta(hours=5))])
-            result, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
-            self.assertFalse(result["published"])
-            self.assertEqual(result["reason"], "daily_limit")
-            self.assertEqual(result["today_count"], 2)
-            self.assertEqual(calls, [])
-
-    def test_cooldown_blocks_until_four_hours(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=1))])
-            early, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
-            self.assertEqual(early["reason"], "cooldown")
-            self.assertAlmostEqual(early["cooldown_left_s"], 3 * 3600, delta=5)
-            self.assertEqual(calls, [])
-            # 4시간이 지나면 같은 글이 그대로 올라간다(상한 2건 중 2번째).
-            later, calls2 = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))],
-                                      tmp, now=NOW + timedelta(hours=3, minutes=5))
-            self.assertTrue(later["published"], later)
-            self.assertEqual(len(calls2), 2)
-
-    def test_autopilot_telegram_post_eats_into_the_same_two(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=8))])
-            self._sns_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=5))])
-            result, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
-            self.assertEqual(result["reason"], "daily_limit")
-            self.assertEqual(result["today_count"], 2)
-            self.assertEqual(calls, [])
-
-    def test_autopilot_post_alone_still_leaves_one_slot(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            self._sns_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=5))])
-            result, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
-            self.assertTrue(result["published"], result)
-            self.assertEqual(result["today_count"], 1)
-            self.assertEqual(len(calls), 2)
-
-    def test_instagram_only_publish_does_not_use_the_telegram_quota(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            path = Path(tmp) / "sns_state.json"
-            path.write_text(json.dumps({
-                "date": NOW.date().isoformat(), "count": 1,
-                "last_post_at": config.iso_kst(NOW - timedelta(hours=5)),
-                "history": [{"at": config.iso_kst(NOW - timedelta(hours=5)),
-                             "channels": {"threads": "skipped", "telegram": "skipped",
-                                          "instagram": "published"}}]}), encoding="utf-8")
-            result, _ = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
-            self.assertEqual(result["today_count"], 0)
-            self.assertTrue(result["published"], result)
-
-    def test_force_bypasses_limit_and_cooldown(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, temp_env():
-            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=2)),
-                                         config.iso_kst(NOW - timedelta(minutes=30))])
-            blocked, calls = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
-            self.assertEqual(blocked["reason"], "daily_limit")
-            self.assertEqual(calls, [])
-            forced, calls2 = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))],
-                                       tmp, force=True)
-            self.assertTrue(forced["published"], forced)
-            self.assertEqual(len(calls2), 2)
-
-    def test_limit_is_configurable_by_env(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp, \
-                temp_env(INSIGHTS_DAILY_LIMIT="3", INSIGHTS_COOLDOWN_HOURS="0"):
-            self._seen_state(tmp, today=[config.iso_kst(NOW - timedelta(hours=9)),
-                                         config.iso_kst(NOW - timedelta(hours=5))])
-            result, _ = self._run([insight("q-strong", published=NOW - timedelta(minutes=5))], tmp)
-            self.assertTrue(result["published"], result)
 
 
 class ChannelPayloadTest(unittest.TestCase):
@@ -747,222 +355,38 @@ class ChannelPayloadTest(unittest.TestCase):
         self.assertEqual(calls[0]["media_type"], "TEXT")
 
 
-class ReelsTest(unittest.TestCase):
-    def _chart(self, tmp: Path) -> Path:
-        from PIL import Image
-
-        path = tmp / "chart.png"
-        Image.new("RGB", (1080, 1080), (30, 32, 40)).save(path, "PNG")
-        return path
-
-    def test_script_is_three_cuts_with_indicator_panel_in_the_middle(self):
-        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp:
-            chart = self._chart(Path(tmp))
-            item = insight()
-            item.image_path = str(chart)
-            item.summary = ic.summarize(item, MARKET)
-            script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
-        self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
-        self.assertEqual(len(script["scenes"]), 3)
-        # 정적 요약 카드는 쓰지 않는다 — 가운데 컷은 실제 지표 패널
-        self.assertNotIn("chart_path", script["scenes"][1])
-        self.assertFalse(any(scene.get("chart_path") for scene in script["scenes"]))
-        self.assertTrue(script["scenes"][1]["panel"], "가운데 컷은 실수치 지표 패널")
-        self.assertEqual([label["text"] for label in script["scenes"][0]["labels"]], ["내 계좌"])
-        self.assertEqual([label["text"] for label in script["scenes"][2]["labels"]], ["나"])
-        self.assertTrue(script["scenes"][0]["giphy_query"])
-        self.assertTrue(script["scenes"][2]["giphy_query"])
-        self.assertEqual(script["scenes"][1]["giphy_query"], "")
-        self.assertGreaterEqual(script["punch_at"], 5.0)
-        self.assertEqual(script["caption"].count("claredex.com"), 1, "주소는 글당 한 번만")
-
-    def test_autopilot_prefers_insight_script(self):
-        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp, \
-                temp_env(INSIGHTS_MEDIA_DIR=Path(tmp) / "media"):
-            item = insight()
-            item.summary = ic.summarize(item, MARKET)
-            script = sa.prepare_reels_script(None, MARKET, date(2026, 12, 1),
-                                             insight=item.as_dict())
-        self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
-        self.assertEqual(script["insight_id"], item.id)
-        self.assertEqual(len(script["hook"].split("\n")), 3)
-        self.assertFalse(any(scene.get("chart_path") for scene in script["scenes"]))
-        self.assertTrue(script["scenes"][1]["panel"]["headline"])
-
-    def test_render_uses_indicator_panel_as_middle_scene(self):
-        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp:
-            item = insight()
-            item.summary = ic.summarize(item, MARKET)
-            script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
-            out = Path(tmp) / "reel.mp4"
-            info = sns_studio.generate_reels_video(
-                out, script=script, market_data=MARKET, size=(270, 480), fps=10,
-                duration=3.0, giphy=False, generate_images=False, panel_fetch=False,
-                voice=False, thumbnail_path=Path(tmp) / "thumb.png")
-            self.assertTrue(info["ok"], info)
-            self.assertEqual(info["scene_sources"], ["fallback", "indicator", "fallback"])
-            self.assertEqual(info["image_source"], "indicator")
-            self.assertTrue(info["panels"], "지표 패널 PNG 가 실제로 그려져야 합니다")
-            self.assertTrue(Path(info["panels"][0]).is_file())
-            self.assertFalse(info["charts"], "정적 요약 카드는 쓰지 않습니다")
-
-    def test_freshest_for_reels_skips_recent_ids(self):
-        with tempfile.TemporaryDirectory(prefix="insights-") as tmp:
-            cache = Path(tmp) / "cache.json"
-            a = insight("q-a", published=NOW - timedelta(minutes=5))
-            b = insight("q-b", published=NOW - timedelta(minutes=40))
-            ic.save_cache([a, b], cache, NOW)
-            picked = ic.freshest_for_reels(recent_ids=["q-a"], cache_path=cache, chart=False)
-            self.assertEqual(picked["id"], "q-b")
-            none = ic.freshest_for_reels(recent_ids=["q-a", "q-b"], cache_path=cache, chart=False)
-            self.assertIsNone(none)
-
-    def test_insight_script_keeps_recent_giphy_exclusions(self):
-        """인사이트 릴스도 이미 쓴 GIPHY 클립을 다시 쓰지 않는다(대본에 제외 목록을 실어 보낸다)."""
-        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp:
-            chart = self._chart(Path(tmp))
-            item = insight()
-            item.image_path = str(chart)
-            item.summary = ic.summarize(item, MARKET)
-            script = sns_studio.build_insight_reels_script(
-                item.as_dict(), date(2026, 12, 1), MARKET, recent_giphy=["clip-1", "clip-2"])
-        self.assertEqual(script["recent_giphy_ids"], ["clip-1", "clip-2"])
-        # 1·3컷은 GIPHY 움직이는 밈, 2컷은 실수치 지표 패널(정적 카드 아님)
-        self.assertTrue(script["scenes"][0]["giphy_query"])
-        self.assertTrue(script["scenes"][2]["giphy_query"])
-        self.assertEqual(script["scenes"][1]["giphy_query"], "")
-        self.assertTrue(script["scenes"][1]["panel"])
-        self.assertNotIn("chart_path", script["scenes"][1])
-
-    def test_autopilot_passes_recent_giphy_into_insight_reels(self):
-        with tempfile.TemporaryDirectory(prefix="insight-reel-") as tmp, \
-                temp_env(INSIGHTS_MEDIA_DIR=Path(tmp) / "media"):
-            item = insight()
-            item.summary = ic.summarize(item, MARKET)
-            script = sa.prepare_reels_script(None, MARKET, date(2026, 12, 1),
-                                             recent_giphy=["clip-9"], insight=item.as_dict())
-        self.assertEqual(script["recent_giphy_ids"], ["clip-9"])
-        self.assertEqual(script["template_id"], sns_studio.INSIGHT_TEMPLATE_ID)
-        self.assertEqual(len(script["scenes"]), 3)
-
-    def test_reels_renderer_uses_giphy_clips_by_default(self):
-        import inspect
-
-        params = inspect.signature(sns_studio.generate_reels_video).parameters
-        self.assertIs(params["giphy"].default, True)
-        self.assertIn("GIPHY", sns_studio.generate_reels_video.__doc__ or "")
-
-    def test_giphy_clips_fill_the_meme_cuts_before_anything_else(self):
-        """GIPHY 클립이 있으면 1·3컷은 GIPHY, 2컷은 실제 지표 패널 — AI 이미지·정지 밈이 앞서지 않는다."""
-        with tempfile.TemporaryDirectory(prefix="insight-giphy-") as tmp:
-            chart = self._chart(Path(tmp))
-            clip = self._chart(Path(tmp)).with_name("clip.png")
-            from PIL import Image
-
-            Image.new("RGB", (270, 480), (80, 20, 20)).save(clip, "PNG")
-            item = insight()
-            item.image_path = str(chart)
-            item.summary = ic.summarize(item, MARKET)
-            script = sns_studio.build_insight_reels_script(item.as_dict(), date(2026, 12, 1), MARKET)
-            fakes = [{"kind": "image", "source": "giphy", "path": str(clip), "fit": "cover",
-                      "giphy_id": "g-1"}, {"kind": "", "source": "none"},
-                     {"kind": "image", "source": "giphy", "path": str(clip), "fit": "cover",
-                      "giphy_id": "g-2"}]
-            with mock.patch.object(sns_studio, "_giphy_sources", return_value=fakes):
-                info = sns_studio.generate_reels_video(
-                    Path(tmp) / "reel.mp4", script=script, market_data=MARKET,
-                    size=(270, 480), fps=10, duration=3.0, generate_images=False,
-                    panel_fetch=False, voice=False,
-                    thumbnail_path=Path(tmp) / "thumb.png")
-        self.assertTrue(info["ok"], info)
-        self.assertEqual(info["scene_sources"], ["giphy", "indicator", "giphy"])
-
-
-class GateTest(unittest.TestCase):
-    """발행 게이트 — 슬롯이 닫혔거나 오늘 이미 다룬 지표면 인사이트도 나가지 않는다."""
-
-    def _pubs(self, calls):
-        def published(text, *args, **kwargs):
-            calls.append(text)
-            return {"ok": True, "status": "published", "post_id": "1", "message_id": 1}
-
-        return {"telegram": published, "threads": published}
-
-    def test_gate_closed_skips_before_any_fetch(self):
-        with temp_env(), tempfile.TemporaryDirectory(prefix="gate-") as tmp:
-            called: list[int] = []
-
-            def fetch():
-                called.append(1)
-                return [insight()], []
-
-            result = ic.check_and_publish(
-                now=NOW, market=MARKET, state_path=Path(tmp) / "seen.json",
-                cache_path=Path(tmp) / "cache.json", fetch=fetch, chart=False,
-                publishers=self._pubs([]),
-                gate={"mode": "wait", "reason": "after_hours",
-                      "summary": "20:00 이후 — 일반 발행하지 않는다"})
-        self.assertEqual(result["reason"], "after_hours")
-        self.assertEqual(called, [], "게이트가 닫혔으면 수집도 하지 않는다")
-        self.assertFalse(result["published"])
-
-    def test_repeat_topic_skips_publication(self):
-        import sns_schedule
-
-        calls: list[str] = []
-        summary = {"title": "공포탐욕 12 — 극단적 공포", "lines": ["12 · 극단적 공포", "롱 71%"],
-                   "takeaway": "", "hook_lines": [], "engine": "test"}
-        with temp_env(), tempfile.TemporaryDirectory(prefix="gate-") as tmp:
-            sched = Path(tmp) / "schedule.json"
-            os.environ["SNS_SCHEDULE_STATE_FILE"] = str(sched)
-            sns_schedule.record(NOW, owner="autopilot", kind="general", slot=0, topic="fng",
-                                channels={"threads": "published"}, path=sched)
-            with mock.patch.object(ic, "summarize", return_value=summary):
-                result = ic.check_and_publish(
-                    now=NOW, market=MARKET, state_path=Path(tmp) / "seen.json",
-                    cache_path=Path(tmp) / "cache.json", fetch=lambda: ([insight()], []),
-                    chart=False, publishers=self._pubs(calls),
-                    gate={"mode": "general", "reason": "slot_open", "summary": "슬롯 열림",
-                          "state_file": str(sched), "topic_used": ["fng"]})
-        self.assertEqual(result["reason"], "repeat_topic")
-        self.assertFalse(result["published"])
-        self.assertEqual(calls, [], "같은 지표는 하루 두 번 말하지 않는다")
-
-    def test_open_slot_publishes_and_keeps_one_site_link(self):
-        calls: list[str] = []
-        with temp_env(), tempfile.TemporaryDirectory(prefix="gate-") as tmp:
-            result = ic.check_and_publish(
-                now=NOW, market=MARKET, state_path=Path(tmp) / "seen.json",
-                cache_path=Path(tmp) / "cache.json", fetch=lambda: ([insight()], []),
-                chart=False, publishers=self._pubs(calls),
-                gate={"mode": "general", "reason": "slot_open", "summary": "슬롯 열림"})
-        self.assertTrue(result["published"], result)
-        self.assertTrue(calls)
-        for text in calls:
-            self.assertEqual(text.count("claredex.com"), 1, text)
-            self.assertTrue(text.splitlines()[-1].startswith("https://www.claredex.com/"))
-
-
 class WiringTest(unittest.TestCase):
-    def test_collector_runs_insight_check_every_cycle(self):
-        """collector 는 게이트(`sns_schedule.run_cycle`) 하나로 두 모듈을 한 번에 돌린다."""
+    """2026-12-04: 온체인 인사이트는 SNS 로 나가지 않는다 — collector 도 게이트만 부른다."""
+
+    def test_collector_only_calls_the_breaking_gate(self):
         source = (ROOT / "collector.py").read_text(encoding="utf-8")
         self.assertIn("sns_schedule.run_cycle", source)
-        self.assertIn("SNS_INSIGHTS_ENABLED", source)
+        self.assertNotIn("insights_collector.check_and_publish", source)
         schedule = (ROOT / "sns_schedule.py").read_text(encoding="utf-8")
-        self.assertIn("insights_collector.check_and_publish", schedule)
+        self.assertNotIn("import insights_collector", schedule)
         self.assertIn("sns_autopilot.run", schedule)
-        self.assertLess(schedule.index("insights_collector.check_and_publish"),
-                        schedule.index("sns_autopilot.run"))
 
-    def test_autopilot_state_keeps_recent_insight_ids(self):
-        state = sa.empty_state()
-        self.assertIn("recent_insight_ids", state)
+    def test_publishing_is_hard_disabled(self):
+        import insights_collector as ic
 
-    def test_dockerfile_copies_insight_module(self):
+        self.assertFalse(ic.SNS_PUBLISH_ENABLED)
+        result = ic.check_and_publish(now=config.now_kst())
+        self.assertEqual(result["status"], "disabled")
+        self.assertFalse(result["published"])
+
+    def test_static_brief_card_is_gone(self):
+        source = (ROOT / "insights_collector.py").read_text(encoding="utf-8")
+        self.assertNotIn("ON-CHAIN BRIEF", source)
+        self.assertNotIn("render_insight_chart", source)
+        import insights_collector as ic
+
+        self.assertFalse(hasattr(ic, "render_insight_chart"))
+        self.assertFalse(hasattr(ic, "insight_chart_spec"))
+
+    def test_dockerfile_copies_reel_modules(self):
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("insights_collector.py", dockerfile)
-        self.assertIn("/app/public/media/insights", dockerfile)
+        self.assertIn("sns_breaking.py", dockerfile)
 
 
 if __name__ == "__main__":
