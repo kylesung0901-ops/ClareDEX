@@ -136,7 +136,7 @@
   function offerPush() {
     const status = pushStatus();
     if (!status || !status.supported || status.permission === "granted") { hide(); return; }
-    setCopy("잠금화면 알림까지 켤까요?", "속보·S등급 비상벨을 잠금화면에", "알림 켜기");
+    setCopy("잠금화면 알림까지 켤까요?", "잠금화면에서 속보를 바로 받습니다", "알림 켜기");
     show();
   }
 
