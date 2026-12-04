@@ -155,6 +155,16 @@ CLAREDEX_TELEGRAM_WEBHOOK_SECRET=<임의의 긴 문자열>
 - 발송 이력은 `/admin` 의 **알림 발송 운영** 탭(`GET /api/admin/alerts-ops`)에서 봅니다. 남은 아침 묶음·실패·조용 시간 보류를 한 표에서 확인합니다.
 - 과거 반응 통계는 외부 캔들 API(바이낸스 공개 데이터 미러 → OKX → 업비트)를 씁니다. 서버가 오프라인이거나 외부 호출을 막으려면 `CLAREDEX_STATS_FETCH=0` 으로 캐시(`data/reaction_stats_cache.json`)만 쓰게 합니다.
 
+## 3-3. Vercel 프리뷰 (선택 · 검토용)
+
+`live-prod-snapshot` 브랜치는 GitHub 연동으로 Vercel 프리뷰도 함께 만든다. 이 앱은 Python 서버라
+Vercel에서 빌드할 것이 없으므로, 저장소 루트의 `vercel.json`이 **빌드 단계를 건너뛰고 `public/`을 그대로 서빙**한다
+(`framework: other`, no-op `buildCommand`, `outputDirectory: public`, `cleanUrls: true`).
+
+- 이 파일이 없으면 Vercel 프로젝트의 옛 프리셋(open9 시절 `vite build` / `dist`)이 그대로 돌아
+  `vite build exited with 127`(명령 없음)로 배포가 실패한다.
+- 프리뷰는 정적 파일만 서빙하므로 `/api/*` 호출과 실시간 수집 데이터는 동작하지 않는다. 실서비스는 VPS(`claredex.com`)다.
+
 ## 4. DNS 전환 (가비아)
 
 가비아 DNS 관리에서 아래처럼 바꾸면 이 서버로 트래픽이 온다.
