@@ -544,6 +544,20 @@ def dart_type(report_nm: str) -> str | None:
     return None
 
 
+def _plausible(value: Any, lo: float = 0.0, hi: float = 1e15) -> float | None:
+    """원문 표에서 읽은 숫자가 말이 되는 범위인지 확인한다(아니면 없는 값으로 본다).
+
+    잘못된 칸을 읽어 '매출 대비 630만 %' 같은 값이 카드에 실리는 일을 막는다.
+    """
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if lo <= number <= hi else None
+
+
 def _last_number(text: str, labels: Iterable[str]) -> float | None:
     for label in labels:
         matches = list(re.finditer(re.escape(label) + r"[^\d\-]{0,24}(-?\d[\d,]*(?:\.\d+)?)", text))
@@ -597,22 +611,34 @@ def parse_dart(report_nm: str, text: str, row: dict | None = None) -> dict:
         before, after, changed = _correction_values(body)
         facts["corrected_before"], facts["corrected_after"] = before, after
         facts["corrected_values_changed"] = changed
-        amount = _last_number(body, ("계약금액 총액(원)", "확정 계약금액", "계약금액"))
+        amount = _last_number(body, ("계약금액 총액(원)", "확정 계약금액", "계약금액(원)",
+                                     "계약금액"))
         # '최근 매출액(원)'은 계약상대방 표에도 나온다 — "계약금액 총액(원)" 뒤, "계약상대방" 앞의
         # 회사 표 값을 쓴다(정정 전·후 표에는 이 칸이 없다).
+        # 표기 변형(공백 없음·'계약금액(원)')도 같은 칸으로 읽는다. 2026-12-05 백필 측정에서
+        # "최근매출액은 2025년 말..."을 매출액으로 읽어 매출 대비 630만 %가 나온 사례를 막는다.
         revenue = None
-        anchor = max(body.rfind("계약금액 총액(원)"), body.rfind("확정 계약금액"))
+        anchor = max(body.rfind("계약금액 총액(원)"), body.rfind("확정 계약금액"),
+                     body.rfind("계약금액(원)"))
         if anchor >= 0:
-            match = re.search(r"최근 매출액\(원\)[^\d\-]{0,24}(-?[\d,]*(?:\.\d+)?)", body[anchor:])
+            match = re.search(r"최근\s*매출액\(원\)[^\d\-]{0,24}(-?[\d,]*(?:\.\d+)?)", body[anchor:])
             if match:
                 revenue = parse_number(match.group(1))
         if revenue is None:
-            revenue = _last_number(body, ("최근 매출액(원)", "최근 매출액"))
-        pct_source = _last_number(body, ("매출액 대비(%)", "매출액 대비"))
+            revenue = _last_number(body, ("최근 매출액(원)", "최근매출액(원)"))
+        amount = _plausible(amount, 1, 1e15)
+        revenue = _plausible(revenue, 1, 1e15)
+        pct_source = _last_number(body, ("매출액 대비(%)", "매출액대비(%)"))
+        ratio_calc = round(pct(amount, revenue), 2) if pct(amount, revenue) is not None else None
+        # 말이 되지 않는 비율은 버린다 — 원문 표기(0~5,000%)가 있으면 그 값을 쓴다.
+        if pct_source is not None and not (0 < pct_source <= 5000):
+            pct_source = None
+        if ratio_calc is not None and not (0 < ratio_calc <= 5000):
+            ratio_calc = None
+        ratio = ratio_calc if ratio_calc is not None else pct_source
         facts.update({
             "amount": amount, "revenue": revenue,
-            "revenue_pct_source": pct_source if pct_source is not None else (round(pct(amount, revenue), 2) if pct(amount, revenue) is not None else None),
-            "revenue_pct": round(pct(amount, revenue), 2) if pct(amount, revenue) is not None else None,
+            "revenue_pct_source": pct_source, "revenue_pct": ratio,
             "start": _date_after(body, "계약기간 시작일"),
             "end": _date_after(body, "계약기간 종료일") or _date_after(body, "종료일"),
             "conditional": "조건부 계약여부 미해당" not in body and "조건부 계약여부 해당" in body,
@@ -623,13 +649,15 @@ def parse_dart(report_nm: str, text: str, row: dict | None = None) -> dict:
         facts["counterparty"] = _clean(partner.group(1)) if partner else None
         facts["contract_name"] = _contract_name(body)
     elif kind == "dart-rights":
-        new_shares = _first_number(body, ("신주의 종류와 수 보통주식 (주)", "신주의 종류와 수"))
-        pre_shares = _first_number(body, ("증자전 발행주식총수 (주) 보통주식 (주)", "증자전 발행주식총수"))
-        issue_price = _first_number(body, ("신주 발행가액 보통주식 (원)", "신주 발행가액"))
-        base_price = _first_number(body, ("7. 기준주가 보통주식 (원)", "기준주가 보통주식 (원)"))
+        new_shares = _plausible(_first_number(body, ("신주의 종류와 수 보통주식 (주)", "신주의 종류와 수")), 1, 1e11)
+        pre_shares = _plausible(_first_number(body, ("증자전 발행주식총수 (주) 보통주식 (주)", "증자전 발행주식총수")), 1, 1e12)
+        issue_price = _plausible(_first_number(body, ("신주 발행가액 보통주식 (원)", "신주 발행가액")), 1, 1e7)
+        base_price = _plausible(_first_number(body, ("7. 기준주가 보통주식 (원)", "기준주가 보통주식 (원)")), 1, 1e7)
         discount = _first_number(body, ("기준주가에 대한 할인율 또는 할증율 (%)", "할인율 또는 할증률 (%)"))
         purpose = _first_number(body, ("운영자금 (원)", "시설자금 (원)"))
-        dilution = round(new_shares / pre_shares * 100, 2) if new_shares and pre_shares else None
+        dilution = _plausible(
+            round(new_shares / pre_shares * 100, 2) if new_shares and pre_shares else None,
+            0.01, 1000)
         facts.update({
             "new_shares": new_shares, "pre_shares": pre_shares, "issue_price": issue_price,
             "base_price": base_price, "discount_pct": discount, "purpose_amount": purpose,
@@ -639,13 +667,13 @@ def parse_dart(report_nm: str, text: str, row: dict | None = None) -> dict:
             "method": _clean(re.search(r"5\. 증자방식\s+(\S+)", body).group(1)) if re.search(r"5\. 증자방식\s+(\S+)", body) else None,
         })
     elif kind == "dart-cb":
-        amount = _first_number(body, ("사채의 권면(전자등록)총액 (원)", "사채의 권면총액 (원)", "권면총액"))
+        amount = _plausible(_first_number(body, ("사채의 권면(전자등록)총액 (원)", "사채의 권면총액 (원)", "권면총액")), 1, 1e14)
         coupon = _first_number(body, ("표면이자율 (%)",))
         maturity_rate = _first_number(body, ("만기이자율 (%)",))
-        conv_price = _first_number(body, ("전환가액 (원/주)", "전환가액"))
-        conv_shares = _first_number(body, ("주식수",))
-        ratio = _first_number(body, ("주식총수 대비 비율(%)", "주식총수 대비 비율"))
-        floor = _first_number(body, ("최저 조정가액 (원)", "최저 조정가액"))
+        conv_price = _plausible(_first_number(body, ("전환가액 (원/주)", "전환가액")), 1, 1e7)
+        conv_shares = _plausible(_first_number(body, ("주식수",)), 1, 1e11)
+        ratio = _plausible(_first_number(body, ("주식총수 대비 비율(%)", "주식총수 대비 비율")), 0.01, 1000)
+        floor = _plausible(_first_number(body, ("최저 조정가액 (원)", "최저 조정가액")), 1, 1e7)
         facts.update({
             "amount": amount, "coupon_pct": coupon, "maturity_rate_pct": maturity_rate,
             "maturity_date": _date_after(body, "사채만기일"),
@@ -657,14 +685,15 @@ def parse_dart(report_nm: str, text: str, row: dict | None = None) -> dict:
             "purpose_amount": _first_number(body, ("운영자금 (원)", "시설자금 (원)")),
         })
     elif kind == "dart-buyback":
-        shares = _first_number(body, ("처분예정주식(주) 보통주식", "취득예정주식(주) 보통주식",
-                                      "소각예정주식(주) 보통주식", "처분예정주식", "취득예정주식"))
-        price = _first_number(body, ("처분 대상 주식가격(원) 보통주식", "취득예정가격(원)",
-                                     "처분 대상 주식가격", "주당"))
+        shares = _plausible(_first_number(body, ("처분예정주식(주) 보통주식", "취득예정주식(주) 보통주식",
+                                              "소각예정주식(주) 보통주식", "처분예정주식", "취득예정주식")), 1, 1e11)
+        price = _plausible(_first_number(body, ("처분 대상 주식가격(원) 보통주식", "취득예정가격(원)",
+                                               "처분 대상 주식가격", "주당")), 1, 1e7)
         amount = _first_number(body, ("처분예정금액(원) 보통주식", "취득예정금액(원)",
                                       "처분예정금액", "계약금액(원)"))
         if amount is None:
             amount = _last_number(body, ("계약금액(원)",))
+        amount = _plausible(amount, 1, 1e14)
         held_match = re.search(
             r"배당가?능(?:이익 범위 내)?\s*취득\(주\)\s*보통주식\s*([\d,]+)\s*비율\(%\)\s*([\d.]+)", body)
         held_shares = parse_number(held_match.group(1)) if held_match else None
@@ -742,12 +771,14 @@ def dart_card(row: dict, text: str, verified_at: str, *,
         revenue = facts.get("revenue")
         ratio = facts.get("revenue_pct")
         pct_src = facts.get("revenue_pct_source")
+        amount_txt = fmt_num(amount, "원")
         one_line = (f"{corp}, {facts.get('contract_name') or '공급계약'} "
-                    f"{fmt_num(amount, '원')} 확정"
+                    + (f"{amount_txt} 확정" if amount_txt else "계약 내용 확인")
                     + (f" (최근 매출액 대비 {ratio:.2f}%)" if ratio is not None else ""))
         if facts.get("conditional"):
             one_line += " · 조건부 계약"
-        what = (f"{corp}의 {report} 공시에서 계약금액 {fmt_num(amount, '원')}"
+        what = (f"{corp}의 {report} 공시에서 "
+                + (f"계약금액 {amount_txt}" if amount_txt else "계약금액 확인 중")
                 + (f", 최근 매출액 {fmt_num(revenue, '원')}" if revenue else "")
                 + "을 원문 표에 적었습니다.")
         numbers = [
@@ -808,12 +839,14 @@ def dart_card(row: dict, text: str, verified_at: str, *,
     elif kind == "dart-cb":
         amount = facts.get("amount")
         dilution = facts.get("dilution_pct")
-        one_line = (f"{corp}, {fmt_num(amount, '원')} 전환사채 "
+        amount_txt = fmt_num(amount, "원")
+        one_line = (f"{corp}, " + (f"{amount_txt} " if amount_txt else "") + "전환사채 "
                     f"(전환 시 희석 {dilution:.2f}%, 전환가 {fmt_num(facts.get('conversion_price'), '원')})"
                     if dilution is not None else
-                    f"{corp}, {fmt_num(amount, '원')} 전환사채 발행 결정")
-        what = (f"{corp}의 {report}에서 권면총액 {fmt_num(amount, '원')}, 전환가액 "
-                f"{fmt_num(facts.get('conversion_price'), '원')}으로 적었습니다.")
+                    (f"{corp}, " + (f"{amount_txt} " if amount_txt else "") + "전환사채 발행 결정"))
+        what = (f"{corp}의 {report}에서 "
+                + (f"권면총액 {amount_txt}, " if amount_txt else "")
+                + f"전환가액 {fmt_num(facts.get('conversion_price'), '원') or '확인 중'}으로 적었습니다.")
         numbers = [
             {"label": "발행액", "actual": amount, "unit": "원",
              "derived": (f"전환 시 {fmt_num(facts.get('conversion_shares'), '주')} 발행" if facts.get("conversion_shares") else None),
@@ -840,10 +873,15 @@ def dart_card(row: dict, text: str, verified_at: str, *,
     elif kind == "dart-buyback":
         action = facts.get("action")
         amount = facts.get("amount")
-        one_line = (f"{corp}, 자기주식 {action} {fmt_num(facts.get('shares'), '주')} "
-                    f"({fmt_num(amount, '원')})")
-        what = (f"{corp}의 {report}에서 자기주식 {action} {fmt_num(facts.get('shares'), '주')}, "
-                f"금액 {fmt_num(amount, '원')}으로 적었습니다.")
+        shares_txt = fmt_num(facts.get("shares"), "주")
+        amount_txt = fmt_num(amount, "원")
+        one_line = (f"{corp}, 자기주식 {action}"
+                    + (f" {shares_txt}" if shares_txt else "")
+                    + (f" ({amount_txt})" if amount_txt else ""))
+        what = (f"{corp}의 {report}에서 자기주식 {action}"
+                + (f" {shares_txt}" if shares_txt else "")
+                + (f", 금액 {amount_txt}" if amount_txt else "")
+                + "을 원문에서 확인했습니다.")
         held_part = None
         if facts.get("held_shares") and facts.get("held_ratio") and facts.get("shares"):
             share_of_held = facts["shares"] / facts["held_shares"] * 100
@@ -894,7 +932,7 @@ def dart_card(row: dict, text: str, verified_at: str, *,
                       "correction": facts.get("correction")}
 
     if not [n for n in numbers if n.get("actual") is not None or n.get("derived")]:
-        numbers.extend(_fallback_numbers(body))
+        numbers.extend(_fallback_numbers(text))
     try:
         import content  # 순환 임포트 방지: 대형주 목록만 빌려 쓴다.
 

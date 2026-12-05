@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261205v60">
+<link rel="stylesheet" href="admin.css?v=20261205v61">
 </head>
 <body>
 
@@ -407,6 +407,11 @@
             <span class="meta" id="cardQualityStamp">—</span>
           </div>
           <p class="hint" style="margin-top:0" id="cardQualityLead">최근 7일 글의 카드 통과율과 차단 사유입니다. 차단된 글은 초안으로 남고 피드에 나가지 않습니다.</p>
+          <div class="card-quality-actions">
+            <button class="btn btn-sm" id="cardBackfillBtn" type="button"
+              title="카드가 없는 최근 국내 공시 글의 DART 원문을 다시 읽어 정보 카드를 채웁니다(수집기도 10분마다 5건씩 자동으로 채웁니다).">카드 채우기 (10건)</button>
+            <span class="hint" id="cardBackfillMsg" role="status"></span>
+          </div>
           <div class="card-quality-grid" id="cardQualityGrid"></div>
           <div class="card-quality-fails" id="cardQualityFails"></div>
         </div>
@@ -895,6 +900,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261205v60"></script>
+<script src="app.js?v=20261205v61"></script>
 </body>
 </html>

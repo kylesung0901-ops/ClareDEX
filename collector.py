@@ -2261,6 +2261,17 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         except Exception as exc:  # noqa: BLE001
             log(f"[공포탐욕] 상태 갱신 실패: {exc}")
 
+    # 카드 백필(1회차) — P1 카드 배포 전에 쌓인 국내 공시 글에 정보 카드를 한 번에 몇 건씩 채운다.
+    # 원문을 못 읽거나 게이트를 통과하지 못한 글은 그대로 두고, 다음 실행이 이어서 시도한다.
+    try:
+        backfill = backfill_cards(conn)
+        if backfill["checked"]:
+            source_status["cards"] = (f"filled {backfill['filled']} / checked {backfill['checked']}"
+                                      f" · skip {backfill['skipped']} · fail {backfill['failed']}")
+    except Exception as exc:  # noqa: BLE001 — 백필 실패가 수집·발행을 막지 않는다
+        source_status["cards"] = f"fail: {exc}"
+        log(f"[카드 백필] 실패: {exc}")
+
     # 초안(draft)으로 보류한 글은 푸시·SNS 로 내보내지 않는다 — 공개된 글만 나간다.
     published_posts = [p for p in new_posts if p.get("status") != "draft"]
     if len(published_posts) != len(new_posts):
@@ -2355,6 +2366,80 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         "source_status": source_status,
         "market": market_payload,
     }
+
+
+def backfill_cards(conn, limit: int = 5, days: int = 10) -> dict:
+    """카드가 없는 최근 국내 공시 글에 정보 카드를 채운다(1회차 카드 백필).
+
+    P1 카드 v1 은 발행 시점에만 카드를 붙였다. 그래서 배포 전에 쌓인 국내 공시 글은
+    결론이 접수 안내 문장 그대로 남아 있다. DART 원문을 다시 읽어 숫자·맥락 카드를 만들고,
+    품질 게이트를 통과한 카드만 저장한다(게이트 실패·원문 못 읽음은 건드리지 않는다).
+    한 번에 limit 건만 처리해 수집 주기를 막지 않고, 다음 실행이 이어서 채운다.
+    """
+    import card as card_schema  # 순환 임포트 방지(카드 모듈은 표 파싱만 한다)
+
+    result: dict = {"checked": 0, "filled": 0, "skipped": 0, "failed": 0, "reasons": {}}
+
+    def skip(reason: str) -> None:
+        result["skipped"] += 1
+        result["reasons"][reason] = int(result["reasons"].get(reason, 0)) + 1
+
+    try:
+        candidates = db.card_backfill_candidates(conn, days=days, limit=limit)
+    except Exception as exc:  # noqa: BLE001 — 백필 실패가 수집을 막지 않는다
+        result["failed"] += 1
+        log(f"[카드 백필] 대상 조회 실패: {exc}")
+        return result
+
+    for post in candidates:
+        result["checked"] += 1
+        try:
+            url = str(post.get("source_url") or "")
+            match = re.search(r"rcpNo=(\d+)", url)
+            if not match:
+                skip("no_rcept_no")
+                continue
+            tags = [str(t).strip() for t in (post.get("tags") or []) if str(t).strip()]
+            title = str(post.get("title") or "").strip()
+            corp = tags[0] if tags else title.split(" ")[0]
+            report = title[len(corp):].strip() if title.startswith(corp) else title
+            if not report or card_schema.dart_type(report) is None:
+                skip("unsupported_type")
+                continue
+            body = dart_report_text(match.group(1))
+            if not body.strip():
+                skip("no_body")
+                continue
+            published = str(post.get("published_at") or post.get("verified_at") or "")
+            rcept_dt = published[:10].replace("-", "") or match.group(1)[:8]
+            card_obj, level, _key = card_schema.dart_card(
+                {"corp_name": corp, "report_nm": report, "rcept_no": match.group(1),
+                 "rcept_dt": rcept_dt, "link": url},
+                body, str(post.get("verified_at") or config.iso_kst()))
+            violations = card_schema.gate(card_obj, post)
+            if violations:
+                skip("gate:" + str(violations[0].get("code")))
+                continue
+            updated = content.with_card(dict(post), card_obj, level)
+            wrote = db.apply_card_backfill(
+                conn, int(post["id"]),
+                conclusion=str(updated.get("conclusion") or ""),
+                key_numbers=list(updated.get("key_numbers") or []),
+                summary_lines=list(updated.get("summary_lines") or []),
+                market_impact=str(updated.get("market_impact") or ""),
+                importance=str(updated.get("importance") or "B"),
+                affected_assets=list(updated.get("affected_assets") or []),
+                card=card_obj)
+            if not wrote:
+                skip("already_carded")
+                continue
+            result["filled"] += 1
+            log(f"[카드 백필] #{post['id']} {corp} — {card_obj.get('one_line')}")
+        except Exception as exc:  # noqa: BLE001 — 한 건 실패가 나머지를 막지 않는다
+            result["failed"] += 1
+            log(f"[카드 백필] #{post.get('id')} 실패: {exc}")
+        time.sleep(0.3)  # 원문 서버에 부담을 주지 않는다
+    return result
 
 
 def dispatch_event_reminders(conn, now: datetime | None = None, send_fn=None) -> dict:
