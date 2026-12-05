@@ -1930,12 +1930,29 @@ def server_checks(port: int) -> None:
         found = json.loads(raw)
         found_items = found.get("items") or []
         check(status == 200 and found.get("total") == 1 and found_items
-              and found_items[0].get("phone") == db.mask_phone(solo_phone)
+              and found_items[0].get("phone") == solo_phone
               and found_items[0].get("phone_masked") == db.mask_phone(solo_phone)
               and found_items[0].get("email") is None
               and found_items[0].get("name") == "휴대폰족",
-              "관리자 회원 목록: 이메일 없는 회원 검색·표시 · 전화번호는 기본 마스킹 (010-****-1234)",
+              "어드민 #members: 이메일 없는 회원 검색·표시 · 전화번호는 마스킹 없이 전체",
               f"HTTP {status} total={found.get('total')}")
+
+        # PR #70: 동의받은 연락처를 CSV 로 그대로 내려받아 쓴다 — 전체 번호 + 마케팅 동의/일시.
+        status, headers, raw = http(base + "/api/admin/export/members.csv?q="
+                                    + urllib.parse.quote(solo_phone), cookie=admin_cookie)
+        csv_text = raw.decode("utf-8", "replace")
+        check(status == 200 and "text/csv" in headers.get("Content-Type", "")
+              and solo_phone in csv_text
+              and "마케팅 동의,마케팅 동의일시" in csv_text
+              and "claredex_member_session" not in csv_text
+              and "password_hash" not in csv_text,
+              "어드민 CSV: 전체 연락처 · 마케팅 동의/동의일시 포함 · 세션 토큰·해시 제외",
+              f"HTTP {status} bytes={len(raw)}")
+        status, _, raw = http(base + "/api/admin/users?q=" + urllib.parse.quote(solo_phone))
+        check(status == 401, "비로그인 /api/admin/users → 401 (연락처는 운영자 세션 전용)",
+              f"HTTP {status}")
+        status, _, _ = http(base + "/api/admin/export/members.csv")
+        check(status == 401, "비로그인 CSV 내보내기 → 401", f"HTTP {status}")
 
         with db.session() as conn:
             solo_row = conn.execute(
@@ -2551,14 +2568,17 @@ def quality_editorial_checks(port: int) -> None:
               "어드민 편집기: 메인 카피 3줄 입력칸 + 미리보기 <br> 반영")
 
         status, _, raw = http(base + "/api/leads", "POST",
-                              {"kind": "inquiry", "contact": "@verify_v37", "interest": "국내주식",
+                              {"kind": "inquiry", "contact": "@verify_v37", "phone": "010-5555-6666",
+                               "interest": "국내주식",
                                "source_title": "검증용 글", "utm_source": "verify"})
         lead = (json.loads(raw).get("lead") or {}) if status == 201 else {}
         status, _, raw = http(base + "/api/admin/leads", cookie=cookie)
         listed = json.loads(raw) if status == 200 else {}
         found = [item for item in listed.get("items") or [] if item.get("contact") == "@verify_v37"]
-        check(status == 200 and lead.get("id") and found,
-              "GET /api/admin/leads → 새 문의 리드가 목록에 표시", f"HTTP {status}")
+        check(status == 200 and lead.get("id") and found
+              and found[0].get("phone") == "010-5555-6666",
+              "GET /api/admin/leads → 새 문의 리드 · 전화번호는 마스킹 없이 전체",
+              f"HTTP {status} phone={found[0].get('phone') if found else None}")
         if lead.get("id"):
             status, _, raw = http(base + f"/api/admin/leads/{lead['id']}", "PATCH",
                                   {"status": "replied", "note": "검증"}, cookie=cookie)
@@ -4304,15 +4324,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261205v59' in index_html and 'app.js?v=20261205v59' in index_html
-          and 'track.js?v=20261205v59' in index_html
-          and 'push.js?v=20261205v59' in index_html
-          and 'style.css?v=20261205v59' in signup_html
-          and 'track.js?v=20261205v59' in signup_html
-          and 'push.js?v=20261205v59' in signup_html
-          and 'admin.css?v=20261205v59' in admin_html_cache
-          and 'app.js?v=20261205v59' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v59 (push.js 포함)")
+    check('style.css?v=20261205v60' in index_html and 'app.js?v=20261205v60' in index_html
+          and 'track.js?v=20261205v60' in index_html
+          and 'push.js?v=20261205v60' in index_html
+          and 'style.css?v=20261205v60' in signup_html
+          and 'track.js?v=20261205v60' in signup_html
+          and 'push.js?v=20261205v60' in signup_html
+          and 'admin.css?v=20261205v60' in admin_html_cache
+          and 'app.js?v=20261205v60' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v60 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")

@@ -748,7 +748,7 @@
         <tr>
           <td><span class="cell-title" title="${esc(u.email)}">${u.email ? esc(u.email) : '<span class="cell-sub">휴대폰 가입</span>'}</span></td>
           <td>${u.name ? esc(u.name) : '<span class="cell-sub">—</span>'}</td>
-          <td>${u.phone ? `<span class="mono">${esc(u.phone)}</span>` : '<span class="cell-sub">—</span>'}</td>
+          <td>${u.phone ? `<a class="mono nowrap" href="tel:${esc(String(u.phone).replace(/[^0-9+]/g, ""))}" title="${esc(u.phone)}">${esc(u.phone)}</a>` : '<span class="cell-sub">—</span>'}</td>
           <td><div class="tag-list">
             ${u.email_verified ? '<span class="badge ok" title="이메일 인증"><span class="pip"></span>이메일</span>' : '<span class="badge muted" title="이메일 미인증"><span class="pip"></span>이메일</span>'}
             ${u.phone_verified ? '<span class="badge ok" title="휴대폰 인증"><span class="pip"></span>휴대폰</span>' : '<span class="badge muted" title="휴대폰 미인증"><span class="pip"></span>휴대폰</span>'}
@@ -835,8 +835,8 @@
     btn.textContent = "내보내는 중…";
     try {
       const p = state.users;
-      /* P0-6: 서버가 CSV 를 만든다 — 전화번호는 마스킹, 세션 토큰·비밀번호 해시는 제외.
-         전체 번호가 필요하면 include_phone=1 을 붙이며, 그때는 감사 로그가 남는다. */
+      /* PR #70: 서버가 CSV 를 만든다 — 연락처는 전체 번호, 마케팅 동의 여부·동의 일시 포함.
+         세션 토큰·비밀번호 해시는 어떤 경우에도 넣지 않는다(내려받기 감사 로그는 남는다). */
       const qs = new URLSearchParams({ q: p.q, provider: p.provider, status: p.status });
       const a = document.createElement("a");
       a.href = "/api/admin/export/members.csv?" + qs.toString();
@@ -844,7 +844,7 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
-      toast("회원 CSV를 내보냈습니다(전화번호 마스킹 · 세션 토큰 제외).", "ok");
+      toast("회원 CSV를 내보냈습니다(전체 연락처 · 마케팅 동의/일시 포함 · 세션 토큰 제외).", "ok");
     } catch (e) {
       if (!(e instanceof AuthError || e instanceof StaticMode)) toast("CSV 내보내기에 실패했습니다.", "err");
     } finally {

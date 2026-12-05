@@ -1016,6 +1016,27 @@ def _member_json(user: dict, rule: dict | None) -> dict:
     }
 
 
+# 운영자 회원 목록·리드에서 내보내도 되는 항목만 골라 쓰는 허용 목록.
+#   비밀번호 해시(password_hash)·캘린더 토큰(calendar_token)·세션 토큰은 어떤 경우에도 내보내지 않는다.
+ADMIN_USER_FIELDS = ("id", "email", "name", "provider", "watchlist", "created_at", "status",
+                     "phone", "email_verified", "phone_verified", "marketing_agreed",
+                     "marketing_agreed_at", "nickname", "sms_enabled", "alert_threshold",
+                     "delivery_mode", "briefing_subscribed", "plan", "alerts_enabled")
+
+
+def _admin_user_json(user: dict) -> dict:
+    """운영자 회원 목록 한 줄 — 허용 목록 항목만(해시·토큰 제외)."""
+    out = {key: user.get(key) for key in ADMIN_USER_FIELDS}
+    assets = user.get("watchlist") or []
+    if isinstance(assets, str):
+        try:
+            assets = json.loads(assets)
+        except Exception:  # noqa: BLE001
+            assets = []
+    out["watchlist"] = list(assets)
+    return out
+
+
 def _public_card(card: dict | None) -> dict | None:
     """공개 카드 — 등급 규칙 계산 근거(rule_facts)는 운영자만 본다."""
     if not isinstance(card, dict):
@@ -1956,7 +1977,7 @@ def build_overview() -> dict:
         posts = db.post_stats(conn)
         cats = db.category_counts(conn)
         sources = db.source_counts(conn, 8)
-        recent_users = db.recent_users(conn, 5)
+        recent_users = [_admin_user_json(u) for u in db.recent_users(conn, 5)]
         recent_posts = db.list_posts(conn, limit=5, include_hidden=True)
         drafts_total = db.count_drafts(conn)
         drafts_today = db.count_drafts(conn, since_day=today)
@@ -2013,7 +2034,7 @@ def build_overview() -> dict:
         "categories": categories,
         "sources": sources,
         "providers": providers,
-        "recent_users": recent_users,
+        "recent_users": recent_users,  # 허용 목록 항목만(해시·토큰 제외)
         "recent_posts": [_admin_post_json(p) for p in recent_posts],
         "collector": {k: v for k, v in state.items() if k != "ok"},
     }
@@ -3771,9 +3792,10 @@ class Handler(BaseHTTPRequestHandler):
                 items = db.list_leads(conn, kind=kind or None, status=status or None,
                                       q=q or None, limit=limit)
                 counts = db.lead_counts(conn)
-            # P0-6: 리드 목록도 전화번호를 기본 마스킹(신청자 본인 확인은 서버에서만 한다).
+            # PR #70: 운영자 세션에는 신청·문의 연락처를 마스킹 없이 그대로 보여 준다.
+            #   (동의받은 연락처를 바로 확인·내려받아 쓰는 것이 목적 · 비로그인은 위 _require_admin 에서 401.)
             for item in items:
-                item["phone"] = db.mask_phone(item.get("phone"))
+                item["phone_masked"] = db.mask_phone(item.get("phone"))
             self._send_json({
                 "ok": True, "count": len(items), "items": items, "counts": counts,
                 "kinds": [{"key": k, "label": v} for k, v in db.LEAD_LABELS.items()],
@@ -3815,49 +3837,49 @@ class Handler(BaseHTTPRequestHandler):
                 providers = db.provider_counts(conn)
                 # 회원별 지표 조건 알림 요약 — 설정이 없으면 alert_rule 은 None
                 summaries = db.alert_rule_summaries(conn, [u.get("phone") for u in items])
-            # P0-6: 관리 표는 전화번호를 기본으로 마스킹한다. 전체 번호는 ?reveal_phone=1 로
-            #   따로 요청하며, 그때는 감사 로그를 남긴다(누가 언제 전체 번호를 내려받았는지).
-            reveal = (qs.get("reveal_phone") or ["0"])[0].strip().lower() in ("1", "true", "yes", "on")
+            # PR #70: 운영자 세션의 회원 목록은 전화번호 전체를 그대로 내려 준다(마스킹 없음).
+            #   동의받은 연락처를 화면에서 바로 보고 CSV 로 내려받아 쓰기 위한 요청이다.
+            #   · 세션 검사는 위 _require_admin 그대로 · 비로그인은 401.
+            #   · 응답의 phone_masked 는 예전 화면과의 호환용(마스킹 사본)이고, 화면은 phone 을 쓴다.
+            safe_items = []
             for item in items:
-                item["alert_rule"] = summaries.get(str(item.get("phone") or ""))
-                item["phone_masked"] = db.mask_phone(item.get("phone"))
-                if not reveal:
-                    item["phone"] = item["phone_masked"]
-            if reveal:
-                audit("phone_reveal", f"회원 목록 전체 번호 {len(items)}건", self._client_ip())
-            self._send_json({"ok": True, "total": total, "count": len(items), "limit": limit,
-                             "offset": offset, "items": items, "providers": providers,
-                             "phone_masked": not reveal})
+                row = _admin_user_json(item)
+                row["alert_rule"] = summaries.get(str(row.get("phone") or ""))
+                row["phone_masked"] = db.mask_phone(row.get("phone"))
+                safe_items.append(row)
+            self._send_json({"ok": True, "total": total, "count": len(safe_items), "limit": limit,
+                             "offset": offset, "items": safe_items, "providers": providers,
+                             "phone_masked": False})
             return
         if route == "/api/admin/export/members.csv":
-            # P0-6: 회원 CSV 내보내기는 서버에서 만든다.
-            #   · 기본: 전화번호는 마스킹, 세션 토큰·비밀번호 해시는 어떤 경우에도 넣지 않는다.
-            #   · include_phone=1 로 전체 번호를 요청하면 감사 로그를 남긴다.
+            # PR #70: 회원 CSV 내보내기는 서버에서 만든다(운영자 세션 전용).
+            #   · 연락처는 마스킹 없이 전체 번호를 담는다 — 동의받은 번호를 내려받아 쓰는 것이 목적.
+            #   · 마케팅 동의 여부와 동의 일시를 함께 넣어, 동의한 회원만 골라 쓸 수 있게 한다.
+            #   · 세션 토큰·비밀번호 해시는 어떤 경우에도 넣지 않는다(내려받기 감사 로그는 남긴다).
             if not self._require_admin():
                 return
             q = (qs.get("q") or [""])[0].strip()
             provider = (qs.get("provider") or ["all"])[0]
             status = (qs.get("status") or ["all"])[0]
-            include_phone = (qs.get("include_phone") or ["0"])[0].strip().lower() in ("1", "true", "yes", "on")
             with db.session() as conn:
                 rows = db.list_users(conn, q=q or None, provider=provider, status=status,
                                      limit=10000, offset=0)
             headers = ["이메일", "이름", "연락처", "이메일 인증", "휴대폰 인증",
-                       "마케팅 동의", "가입경로", "관심자산", "가입일", "상태"]
+                       "마케팅 동의", "마케팅 동의일시", "가입경로", "관심자산", "가입일", "상태"]
             lines = [",".join(_csv_cell(h) for h in headers)]
             for u in rows:
-                phone = (u.get("phone") or "") if include_phone else db.mask_phone(u.get("phone"))
                 lines.append(",".join(_csv_cell(v) for v in (
-                    u.get("email") or "", u.get("name") or "", phone,
+                    u.get("email") or "", u.get("name") or "", (u.get("phone") or ""),
                     "인증" if u.get("email_verified") else "미인증",
                     "인증" if u.get("phone_verified") else "미인증",
                     "동의" if u.get("marketing_agreed") else "미동의",
+                    (u.get("marketing_agreed_at") or "") if u.get("marketing_agreed") else "",
                     u.get("provider") or "", " ".join(u.get("watchlist") or []),
                     u.get("created_at") or "",
                     "정지" if u.get("status") == "paused" else "활성",
                 )))
-            audit("members_csv", f"{len(rows)}건 · 전체번호 {'포함' if include_phone else '마스킹'} · "
-                  f"세션토큰 제외", self._client_ip())
+            audit("members_csv", f"{len(rows)}건 · 연락처 전체 포함 · 마케팅 동의/일시 포함 · "
+                  f"세션토큰·비밀번호 해시 제외", self._client_ip())
             body = ("\ufeff" + "\r\n".join(lines)).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/csv; charset=utf-8")
