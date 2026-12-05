@@ -219,5 +219,5 @@ B-18('오늘의 한 장' 시장 3줄)은 B-17과 자리가 겹치고 코스피·
 
 ### 8. 머지
 - PR [#73](https://github.com/kylesung0901-ops/ClareDEX/pull/73) → `live-prod-snapshot` 머지 커밋 `aaae206` (2026-12-06 00:16 KST).
-- 라이브 반영은 VPS 재빌드 뒤다. 배포 명령: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git checkout live-prod-snapshot && git pull --ff-only && docker compose up -d --build && python3 -c "import urllib.request;print(urllib.request.urlopen('https://www.claredex.com/',timeout=10).read(200000).decode('utf-8')[-200000:] and 'ok')"`.
+- 라이브 반영은 VPS 재빌드 뒤다. 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 직후 첫 10분 실행에서 `wording` 줄이 60건씩 줄고, 08시 슬롯에 `digest` 글이 1건 나온다.
