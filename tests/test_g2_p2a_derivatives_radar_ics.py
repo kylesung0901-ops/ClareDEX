@@ -424,7 +424,7 @@ class StaticMarkupTest(unittest.TestCase):
         self.track = (config.PUBLIC_DIR / "assets" / "track.js").read_text(encoding="utf-8")
 
     def test_hero_copy_and_ctas(self) -> None:
-        self.assertIn("뉴스는 '공시했다'에서 끝납니다. 클레어덱스는 매출 대비 몇%, 희석 몇%, 과거엔 어땠는지까지.", self.html)
+        self.assertIn("클레어덱스는 매출 대비 몇%, 희석 몇%,", self.html)
         self.assertIn("공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음.", self.html)
         self.assertIn("signup.html?cta_id=hero_signup", self.html)
         self.assertIn('data-cta="hero_telegram"', self.html)
@@ -635,7 +635,7 @@ class HttpTest(unittest.TestCase):
         status, head, raw = _get(self.base + "/")
         self.assertEqual(status, 200)
         html = raw.decode("utf-8")
-        self.assertIn("뉴스는 '공시했다'에서 끝납니다. 클레어덱스는 매출 대비 몇%, 희석 몇%, 과거엔 어땠는지까지.", html)
+        self.assertIn("클레어덱스는 매출 대비 몇%, 희석 몇%,", html)
         self.assertIn('id="heroProof"', html)
         self.assertIn('id="derivativesCenter"', html)
         self.assertIn("발표 10분 전 알림 예약", html)

@@ -313,6 +313,23 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
   margin: 18px 0 0; max-width: 15em; color: #0b1120;
   position: relative; text-wrap: balance; word-break: keep-all;
 }
+/* 3줄 고정 히어로 (PR #69)
+   줄마다 <span class="hero-line"> 하나 — 가장 긴 2번째 줄(23자)이 모바일 390px 과
+   데스크톱 2단(좌 527px) 어느 쪽에서도 한 줄에 들어가도록 글자 크기를 컬럼 폭(cqw)에 맞춰 정한다.
+   6.05cqw 는 그 줄의 실측 폭(글자 크기의 15.9배)에 4% 여유를 둔 값이다. */
+.hero-copy { container-type: inline-size; }
+.hero h1 > .hero-line {
+  display: block;
+  font-size: clamp(17px, 5.2vw, 29px);
+  line-height: 1.22; letter-spacing: -0.045em;
+}
+@supports (font-size: 1cqw) {
+  .hero h1 > .hero-line { font-size: min(6.05cqw, 32px); }
+}
+/* 360px 이하는 글자가 더 작아지면 읽기 어려우니 그 줄만 자연스럽게 접히게 둔다(넘침 없음) */
+@media (min-width: 361px) {
+  .hero h1:has(.hero-line + .hero-line) > .hero-line { white-space: nowrap; }
+}
 .hero-rule {
   display: block; width: 56px; height: 2px; margin: 26px auto 0;
   background: linear-gradient(90deg, rgba(212, 175, 95, 0), var(--gold) 30%, var(--gold-champagne) 50%, var(--gold) 70%, rgba(212, 175, 95, 0));

@@ -3202,6 +3202,14 @@ def _clean_text(value: Any, limit: int = 200) -> str:
     return text[:limit]
 
 
+def _clean_lines(value: Any, limit: int = 1200) -> str:
+    """줄바꿈을 남기는 문구 정리 — 줄마다 앞뒤 공백만 지우고 빈 줄은 버린다(히어로 3줄 카피)."""
+    raw = (str(value if value is not None else "").replace("\x00", " ")
+           .replace("\r\n", "\n").replace("\r", "\n"))
+    lines = [" ".join(line.split()) for line in raw.split("\n")]
+    return "\n".join(line for line in lines if line)[:limit]
+
+
 def decode_entities(value: Any) -> str:
     """기사 제목에 섞여 들어온 HTML 엔티티를 실제 글자로 되돌린다(`&middot;` → `·`).
 
@@ -4118,6 +4126,8 @@ SITE_SETTING_KEYS = (
     "today_enabled", "today_title", "today_conclusion",
     "today_source", "today_verified_at", "today_assets", "today_updated_at",
 )
+# 줄바꿈을 살려 저장하는 키 — 히어로 제목은 줄마다 첫 화면에서 한 줄로 떨어진다(PR #69).
+MULTILINE_SETTING_KEYS = ("hero_main",)
 
 
 def get_settings(conn: sqlite3.Connection) -> dict[str, str]:
@@ -4135,7 +4145,7 @@ def set_settings(conn: sqlite3.Connection, values: dict[str, Any],
     for key, value in values.items():
         if key not in SITE_SETTING_KEYS:
             continue
-        text = _clean_text(value, 1200)
+        text = (_clean_lines if key in MULTILINE_SETTING_KEYS else _clean_text)(value, 1200)
         if not text:
             conn.execute("DELETE FROM site_settings WHERE key = ?", (key,))
             continue

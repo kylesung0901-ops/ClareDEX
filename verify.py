@@ -2513,9 +2513,42 @@ def quality_editorial_checks(port: int) -> None:
                         "verified_at": restore.get("today_verified_at", ""),
                         "assets": restore.get("today_assets", "")}}, cookie=cookie)
         _, _, home_raw = http(base + "/")
-        check(server.HERO_DEFAULT_MAIN in home_raw.decode("utf-8", "replace")
+        restored_html = home_raw.decode("utf-8", "replace")
+        check(all(line in restored_html.replace("&#39;", "'") for line in server.hero_main_lines())
               or bool(original.get("hero_main")),
               "편집기 검증 뒤 원래 문구로 복구")
+
+        # ── PR #69 히어로 3줄 고정 · 시인성
+        hero_block = restored_html.split('id="heroTitle"', 1)[-1].split("</h1>", 1)[0]
+        check(hero_block.count('class="hero-line"') == 3
+              and all(line in hero_block.replace("&#39;", "'") for line in server.hero_main_lines()),
+              "첫 HTML: 히어로 제목이 줄마다 <span class=hero-line> 3개(3줄 고정)",
+              f"hero-line {hero_block.count('class=\"hero-line\"')}개")
+        hero_css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
+        check(".hero-copy { container-type: inline-size; }" in hero_css
+              and "min(6.05cqw, 32px)" in hero_css
+              and ".hero h1:has(.hero-line + .hero-line) > .hero-line { white-space: nowrap; }" in hero_css,
+              "히어로 3줄: 컬럼 폭(cqw) 기준 글자 크기 + 361px 이상에서 줄바꿈 금지")
+
+        # 어드민 편집기 — 3줄 개행이 그대로 저장되고 미리보기에도 줄로 나간다.
+        status, _, raw = http(base + "/api/admin/editorial", "PATCH",
+                              {"hero": {"main": "첫 줄입니다.\n둘째 줄입니다.\n셋째 줄까지."}}, cookie=cookie)
+        saved_hero = (json.loads(raw).get("hero") or {}) if status == 200 else {}
+        _, _, home_raw = http(base + "/")
+        multiline_html = home_raw.decode("utf-8", "replace")
+        check(status == 200 and saved_hero.get("main", "").count("\n") == 2
+              and multiline_html.count('class="hero-line"') == 3
+              and "첫 줄입니다." in multiline_html and "셋째 줄까지." in multiline_html,
+              "어드민 #editorial: 줄바꿈으로 저장하면 첫 HTML 에 3줄로 그대로 나간다",
+              f"PATCH {status}")
+        http(base + "/api/admin/editorial", "PATCH",
+             {"hero": {"main": restore.get("hero_main", ""), "sub": restore.get("hero_sub", "")}},
+             cookie=cookie)
+        admin_html_now = admin_console_html()
+        admin_js_now = (config.PUBLIC_DIR / "admin" / "app.js").read_text(encoding="utf-8")
+        check('id="heroMainInput" rows="3"' in admin_html_now
+              and 'map(esc).join("<br>")' in admin_js_now,
+              "어드민 편집기: 메인 카피 3줄 입력칸 + 미리보기 <br> 반영")
 
         status, _, raw = http(base + "/api/leads", "POST",
                               {"kind": "inquiry", "contact": "@verify_v37", "interest": "국내주식",
@@ -4271,15 +4304,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261205v58' in index_html and 'app.js?v=20261205v58' in index_html
-          and 'track.js?v=20261205v58' in index_html
-          and 'push.js?v=20261205v58' in index_html
-          and 'style.css?v=20261205v58' in signup_html
-          and 'track.js?v=20261205v58' in signup_html
-          and 'push.js?v=20261205v58' in signup_html
-          and 'admin.css?v=20261205v58' in admin_html_cache
-          and 'app.js?v=20261205v58' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v57 (push.js 포함)")
+    check('style.css?v=20261205v59' in index_html and 'app.js?v=20261205v59' in index_html
+          and 'track.js?v=20261205v59' in index_html
+          and 'push.js?v=20261205v59' in index_html
+          and 'style.css?v=20261205v59' in signup_html
+          and 'track.js?v=20261205v59' in signup_html
+          and 'push.js?v=20261205v59' in signup_html
+          and 'admin.css?v=20261205v59' in admin_html_cache
+          and 'app.js?v=20261205v59' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v59 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")

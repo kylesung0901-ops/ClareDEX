@@ -420,7 +420,9 @@ class AdminApiTest(unittest.TestCase):
                   "today": {"enabled": False, "title": "", "conclusion": "", "source": "",
                             "verified_at": "", "assets": ""}}, cookie=self.cookie)
         status, _, html = _request(self.base + "/")
-        self.assertIn(server.HERO_DEFAULT_MAIN, html)
+        self.assertEqual(html.count('class="hero-line"'), 3)
+        for line in server.hero_main_lines():
+            self.assertIn(line.replace("'", "&#39;"), html)
 
     def test_analytics_includes_cta_funnel(self) -> None:
         day = config.now_kst().date().isoformat()

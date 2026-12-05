@@ -1169,8 +1169,11 @@ def _preload_posts(tier: str = p2.GUEST) -> list[dict]:
 
 # ---------------------------------------------------------------- 운영 문구 편집기 (PR #37)
 # 히어로 카피·오늘의 한 장을 코드 수정 없이 /admin/ 에서 바꾼다.
-HERO_DEFAULT_MAIN = "뉴스는 '공시했다'에서 끝납니다. 클레어덱스는 매출 대비 몇%, 희석 몇%, 과거엔 어땠는지까지."
+HERO_DEFAULT_MAIN = ("뉴스는 '공시했다'에서 끝납니다.\n"
+                     "클레어덱스는 매출 대비 몇%, 희석 몇%,\n"
+                     "과거엔 어땠는지까지.")
 HERO_DEFAULT_SUB = "공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음."
+HERO_LINE_MAX_CHARS = 24  # 390px 모바일에서 한 줄에 들어가는 최대 글자 수(기본 문구 2번째 줄이 23자)
 EDITORIAL_FIELDS = {
     "hero_main": ("히어로 메인 카피", 120),
     "hero_sub": ("히어로 서브 카피", 200),
@@ -1180,6 +1183,37 @@ EDITORIAL_FIELDS = {
     "today_verified_at": ("확인 시각", 40),
     "today_assets": ("영향 자산", 160),
 }
+
+
+def hero_main_lines(text: object = None) -> list[str]:
+    """히어로 메인 카피 → 줄 목록 (PR #69).
+
+    줄바꿈(\n)으로 나눈 3줄을 그대로 쓴다 — 첫 화면에서 줄마다 한 줄로 떨어진다.
+    빈 줄은 버리고, 값이 비어 있으면 기본 문구 3줄을 돌려준다.
+    """
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [" ".join(line.split()) for line in raw.split("\n")]
+    lines = [line for line in lines if line]
+    if not lines:
+        lines = [line for line in HERO_DEFAULT_MAIN.split("\n") if line.strip()]
+    return lines
+
+
+def _ssr_hero_main(text: object = None) -> str:
+    """히어로 제목 — 줄마다 <span class="hero-line">으로 묶어 3줄 고정(PR #69)."""
+    return "".join(f'<span class="hero-line">{_ssr_esc(line)}</span>'
+                   for line in hero_main_lines(text))
+
+
+def _hero_line_warning(text: object, warning: str | None = None) -> str | None:
+    """한 줄이 너무 길면 경고 문구를 덧붙인다 — 저장은 막지 않는다."""
+    long_at = [i + 1 for i, line in enumerate(hero_main_lines(text))
+               if len(line) > HERO_LINE_MAX_CHARS]
+    if not long_at:
+        return warning
+    return (warning + " " if warning else "") + (
+        f"히어로 메인 카피 {long_at[0]}번째 줄이 {HERO_LINE_MAX_CHARS}자를 넘습니다 — "
+        f"모바일 390px에서 3줄을 유지하려면 줄마다 {HERO_LINE_MAX_CHARS}자 이내로 줄여 주세요.")
 
 
 def _editorial_settings() -> dict:
@@ -1873,7 +1907,7 @@ def render_home_html(source: str, preload: dict) -> str:
                      else _ssr_featured(featured))
     blocks = {
         "ticker": _ssr_ticker(ticker),
-        "hero-main": _ssr_esc(hero.get("main") or HERO_DEFAULT_MAIN),
+        "hero-main": _ssr_hero_main(hero.get("main") or HERO_DEFAULT_MAIN),
         "hero-sub": _ssr_esc(hero.get("sub") or HERO_DEFAULT_SUB),
         "hero-proof": _ssr_hero_proof(posts),
         "featured": featured_html,
@@ -5232,6 +5266,8 @@ class Handler(BaseHTTPRequestHandler):
         warning = None
         if str(stored.get("today_enabled") or "0") == "1" and not stored.get("today_title"):
             warning = "오늘의 한 장을 켰지만 제목이 비어 있어 사이트에는 자동 선정 카드가 나갑니다."
+        # 3줄 고정 제목(PR #69) — 한 줄이 너무 길면 모바일에서 그 줄이 넘친다. 저장은 하되 알린다.
+        warning = _hero_line_warning(stored.get("hero_main"), warning)
         audit("editorial_update", " · ".join(f"{k}={str(v)[:24]}" for k, v in values.items()),
               self._client_ip())
         settings = _editorial_settings()
