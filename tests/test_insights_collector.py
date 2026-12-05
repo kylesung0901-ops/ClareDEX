@@ -315,7 +315,9 @@ class ChannelPayloadTest(unittest.TestCase):
         self.assertTrue(result["photo"])
         self.assertIn("/sendPhoto", calls[0][1])
         self.assertEqual(calls[0][2]["photo"], "https://www.claredex.com/media/insights/x.jpg")
-        self.assertEqual(calls[0][2]["caption"], "요약")
+        # P0-7: 채널 캡션에도 3종 고지가 한 줄 붙는다(본문은 그대로 시작).
+        self.assertTrue(calls[0][2]["caption"].startswith("요약"))
+        self.assertIn("유사투자자문업자", calls[0][2]["caption"])
 
     def test_telegram_falls_back_to_message_without_image(self):
         calls = []

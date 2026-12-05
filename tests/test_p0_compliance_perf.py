@@ -71,14 +71,16 @@ class ComplianceMarkupTest(unittest.TestCase):
         cls.index = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         cls.signup = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
 
-    def test_notice_block_removed_everywhere(self) -> None:
-        # 2026-12-02 요청: 홈페이지의 고지 박스는 제거하고 문구는 운영자가 직접 넣는다.
-        self.assertNotIn(NOTICE, self.index, "메인에 3종 고지 박스가 남아 있으면 안 된다")
-        self.assertNotIn(NOTICE, self.signup, "가입 화면에 3종 고지 박스가 남아 있으면 안 된다")
+    def test_legal_notices_present_everywhere(self) -> None:
+        # 2026-12-05 P0-7(G0 승인): 3종 고지를 홈·가입에 넣는다. 신고 상태를 단정하는 옛 표현은 쓰지 않는다.
+        for label, html in (("홈", self.index), ("가입", self.signup)):
+            for line in config.LEGAL_NOTICES:
+                self.assertIn(line, html, f"{label}에 3종 고지 누락: {line[:20]}")
+        self.assertNotIn("신고 준비", self.index)
+        self.assertNotIn("신고 예정", self.index)
+        self.assertNotIn("신고 준비", self.signup)
         self.assertNotIn("compliance-notice", self.index)
         self.assertNotIn("compliance-notice", self.signup)
-        self.assertNotIn("유사투자자문업", self.index)
-        self.assertNotIn("유사투자자문업", self.signup)
         self.assertNotIn('id="complianceNotice"', self.index)
         self.assertNotIn('id="signupCompliance"', self.signup)
         pro_block = self.index.split('class="plan-col pro"', 1)[-1].split("</section>", 1)[0]

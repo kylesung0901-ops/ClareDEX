@@ -25,14 +25,14 @@ public/ 정적 파일 + JSON API.
   GET  /api/push/public-key  웹 푸시 VAPID 공개키 (Service Worker + PushManager)
   POST /api/push/subscribe   {endpoint, keys:{p256dh, auth}}  이 기기 푸시 구독 저장 · 로그인 번호 연결
   POST /api/push/test        {endpoint?}  이 기기로 테스트 푸시 1건 즉시 발송
-  POST /api/signup           {phone, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
+  POST /api/signup           {phone?, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (P0-1: 휴대폰은 선택 · 관심종목+이메일/기기로 201 · 번호 OTP 는 SMS 알림 켤 때)
   POST /api/leads            {kind:'pro_waitlist'|'inquiry', phone?, contact?, interest?, ...}  Pro 대기 · 1:1 문의 저장 (공개 · IP당 10분 5건)
   POST /api/watchlist        {email|phone, watchlist}
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
   PATCH /api/me/preferences  {watchlist?, sms_enabled?, alert_threshold?, nickname?}  보낸 항목만 저장 (POST 도 같은 동작)
   GET  /api/me/alerts        내 최근 비상벨·S/A등급 속보 발송 이력 10건 (쿠키 없으면 401) · '내 알림 설정' 모달 하단
-  GET  /api/alerts           ?phone=   내 지표 알림 조건 조회
-  POST /api/alerts           {phone, alert_rule:{metric, operator, threshold, label?}} | {phone, active:false}
+  GET  /api/alerts           (세션 전용) 내 지표 알림 조건 · 전화번호는 마스킹 · 비로그인 401
+  POST /api/alerts           (세션 전용) {alert_rule:{...}} | {active:false} — phone 파라미터 무시
 
 운영자 API (모두 세션 쿠키 필요 · 미로그인 401)
   GET  /api/admin/session            현재 운영자 세션 상태
@@ -103,7 +103,7 @@ import sns_studio  # noqa: E402
 import telegram_alerts  # noqa: E402
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
-PROVIDERS = {"email", "phone", "kakao", "google", "naver"}
+PROVIDERS = {"email", "phone", "web", "kakao", "google", "naver"}
 # 실시간 시세 캐시 — 화면이 3초 주기로 부르므로 2.5초만 묶는다(PR #51).
 # 오래된 20초 캐시는 화면 숫자가 멈춰 보이게 했다.
 TICKER_TTL = 2.5
@@ -122,7 +122,9 @@ ADMIN_LOGIN_MAX_FAILS = 10  # 같은 IP 기준
 ADMIN_LOGIN_WINDOW = 300.0  # 4xx 실패 누적 구간(초)
 
 _admin_lock = threading.Lock()
-_admin_sessions: dict[str, float] = {}  # token → 만료 시각(epoch)
+# P0-6: 세션마다 IP·기기·발급/마지막 사용 시각을 남긴다(token → record).
+_admin_sessions: dict[str, dict] = {}
+_admin_known_ips: set[str] = set()  # 새 IP 로그인 알림 판단용(최근 성공 로그인 IP)
 _admin_login_fails: dict[str, list[float]] = {}  # client ip → 실패 시각 목록
 
 # ---------------------------------------------------------------- 스팸 방지 (댓글·반응)
@@ -321,6 +323,14 @@ def audit(action: str, detail: str = "", ip: str = "") -> None:
             print(f"[admin] 감사 로그 기록 실패: {exc}")
 
 
+def _csv_cell(value: object) -> str:
+    """CSV 한 칸 — 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다(RFC 4180)."""
+    text = "" if value is None else str(value)
+    if any(ch in text for ch in (",", '"', "\n", "\r")):
+        return '"' + text.replace('"', '""') + '"'
+    return text
+
+
 def read_audit(n: int = 20) -> list[dict]:
     try:
         lines = ADMIN_AUDIT_PATH.read_text(encoding="utf-8").splitlines()[-int(n):]
@@ -375,6 +385,13 @@ def collector_state() -> dict:
     with db.session() as conn:
         stats = db.post_stats(conn)
         naver = db.naver_publish_stats(conn)
+    # P0-5: 이 서버가 보는 네이버 세션 경로와, DB 에 남은 실제 발행 흔적을 나란히 보여 준다.
+    try:
+        import naver_publish
+
+        session_now = naver_publish.session_info()
+    except Exception as exc:  # noqa: BLE001
+        session_now = {"available": False, "path": "", "note": str(exc)}
     return {
         "ok": True,
         "running": bool(job.get("running")),
@@ -382,6 +399,11 @@ def collector_state() -> dict:
         "last": last,
         "latest_post_at": stats.get("latest"),
         "naver": naver,
+        "naver_runtime": {
+            "session": session_now,
+            "published_24h": naver.get("published_24h"),
+            "last_published_at": naver.get("last_published_at"),
+        },
         "naver_channels": {"email": authflow.email_mode(), "sms": authflow.sms_mode()},
         "generated_at": config.iso_kst(),
     }
@@ -498,15 +520,57 @@ def start_collect(trigger: str = "admin") -> tuple[bool, str]:
     return True, "수집을 시작했습니다."
 
 
-def create_admin_session() -> str:
+def create_admin_session(ip: str = "", user_agent: str = "") -> str:
     token = secrets.token_urlsafe(32)
     now = time.time()
     with _admin_lock:
-        for key, expires in list(_admin_sessions.items()):
-            if expires <= now:
+        for key, record in list(_admin_sessions.items()):
+            if float(record.get("expires") or 0) <= now:
                 _admin_sessions.pop(key, None)
-        _admin_sessions[token] = now + ADMIN_SESSION_TTL
+        _admin_sessions[token] = {
+            "expires": now + ADMIN_SESSION_TTL,
+            "created_at": config.iso_kst(),
+            "last_seen": config.iso_kst(),
+            "ip": str(ip or ""),
+            "ua": str(user_agent or "")[:200],
+        }
     return token
+
+
+def admin_session_list(current_token: str = "") -> list[dict]:
+    """활성 세션 목록 — 토큰 원문은 내보내지 않고 짧은 지문(id)만 준다."""
+    now = time.time()
+    out: list[dict] = []
+    with _admin_lock:
+        for token, record in list(_admin_sessions.items()):
+            if float(record.get("expires") or 0) <= now:
+                _admin_sessions.pop(token, None)
+                continue
+            out.append({
+                "id": hashlib.sha256(token.encode("utf-8")).hexdigest()[:10],
+                "ip": record.get("ip") or "",
+                "device": record.get("ua") or "",
+                "created_at": record.get("created_at"),
+                "last_seen": record.get("last_seen"),
+                "expires_at": config.iso_kst(datetime.fromtimestamp(
+                    float(record.get("expires") or 0), tz=config.KST)),
+                "current": bool(current_token) and hmac.compare_digest(token, current_token),
+            })
+    out.sort(key=lambda r: (not r["current"], str(r.get("last_seen") or "")), reverse=False)
+    return out
+
+
+def revoke_admin_session(session_id: str) -> bool:
+    """세션 지문(id)으로 즉시 취소한다. 찾았으면 True."""
+    target = str(session_id or "").strip()
+    if len(target) < 6:
+        return False
+    with _admin_lock:
+        for token in list(_admin_sessions):
+            if hashlib.sha256(token.encode("utf-8")).hexdigest()[:10] == target:
+                _admin_sessions.pop(token, None)
+                return True
+    return False
 
 
 def drop_admin_session(token: str) -> None:
@@ -530,12 +594,13 @@ def admin_session_valid(token: str) -> bool:
         return False
     now = time.time()
     with _admin_lock:
-        expires = _admin_sessions.get(token)
-        if expires is None:
+        record = _admin_sessions.get(token)
+        if record is None:
             return False
-        if expires <= now:
+        if float(record.get("expires") or 0) <= now:
             _admin_sessions.pop(token, None)
             return False
+        record["last_seen"] = config.iso_kst()
         return True
 
 
@@ -686,6 +751,9 @@ def _alert_rule_json(rule: dict | None) -> dict | None:
     if not rule:
         return None
     out = dict(rule)
+    # P0-6: 화면으로 나가는 규칙 요약에도 전체 번호를 싣지 않는다.
+    if out.get("phone"):
+        out["phone"] = db.mask_phone(out.get("phone"))
     out["metric_label"] = config.alert_metric_label(rule.get("metric", ""))
     out["threshold_display"] = config.fmt_alert_value(rule.get("metric", ""), rule.get("threshold"))
     return out
@@ -788,6 +856,27 @@ def _send_admin_telegram(text: str) -> dict:
         return {"ok": False, "error": str(exc)[:200]}
     return {"ok": bool(payload.get("ok")),
             "message_id": (payload.get("result") or {}).get("message_id")}
+
+
+def notify_admin_new_ip(ip: str, user_agent: str = "") -> threading.Thread | None:
+    """P0-6: 처음 보는 IP 의 운영자 로그인을 운영자 텔레그램으로 한 통 보낸다(설정 시)."""
+    if not admin_telegram_target():
+        return None
+    text = ("🔐 [클레어덱스 운영자 로그인]\n"
+            f"· 새 IP: {ip or '-'}\n"
+            f"· 기기: {(user_agent or '-')[:100]}\n"
+            f"· 시각: {config.iso_kst()}\n"
+            "본인이 아니면 #security 에서 그 세션을 즉시 취소하세요.")
+
+    def _worker() -> None:
+        try:
+            _send_admin_telegram(text)
+        except Exception:  # noqa: BLE001 — 알림 실패가 로그인을 막지 않는다
+            pass
+
+    thread = threading.Thread(target=_worker, name="admin-new-ip", daemon=True)
+    thread.start()
+    return thread
 
 
 def notify_admin_signup(**fields) -> threading.Thread | None:
@@ -1963,7 +2052,8 @@ def build_robots(base: str | None = None) -> str:
 # canonical 은 언제나 /p/<id> 이고, 슬러그가 붙은 주소도 같은 글을 연다.
 POST_ROUTE_RE = re.compile(r"^/p/(\d+)(?:-[^/]*)?/?$")
 POST_PAGE_TEMPLATE = "post.html"
-POST_COMPLIANCE = (config.DISCLAIMER + " 이 글의 수치와 인용은 아래 원문 출처에서 확인한 내용만 사용했습니다.")
+POST_COMPLIANCE = (" · ".join(config.LEGAL_NOTICES) + " " + config.DISCLAIMER
+                   + " 이 글의 수치와 인용은 아래 원문 출처에서 확인한 내용만 사용했습니다.")
 
 
 def post_route_id(route: str) -> int | None:
@@ -3062,21 +3152,22 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(get_market_payload(), 200)
             return
         if route == "/api/alerts":
-            phone = authflow.normalize_phone((qs.get("phone") or [""])[0])
-            if not phone:
-                self._send_json({"ok": False, "code": "phone_required",
-                                 "error": "휴대폰 번호를 정확히 입력해 주세요."}, 400)
-                return
+            # P0-6: 세션 전용. 쿼리 phone 파라미터는 받지 않는다(번호만으로 가입 여부를 알 수 없게).
+            #   쿠키가 없으면 가입 여부와 무관하게 같은 401 한 가지만 돌려준다.
             with db.session() as conn:
-                user = db.get_user_by_phone(conn, phone)
+                user = self._member_user(conn)
                 if not user:
-                    self._send_json({"ok": False, "code": "not_member",
-                                     "error": "가입된 휴대폰 번호가 아닙니다."}, 404)
+                    self._send_json({"ok": False, "code": "unauthorized",
+                                     "error": "로그인이 필요합니다."}, 401)
                     return
-                rule = db.get_active_alert_rule(conn, phone)
-                history = db.list_alert_rules_by_phone(conn, phone, include_inactive=True)[:5]
+                phone = authflow.normalize_phone(user.get("phone"))
+                rule = db.get_active_alert_rule(conn, phone) if phone else None
+                history = (db.list_alert_rules_by_phone(conn, phone, include_inactive=True)[:5]
+                           if phone else [])
             self._send_json({
-                "ok": True, "phone": phone, "member": bool(user),
+                "ok": True, "member": True,
+                "phone": db.mask_phone(phone) if phone else None,
+                "phone_verified": bool(user.get("phone_verified")),
                 "alert_rule": _alert_rule_json(rule),
                 "rules": [_alert_rule_json(r) for r in history],
                 "metrics": {k: {"label": config.alert_metric_label(k),
@@ -3225,6 +3316,9 @@ class Handler(BaseHTTPRequestHandler):
                 items = db.list_leads(conn, kind=kind or None, status=status or None,
                                       q=q or None, limit=limit)
                 counts = db.lead_counts(conn)
+            # P0-6: 리드 목록도 전화번호를 기본 마스킹(신청자 본인 확인은 서버에서만 한다).
+            for item in items:
+                item["phone"] = db.mask_phone(item.get("phone"))
             self._send_json({
                 "ok": True, "count": len(items), "items": items, "counts": counts,
                 "kinds": [{"key": k, "label": v} for k, v in db.LEAD_LABELS.items()],
@@ -3266,10 +3360,58 @@ class Handler(BaseHTTPRequestHandler):
                 providers = db.provider_counts(conn)
                 # 회원별 지표 조건 알림 요약 — 설정이 없으면 alert_rule 은 None
                 summaries = db.alert_rule_summaries(conn, [u.get("phone") for u in items])
+            # P0-6: 관리 표는 전화번호를 기본으로 마스킹한다. 전체 번호는 ?reveal_phone=1 로
+            #   따로 요청하며, 그때는 감사 로그를 남긴다(누가 언제 전체 번호를 내려받았는지).
+            reveal = (qs.get("reveal_phone") or ["0"])[0].strip().lower() in ("1", "true", "yes", "on")
             for item in items:
                 item["alert_rule"] = summaries.get(str(item.get("phone") or ""))
+                item["phone_masked"] = db.mask_phone(item.get("phone"))
+                if not reveal:
+                    item["phone"] = item["phone_masked"]
+            if reveal:
+                audit("phone_reveal", f"회원 목록 전체 번호 {len(items)}건", self._client_ip())
             self._send_json({"ok": True, "total": total, "count": len(items), "limit": limit,
-                             "offset": offset, "items": items, "providers": providers})
+                             "offset": offset, "items": items, "providers": providers,
+                             "phone_masked": not reveal})
+            return
+        if route == "/api/admin/export/members.csv":
+            # P0-6: 회원 CSV 내보내기는 서버에서 만든다.
+            #   · 기본: 전화번호는 마스킹, 세션 토큰·비밀번호 해시는 어떤 경우에도 넣지 않는다.
+            #   · include_phone=1 로 전체 번호를 요청하면 감사 로그를 남긴다.
+            if not self._require_admin():
+                return
+            q = (qs.get("q") or [""])[0].strip()
+            provider = (qs.get("provider") or ["all"])[0]
+            status = (qs.get("status") or ["all"])[0]
+            include_phone = (qs.get("include_phone") or ["0"])[0].strip().lower() in ("1", "true", "yes", "on")
+            with db.session() as conn:
+                rows = db.list_users(conn, q=q or None, provider=provider, status=status,
+                                     limit=10000, offset=0)
+            headers = ["이메일", "이름", "연락처", "이메일 인증", "휴대폰 인증",
+                       "마케팅 동의", "가입경로", "관심자산", "가입일", "상태"]
+            lines = [",".join(_csv_cell(h) for h in headers)]
+            for u in rows:
+                phone = (u.get("phone") or "") if include_phone else db.mask_phone(u.get("phone"))
+                lines.append(",".join(_csv_cell(v) for v in (
+                    u.get("email") or "", u.get("name") or "", phone,
+                    "인증" if u.get("email_verified") else "미인증",
+                    "인증" if u.get("phone_verified") else "미인증",
+                    "동의" if u.get("marketing_agreed") else "미동의",
+                    u.get("provider") or "", " ".join(u.get("watchlist") or []),
+                    u.get("created_at") or "",
+                    "정지" if u.get("status") == "paused" else "활성",
+                )))
+            audit("members_csv", f"{len(rows)}건 · 전체번호 {'포함' if include_phone else '마스킹'} · "
+                  f"세션토큰 제외", self._client_ip())
+            body = ("\ufeff" + "\r\n".join(lines)).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="claredex-members.csv"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if route == "/api/admin/posts":
             if not self._require_admin():
@@ -3344,6 +3486,9 @@ class Handler(BaseHTTPRequestHandler):
                 "auth": info,
                 "session_ttl": ADMIN_SESSION_TTL,
                 "session_count": len(_admin_sessions),
+                # P0-6: 활성 세션 목록(IP·기기·발급/마지막 사용 시각) — 토큰 원문은 내보내지 않는다.
+                "sessions": admin_session_list(self._cookie_token()),
+                "new_ip_login": [a for a in read_audit(50) if a.get("action") == "login_new_ip"][:5],
                 "server_time": config.iso_kst(),
                 "public_base_url": config.PUBLIC_BASE_URL,
                 "audit": read_audit(20),
@@ -3668,10 +3813,35 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "비밀번호가 올바르지 않습니다."}, 401)
                 return
             self._clear_login_fails()
-            token = create_admin_session()
-            audit("login", f"세션 발급 · {admin_password_source()}", self._client_ip())
-            self._send_json({"ok": True, "authenticated": True, "expires_in": ADMIN_SESSION_TTL},
+            ip = self._client_ip()
+            ua = self.headers.get("User-Agent") or ""
+            is_new_ip = bool(ip) and ip not in _admin_known_ips
+            token = create_admin_session(ip=ip, user_agent=ua)
+            _admin_known_ips.add(ip)
+            audit("login", f"세션 발급 · {admin_password_source()}"
+                  + (" · 새 IP" if is_new_ip else ""), ip)
+            if is_new_ip:
+                # P0-6: 처음 보는 IP 의 운영자 로그인은 따로 남기고(알림 기록) 빌더가 바로 알아본다.
+                audit("login_new_ip", f"새 IP 로그인 · {ip}", ip)
+                notify_admin_new_ip(ip, ua)
+            self._send_json({"ok": True, "authenticated": True, "expires_in": ADMIN_SESSION_TTL,
+                             "new_ip": is_new_ip},
                             200, cookies=[self._admin_cookie(token)])
+            return
+
+        if route == "/api/admin/sessions/revoke":
+            # P0-6: 활성 세션 즉시 취소 — 지문(id)으로 찾아 끊는다.
+            if not self._require_admin():
+                return
+            target = str(body.get("id") or "").strip()
+            if not target:
+                self._send_json({"ok": False, "code": "id_required",
+                                 "error": "취소할 세션 id 가 필요합니다."}, 400)
+                return
+            removed = revoke_admin_session(target)
+            audit("session_revoke" if removed else "session_revoke_miss",
+                  f"세션 {target}", self._client_ip())
+            self._send_json({"ok": True, "revoked": removed}, 200 if removed else 404)
             return
 
         if route == "/api/admin/change-password":
@@ -3892,7 +4062,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/signup":
-            # 휴대폰 1단계 가입: email·name 은 선택이다(휴대폰 OTP 하나로 가입 완료).
+            # P0-1(2026-12-05): 휴대폰 번호는 이제 **필수가 아니다**.
+            #   관심종목 저장 + 이메일(또는 이 기기)만으로 먼저 가입하고,
+            #   휴대폰 OTP 는 SMS 알림을 켤 때만 추가로 받는다(가입 첫 화면 100% 이탈 해결).
             # 이메일은 인증번호(OTP)를 요구하지 않고 형식만 확인해 저장한다(무인증 주소).
             email = str(body.get("email", "") or "").strip().lower() or None
             raw_name = body.get("name")
@@ -3928,11 +4100,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "code": "name_too_long",
                                  "error": "성함 또는 닉네임은 40자 이내로 입력해 주세요."}, 400)
                 return
-            if not phone:
-                self._send_json({"ok": False, "code": "phone_required",
-                                 "error": "휴대폰 번호를 정확히 입력해 주세요. 예) 010-1234-5678"},
-                                400)
-                return
+            if phone is None and not email:
+                # 번호도 이메일도 없으면 이 기기(쿠키) 기준의 가입이다 — provider 를 web 으로 둔다.
+                provider = "web"
             if provider not in PROVIDERS:
                 self._send_json({"ok": False, "error": f"지원하지 않는 provider 입니다: {provider}"}, 400)
                 return
@@ -3948,38 +4118,32 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             with db.session() as conn:
-                # 휴대폰 인증은 번호 기준 기록을 본다(1단계 퍼널).
-                pstate = authflow.phone_state(conn, phone)
+                # 휴대폰 인증은 번호 기준 기록을 본다(1단계 퍼널). 번호가 없으면 인증 없이 진행한다.
+                pstate = (authflow.phone_state(conn, phone) if phone
+                          else {"phone_verified": False})
                 # 이메일은 인증을 요구하지 않지만, 예전 '이메일 + 휴대폰' 인증 흐름의
                 # 기록이 남아 있으면 그 기록도 휴대폰 인증 근거로 호환한다.
                 estate = (authflow.verification_state(conn, email) if email
                           else {"email_verified": False, "phone_verified": False, "phone": None})
                 email_user = db.get_user(conn, email) if email else None
-                phone_user = db.get_user_by_phone(conn, phone)
+                phone_user = db.get_user_by_phone(conn, phone) if phone else None
+                device_user = self._member_user(conn) if (not phone and not email) else None
             email_ok = bool(estate["email_verified"])
-            phone_ok = bool(pstate["phone_verified"]) or bool(
+            phone_ok = bool(phone) and (bool(pstate["phone_verified"]) or bool(
                 estate["phone_verified"] and estate.get("phone") == phone
-            )
-            # 휴대폰 인증을 먼저 확인한다(인증 없이 이메일 보유 여부를 묻지 못하게).
-            if not phone_ok:
-                self._send_json({
-                    "ok": False,
-                    "code": "verification_required",
-                    "error": "휴대폰 본인인증을 먼저 마쳐 주세요.",
-                    "email_verified": bool(email_ok),
-                    "phone_verified": False,
-                }, 403)
-                return
+            ))
+            # P0-1: 휴대폰 인증은 가입 조건이 아니다. 번호를 적었지만 아직 인증하지 않았으면
+            #   phone_verified=0 으로 저장하고, SMS 알림을 켤 때 인증을 받는다(유예).
             # 이메일은 OTP 없이 받는다. 이미 다른 회원이 쓰는 이메일·휴대폰이면
             # 남의 계정을 덮어쓰지 않고 409 로 돌려준다.
-            if email and email_user and phone_user and int(email_user["id"]) != int(phone_user["id"]):
+            if email and phone and email_user and phone_user and int(email_user["id"]) != int(phone_user["id"]):
                 self._send_json({
                     "ok": False,
                     "code": "email_in_use",
                     "error": "이 이메일과 휴대폰 번호가 서로 다른 회원으로 등록되어 있습니다. 다른 이메일을 입력하거나 이메일을 비워 주세요.",
                 }, 409)
                 return
-            if email and email_user:
+            if email and phone and email_user:
                 owner_phone = (email_user.get("phone") or "").strip()
                 if owner_phone and authflow.normalize_phone(owner_phone) != phone:
                     self._send_json({
@@ -3988,7 +4152,7 @@ class Handler(BaseHTTPRequestHandler):
                         "error": "이미 다른 휴대폰 번호로 가입된 이메일입니다. 다른 이메일을 입력하거나 이메일을 비워 주세요.",
                     }, 409)
                     return
-            if email and phone_user:
+            if email and phone and phone_user:
                 owner_email = (phone_user.get("email") or "").strip().lower()
                 if owner_email and owner_email != email:
                     self._send_json({
@@ -3998,24 +4162,31 @@ class Handler(BaseHTTPRequestHandler):
                     }, 409)
                     return
             with db.session() as conn:
-                existing = (db.get_user(conn, email) if email else None) or db.get_user_by_phone(conn, phone)
+                existing = ((db.get_user(conn, email) if email else None)
+                            or (db.get_user_by_phone(conn, phone) if phone else None)
+                            or device_user)
                 # 이미 가입한 회원을 다시 진행할 때 빈 목록으로 기존 관심자산을 지우지 않는다.
                 effective = watchlist if (watchlist or not existing) else None
+                # 기존에 인증된 번호를 미인증으로 내리지 않는다(번호를 새로 적었을 때만 상태를 바꾼다).
+                had_verified = bool(existing and existing.get("phone_verified"))
+                phone_verified_arg = True if phone_ok else (None if had_verified else (False if phone else None))
                 user = db.upsert_user(
                     conn, email=email, name=name, provider=provider, watchlist=effective,
-                    phone=phone, email_verified=(True if email_ok else None), phone_verified=True,
+                    phone=phone, email_verified=(True if email_ok else None),
+                    phone_verified=phone_verified_arg,
                     marketing_agreed=marketing_agreed,
                 )
-                if alert_rule:
+                saved_alert = None
+                if alert_rule and phone:
                     saved_alert = db.upsert_user_alert_rule(
                         conn, phone=phone, user_id=int(user["id"]),
                         metric=alert_rule["metric"], operator=alert_rule["operator"],
                         threshold=alert_rule["threshold"], label=alert_rule["label"],
                         cooldown_minutes=alert_rule["cooldown_minutes"],
                     )
-                else:
+                elif phone:
                     saved_alert = db.get_active_alert_rule(conn, phone)
-                if password:
+                if password and phone:
                     db.set_user_password(conn, phone, password)
                     user = db.get_user_by_phone(conn, phone) or user
             # 신규 가입 알림 — 운영자 텔레그램(설정된 경우에만, 응답을 기다리지 않음)
@@ -4031,6 +4202,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "user": user, "member": _member_json(user, saved_alert),
                              "session": {"days": MEMBER_SESSION_DAYS},
                              "alert_rule": _alert_rule_json(saved_alert),
+                             # P0-1: 번호 없이 가입했거나 번호를 아직 인증하지 않은 경우,
+                             #   SMS 알림은 번호 인증 뒤에 켜진다는 사실을 숨기지 않는다.
+                             "phone_optional": True,
+                             "phone_verified": bool(user.get("phone_verified")),
+                             "sms_alert_pending": bool(not user.get("phone_verified")),
                              "next": "/?reserved=1"}, 201,
                             cookies=[self._member_cookie(token)])
             return
@@ -4109,24 +4285,29 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/alerts":
-            # 기존 가입자가 휴대폰 기준으로 지표 조건 알림을 조회·변경한다.
-            #   {phone, alert_rule: {metric, operator, threshold, label?}} → 설정/교체
-            #   {phone, active: false} → 끄기
-            phone = authflow.normalize_phone(body.get("phone"))
-            if not phone:
-                self._send_json({"ok": False, "code": "phone_required",
-                                 "error": "휴대폰 번호를 정확히 입력해 주세요."}, 400)
+            # P0-6: 세션 전용. body 의 phone 은 무시하고 쿠키로 찾은 회원의 번호만 쓴다.
+            #   {alert_rule: {metric, operator, threshold, label?}} → 설정/교체
+            #   {active: false} → 끄기
+            with db.session() as conn:
+                user = self._member_user(conn)
+            if not user:
+                # 비로그인·타인 조회 모두 같은 응답(가입 여부 노출 없음).
+                self._send_json({"ok": False, "code": "unauthorized",
+                                 "error": "로그인이 필요합니다."}, 401)
                 return
+            phone = authflow.normalize_phone(user.get("phone"))
             raw_active = body.get("active")
             raw_alert = body.get("alert_rule")
+            if not phone:
+                # 번호 없이 가입한 회원 — 지표 알림은 번호 인증(SMS) 뒤에 켤 수 있다.
+                self._send_json({"ok": False, "code": "phone_verification_required",
+                                 "error": "지표 알림은 휴대폰 번호 인증 후에 켤 수 있습니다."},
+                                409)
+                return
             if raw_active is False:
                 with db.session() as conn:
-                    if not db.get_user_by_phone(conn, phone):
-                        self._send_json({"ok": False, "code": "not_member",
-                                         "error": "가입된 휴대폰 번호가 아닙니다."}, 404)
-                        return
                     changed = db.set_alert_rules_active(conn, phone, False)
-                self._send_json({"ok": True, "phone": phone, "alert_rule": None,
+                self._send_json({"ok": True, "phone": db.mask_phone(phone), "alert_rule": None,
                                  "changed": changed, "message": "지표 알림을 껐습니다."}, 200)
                 return
             if raw_alert is None:
@@ -4139,17 +4320,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "code": "invalid_alert_rule", "error": str(exc)}, 400)
                 return
             with db.session() as conn:
-                user = db.get_user_by_phone(conn, phone)
-                if not user:
-                    self._send_json({"ok": False, "code": "not_member",
-                                     "error": "가입된 휴대폰 번호가 아닙니다."}, 404)
-                    return
                 saved = db.upsert_user_alert_rule(
                     conn, phone=phone, user_id=int(user["id"]), metric=parsed["metric"],
                     operator=parsed["operator"], threshold=parsed["threshold"],
                     label=parsed["label"], cooldown_minutes=parsed["cooldown_minutes"],
                 )
-            self._send_json({"ok": True, "phone": phone, "alert_rule": _alert_rule_json(saved),
+            self._send_json({"ok": True, "phone": db.mask_phone(phone),
+                             "alert_rule": _alert_rule_json(saved),
                              "message": "지표 알림 조건을 저장했습니다."}, 200)
             return
 

@@ -206,6 +206,7 @@
   function boot() {
     if (isSignupPage()) {
       stage("signup_view");
+      stage("signup_page_view", { once: true });
       watchDwell();
       return;
     }
@@ -252,6 +253,17 @@
        telegram_connect_start   텔레그램 연결 링크를 만들기 시작
        telegram_connect_complete 텔레그램 연결 완료
        alert_opt_out            알림을 끔(조용 시간·알림 해제) */
+  /* P0-1/P0-2(2026-12-05) — 가입·CTA 요구 이벤트 이름을 여기서도 고정한다.
+       signup_page_view · signup_phone_start · otp_sent · signup_complete · watchlist_add
+       alert_rule_save · telegram_link_click · telegram_link_complete · click_cta */
+  var SIGNUP_EVENTS = ["signup_page_view", "signup_phone_start", "otp_sent", "signup_complete",
+                       "watchlist_add", "alert_rule_save", "telegram_link_click",
+                       "telegram_link_complete", "click_cta"];
+  function signupEvent(name, label) {
+    if (SIGNUP_EVENTS.indexOf(name) === -1) return;
+    stage(name, { title: String(label || "").slice(0, 160), once: true });
+  }
+
   var BRIEFING_EVENTS = ["briefing_subscribe", "briefing_open", "weekly_report_open",
                          "event_reaction_stats_view", "recap_open", "telegram_connect_start",
                          "telegram_connect_complete", "alert_opt_out"];
@@ -261,7 +273,8 @@
   }
 
   window.ClareDEXTrack = { stage: stage, gate: gate, cta: cta, postEvent: postEvent, feature: feature,
-                           briefingEvent: briefingEvent,
+                           briefingEvent: briefingEvent, signupEvent: signupEvent,
+                           signupEvents: SIGNUP_EVENTS.slice(),
                            postEvents: POST_EVENTS.slice(),
                            featureEvents: FEATURE_EVENTS.slice(),
                            briefingEvents: BRIEFING_EVENTS.slice(),

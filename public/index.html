@@ -137,9 +137,9 @@
         <div class="aha-phone-bar"><span class="aha-cam"></span><span class="aha-now">지금</span></div>
         <div class="aha-sms" id="ahaSms">
           <p class="aha-sms-head">클레어덱스 <span>실시간 푸시</span><span class="aha-sample" id="ahaSampleBadge">[예시]</span></p>
-          <p class="aha-sms-line" id="ahaLine1"><span id="ahaLine1Text">[S등급] 삼성전자 8-K 긴급 공시 접수</span></p>
-          <p class="aha-sms-line" id="ahaLine2">3초 결론 · 자사주 매입 10조, 수급 개선 기대</p>
-          <p class="aha-sms-line aha-sms-meta" id="ahaLine3">원문 확인 21:04 KST · 내 관심종목 알림</p>
+          <p class="aha-sms-line" id="ahaLine1"><span id="ahaLine1Text">[A] 서한 공급계약 1,642억</span></p>
+          <p class="aha-sms-line" id="ahaLine2">3초 정리 · 계약금액 1,642.8억원, 최근 매출액 대비는 원문 표에서 확인</p>
+          <p class="aha-sms-line aha-sms-meta" id="ahaLine3">원문 접수 16:29 KST · 확인 16:30 KST</p>
         </div>
       </div>
 
@@ -478,6 +478,8 @@
       <a href="signup.html">무료 가입</a>
     </p>
     <p class="compliance">
+      클레어덱스는 유사투자자문업자로 정식 금융투자업자가 아닙니다(신고 완료 후 신고번호 표기). 개별 투자 상담과 자금 운용을 하지 않습니다.
+      투자 원금 손실이 발생할 수 있으며 손실은 투자자에게 귀속됩니다.
       클레어덱스가 제공하는 모든 정보는 공식 원문을 확인해 요약한 참고 자료이며, 특정 종목·자산의 매수·매도 권유 또는 수익 보장이 아닙니다.
       투자 판단과 그 결과에 대한 책임은 투자자 본인에게 있습니다. 인용한 수치와 일정은 각 기관의 공식 발표를 기준으로 하며, 발표 시각은 기관 사정에 따라 변경될 수 있습니다.
     </p>
@@ -518,10 +520,10 @@
 
       <section class="eng" id="engSection" aria-label="이 속보에 대한 반응과 댓글">
         <div class="reactions" id="reactions" role="group" aria-label="반응 남기기">
-          <button class="react-btn" type="button" data-kind="like" aria-pressed="false"><span aria-hidden="true">👍</span><span class="react-label">좋아요</span><span class="react-count" data-count="like">0</span></button>
-          <button class="react-btn" type="button" data-kind="star" aria-pressed="false"><span aria-hidden="true">⭐</span><span class="react-label">별표</span><span class="react-count" data-count="star">0</span></button>
-          <button class="react-btn" type="button" data-kind="bull" aria-pressed="false"><span aria-hidden="true">🔥</span><span class="react-label">호재</span><span class="react-count" data-count="bull">0</span></button>
-          <button class="react-btn" type="button" data-kind="caution" aria-pressed="false"><span aria-hidden="true">⚠️</span><span class="react-label">주의</span><span class="react-count" data-count="caution">0</span></button>
+          <!-- P0-7: 방향 판단(호재/주의)을 유도하지 않는다 — 사실 확인·유용성·관심종목만 센다. -->
+          <button class="react-btn" type="button" data-kind="like" aria-pressed="false"><span aria-hidden="true">📌</span><span class="react-label">도움됨</span><span class="react-count" data-count="like">0</span></button>
+          <button class="react-btn" type="button" data-kind="bull" aria-pressed="false"><span aria-hidden="true">🔍</span><span class="react-label">원문 확인함</span><span class="react-count" data-count="bull">0</span></button>
+          <button class="react-btn" type="button" data-kind="star" aria-pressed="false"><span aria-hidden="true">⭐</span><span class="react-label">관심종목 추가</span><span class="react-count" data-count="star">0</span></button>
         </div>
         <div class="eng-comments">
           <div class="eng-head">
@@ -791,6 +793,18 @@
   const trackFeature = (name, label) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.feature) window.ClareDEXTrack.feature(name, label || ""); } catch (e) { /* noop */ } };
   /* PR #41 글 단위 이벤트(글 페이지·공유·속도 증빙) — 이름은 track.js 가 고정한다. */
   const trackPost = (name, title) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.postEvent) window.ClareDEXTrack.postEvent(name, title || ""); } catch (e) { /* noop */ } };
+  /* P0-2: data-cta 가 붙은 버튼 클릭을 어드민 CTA 보드에 남긴다.
+     예전에는 속성만 있고 클릭을 받는 코드가 없어 보드가 비어 있었다. 캡처 단계에서 받아
+     링크 이동을 막지 않는다(버튼이 곧 이동하는 경우에도 이벤트는 먼저 남는다). */
+  document.addEventListener("click", (e) => {
+    const el = e.target && e.target.closest ? e.target.closest("[data-cta]") : null;
+    if (!el) return;
+    const id = String((el.dataset && el.dataset.cta) || "").trim();
+    if (!id) return;
+    try { if (window.ClareDEXTrack) window.ClareDEXTrack.cta("cta_click", id); } catch (err) { /* noop */ }
+    try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage("click_cta", { title: id, once: true }); } catch (err) { /* noop */ }
+  }, true);
+
   const state = { category: "all", importance: null, topic: null, posts: [], featured: null, watch: null, query: "", favOnly: false, kr: null, feedExpanded: false, feedKey: "" };
   /* 최신 속보는 기본 5건만 — 나머지는 '이전 속보 더 보기'로 접어 둔다 (PR #51) */
   const FEED_PAGE = 5;
@@ -2504,6 +2518,7 @@
       if (DETAIL.post !== post) return;
       DETAIL.counts = data.reactions || DETAIL.counts;
       renderReactions(DETAIL.counts);
+      if (kind === "star" && !wasOn) addWatchFromPost(post);
     } catch (err) {
       // 실패하면 내 화면을 되돌린다(서버에 반영되지 않은 상태를 남기지 않는다)
       if (wasOn) DETAIL.reacted.add(kind); else DETAIL.reacted.delete(kind);
@@ -2514,6 +2529,40 @@
       if (note) note.textContent = err.message;
     }
   });
+
+  /* P0-7: '관심종목 추가' 별표 — 글의 영향 자산 중 회원 관심자산 목록에 있는 것을 담는다.
+     비회원이면 가입 안내만 남기고 아무것도 저장하지 않는다. */
+  async function addWatchFromPost(post) {
+    const note = $("#engNote");
+    try {
+      const prefsRes = await fetch("/api/me/preferences", { cache: "no-store" });
+      if (!prefsRes.ok) {
+        if (note) note.textContent = "관심종목에 담으려면 무료 가입이 필요합니다. 가입하면 앱 없이 이 종목 속보를 받습니다.";
+        return;
+      }
+      const prefsData = await prefsRes.json().catch(() => ({}));
+      const prefs = prefsData.preferences || {};
+      const current = Array.isArray(prefs.watchlist) ? prefs.watchlist : [];
+      const assets = (post.affected_assets || []).map((a) => String(a || "").trim()).filter(Boolean);
+      const pick = assets.find((a) => !["국내주식", "코인", "미국주식", "나스닥", "테슬라", "국내증시"].includes(a)) || assets[0];
+      if (!pick) {
+        if (note) note.textContent = "이 글에는 담을 수 있는 관심종목이 없습니다.";
+        return;
+      }
+      const next = Array.from(new Set([...current, pick])).slice(0, 20);
+      const saved = await fetch("/api/me/preferences", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ watchlist: next })
+      });
+      const savedData = await saved.json().catch(() => ({}));
+      if (saved.ok && savedData.ok) {
+        if (note) note.textContent = `${pick} 을(를) 관심종목에 담았습니다. 이 종목의 S등급 공시부터 알림이 갑니다.`;
+        try { localStorage.setItem("claredex_watchlist", JSON.stringify(next)); } catch (e) { /* noop */ }
+      } else if (note) {
+        note.textContent = savedData.error || "관심종목에 담지 못했습니다.";
+      }
+    } catch (e) { /* 관심종목 저장 실패가 반응 기록을 막지 않는다 */ }
+  }
 
   /* ------------------------------------- 댓글·대댓글 */
   function timeAgo(iso) {
@@ -2963,10 +3012,10 @@
 
   async function loadPrefsRule() {
     const info = memberInfo() || {};
-    const phone = info.phone;
-    if (!phone) return;
+    if (!info) return;
+    /* P0-6: 번호를 쿼리에 싣지 않는다 — 로그인 쿠키로 내 설정만 읽는다. */
     try {
-      const res = await fetch(`/api/alerts?phone=${encodeURIComponent(phone)}`, { cache: "no-store" });
+      const res = await fetch("/api/alerts", { cache: "no-store", credentials: "same-origin" });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) renderPrefsRule(data.alert_rule);
     } catch (e) { /* 설정을 못 읽어도 저장 버튼은 그대로 둔다 */ }
@@ -2996,7 +3045,8 @@
       const res = await fetch("/api/alerts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: info.phone, alert_rule: { metric, operator, threshold: Number(raw), label: "" } })
+        credentials: "same-origin",
+        body: JSON.stringify({ alert_rule: { metric, operator, threshold: Number(raw), label: "" } })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || "비상벨 조건을 저장하지 못했습니다.");
@@ -3021,7 +3071,8 @@
       const res = await fetch("/api/alerts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: info.phone, active: false })
+        credentials: "same-origin",
+        body: JSON.stringify({ active: false })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || "비상벨을 끄지 못했습니다.");
@@ -3600,7 +3651,7 @@
   /* ------------------------------------------------ boot */
   /* 상단 '내 폰엔 이렇게 옵니다' 1탭 체험 — 누르는 순간 비상벨 체험으로 기록 */
   const AHA_SAMPLES = {
-    s: ["[S등급] 삼성전자 8-K 긴급 공시 접수", "3초 결론 · 자사주 매입 10조, 수급 개선 기대", "원문 확인 21:04 KST · 내 관심종목 알림"],
+    s: ["[A] 서한 공급계약 1,642억", "3초 정리 · 계약금액 1,642.8억원, 최근 매출액 대비는 원문 표에서 확인", "원문 접수 16:29 KST · 확인 16:30 KST"],
     kimp: ["[지표] 김치프리미엄 +3.5% 도달", "3초 결론 · 업비트·바이낸스 가격 차 확대, 사용자 설정 기준선 도달", "내가 정한 선 3.0% → 지금 도달"],
     fng: ["[지표] 공포탐욕지수 10 도달", "3초 결론 · 극단적 공포 구간(10 이하), 사용자 설정 기준선 도달", "내가 정한 선 10 이하 → 지금 도달"]
   };
@@ -3835,7 +3886,7 @@
     const real = state.posts.find((p) => imp(p) === "S" && kstDate(p.verified_at) === todayKey);
     if (!real) {
       if (badge) badge.hidden = false;
-      AHA_SAMPLES.s = ["[S등급] 삼성전자 8-K 긴급 공시 접수", "3초 결론 · 자사주 매입 10조, 수급 개선 기대", "원문 확인 21:04 KST · 내 관심종목 알림"];
+      AHA_SAMPLES.s = ["[A] 서한 공급계약 1,642억", "3초 정리 · 계약금액 1,642.8억원, 최근 매출액 대비는 원문 표에서 확인", "원문 접수 16:29 KST · 확인 16:30 KST"];
       return;
     }
     if (badge) badge.hidden = true;

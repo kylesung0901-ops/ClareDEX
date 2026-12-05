@@ -74,6 +74,10 @@ def session_info() -> dict:
     return {
         "available": exists,
         "path": str(path),
+        # P0-5: 어느 설정에서 온 경로인지 밝혀 #system·#blog·실제 크론이 같은 파일을 보게 한다.
+        "path_source": ("NAVER_STORAGE_STATE" if os.environ.get("NAVER_STORAGE_STATE") else
+                        "data/naver_state.json"),
+        "env_override": bool(os.environ.get("NAVER_STORAGE_STATE")),
         "age_days": age_days,
         "blog_id": BLOG_ID,
         "note": (

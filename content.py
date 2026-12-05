@@ -1432,8 +1432,12 @@ def rss_post(source_key: str, item: dict, verified_at: str, source_text: str = "
         "topic": src["topic"],
         "importance": rss_importance(source_key, raw_title),
     }
-    return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
-                         source_state=source_state)
+    result = finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
+                           source_state=source_state)
+    if not str(source_text or "").strip():
+        # P0-4: 본문을 못 읽은 글은 빈 채로 발행하지 않고, 화면·운영 화면에 이유를 그대로 보인다.
+        result["body_status"] = "본문 확인 중 — 공식 원문 접근이 막혀 대체 경로를 확인하고 있습니다."
+    return result
 
 
 # ---------------------------------------------------------------- 시장 급변 속보
@@ -1848,7 +1852,8 @@ WEB_CTA = {
 # ("웨일파트너스는 유사투자자문업 신고를 준비 중입니다." 같은 신고 상태 문구는 넣지 않는다 — 2026-11-24 사용자 요청으로 영구 삭제)
 COMPLIANCE_HTML = (
     f'<p style="font-size:12px;color:#8a877c;line-height:1.7;border-top:1px solid #e6e1d5;padding-top:12px;">'
-    f"{config.DISCLAIMER} 본 콘텐츠의 수치와 인용은 아래 원문 출처에서 확인한 내용만 사용했습니다."
+    + "<br>".join(config.LEGAL_NOTICES)
+    + f"<br>{config.DISCLAIMER} 본 콘텐츠의 수치와 인용은 아래 원문 출처에서 확인한 내용만 사용했습니다."
     "</p>"
 )
 
@@ -1904,14 +1909,20 @@ def _flow_family(post: dict) -> str:
         return "sec"
     if topic in ("earnings", "filing"):
         return "dart" if category == "kr-stock" else "sec"
+    source_name = str(post.get("source_name") or "")
+    fed_source = ("연준" in source_name or "연방준비제도" in source_name
+                  or "Federal Reserve" in source_name)
     if topic.startswith("fomc") or "FOMC" in upper or "연방준비제도" in title or "연준" in title:
+        # 제목·topic 이 명시적으로 연준이면 연준 순서도 (FOMC·연준 보도자료).
         return "fed"
     if topic == "kr-macro" or "한국은행" in title:
         return "bok"
     if topic == "us-macro":
         return "us-macro"
+    # FED_IMPACT 의 topic 키(regulation 등)는 다른 기관(SEC·BEA) 보도자료에도 쓰인다.
+    # 출처가 연준일 때만 '연준' 순서도로 보낸다(예: SEC 보도자료가 '미 연준'으로 표시된 오류).
     if topic in FED_IMPACT:
-        return "fed"
+        return "fed" if fed_source else ("sec" if category == "us-stock" else "us-macro")
     if category == "coin":
         return "coin"
     if category == "kr-stock":
@@ -2055,7 +2066,7 @@ def _flow_steps(family: str, post: dict) -> tuple[str, str, list[str]]:
             f"연준 · {kind_label}",
             "연준 문장 하나가 달러·금리·위험자산의 할인율 가정을 한 번에 바꿉니다.",
             [
-                f"미 연준의 {kind_label} 발표가 공개 — 발표 시각과 원문 유형 확인",
+                f"{source}의 {kind_label} 발표가 공개 — 발표 시각과 원문 유형 확인",
                 step2,
                 _flow_cut(impact or FED_IMPACT.get(kind, ""), 130),
                 FED_FLOW_CHECK.get(kind, "미 10년물 금리 · 달러인덱스 · 나스닥 · BTC 반응"),
@@ -2120,7 +2131,7 @@ def _flow_steps(family: str, post: dict) -> tuple[str, str, list[str]]:
             "DART · 국내 공시",
             "국내 공시는 장 마감 후에도 다음 거래일 수급을 먼저 정해 둡니다.",
             [
-                f"금융감독원 DART 공시 접수 — {_flow_cut(marquee, 90)}",
+                f"{source} 공시 접수 — {_flow_cut(marquee, 90)}",
                 "보고서 유형(정기·주요사항)에 따라 확인할 항목이 달라집니다 — 금액·일정·사유",
                 _flow_cut(impact, 130),
                 "매출·영업이익·부채비율, 공시 후 거래량과 외국인 수급",
@@ -2132,7 +2143,7 @@ def _flow_steps(family: str, post: dict) -> tuple[str, str, list[str]]:
             "코인 · 시세",
             "코인은 같은 뉴스에도 환율과 국내 수급이 겹쳐 가격이 두 번 움직입니다.",
             [
-                f"{_flow_cut(marquee, 90)}",
+                f"{source} — {_flow_cut(marquee, 90)}",
                 "공식 발표·시세 중 무엇이 원인인지, 숫자가 관측값인지 발표값인지",
                 _flow_cut(impact, 130) or "국내 크립토 시장과 나스닥 성장주 심리에 함께 닿을 수 있습니다.",
                 "BTC 도미넌스, 김치프리미엄, 24시간 거래대금",
@@ -2144,7 +2155,7 @@ def _flow_steps(family: str, post: dict) -> tuple[str, str, list[str]]:
             "국내주식 · 공시",
             "국내 종목은 공시 하나로 다음 거래일 수급이 다시 정해집니다.",
             [
-                f"{_flow_cut(marquee, 90)}",
+                f"{source} — {_flow_cut(marquee, 90)}",
                 "공시 사유와 금액·일정 — 원문에 적힌 그대로인지",
                 _flow_cut(impact, 130),
                 "거래량·외국인 수급, 동종 업종 주가 반응",
@@ -2183,6 +2194,11 @@ def build_flowchart(post: dict) -> dict:
     """
     family = _flow_family(post)
     badge, aha, texts = _flow_steps(family, post)
+    # P0-7: 1단계는 '어느 출처의 발표인지'로 시작한다 — flow 1단계 출처명 = source_name.
+    #   (예: SEC 보도자료인데 '미 연준의 발표'로 시작하던 오표기를 막는다)
+    source_name = _clean(post.get("source_name"))
+    if source_name and texts and source_name not in _clean(texts[0]):
+        texts = [f"{source_name} — {_clean(texts[0])}"] + list(texts[1:])
     steps = []
     for idx, label in enumerate(FLOW_LABELS):
         text = _clean(texts[idx]) if idx < len(texts) else ""

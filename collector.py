@@ -240,6 +240,51 @@ def fetch_article_text(url: str, refresh: bool = False, title: str = "") -> str:
     return text
 
 
+# P0-4: 미 노동부(dol.gov) 보도자료 페이지가 403 을 돌려줄 때 쓰는 공식 대체 경로.
+#   고용·물가는 BLS(미 노동통계국)가 1차 원문이다 — 같은 통계의 공식 발표 페이지로 읽는다.
+#   robots: 두 사이트 모두 공개 보도자료 페이지이며, 초당 1회 미만으로 요청한다.
+BLS_ALT_RELEASES = (
+    (re.compile(r"employment situation|nonfarm payroll", re.I),
+     "https://www.bls.gov/news.release/empsit.nr0.htm"),
+    (re.compile(r"consumer price index|\bCPI\b", re.I),
+     "https://www.bls.gov/news.release/cpi.nr0.htm"),
+    (re.compile(r"producer price index|\bPPI\b", re.I),
+     "https://www.bls.gov/news.release/ppi.nr0.htm"),
+    (re.compile(r"job openings and labor turnover|\bJOLTS\b", re.I),
+     "https://www.bls.gov/news.release/jlt.nr0.htm"),
+    (re.compile(r"employment cost index|\bECI\b", re.I),
+     "https://www.bls.gov/news.release/eci.nr0.htm"),
+    (re.compile(r"real earnings", re.I),
+     "https://www.bls.gov/news.release/realer.nr0.htm"),
+)
+
+
+def dol_alternative_urls(title: str) -> list[str]:
+    """미 노동부 보도자료 제목 → 공식 대체 원문(BLS 발표 페이지) 후보."""
+    text = str(title or "")
+    urls: list[str] = []
+    for pattern, url in BLS_ALT_RELEASES:
+        if pattern.search(text) and url not in urls:
+            urls.append(url)
+    return urls
+
+
+def fetch_rss_article(source_key: str, item: dict) -> str:
+    """RSS 항목 본문 — 원문이 막혔을 때 공식 대체 경로를 순서대로 시도한다."""
+    title = str(item.get("title") or "")
+    body = fetch_article_text(item.get("link") or "", title=title)
+    if body:
+        return body
+    if source_key == "dol":
+        for alt in dol_alternative_urls(title):
+            body = fetch_article_text(alt, title=title, refresh=True)
+            if body:
+                log(f"[DOL] 원문 403/차단 → 공식 대체 경로 본문 사용: {alt}")
+                return body
+        log("[DOL] 원문·대체 경로 모두 읽지 못함 — '본문 확인 중'으로 보류")
+    return ""
+
+
 def sec_document_url(company: dict, filing: dict) -> str:
     """SEC 공시의 실제 본문 문서(primary document) 주소."""
     doc = str(filing.get("primaryDocument") or "").strip()
@@ -360,13 +405,21 @@ def fetch_rss(source_key: str, limit: int = 5) -> list[dict]:
 
 DART_RSS_ITEM_LIMIT = 60
 DART_MAJOR_LIMIT = 6      # 한 번에 본문까지 읽을 중요 공시 수(원문 서버 부담 제한)
+# 이번 실행의 OpenDART 결과(왜 0건인지) — 상태 화면 표시용. 키 값은 담지 않는다.
+DART_LAST_RUN: dict = {"mode": "unknown", "reason": "아직 실행 전"}
 DART_TITLE_RE = re.compile(r"^\(([^)]*)\)\s*(.+?)\s+-\s+(.+)$")
 
 
 def fetch_dart_api(limit: int = 3) -> list[dict]:
-    """OpenDART list.json — DART_API_KEY(또는 OPENDART_API_KEY)가 있을 때만."""
+    """OpenDART list.json — DART_API_KEY(또는 OPENDART_API_KEY)가 있을 때만.
+
+    P0-4: 이번 실행이 0건인 이유(키 없음·주말/공휴일·쿼터·응답 오류)를 모듈 변수에 남겨
+    수집기 상태 화면이 '건너뜀' 대신 이유를 보여 줄 수 있게 한다. 키 값은 절대 로그·상태에 넣지 않는다.
+    """
+    global DART_LAST_RUN
     key = config.dart_api_key()
     if not key:
+        DART_LAST_RUN = {"mode": "no-key", "reason": "DART_API_KEY 미설정 — 공식 RSS 로 대체"}
         return []
     bgn = (config.now_kst() - timedelta(days=7)).strftime("%Y%m%d")
     url = (
@@ -376,14 +429,19 @@ def fetch_dart_api(limit: int = 3) -> list[dict]:
     try:
         data = http_json(url, timeout=20)
     except Exception as exc:  # noqa: BLE001
+        DART_LAST_RUN = {"mode": "api", "reason": f"요청 실패: {str(exc)[:120]}"}
         log(f"[OpenDART] 요청 실패: {exc}")
         return []
-    if str(data.get("status")) != "000":  # type: ignore[union-attr]
-        log(f"[OpenDART] 응답 상태 {data.get('status')} {data.get('message')}")  # type: ignore[union-attr]
+    status_code = str(data.get("status"))  # type: ignore[union-attr]
+    if status_code != "000":
+        # 010 키 오류 · 011 쿼터 초과 · 013 조회 결과 없음 · 020 요청 한도 등
+        DART_LAST_RUN = {"mode": "api", "reason": f"응답 status={status_code} {data.get('message') or ''}".strip()}
+        log(f"[OpenDART] 응답 상태 {status_code} {data.get('message')}")  # type: ignore[union-attr]
         return []
     rows = (data.get("list") or [])[:limit]  # type: ignore[union-attr]
     for row in rows:
         row["link"] = config.DART_REPORT_URL.format(rcept_no=row.get("rcept_no") or "")
+    DART_LAST_RUN = {"mode": "api", "reason": f"정상 · {len(rows)}건", "rows": len(rows)}
     log(f"[OpenDART] 최근 공시 {len(rows)}건 수신")
     return rows
 
@@ -485,15 +543,34 @@ def collect_dart_posts(verified_at: str, api_limit: int = 3,
         body = dart_report_text(row.get("rcept_no") or "")
         read += 1 if body else 0
         posts.append(content.dart_post(row, verified_at, source_text=body))
-    status = f"ok ({origin} {len(rows)}건 · 본문 {read}건)" if rows else "none (중요 공시 없음)"
+    if rows:
+        status = f"ok ({origin} {len(rows)}건 · 본문 {read}건)"
+    else:
+        # P0-4: 0건의 이유를 구분한다 — 주말·공휴일(접수 없음) / 키 없음(RSS 0건) / API 오류.
+        now = config.now_kst()
+        weekend = now.weekday() >= 5
+        api_reason = str(DART_LAST_RUN.get("reason") or "")
+        if origin == "api":
+            status = f"none (OpenDART 0건 · {api_reason})"
+        elif weekend:
+            status = "none (주말 — DART 접수 없음 · 다음 영업일 확인)"
+        else:
+            status = f"none (중요 공시 없음 · {api_reason or 'RSS 0건'})"
     log(f"[DART] {status}")
     return posts, status
 
 
+# 이번 실행의 ECOS 결과 — 키 미설정/오류/성공을 구분해 상태 화면에 보인다(키 값은 담지 않는다).
+ECOS_LAST_RUN: dict = {"status": "unknown", "reason": "아직 실행 전"}
+
+
 def fetch_ecos() -> dict | None:
+    global ECOS_LAST_RUN
     key = os.environ.get("ECOS_API_KEY", "").strip()
     if not key:
-        log("[ECOS] ECOS_API_KEY 미설정 — 건너뜀 (한국은행 기준금리 수집은 키 발급 후 활성화)")
+        # P0-4: '건너뜀'이 아니라 키 미설정이라는 오류 상태로 표시한다(운영 화면에서 빨간 배지).
+        ECOS_LAST_RUN = {"status": "no-key", "reason": "ECOS_API_KEY 미설정"}
+        log("[ECOS] ECOS_API_KEY 미설정 — 수집 불가 (한국은행 기준금리 수집은 키 발급 후 활성화)")
         return None
     today = config.now_kst()
     start = (today - timedelta(days=400)).strftime("%Y%m%d")
@@ -502,13 +579,16 @@ def fetch_ecos() -> dict | None:
     try:
         data = http_json(url, timeout=20)
     except Exception as exc:  # noqa: BLE001
+        ECOS_LAST_RUN = {"status": "fail", "reason": f"요청 실패: {str(exc)[:120]}"}
         log(f"[ECOS] 요청 실패: {exc}")
         return None
     rows = data.get("StatisticSearch", {}).get("row", []) if isinstance(data, dict) else []
     if not rows:
-        log("[ECOS] 응답에 기준금리 시계열이 없습니다 — 건너뜀")
+        ECOS_LAST_RUN = {"status": "fail", "reason": "응답에 기준금리 시계열 없음"}
+        log("[ECOS] 응답에 기준금리 시계열이 없습니다 — 수집 실패")
         return None
     last = rows[-1]
+    ECOS_LAST_RUN = {"status": "ok", "time": last.get("TIME"), "value": last.get("DATA_VALUE")}
     log(f"[ECOS] 한국은행 기준금리 {last.get('TIME')} = {last.get('DATA_VALUE')}% (출처: 한국은행 ECOS)")
     return last
 
@@ -1324,16 +1404,26 @@ def _push_alert(conn, phone: str, message: str, kind: str = "market_alert",
     )
     outcome = push_service.send_alert_to_phone(conn, phone, payload)
     ok = bool(outcome.get("sent"))
+    channel = "web_push"
+    if ok:
+        send_telegram_mirror(conn, member, message, kind, reference, now)
+    elif outcome.get("no_subscription") and member and str(member.get("telegram_chat_id") or "").strip():
+        # P0-3 폴백: 이 기기 푸시 구독이 없어도 텔레그램을 연결한 회원이면 그 대화로 한 번 보낸다.
+        #   (mirror_telegram 은 자기 발송 기록을 스스로 남긴다 — 여기서 또 남기지 않는다)
+        if send_telegram_mirror(conn, member, message, kind, reference, now):
+            ok = True
+            channel = "telegram"
+    # P0-3: 발송 기록은 여기(호출자)에서 1줄만 남겼다 — 예전에는 _push_alert 와 evaluate 가
+    #   각각 남겨 같은 알림이 두 줄로 보였다. 이제 발송 1회 = 이력 1줄.
     status = "sent" if ok else ("no_subscription" if outcome.get("no_subscription") else "failed")
     db.log_delivery(
-        conn, channel="web_push", kind=kind, status=status, phone=phone,
+        conn, channel=channel, kind=kind, status=status, phone=phone,
         user_id=(member or {}).get("id"), reference=reference, detail=message,
         when=now, delivered_at=config.iso_kst(now) if ok else None,
     )
-    if ok:
-        send_telegram_mirror(conn, member, message, kind, reference, now)
-    return {"ok": ok, "sent": ok, "test_mode": False,
+    return {"ok": ok, "sent": ok, "test_mode": False, "channel": channel,
             "no_subscription": bool(outcome.get("no_subscription")),
+            "fallback": channel == "telegram",
             "subscriptions": outcome.get("total"), "failed": outcome.get("failed")}
 
 
@@ -1373,10 +1463,17 @@ def dispatch_daily_digests(conn, now: datetime | None = None, send_fn=None) -> d
         except Exception as exc:  # noqa: BLE001
             outcome = {"ok": False, "sent": 0, "failed": 1, "error": str(exc)}
         ok = bool(outcome.get("sent"))
+        channel = "web_push"
+        if not ok and outcome.get("no_subscription"):
+            # P0-3: 푸시 구독이 없는 회원도 텔레그램을 연결해 두었으면 아침 요약을 그 대화로 보낸다.
+            member = db.get_user_by_phone(conn, group["phone"])
+            if send_telegram_mirror(conn, member, message, "digest", f"digest:{len(items)}", now):
+                ok = True
+                channel = "telegram"
         status = "sent" if ok else ("no_subscription" if outcome.get("no_subscription") else "failed")
         db.mark_digest_sent(conn, group["ids"], "digest_sent" if ok else "missed",
                             delivered_at=config.iso_kst(now) if ok else None)
-        db.log_delivery(conn, channel="web_push", kind="digest", status=status,
+        db.log_delivery(conn, channel=channel, kind="digest", status=status,
                         phone=group["phone"], user_id=group.get("user_id"),
                         reference=f"digest:{len(items)}", detail=message, when=now,
                         delivered_at=config.iso_kst(now) if ok else None)
@@ -1510,10 +1607,12 @@ def evaluate_market_alerts(conn, market_payload: dict | None, send_fn=None,
             conn, int(rule["id"]), rule["phone"], metric, observed, message, status,
             config.iso_kst(now),
         )
-        db.log_delivery(conn, channel="web_push", kind="market_alert", status=status,
-                        phone=rule["phone"], user_id=(member or {}).get("id"),
-                        reference=f"rule:{rule['id']}", detail=message, when=now,
-                        delivered_at=config.iso_kst(now) if status == "sent" else None)
+        # 기본 경로(_push_alert)는 자기 발송 기록을 1줄 남긴다 — 여기서 또 남기지 않는다(중복 이력 방지).
+        if not default_push:
+            db.log_delivery(conn, channel="web_push", kind="market_alert", status=status,
+                            phone=rule["phone"], user_id=(member or {}).get("id"),
+                            reference=f"rule:{rule['id']}", detail=message, when=now,
+                            delivered_at=config.iso_kst(now) if status == "sent" else None)
         if status == "sent" and not default_push:
             # 테스트 훅으로 보낸 경우에도 텔레그램 사본은 같은 규칙으로 보낸다
             # (기본 웹 푸시 경로는 _push_alert 안에서 이미 보냈다 — 두 번 보내지 않는다)
@@ -1818,7 +1917,13 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
 
     try:
         ecos_last = fetch_ecos()
-        source_status["ecos"] = "ok" if ecos_last else "no-key"
+        if ecos_last:
+            source_status["ecos"] = (f"ok (기준금리 {ecos_last.get('DATA_VALUE')}% · "
+                                     f"{ecos_last.get('TIME')})")
+        else:
+            ecos_state = ECOS_LAST_RUN.get("status") or "fail"
+            # 키 없음도 '건너뜀'이 아니라 고쳐야 할 상태(no-key)로 보인다.
+            source_status["ecos"] = f"{ecos_state}: {ECOS_LAST_RUN.get('reason') or '수집 실패'}"
     except Exception as exc:  # noqa: BLE001
         source_status["ecos"] = f"fail: {exc}"
 
@@ -1828,7 +1933,7 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         try:
             rss_items = fetch_rss(source_key, limit=rss_limit)
             for item in rss_items:
-                body = fetch_article_text(item["link"], title=item.get("title") or "")
+                body = fetch_rss_article(source_key, item)
                 posts.append(content.rss_post(source_key, item, verified_at, source_text=body))
             source_status[status_key] = f"ok ({len(rss_items)})"
         except Exception as exc:  # noqa: BLE001

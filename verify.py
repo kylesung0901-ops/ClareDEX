@@ -52,7 +52,8 @@ collector.FNG_STATE_PATH = VERIFY_TMP / "fng_state.json"
 RESULTS: list[tuple[bool, str, str]] = []
 
 # 블로그 초안에 다시는 들어가면 안 되는 문구 (신고 상태를 단정하는 표현)
-COMPLIANCE_BANNED = ("유사투자자문", "신고를 준비", "신고 준비 중", "신고 예정")
+# 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
+COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -1547,10 +1548,26 @@ def server_checks(port: int) -> None:
 
         status, _, raw = http(base + "/api/signup", "POST",
                               {"email": email, "name": "검증", "phone": phone})
-        blocked = json.loads(raw)
-        check(status == 403 and blocked.get("code") == "verification_required"
-              and blocked.get("phone_verified") is False,
-              "휴대폰 인증 없이 POST /api/signup → 403 (이메일은 인증 요구하지 않음)", f"HTTP {status}")
+        nosms = json.loads(raw)
+        check(status == 201 and nosms.get("ok")
+              and not (nosms.get("user") or {}).get("phone_verified")
+              and nosms.get("phone_optional") is True,
+              "P0-1 휴대폰 인증 없이 POST /api/signup → 201 (번호는 유예 · SMS 알림 켤 때 인증)",
+              f"HTTP {status}")
+        # 번호도 이메일도 없는 '이 기기' 가입 — 첫 화면에서 전화번호가 필수가 아님을 확인한다.
+        status, headers, raw = http(base + "/api/signup", "POST",
+                                    {"name": "기기가입", "watchlist": ["BTC"], "provider": "web"})
+        device_signup = json.loads(raw)
+        device_cookie = (headers.get("Set-Cookie") or "").split(";")[0]
+        check(status == 201 and device_signup.get("ok")
+              and (device_signup.get("user") or {}).get("phone") is None
+              and (device_signup.get("user") or {}).get("watchlist") == ["BTC"]
+              and device_cookie.startswith("claredex_member_session="),
+              "P0-1 번호·이메일 없이 관심종목만으로 가입 → 201 · 세션 쿠키 발급",
+              f"HTTP {status}")
+        with db.session() as conn:
+            conn.execute("DELETE FROM users WHERE name = '기가입' AND COALESCE(phone, '') = ''")
+            conn.commit()
 
         status, _, raw = http(base + "/api/signup", "POST",
                               {"email": "not-an-email", "name": "검증", "phone": phone})
@@ -1606,9 +1623,10 @@ def server_checks(port: int) -> None:
         else:
             check(True, "실제 문자 발송 모드 — 인증번호 검증은 코드 미노출로 건너뜀")
 
-        status, _, raw = http(base + "/api/signup", "POST",
-                              {"email": email, "name": "코인덕후", "phone": phone,
-                               "provider": "email", "watchlist": ["BTC", "ETH"], "marketing_agreed": True})
+        status, headers, raw = http(base + "/api/signup", "POST",
+                                    {"email": email, "name": "코인덕후", "phone": phone,
+                                     "provider": "email", "watchlist": ["BTC", "ETH"], "marketing_agreed": True})
+        member_cookie = (headers.get("Set-Cookie") or "").split(";")[0]
         signup = json.loads(raw)
         check(status == 201 and signup.get("ok") and signup["user"]["email"] == email,
               "이메일 인증 없이 이메일+성함+휴대폰 OTP POST /api/signup → 201", f"HTTP {status}")
@@ -1686,15 +1704,24 @@ def server_checks(port: int) -> None:
               and isinstance(market.get("values"), dict),
               "GET /api/market → 200 · kimp_pct·fng·long_pct 지표", ", ".join(sorted(market.get("metrics") or {})))
 
+        # P0-6: 세션 없이 번호만으로는 가입 여부·설정을 볼 수 없다(같은 401 한 가지).
         status, _, raw = http(base + "/api/alerts?phone=" + urllib.parse.quote(phone))
+        anon_alerts = json.loads(raw)
+        check(status == 401 and anon_alerts.get("code") == "unauthorized"
+              and "not_member" not in raw.decode("utf-8", "replace")
+              and "가입된 휴대폰" not in raw.decode("utf-8", "replace"),
+              "P0-6 비로그인 GET /api/alerts?phone → 401 unauthorized (가입 여부 비노출)",
+              f"HTTP {status}")
+
+        status, _, raw = http(base + "/api/alerts", cookie=member_cookie)
         alerts_get = json.loads(raw)
         check(status == 200 and (alerts_get.get("alert_rule") or {}).get("label") == "김프 +3.0% 이상"
-              and alerts_get.get("member") is True,
-              "GET /api/alerts?phone → 설정된 지표 조건 조회", f"HTTP {status}")
+              and alerts_get.get("member") is True and "****" in str(alerts_get.get("phone") or ""),
+              "GET /api/alerts (세션) → 내 지표 조건 조회 · 전화번호 마스킹", f"HTTP {status}")
 
-        status, _, raw = http(base + "/api/alerts", "POST",
-                              {"phone": phone,
-                               "alert_rule": {"metric": "fng", "operator": "<=", "threshold": 15}})
+        status, _, raw = http(base + "/api/alerts", "POST", cookie=member_cookie,
+                              body={"phone": "01000000000",
+                                    "alert_rule": {"metric": "fng", "operator": "<=", "threshold": 15}})
         alerts_post = json.loads(raw)
         with db.session() as conn:
             active_rules = db.list_alert_rules_by_phone(conn, phone)
@@ -1713,7 +1740,8 @@ def server_checks(port: int) -> None:
               "관리자 회원 목록에 지표 조건 알림 요약 표시",
               f"HTTP {status} · {admin_rule_one.get('label')}")
 
-        status, _, raw = http(base + "/api/alerts", "POST", {"phone": phone, "active": False})
+        status, _, raw = http(base + "/api/alerts", "POST", cookie=member_cookie,
+                              body={"active": False})
         end_alerts = json.loads(raw)
         with db.session() as conn:
             off_rules = db.list_alert_rules_by_phone(conn, phone)
@@ -1809,9 +1837,11 @@ def server_checks(port: int) -> None:
         found = json.loads(raw)
         found_items = found.get("items") or []
         check(status == 200 and found.get("total") == 1 and found_items
-              and found_items[0].get("phone") == solo_phone and found_items[0].get("email") is None
+              and found_items[0].get("phone") == db.mask_phone(solo_phone)
+              and found_items[0].get("phone_masked") == db.mask_phone(solo_phone)
+              and found_items[0].get("email") is None
               and found_items[0].get("name") == "휴대폰족",
-              "관리자 회원 목록: 이메일 없는 회원 검색·표시 (이름 포함, UNIQUE·목록 안 깨짐)",
+              "관리자 회원 목록: 이메일 없는 회원 검색·표시 · 전화번호는 기본 마스킹 (010-****-1234)",
               f"HTTP {status} total={found.get('total')}")
 
         with db.session() as conn:
@@ -3744,7 +3774,8 @@ def static_checks() -> None:
     naver_drafts_src = (config.BASE_DIR / "naver_drafts.py").read_text(encoding="utf-8")
     check("claredex.com" not in autopilot_src and "utm.one_link" not in autopilot_src
           and "utm.one_link" not in insights_src and "site_link('instagram')" not in studio_src
-          and 'utm.tag_url(config.WEB_URL, "naver_blog")' in naver_drafts_src,
+          and 'utm.tag_url(config.WEB_URL, "naver_blog"' in naver_drafts_src
+          and "campaign=campaign" in naver_drafts_src,  # P0-2: utm_campaign=글 id
           "SNS 글에는 우리 주소를 붙이지 않는다(UTM 은 네이버 블로그만)")
     # --- PR #41: 글 고유 주소·공유·공개 속도 증빙 (정적 마크업)
     content_path_src = (config.BASE_DIR / "content.py").read_text(encoding="utf-8")

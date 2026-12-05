@@ -746,6 +746,17 @@
         </div>
 
         <div class="panel">
+          <div class="panel-head"><h3>활성 세션</h3><span class="meta" id="sessionStamp">—</span></div>
+          <p class="hint">IP·기기·마지막 사용 시각을 보고, 내가 아닌 세션은 즉시 끊을 수 있습니다. 토큰 원문은 화면에 쓰지 않습니다.</p>
+          <div class="table-wrap">
+            <table class="table" id="sessionTable">
+              <thead><tr><th>IP</th><th>기기</th><th>발급</th><th>마지막 사용</th><th>만료</th><th></th></tr></thead>
+              <tbody><tr><td colspan="6" class="empty-note">불러오는 중…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
           <div class="panel-head"><h3>최근 감사 로그</h3><span class="meta">최근 20건</span></div>
           <div class="audit-list" id="auditList"><div class="empty-note">기록을 불러오는 중…</div></div>
         </div>

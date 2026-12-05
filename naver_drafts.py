@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import math
 import re
 import sys
 
@@ -50,6 +51,50 @@ def _similarity(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, _normalize(a), _normalize(b)).ratio()
 
 
+# P0-5: CTA 유사도는 '문자 n-gram 코사인'으로 잰다 — 0.6 이상이면 그대로 쓰지 않고 재생성한다.
+#   (어절이 달라도 같은 문장 틀이면 n-gram 이 겹쳐 잡힌다. difflib 은 글자 순서에 민감해 과소평가했다.)
+CTA_SIMILARITY_MAX = 0.6
+
+
+def _char_ngrams(text: str, n: int = 3) -> dict[str, int]:
+    normalized = _normalize(str(text or ""))
+    if len(normalized) < n:
+        return {normalized: 1} if normalized else {}
+    out: dict[str, int] = {}
+    for i in range(len(normalized) - n + 1):
+        gram = normalized[i:i + n]
+        out[gram] = out.get(gram, 0) + 1
+    return out
+
+
+def cta_similarity(a: str, b: str, n: int = 3) -> float:
+    """문자 n-gram 코사인 유사도(0~1)."""
+    va, vb = _char_ngrams(a, n), _char_ngrams(b, n)
+    if not va or not vb:
+        return 0.0
+    dot = sum(count * vb.get(gram, 0) for gram, count in va.items())
+    norm_a = math.sqrt(sum(count * count for count in va.values()))
+    norm_b = math.sqrt(sum(count * count for count in vb.values()))
+    if not norm_a or not norm_b:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def _fresh_cta(post: dict, telegram: str, web: str) -> tuple[str, str]:
+    """0.6 이상 겹치는 CTA 는 이 글의 사실(원문·확인 시각·제목)을 붙여 다시 만든다."""
+    source = str(post.get("source_name") or "공식 원문")
+    title = str(post.get("title") or "")[:32]
+    when = ""
+    try:
+        when = config.fmt_kst(config.parse_kst(post.get("verified_at")), "%m-%d %H:%M")
+    except Exception:  # noqa: BLE001
+        when = ""
+    stamp = f"{source} {when} KST 확인" if when else f"{source} 확인"
+    telegram = f"{telegram} 이 건은 {stamp} 기준입니다."
+    web = f"{web} 「{title}」의 원문·수치는 {stamp}까지 확인한 값입니다."
+    return telegram, web
+
+
 def pick_cta(post: dict, recent: list[dict]) -> tuple[str, str, float]:
     topic = post.get("topic", "filing")
     telegram_variants = content.TELEGRAM_CTA.get(topic) or content.TELEGRAM_CTA["filing"]
@@ -60,10 +105,14 @@ def pick_cta(post: dict, recent: list[dict]) -> tuple[str, str, float]:
     for tg in telegram_variants:
         for web in web_variants:
             blob = f"{tg} {web}"
-            worst = max((_similarity(blob, prev) for prev in recent_blob), default=0.0)
+            worst = max((cta_similarity(blob, prev) for prev in recent_blob), default=0.0)
             if worst < best[2]:
                 best = (tg, web, worst)
-    return best
+    tg, web, sim = best
+    if sim >= CTA_SIMILARITY_MAX:
+        tg, web = _fresh_cta(post, tg, web)
+        sim = max((cta_similarity(f"{tg} {web}", prev) for prev in recent_blob), default=0.0)
+    return tg, web, sim
 
 
 # ---------------------------------------------------------------- 문맥 검사기 (PR #37)
@@ -156,7 +205,7 @@ def context_issues(draft: dict, index: dict[str, set[int]] | None = None,
             if int(other.get("id") or 0) == draft_id:
                 continue
             prev = f"{other.get('telegram_cta') or ''} {other.get('web_cta') or ''}"
-            if own.strip() and _similarity(own, prev) >= 0.85:
+            if own.strip() and cta_similarity(own, prev) >= CTA_SIMILARITY_MAX:
                 issues.append({"code": "cta_similar", "severity": "warn",
                                "label": ISSUE_LABELS["cta_similar"],
                                "detail": f"초안 #{other.get('id')}"})
@@ -186,9 +235,12 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
     seo_title = content.seo_title_for(post)
     keywords = content.keywords_for(post)
     # 글 단위 고유 주소(/p/<id>) — 블로그에서 우리 글로 오는 링크는 해시 주소가 아니라 이 글 주소로 보낸다.
-    web_link = utm.tag_url(config.WEB_URL, "naver_blog")
+    # P0-2: utm_campaign 에 글 id 를 넣어 어느 글이 유입을 만들었는지까지 본다.
+    campaign = f"p{int(post['id'])}" if post.get("id") else "naver_blog"
+    web_link = utm.tag_url(config.WEB_URL, "naver_blog", campaign=campaign)
     if post.get("id"):
-        web_link = utm.tag_url(f"{config.PUBLIC_BASE_URL.rstrip('/')}/p/{int(post['id'])}", "naver_blog")
+        web_link = utm.tag_url(f"{config.PUBLIC_BASE_URL.rstrip('/')}/p/{int(post['id'])}",
+                              "naver_blog", campaign=campaign)
     telegram_cta, web_cta, sim = pick_cta(post, recent)
 
     image_abs = f"{config.PUBLIC_BASE_URL}{post.get('image_path') or ''}"
@@ -262,7 +314,8 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
             "",
             web_link,
             "",
-            f"{config.DISCLAIMER}",
+            *config.LEGAL_NOTICES,
+            config.DISCLAIMER,
         ]
     )
 
@@ -312,8 +365,8 @@ def run(rebuild: bool = False) -> dict:
     print("=" * 72)
     print(f"초안 생성 완료 · 신규 {created}건 · 전체 {total}건 · 최근 10건 대비 CTA 최대 유사도 {worst_sim:.2f}")
     print("=" * 72)
-    if worst_sim > 0.8:
-        print("[경고] 일부 CTA 문구가 최근 글과 0.80을 넘습니다. 문구 라이브러리 보강이 필요합니다.")
+    if worst_sim >= CTA_SIMILARITY_MAX:
+        print(f"[경고] 일부 CTA 문구가 최근 글과 {CTA_SIMILARITY_MAX:.2f} 이상 겹칩니다. 문구 라이브러리 보강이 필요합니다.")
     return {"created": created, "total": total, "worst_similarity": worst_sim}
 
 
