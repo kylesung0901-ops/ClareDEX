@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261204v55">
+<link rel="stylesheet" href="admin.css?v=20261205v57">
 </head>
 <body>
 
@@ -40,12 +40,20 @@
         <input class="input" id="password" name="password" type="password" autocomplete="current-password"
                placeholder="••••••••" required>
       </div>
+      <div class="login-field" id="totpField" hidden>
+        <label for="totpCode">인증 앱 6자리 코드</label>
+        <input class="input" id="totpCode" name="totp_code" type="text" inputmode="numeric"
+               autocomplete="one-time-code" maxlength="6" placeholder="000000"
+               style="font-family:'Roboto Mono',monospace;letter-spacing:.32em;font-size:18px;text-align:center">
+        <button class="totp-back" type="button" id="totpBack">비밀번호 다시 입력</button>
+      </div>
       <div class="login-err" id="loginErr" role="alert"></div>
       <button class="btn btn-signal btn-block" type="submit" id="loginBtn">로그인 →</button>
     </form>
 
     <p class="login-foot">
       세션은 12시간 유지됩니다. 비밀번호는 서버에 PBKDF2 해시로 저장되며, 로그인 후 <b>보안 · 설정</b>에서 변경할 수 있습니다.
+      2단계 인증을 켜면 인증 앱의 6자리 코드도 함께 확인합니다.
     </p>
   </div>
 </div>
@@ -56,8 +64,13 @@
   const $ = (sel) => document.querySelector(sel);
   const form = $("#loginForm");
   const input = $("#password");
+  const codeField = $("#totpField");
+  const codeInput = $("#totpCode");
   const err = $("#loginErr");
   const btn = $("#loginBtn");
+
+  /* 2FA(인증 앱) 단계 — 서버가 totp_required 를 주면 비밀번호를 잡아 두고 코드만 더 받는다. */
+  let pendingPassword = "";
 
   function showStatic() {
     $("#staticNotice").hidden = false;
@@ -70,23 +83,66 @@
   function fail(message) {
     err.textContent = message || "비밀번호가 올바르지 않습니다.";
     btn.disabled = false;
-    btn.textContent = "로그인 →";
+    btn.textContent = pendingPassword ? "코드 확인 →" : "로그인 →";
+    if (pendingPassword) {
+      codeInput.value = "";
+      codeInput.focus();
+    } else {
+      input.value = "";
+      input.focus();
+    }
+  }
+
+  function showTotpStep(message) {
+    pendingPassword = pendingPassword || input.value;
+    input.readOnly = true;
+    codeField.hidden = false;
+    btn.disabled = false;
+    btn.textContent = "코드 확인 →";
+    err.textContent = message || "";
+    codeInput.value = "";
+    codeInput.focus();
+  }
+
+  function backToPassword() {
+    pendingPassword = "";
+    input.readOnly = false;
     input.value = "";
+    codeField.hidden = true;
+    codeInput.value = "";
+    err.textContent = "";
+    btn.textContent = "로그인 →";
     input.focus();
   }
 
+  $("#totpBack").addEventListener("click", backToPassword);
+
+  /* 6자리를 다 치면 바로 확인(제출) — 모바일에서 한 번 덜 누른다. */
+  codeInput.addEventListener("input", () => {
+    codeInput.value = codeInput.value.replace(/\D/g, "").slice(0, 6);
+    if (codeInput.value.length === 6) form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event("submit"));
+  });
+
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const password = input.value;
+    const password = pendingPassword || input.value;
     if (!password) { err.textContent = "비밀번호를 입력해 주세요."; input.focus(); return; }
+    const code = (codeInput.value || "").replace(/\D/g, "");
+    if (pendingPassword && code.length !== 6) {
+      err.textContent = "인증 앱의 6자리 코드를 입력해 주세요.";
+      codeInput.focus();
+      return;
+    }
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner"></span> 확인 중…';
     err.textContent = "";
     try {
+      const payload = { password: password };
+      if (code) payload.totp_code = code;
       const res = await fetch("/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: password }),
+        body: JSON.stringify(payload),
         cache: "no-store",
         credentials: "same-origin"
       });
@@ -96,6 +152,10 @@
       if (res.status === 200 && data.ok) {
         /* 세션 쿠키가 붙었으니 /admin/ 을 다시 받는다 — 이번엔 콘솔 본문이 내려온다. */
         location.replace("./");
+        return;
+      }
+      if (data.totp_required) {
+        showTotpStep(data.error || "인증 앱의 6자리 코드가 맞지 않습니다.");
         return;
       }
       fail(data.error);

@@ -37,7 +37,10 @@ VERIFY_TMP = Path(tempfile.mkdtemp(prefix="claredex-verify-"))
 os.environ["ADMIN_PASSWORD"] = VERIFY_ADMIN_PASSWORD
 os.environ["CLAREDEX_ADMIN_AUTH_FILE"] = str(VERIFY_TMP / "admin_auth.json")
 os.environ["CLAREDEX_ADMIN_AUDIT_FILE"] = str(VERIFY_TMP / "admin_audit.jsonl")
+# 2단계 인증(TOTP) 상태 파일도 임시 경로 — 실제 운영 2FA 설정을 건드리지 않는다.
+os.environ["CLAREDEX_ADMIN_TOTP_FILE"] = str(VERIFY_TMP / "admin_totp.json")
 
+import admin_totp  # noqa: E402  (RFC 6238 시험값·코드 계산)
 import content  # noqa: E402
 import db  # noqa: E402
 import naver_drafts  # noqa: E402
@@ -527,20 +530,25 @@ def server_checks(port: int) -> None:
         check('id="reactions"' in html and 'id="commentForm"' in html and "답글" in html,
               "상세 모달 반응 버튼·댓글/대댓글 폼")
 
-        # --- PR #47: 유사투자자문업 3종 고지 박스 제거 (운영자가 문구를 직접 넣을 예정) · 금지 문구 · 예시 표기 · D-day SSR · gzip
+        # --- P0-7(2026-12-05): 홈·가입·글 상세·브리핑에 같은 3종 고지를 넣는다.
+        #     PR #47 에서 걷어낸 '신고 준비 중' 박스·문구는 그대로 없어야 한다(신고 상태를 단정하지 않는다).
         NOTICE_40 = ("웨일파트너스(유사투자자문업 신고 준비 중 · 정식 금융투자업자 아님) · "
                      "1:1 개별 투자상담 및 자금운용 불가 · 원금 손실 가능하며 투자 판단과 손실은 투자자 본인에게 귀속됩니다.")
         signup_static = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
         notice_counts = {"index": html.count(NOTICE_40), "signup": signup_static.count(NOTICE_40),
                          "briefing": brief_static.count(NOTICE_40)}
-        check(not any(notice_counts.values())
+        legal_missing = {name: [line for line in config.LEGAL_NOTICES if line not in body]
+                         for name, body in (("index", html), ("signup", signup_static),
+                                            ("briefing", brief_static))}
+        check(not any(notice_counts.values()) and not any(legal_missing.values())
               and "compliance-notice" not in html and "compliance-notice" not in signup_static
               and "compliance-notice" not in brief_static
-              and "유사투자자문업 신고 준비 중" not in html
-              and "유사투자자문업 신고 준비 중" not in signup_static
-              and "유사투자자문업 신고" not in brief_static,
-              "유사투자자문업 3종 고지 박스 제거 — 메인·가입·브리핑에 없음",
-              f"index {notice_counts['index']} · signup {notice_counts['signup']} · briefing {notice_counts['briefing']}")
+              and "유사투자자문업 신고 준비 중" not in html + signup_static + brief_static,
+              "3종 고지(유사투자자문업 · 개별 투자 상담 · 투자 원금 손실) — 메인·가입·브리핑 모두 포함",
+              ", ".join(f"{k} {len(v)}건 누락" for k, v in legal_missing.items() if v)
+              or "index · signup · briefing 3화면 모두 3종 고지")
+        check('class="compliance"' in brief_static and "클레어덱스는 유사투자자문업자로" in brief_static,
+              "briefing.html: 푸터 3종 고지 블록(class=compliance)")
         check("클레어덱스가 제공하는 모든 정보는" in html
               and "클레어덱스가 제공하는 모든 정보는" in signup_static
               and "고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)" in html,
@@ -1476,6 +1484,91 @@ def server_checks(port: int) -> None:
               "POST /api/admin/logout → 200 + 쿠키 만료")
         status, _, raw = http(base + "/api/naver-drafts", cookie=new_cookie)
         check(status == 401, "로그아웃 후 GET /api/naver-drafts → 401 (세션 폐기)", f"HTTP {status}")
+
+        # --- 어드민 2단계 인증 (TOTP · RFC 6238) : 기본 꺼짐 → 발급 → 활성화 → 로그인 → 끄기
+        rfc_secret = admin_totp.base32_encode(b"12345678901234567890")
+        rfc_vectors = {59: "94287082", 1111111109: "07081804", 1111111111: "14050471",
+                       1234567890: "89005924", 2000000000: "69279037",
+                       20000000000: "65353130"}
+        check(all(admin_totp.totp(rfc_secret, at=stamp, digits=8) == expected
+                  for stamp, expected in rfc_vectors.items()),
+              "TOTP 알고리즘: RFC 6238 공식 시험값 6건 일치 (표준 라이브러리만)")
+        check(len(admin_totp.generate_secret()) == 32
+              and admin_totp.otpauth_uri("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+              .startswith("otpauth://totp/"),
+              "TOTP 시크릿: 160bit base32 수동 키 + otpauth URI")
+        status, headers, raw = http(base + "/api/admin/login", "POST", {"password": VERIFY_NEW_PASSWORD})
+        totp_login = json.loads(raw) if raw else {}
+        totp_cookie = headers.get("Set-Cookie", "").split(";", 1)[0]
+        check(status == 200 and totp_login.get("authenticated") is True
+              and "totp_required" not in totp_login and "two_factor" not in totp_login,
+              "2FA 꺼짐(기본): 비밀번호만으로 로그인 — 기존 응답 그대로", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/security", cookie=totp_cookie)
+        sec = json.loads(raw) if raw else {}
+        tf = sec.get("two_factor") or {}
+        check(status == 200 and tf.get("enabled") is False and "secret" not in tf
+              and "pending_secret" not in tf,
+              "GET /api/admin/security: 2FA 상태(꺼짐) · 시크릿 미노출")
+        status, _, raw = http(base + "/api/admin/totp/setup", "POST", {})
+        check(status == 401, "미로그인 POST /api/admin/totp/setup → 401", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/totp/setup", "POST", {}, cookie=totp_cookie)
+        setup = json.loads(raw) if raw else {}
+        secret = setup.get("manual_key") or ""
+        check(status == 200 and setup.get("otpauth_uri", "").startswith("otpauth://totp/")
+              and f"secret={secret}" in setup.get("otpauth_uri", "") and len(secret) == 32,
+              "2FA 시크릿 발급: otpauth:// URI + 수동 입력 키(32자)", secret[:6] + "…")
+        status, _, raw = http(base + "/api/admin/login", "POST", {"password": VERIFY_NEW_PASSWORD})
+        check(status == 200, "발급만 한 상태(확인 전): 2FA 요구 없음 — 로그인 호환", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/totp/activate", "POST", {"code": "000000"},
+                              cookie=totp_cookie)
+        check(status == 400, "틀린 코드로 2FA 활성화 → 400 · 켜지지 않음", f"HTTP {status}")
+        code = admin_totp.totp(secret)
+        status, _, raw = http(base + "/api/admin/totp/activate", "POST", {"code": code},
+                              cookie=totp_cookie)
+        activated = json.loads(raw) if raw else {}
+        check(status == 200 and (activated.get("two_factor") or {}).get("enabled") is True,
+              "맞는 6자리 코드 → 2FA 활성화", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/login", "POST", {"password": VERIFY_NEW_PASSWORD})
+        challenge = json.loads(raw) if raw else {}
+        check(status == 401 and challenge.get("totp_required") is True,
+              "2FA 켜짐: 코드 없는 로그인 → 401 totp_required", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/login", "POST",
+                              {"password": VERIFY_NEW_PASSWORD, "totp_code": "000000"})
+        wrong = json.loads(raw) if raw else {}
+        check(status == 401 and wrong.get("totp_required") is True,
+              "틀린 2FA 코드 → 401 · 세션 미발급", f"HTTP {status}")
+        status, headers, raw = http(base + "/api/admin/login", "POST",
+                                    {"password": VERIFY_NEW_PASSWORD, "totp_code": code})
+        passed = json.loads(raw) if raw else {}
+        totp_cookie2 = headers.get("Set-Cookie", "").split(";", 1)[0]
+        check(status == 200 and passed.get("two_factor") is True
+              and totp_cookie2.startswith(server.ADMIN_COOKIE + "="),
+              "맞는 2FA 코드 → 200 + 세션 쿠키", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/login", "POST",
+                              {"password": VERIFY_NEW_PASSWORD, "totp_code": code})
+        replay = json.loads(raw) if raw else {}
+        check(status == 401 and replay.get("code") == "replayed_code",
+              "같은 2FA 코드 재사용 → 401 replayed_code", f"HTTP {status}")
+        audit_path = Path(os.environ["CLAREDEX_ADMIN_AUDIT_FILE"])
+        audit_text = audit_path.read_text(encoding="utf-8") if audit_path.exists() else ""
+        check('"totp_enable"' in audit_text and '"totp_fail"' in audit_text,
+              "2FA 감사 로그: 활성화 · 코드 실패 기록")
+        status, _, raw = http(base + "/api/admin/totp/disable", "POST",
+                              {"password": "wrong-password", "code": code}, cookie=totp_cookie2)
+        check(status == 400, "2FA 끄기: 틀린 비밀번호 → 400 · 꺼지지 않음", f"HTTP {status}")
+        # 끄기는 지금 쓰지 않은 다음 칸(30초) 코드가 필요하다 — 리플레이 방지의 대가.
+        next_window = (int(time.time() // admin_totp.TOTP_PERIOD) + 1) * admin_totp.TOTP_PERIOD + 1
+        time.sleep(max(0.0, min(next_window - time.time(), admin_totp.TOTP_PERIOD + 1)))
+        status, _, raw = http(base + "/api/admin/totp/disable", "POST",
+                              {"password": VERIFY_NEW_PASSWORD, "code": admin_totp.totp(secret)},
+                              cookie=totp_cookie2)
+        disabled = json.loads(raw) if raw else {}
+        check(status == 200 and (disabled.get("two_factor") or {}).get("enabled") is False,
+              "2FA 끄기: 비밀번호 + 현재 코드 → 200 · 시크릿 삭제", f"HTTP {status}")
+        status, headers, raw = http(base + "/api/admin/login", "POST", {"password": VERIFY_NEW_PASSWORD})
+        check(status == 200 and "totp_required" not in (json.loads(raw) if raw else {}),
+              "2FA 끈 뒤: 비밀번호만으로 로그인 (원상 복구)", f"HTTP {status}")
+        check(not admin_totp.is_enabled(), "2FA 상태 파일: 비활성 — 이후 검사에 영향 없음")
 
         status, _, raw = http(base + "/api/calendar")
         cal = json.loads(raw)
@@ -3827,9 +3920,14 @@ def p2_checks(port: int) -> None:
         comp = json.loads(raw.decode("utf-8"))
     except Exception:  # noqa: BLE001
         comp = {}
-    check(status == 200 and "notices" in comp and "checked_posts" in comp,
-          "컴플라이언스 점검기: 금지어·3종 고지 포함 여부",
-          f"점검 {comp.get('checked_posts', 0)}건 · 금지 {comp.get('failed_posts', 0)}건")
+    notices = comp.get("notices") or {}
+    notice_pages = notices.get("pages") or {}
+    check(status == 200 and "notices" in comp and "checked_posts" in comp
+          and notices.get("ok") is True
+          and (notice_pages.get("briefing.html") or {}).get("missing") == [],
+          "컴플라이언스 점검기: 금지어 + 3종 고지 4화면(index·post·signup·briefing) 모두 통과",
+          f"점검 {comp.get('checked_posts', 0)}건 · 금지 {comp.get('failed_posts', 0)}건 · "
+          + ", ".join(f"{k} {len(v.get('missing') or [])}" for k, v in notice_pages.items()))
     status, _, raw = http(base + "/api/admin/compliance/scan", "POST", {"scope": "all"},
                           cookie=admin_cookie)
     check(status == 200, "컴플라이언스 점검 실행(글 전체)", f"HTTP {status}")
@@ -3998,6 +4096,16 @@ def static_checks() -> None:
     check("운영자 로그인" in admin_gate_src
           and not any(w in admin_gate_src for w in ("방문자 · 유입경로", "회원 관리", "수집기 · 시스템")),
           "관리자 게이트: 로그인 화면만 (콘솔 본문 마크업 선반출 없음)")
+    # --- 어드민 2단계 인증(TOTP) 화면 연결
+    check(all(marker in admin_html for marker in (
+              'id="totpPanel"', 'id="totpStartBtn"', 'id="totpCode"',
+              'id="totpActivateBtn"', 'id="totpDisableBtn"'))
+          and all(call in admin_js for call in ("admin/totp/setup", "admin/totp/activate",
+                                               "admin/totp/disable", "renderTwoFactor")),
+          "관리자 콘솔 #security: 2FA 패널(발급 · 코드 확인 · 끄기) + 호출 연결")
+    check('id="totpField"' in admin_gate_src and "totp_code" in admin_gate_src
+          and "totp_required" in admin_gate_src,
+          "운영자 로그인 화면: 2FA 6자리 코드 단계(켜졌을 때만 나타남)")
     check("댓글 관리" in admin_html and 'id="view-comments"' in admin_html
           and 'id="commentRows"' in admin_html and 'id="commentSearch"' in admin_html,
           "관리자 콘솔: 댓글 관리 탭(검색·목록·삭제)")
@@ -4160,15 +4268,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261204v55' in index_html and 'app.js?v=20261204v55' in index_html
-          and 'track.js?v=20261204v55' in index_html
-          and 'push.js?v=20261204v55' in index_html
-          and 'style.css?v=20261204v55' in signup_html
-          and 'track.js?v=20261204v55' in signup_html
-          and 'push.js?v=20261204v55' in signup_html
-          and 'admin.css?v=20261204v55' in admin_html_cache
-          and 'app.js?v=20261204v55' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v44 (push.js 포함)")
+    check('style.css?v=20261205v57' in index_html and 'app.js?v=20261205v57' in index_html
+          and 'track.js?v=20261205v57' in index_html
+          and 'push.js?v=20261205v57' in index_html
+          and 'style.css?v=20261205v57' in signup_html
+          and 'track.js?v=20261205v57' in signup_html
+          and 'push.js?v=20261205v57' in signup_html
+          and 'admin.css?v=20261205v57' in admin_html_cache
+          and 'app.js?v=20261205v57' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v57 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")

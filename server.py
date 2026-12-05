@@ -93,6 +93,7 @@ import config
 
 config.load_env()
 
+import admin_totp  # noqa: E402
 import authflow  # noqa: E402
 import briefing  # noqa: E402
 import card as card_schema  # noqa: E402
@@ -3984,6 +3985,8 @@ class Handler(BaseHTTPRequestHandler):
                     "api_auth": "모든 /api/admin/* · /api/naver-drafts 는 미로그인 401",
                     "hash": f"{info['algorithm']} · salt · {info['iterations']:,}회",
                 },
+                # 2단계 인증(RFC 6238 TOTP) — 상태만 내보내고 시크릿 값은 넣지 않는다.
+                "two_factor": admin_totp.status(),
             })
             return
         if route == "/api/admin/sns-studio":
@@ -4295,21 +4298,44 @@ class Handler(BaseHTTPRequestHandler):
                 audit("login_fail", "비밀번호 불일치", self._client_ip())
                 self._send_json({"ok": False, "error": "비밀번호가 올바르지 않습니다."}, 401)
                 return
+            # 2단계 인증(RFC 6238 TOTP) — 켜져 있을 때만 6자리 코드를 더 확인한다.
+            # 발급하지 않은 기본 상태(상태 파일 없음)에서는 이 블록을 통째로 건너뛰므로
+            # 기존 어드민 로그인과 응답·쿠키가 100% 똑같다.
+            two_factor = admin_totp.is_enabled()
+            if two_factor:
+                code = admin_totp.normalize_code(body.get("totp_code"))
+                if not code:
+                    audit("login_totp_challenge", "2FA 코드 요구", self._client_ip())
+                    self._send_json({"ok": False, "totp_required": True,
+                                     "error": "인증 앱의 6자리 코드를 입력해 주세요."}, 401)
+                    return
+                result = admin_totp.verify_login(code)
+                if not result.get("ok"):
+                    self._record_login_fail()
+                    audit("totp_fail", f"{result.get('code')} · {result.get('error')}",
+                          self._client_ip())
+                    self._send_json({"ok": False, "totp_required": True,
+                                     "code": result.get("code"),
+                                     "error": result.get("error") or "2FA 코드가 올바르지 않습니다."},
+                                    401)
+                    return
             self._clear_login_fails()
             ip = self._client_ip()
             ua = self.headers.get("User-Agent") or ""
             is_new_ip = bool(ip) and ip not in _admin_known_ips
             token = create_admin_session(ip=ip, user_agent=ua)
             _admin_known_ips.add(ip)
-            audit("login", f"세션 발급 · {admin_password_source()}"
+            audit("login", f"세션 발급 · {admin_password_source()}" + (" · 2FA" if two_factor else "")
                   + (" · 새 IP" if is_new_ip else ""), ip)
             if is_new_ip:
                 # P0-6: 처음 보는 IP 의 운영자 로그인은 따로 남기고(알림 기록) 빌더가 바로 알아본다.
                 audit("login_new_ip", f"새 IP 로그인 · {ip}", ip)
                 notify_admin_new_ip(ip, ua)
-            self._send_json({"ok": True, "authenticated": True, "expires_in": ADMIN_SESSION_TTL,
-                             "new_ip": is_new_ip},
-                            200, cookies=[self._admin_cookie(token)])
+            payload = {"ok": True, "authenticated": True, "expires_in": ADMIN_SESSION_TTL,
+                       "new_ip": is_new_ip}
+            if two_factor:
+                payload["two_factor"] = True
+            self._send_json(payload, 200, cookies=[self._admin_cookie(token)])
             return
 
         if route == "/api/admin/sessions/revoke":
@@ -4369,6 +4395,80 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "updated_at": record["updated_at"],
                              "storage": "file", "other_sessions_dropped": dropped,
                              "message": "비밀번호를 변경했습니다. 컨테이너를 재시작해도 유지됩니다."})
+            return
+
+        # ------------------------------------------------ 어드민 2단계 인증 (TOTP · RFC 6238)
+        if route == "/api/admin/totp/setup":
+            # 시크릿 발급만 한다 — 6자리 코드로 확인(activate)해야 실제로 켜진다.
+            if not self._require_admin():
+                return
+            if admin_totp.is_enabled():
+                self._send_json({"ok": False, "code": "already_enabled", "two_factor": True,
+                                 "error": "2FA 가 이미 켜져 있습니다. 끄려면 현재 비밀번호와 코드가 필요합니다."}, 409)
+                return
+            info = None if body.get("restart") else admin_totp.pending_setup()
+            if info:
+                self._send_json(info)
+                return
+            info = admin_totp.start_setup(updated_by=f"admin@{self._client_ip()}")
+            audit("totp_setup", "2FA 시크릿 발급(활성화 전)", self._client_ip())
+            self._send_json(info)
+            return
+
+        if route == "/api/admin/totp/activate":
+            if not self._require_admin():
+                return
+            if self._login_blocked():
+                self._send_json({"ok": False, "error": "시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."}, 429)
+                return
+            result = admin_totp.activate(body.get("code"), updated_by=f"admin@{self._client_ip()}")
+            if not result.get("ok"):
+                if result.get("code") == "invalid_code":
+                    self._record_login_fail()
+                audit("totp_activate_fail", f"{result.get('code')} · {result.get('error')}",
+                      self._client_ip())
+                self._send_json(result, 400)
+                return
+            self._clear_login_fails()
+            audit("totp_enable", "2FA 활성화 (6자리 코드 확인)", self._client_ip())
+            self._send_json({**result, "two_factor": admin_totp.status()})
+            return
+
+        if route == "/api/admin/totp/cancel":
+            if not self._require_admin():
+                return
+            admin_totp.cancel_setup()
+            audit("totp_cancel", "2FA 발급 취소(활성화 안 함)", self._client_ip())
+            self._send_json({"ok": True, "two_factor": admin_totp.status()})
+            return
+
+        if route == "/api/admin/totp/disable":
+            # 끄기는 비밀번호 + (켜져 있으면) 현재 6자리 코드를 함께 받는다.
+            if not self._require_admin():
+                return
+            if self._login_blocked():
+                self._send_json({"ok": False, "error": "시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."}, 429)
+                return
+            password = str(body.get("password") or "")
+            if not password or not verify_admin_password(password):
+                self._record_login_fail()
+                audit("totp_disable_fail", "비밀번호 불일치", self._client_ip())
+                # 세션은 살아 있으므로 401 대신 400 — 화면이 '세션 만료'로 넘어가지 않게 한다.
+                self._send_json({"ok": False, "code": "invalid_password",
+                                 "error": "비밀번호가 올바르지 않습니다."}, 400)
+                return
+            if admin_totp.is_enabled():
+                check = admin_totp.verify_login(body.get("code"))
+                if not check.get("ok"):
+                    self._record_login_fail()
+                    audit("totp_disable_fail", f"{check.get('code')} · {check.get('error')}",
+                          self._client_ip())
+                    self._send_json({"ok": False, "code": check.get("code"),
+                                     "error": check.get("error") or "2FA 코드가 올바르지 않습니다."}, 400)
+                    return
+            admin_totp.disable(updated_by=f"admin@{self._client_ip()}")
+            audit("totp_disable", "2FA 끔(비밀번호 확인)", self._client_ip())
+            self._send_json({"ok": True, "two_factor": admin_totp.status()})
             return
 
         if route == "/api/admin/posts/status":
