@@ -44,7 +44,8 @@ import admin_totp  # noqa: E402  (RFC 6238 시험값·코드 계산)
 import content  # noqa: E402
 import db  # noqa: E402
 import naver_drafts  # noqa: E402
-import server  # noqa: E402  (운영자 비밀번호·세션 규칙을 한 곳에서 가져온다)
+import server  # noqa: E402
+import thumbnail  # noqa: E402  (2회차 공유 카드 렌더·문장 선택)  (운영자 비밀번호·세션 규칙을 한 곳에서 가져온다)
 import collector  # noqa: E402  (공포탐욕 구간 이동 판정·상태 파일 검사)
 
 # 수집기 실행 테스트는 실제 네트워크 대신 스텁 단계로 검사한다 (작업 파일도 임시 경로)
@@ -764,6 +765,72 @@ def server_checks(port: int) -> None:
             hidden_ids = {str(p["id"]) for p in db.list_posts(conn, limit=200, include_hidden=True, status="hidden")}
         leaked = [pid for pid in hidden_ids if f"#post-{pid}<" in sitemap]
         check(not leaked, "sitemap: 숨김 글 미포함", ",".join(leaked) or f"공개 {sitemap.count('<url>') - 2}건")
+
+        # --- 2회차: 사이트맵 확장(공개 글 전체 + 공유 카드 이미지)
+        with db.session() as conn:
+            public_with_image = [p for p in db.list_posts(conn, limit=500)
+                                 if str(p.get("image_path") or "").startswith("/")]
+        image_locs = sitemap.count("<image:loc>")
+        check("xmlns:image" in sitemap and (not public_with_image or image_locs >= 1),
+              "sitemap: 공개 글 전체 + og:image(image:loc) 포함",
+              f"이미지 {image_locs}개 · 이미지 있는 공개 글 {len(public_with_image)}건")
+
+        # --- 2회차: 공유 카드(OG) — 3초 결론·핵심 수치, 글 변경 시 재렌더 지문
+        sample = {"id": 987654, "title": "서울전자통신 주요사항보고서(유상증자결정)",
+                  "category": "kr-stock", "source_name": "금감원 DART", "source_grade": "1차 공식",
+                  "verified_at": config.iso_kst(), "importance": "A",
+                  "summary_lines": ["서울전자통신이 금융감독원 전자공시(DART)에 공시했습니다."],
+                  "key_numbers": ["증자전 발행주식총수 (주) 보통주식 (주) 13,917,769 기타주식 (주)"],
+                  "conclusion": "서울전자통신이 금융감독원 전자공시(DART)에 공시했습니다.",
+                  "card": {"one_line": "서울전자통신, 신주 8,094,713주 발행 (희석 58.16%)",
+                           "numbers": [{"label": "신주 발행 수", "display": "8,094,713주",
+                                        "actual": 8094713, "unit": "주", "derived": "희석 58.16%"}]}}
+        concl_text = thumbnail._conclusion_line(sample)
+        num_text = " ".join(thumbnail._number_lines(sample))
+        old_image_dir = config.IMAGE_DIR
+        card_size = (0, 0)
+        try:
+            config.IMAGE_DIR = VERIFY_TMP / "share-cards"
+            config.IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+            card_size = thumbnail.size_of(thumbnail.render(sample))
+        except Exception as exc:  # noqa: BLE001
+            card_size = (0, 0)
+            print(f"  (공유 카드 렌더 실패: {exc})")
+        finally:
+            config.IMAGE_DIR = old_image_dir
+        check("8,094,713주" in concl_text and "8,094,713주" in num_text and card_size == (1200, 630),
+              "공유 카드: 3초 결론 + 핵심 수치 · 1200×630 og:image",
+              f"{concl_text[:40]} · {card_size[0]}×{card_size[1]}")
+        changed = dict(sample, title="서울전자통신 주요사항보고서(유상증자결정) — 정정")
+        check(collector.share_card_digest(sample) != collector.share_card_digest(changed),
+              "공유 카드: 글이 바뀌면 지문이 달라져 다시 그린다(급변 단계·카드 백필)")
+
+        # --- 2회차: 독자 공유 링크 = '링크 공유' 채널 · 텔레그램/X 공유 버튼
+        index_src = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
+        post_src = (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8")
+        check(db.classify_source("", "share") == "링크 공유",
+              "유입 분류: 독자 공유 링크(utm_source=share) = 링크 공유", db.classify_source("", "share"))
+        check('u.searchParams.set("utm_source", "share")' in index_src
+              and 'u.searchParams.set("utm_source", "share")' in post_src
+              and "t.me/share/url" in post_src and "twitter.com/intent/tweet" in post_src,
+              "공유 링크: UTM 자동 부착 + 텔레그램·X 공유 버튼")
+
+        # --- 2회차: 글 → 가입 → 그 글로 복귀(next)
+        signup_src = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
+        check('id="returnToPost"' in signup_src and 'raw.startsWith("//")' in signup_src
+              and 'searchParams.set("next", here)' in post_src and "function nextParam(post)" in index_src,
+              "가입 복귀: 글에서 가입하면 그 속보로 돌아온다(사이트 안 주소만 허용)")
+
+        # --- 2회차: 어드민 채널별 가입률·7일 재방문·Pro 신호
+        with db.session() as conn:
+            analytics = db.visitor_analytics(conn, days=14)
+        console_src = (ADMIN_DIR / "console.html").read_text(encoding="utf-8")
+        app_src = (ADMIN_DIR / "app.js").read_text(encoding="utf-8")
+        check("revisit" in analytics and "interest" in analytics
+              and all("revisit_rate_7d" in s for s in analytics["sources"])
+              and 'id="channelRows"' in console_src and "function renderChannelTable" in app_src,
+              "어드민: 채널별 가입률 · 7일 재방문율 · Pro/문의 신호",
+              f"7일 재방문 {analytics['revisit']['rate']}% · Pro 대기 {analytics['interest']['pro_waitlist']}건")
         ticker_pos = html.find('class="ticker"')
         hero_pos = html.find('class="hero"')
         featured_pos = html.find('id="featured"')
@@ -4324,14 +4391,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261205v61' in index_html and 'app.js?v=20261205v61' in index_html
-          and 'track.js?v=20261205v61' in index_html
-          and 'push.js?v=20261205v61' in index_html
-          and 'style.css?v=20261205v61' in signup_html
-          and 'track.js?v=20261205v61' in signup_html
-          and 'push.js?v=20261205v61' in signup_html
-          and 'admin.css?v=20261205v61' in admin_html_cache
-          and 'app.js?v=20261205v61' in admin_html_cache,
+    check('style.css?v=20261205v62' in index_html and 'app.js?v=20261205v62' in index_html
+          and 'track.js?v=20261205v62' in index_html
+          and 'push.js?v=20261205v62' in index_html
+          and 'style.css?v=20261205v62' in signup_html
+          and 'track.js?v=20261205v62' in signup_html
+          and 'push.js?v=20261205v62' in signup_html
+          and 'admin.css?v=20261205v62' in admin_html_cache
+          and 'app.js?v=20261205v62' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v61 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,

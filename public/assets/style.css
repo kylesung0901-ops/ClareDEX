@@ -2804,6 +2804,13 @@ button, .btn, .chip, .watch-chip, .fav-chip, .alt-chip, .prefs-chip, .sim-trigge
   border: 1px solid var(--line-2); background: transparent; color: var(--ink-2);
   padding: 13px 20px; font-size: 14px; border-radius: var(--radius-sm); text-decoration: none;
 }
+/* 2회차: 글 페이지 공유 줄 — 텔레그램·X 로 바로 보내기(링크에 utm_source=share) */
+.post-share-links { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: -16px 0 30px; }
+.post-share-links a {
+  font-size: 12.5px; font-weight: 700; color: var(--muted); text-decoration: none;
+  border-bottom: 1px solid var(--line-2); padding-bottom: 1px;
+}
+.post-share-links a:hover { color: var(--cobalt-ink); border-color: var(--cobalt-ink); }
 .post-related { margin: 0 0 26px; }
 .post-related ul { margin: 0; padding: 0; list-style: none; }
 .post-related li { padding: 9px 0; border-bottom: 1px solid var(--line); }

@@ -825,6 +825,9 @@ body { word-break: keep-all; overflow-wrap: break-word; }
 .diag-action b { display: inline-block; margin-right: 7px; font-size: 10.5px; color: #7a5f16; letter-spacing: 0.02em; }
 .diag-funnel .diag-step .funnel-track i { background: linear-gradient(90deg, #d4af5f, #e8c97a); }
 .diag-facts { display: flex; flex-direction: column; gap: 9px; }
+/* 2회차: 채널 패널의 Pro·문의·재방문 3칸은 가로로 — 세로로 쌓으면 표 위가 길어진다. */
+.diag-facts.is-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 900px) { .diag-facts.is-row { grid-template-columns: 1fr; } }
 .diag-fact {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px;
   padding: 10px 12px; border: 1px solid var(--line, #e9e3d7); border-radius: 10px; background: #fcfbf7;

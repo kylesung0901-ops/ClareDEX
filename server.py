@@ -2136,18 +2136,19 @@ def _sitemap_base(base: str | None = None) -> str:
     return (base or config.PUBLIC_BASE_URL or "").rstrip("/")
 
 
-def build_sitemap(base: str | None = None, limit: int = 200) -> str:
-    """GET /sitemap.xml — 메인·가업·최근 공개 글의 고유 주소(/p/<id>)을 담은 XML.
+def build_sitemap(base: str | None = None, limit: int = 2000) -> str:
+    """GET /sitemap.xml — 메인·가입·브리핑·공개 글 전체의 고유 주소(/p/<id>) 사이트맵.
 
     공개(published) 글만 넣는다. 숨김 처리한 글은 DB 계층에서 빠진다.
     해시 주소(/#post-ID)는 넣지 않는다 — 검색엔진에는 글마다 하나의 정규 주소만 알린다.
+    글마다 og:image(공유 카드)를 image:loc 으로 함께 알려 이미지 검색·미리보기 노출을 돕는다.
     """
     origin = _sitemap_base(base)
     today = config.iso_kst()[:10]
-    entries: list[tuple[str, str, str, str]] = [
-        ("/", today, "1.0", "daily"),
-        ("/signup.html", today, "0.8", "weekly"),
-        ("/briefing", today, "0.8", "daily"),
+    entries: list[tuple[str, str, str, str, str]] = [
+        ("/", today, "1.0", "daily", ""),
+        ("/signup.html", today, "0.8", "weekly", ""),
+        ("/briefing", today, "0.8", "daily", ""),
     ]
     try:
         with db.session() as conn:
@@ -2161,24 +2162,32 @@ def build_sitemap(base: str | None = None, limit: int = 200) -> str:
         if post_id in (None, "") or not loc or loc in seen:
             continue
         seen.add(loc)
-        lastmod = str(post.get("published_at") or post.get("verified_at") or today)[:10]
+        lastmod = str(post.get("verified_at") or post.get("published_at") or today)[:10]
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod):
             lastmod = today
-        entries.append((loc, lastmod, "0.6", "monthly"))
+        image = str(post.get("image_path") or "")
+        entries.append((loc, lastmod, "0.6", "monthly", image if image.startswith("/") else ""))
 
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
+        ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">',
     ]
-    for path, lastmod, priority, freq in entries:
+    for path, lastmod, priority, freq, image in entries:
         lines.extend([
             "  <url>",
             f"    <loc>{xml_escape(origin + path)}</loc>",
             f"    <lastmod>{lastmod}</lastmod>",
             f"    <changefreq>{freq}</changefreq>",
             f"    <priority>{priority}</priority>",
-            "  </url>",
         ])
+        if image:
+            lines.extend([
+                "    <image:image>",
+                f"      <image:loc>{xml_escape(origin + image)}</image:loc>",
+                "    </image:image>",
+            ])
+        lines.append("  </url>")
     lines.append("</urlset>")
     return "\n".join(lines) + "\n"
 

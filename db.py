@@ -3109,6 +3109,8 @@ SOURCE_UTM_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("텔레그램", ("telegram", "tg", "telegram_channel")),
     ("네이버", ("naver", "blog", "cafe")),
     ("구글", ("google", "adwords", "gdn")),
+    # 2회차: 독자가 자기 채널로 공유한 링크(utm_source=share) — '직접 접속'과 따로 센다.
+    ("링크 공유", ("share", "copylink", "kakao", "kakaotalk")),
 )
 
 # 봇 판별: UA 에 이 조각이 있으면 봇. "bot" 은 단어 경계로만 본다(CUBOT 같은 기기명 오탐 방지).
@@ -3684,6 +3686,17 @@ def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: i
         "avg_daily_visitors": round(sum(d["visitors"] for d in daily) / max(1, len(daily)), 1),
     }
 
+    # 채널별 '다시 온 사람' — 같은 채널에서 세션 2회 이상인 방문자(최근 7일).
+    # 기간(days) 표의 세션은 창 전체를 쓰고, 재방문율은 7일 기준으로 따로 계산해 라벨에 밝힌다.
+    revisit_rows = {str(r["channel"]): r for r in conn.execute(
+            """SELECT channel, COUNT(*) AS visitors,
+                      SUM(CASE WHEN n >= 2 THEN 1 ELSE 0 END) AS came_back
+                 FROM (SELECT visitor_id, source_channel AS channel, COUNT(*) AS n
+                         FROM visitor_sessions WHERE date_kst BETWEEN ? AND ?
+                        GROUP BY visitor_id, source_channel)
+                GROUP BY channel""",
+            (week_start, today_s)).fetchall()}
+
     sources = []
     for r in conn.execute(
             """SELECT source_channel AS channel,
@@ -3694,14 +3707,53 @@ def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: i
                  FROM visitor_sessions WHERE date_kst BETWEEN ? AND ?
                 GROUP BY source_channel ORDER BY visitors DESC, sessions DESC""",
             (start_day, today_s)).fetchall():
+        channel = str(r["channel"])
+        rv = revisit_rows.get(channel)
+        rv_visitors = int(rv["visitors"] or 0) if rv else 0
+        rv_returning = int(rv["came_back"] or 0) if rv else 0
         sources.append({
-            "channel": str(r["channel"]),
+            "channel": channel,
             "sessions": int(r["sessions"] or 0),
             "visitors": int(r["visitors"] or 0),
             "signups": int(r["signups"] or 0),
             "pageviews": int(r["pageviews"] or 0),
             "conversion": _pct(int(r["signups"] or 0), int(r["sessions"] or 0)),
+            "visitors_7d": rv_visitors,
+            "returning_7d": rv_returning,
+            "revisit_rate_7d": _pct(rv_returning, rv_visitors),
         })
+
+    # 전체 7일 재방문율 — 7일 안에 온 사람 중 두 번 이상 온 사람.
+    rev = conn.execute(
+        """SELECT COUNT(*) AS visitors, SUM(CASE WHEN n >= 2 THEN 1 ELSE 0 END) AS came_back
+             FROM (SELECT visitor_id, COUNT(*) AS n FROM visitor_sessions
+                    WHERE date_kst BETWEEN ? AND ? GROUP BY visitor_id)""",
+        (week_start, today_s)).fetchone()
+    rev_visitors = int(rev["visitors"] or 0) if rev else 0
+    rev_returning = int(rev["came_back"] or 0) if rev else 0
+    revisit = {
+        "days": 7,
+        "visitors": rev_visitors,
+        "returning": rev_returning,
+        "rate": _pct(rev_returning, rev_visitors),
+        "by_channel": [{"channel": row["channel"], "visitors": row["visitors_7d"],
+                        "returning": row["returning_7d"], "rate": row["revisit_rate_7d"]}
+                       for row in sources],
+    }
+
+    # 매출 전 단계 신호 — Pro 대기 신청·1:1 문의(리드)와 그 버튼 클릭 수.
+    lead_kind_rows = {str(r["kind"]): int(r["n"] or 0) for r in conn.execute(
+        "SELECT kind, COUNT(*) AS n FROM leads GROUP BY kind").fetchall()}
+    click_rows = {str(r["stage"]): int(r["n"] or 0) for r in conn.execute(
+        """SELECT stage, COUNT(*) AS n FROM visitor_events
+            WHERE date_kst BETWEEN ? AND ? AND stage IN ('pro_waitlist_submit','inquiry_click')
+            GROUP BY stage""", (start_day, today_s)).fetchall()}
+    interest = {
+        "pro_waitlist": lead_kind_rows.get("pro_waitlist", 0),
+        "inquiry": lead_kind_rows.get("inquiry", 0),
+        "pro_clicks": click_rows.get("pro_waitlist_submit", 0),
+        "inquiry_clicks": click_rows.get("inquiry_click", 0),
+    }
 
     campaigns = [{
         "name": str(r["name"]),
@@ -3892,6 +3944,8 @@ def visitor_analytics(conn: sqlite3.Connection, days: int = 14, journey_limit: i
         "cta_funnel": cta_funnel(conn, start_day, today_s),
         "daily": daily,
         "sources": sources,
+        "revisit": revisit,
+        "interest": interest,
         "campaigns": campaigns,
         "referrers": referrers,
         "funnel": funnel,
