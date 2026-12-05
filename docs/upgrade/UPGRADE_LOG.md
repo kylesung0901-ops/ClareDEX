@@ -216,3 +216,8 @@ B-18('오늘의 한 장' 시장 3줄)은 B-17과 자리가 겹치고 코스피·
 1. **B-19 영어 원문 문장이 요약에 섞임**(6.0) — 아마존 8-K 글 3줄 요약에 `(the “Company”) completed …` 영문이 그대로. 최근 200건 2건.
 2. **B-20 같은 공시 두 글**(3.0) — 서울전자통신 유상증자 30274·30275처럼 접수문·카드문이 따로 남아 피드가 같은 사건으로 두 번 찬다.
 3. **B-05 알림 이력 중복·폴백**(4.0) — 24h 7건 전부 `no_subscription`, 같은 이벤트 2행. 위 승인 항목과 함께 결정 필요.
+
+### 8. 머지
+- PR [#73](https://github.com/kylesung0901-ops/ClareDEX/pull/73) → `live-prod-snapshot` 머지 커밋 `aaae206` (2026-12-06 00:16 KST).
+- 라이브 반영은 VPS 재빌드 뒤다. 배포 명령: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git checkout live-prod-snapshot && git pull --ff-only && docker compose up -d --build && python3 -c "import urllib.request;print(urllib.request.urlopen('https://www.claredex.com/',timeout=10).read(200000).decode('utf-8')[-200000:] and 'ok')"`.
+- 배포 직후 첫 10분 실행에서 `wording` 줄이 60건씩 줄고, 08시 슬롯에 `digest` 글이 1건 나온다.
