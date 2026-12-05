@@ -4694,6 +4694,68 @@ def card_coverage(conn: sqlite3.Connection, days: int = 10) -> dict[str, Any]:
             "pct": round(with_card / total * 100, 1) if total else None}
 
 
+# 3회차 B-04: 전망성 상용구 — 이 문장이 남아 있으면 '확인할 것' 사실 문장으로 다시 쓴다.
+VAGUE_IMPACT_PATTERNS = ("영향을 줄 수 있습니다", "영향을 미칠 수 있습니다",
+                         "닿을 수 있습니다", "반응할 수 있습니다",
+                         "나타날 수 있습니다", "커질 수 있습니다")
+
+
+def _vague_impact_where() -> str:
+    clauses = " OR ".join("market_impact LIKE ?" for _ in VAGUE_IMPACT_PATTERNS)
+    return f"({clauses})"
+
+
+def _vague_impact_params() -> tuple[str, ...]:
+    return tuple(f"%{pattern}%" for pattern in VAGUE_IMPACT_PATTERNS)
+
+
+def latest_topic_post(conn: sqlite3.Connection, topic: str, days: int = 2) -> dict[str, Any] | None:
+    """최근 N일 안에 공개된 지정 주제의 가장 최근 글 — 아침 브리핑의 공시 요약 링크에 쓴다."""
+    since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
+    row = conn.execute(
+        "SELECT * FROM posts"
+        " WHERE COALESCE(topic, '') = ? AND COALESCE(status, 'published') = 'published'"
+        "   AND COALESCE(published_at, verified_at) >= ?"
+        " ORDER BY COALESCE(published_at, verified_at) DESC, id DESC LIMIT 1",
+        (str(topic), since),
+    ).fetchone()
+    return row_to_post(row) if row else None
+
+
+def vague_impact_candidates(conn: sqlite3.Connection, limit: int = 60) -> list[dict[str, Any]]:
+    """'영향을 줄 수 있습니다' 상용구가 남은 공개 글 — 확인 항목으로 바꿀 대상(3회차).
+
+    카드가 있는 글은 카드의 확인 항목으로, 없는 글은 제목·출처·접수 시각만으로 다시 쓴다.
+    이미 카드 확인 항목으로 쓰인 글은 문장에 상용구가 없으므로 대상에서 빠진다.
+    """
+    rows = conn.execute(
+        "SELECT * FROM posts"
+        f" WHERE COALESCE(status, 'published') = 'published' AND {_vague_impact_where()}"
+        " ORDER BY COALESCE(published_at, verified_at) DESC, id DESC LIMIT ?",
+        (*_vague_impact_params(), max(1, min(int(limit), 200))),
+    ).fetchall()
+    return [row_to_post(row) for row in rows]
+
+
+def apply_impact_wording(conn: sqlite3.Connection, post_id: int, text: str) -> bool:
+    """바뀐 확인 항목 한 줄을 쓴다. 그 사이 운영자가 고쳤으면 상용구가 없어 덮어쓰지 않는다."""
+    cur = conn.execute(
+        f"UPDATE posts SET market_impact = ? WHERE id = ? AND {_vague_impact_where()}",
+        (str(text or ""), int(post_id), *_vague_impact_params()),
+    )
+    conn.commit()
+    return bool(cur.rowcount)
+
+
+def vague_impact_count(conn: sqlite3.Connection) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM posts"
+        f" WHERE COALESCE(status, 'published') = 'published' AND {_vague_impact_where()}",
+        _vague_impact_params(),
+    ).fetchone()
+    return int(row["n"] or 0) if row else 0
+
+
 def upsert_metric_daily(conn: sqlite3.Connection, metric: str, date_kst: str, value: float,
                         source: str | None = None) -> None:
     conn.execute(

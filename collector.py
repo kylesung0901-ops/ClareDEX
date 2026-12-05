@@ -2275,6 +2275,19 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         source_status["cards"] = f"fail: {exc}"
         log(f"[카드 백필] 실패: {exc}")
 
+    # 문구 교체(3회차) — 배포 전 글에 남은 '영향을 줄 수 있습니다' 상용구를 확인 항목으로 바꾼다.
+    # 10분마다 60건씩, 글에 남은 값만 쓴다(없는 수치를 만들지 않는다).
+    try:
+        wording = rewrite_vague_impact(conn)
+        if wording["checked"]:
+            source_status["wording"] = (f"rewritten {wording['rewritten']} / checked {wording['checked']}"
+                                        f" · skip {wording['skipped']} · left {wording['left']}")
+        elif wording["left"]:
+            source_status["wording"] = f"left {wording['left']} · wait (다음 실행 재시도)"
+    except Exception as exc:  # noqa: BLE001 — 문구 교체 실패가 수집·발행을 막지 않는다
+        source_status["wording"] = f"fail: {exc}"
+        log(f"[문구 교체] 실패: {exc}")
+
     # 공유 카드(OG) 신선도 — 백필·단계 갱신으로 제목·결론·수치가 바뀐 글만 다시 그린다.
     # 배포 직후에는 기존 카드가 모두 옛 디자인이므로 10분마다 12장씩 새 카드로 바뀐다.
     try:
@@ -2359,6 +2372,23 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
             source_status["sns"] = f"fail: {exc}"
             log(f"[sns] 실패: {exc}")
 
+    # 아침 국내 공시 요약(3회차 B-17) — 06~11시 슬롯에 하루 1건. 급속보가 아니라 요약이므로
+    # 웹 푸시·SNS 발행 뒤에 만든다(푸시·SNS 로 나가지 않는다).
+    try:
+        import digest as digest_mod
+
+        digest_result = digest_mod.publish_due(conn)
+        source_status["digest"] = (
+            f"{digest_result.get('reason') or '-'}"
+            + (f" · {digest_result['day']} {digest_result['total']}건" if digest_result.get("day") else "")
+            + (f" · #{digest_result['post_id']}" if digest_result.get("post_id") and digest_result.get("created") else "")
+        )
+        if digest_result.get("created"):
+            log(f"[공시 요약] {digest_result['day']} {digest_result['total']}건 → #{digest_result['post_id']}")
+    except Exception as exc:  # noqa: BLE001 — 요약 실패가 수집을 막지 않는다
+        source_status["digest"] = f"fail: {exc}"
+        log(f"[공시 요약] 실패: {exc}")
+
     total = db.count_posts(conn)
     log("")
     log("=" * 72)
@@ -2380,6 +2410,43 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         "source_status": source_status,
         "market": market_payload,
     }
+
+
+def rewrite_vague_impact(conn, limit: int = 60) -> dict:
+    """'영향을 줄 수 있습니다' 상용구를 '확인할 것' 사실 문장으로 바꾼다(3회차 B-04).
+
+    새로 쓰는 글은 템플릿에서 이미 확인 항목을 쓰지만, 배포 전에 쌓인 글에는 전망성 상용구가
+    남아 있다. 글에 남은 제목·출처·접수 시각·카드로만 다시 쓰고(없는 수치를 만들지 않음),
+    수집기가 10분마다 limit 건씩 이어서 처리한다.
+    """
+    result: dict = {"checked": 0, "rewritten": 0, "skipped": 0, "failed": 0, "left": 0}
+    try:
+        candidates = db.vague_impact_candidates(conn, limit=limit)
+    except Exception as exc:  # noqa: BLE001 — 문구 교체 실패가 수집을 막지 않는다
+        result["failed"] += 1
+        log(f"[문구 교체] 대상 조회 실패: {exc}")
+        return result
+
+    for post in candidates:
+        result["checked"] += 1
+        try:
+            text = content.impact_check_line(post)
+        except Exception as exc:  # noqa: BLE001
+            result["failed"] += 1
+            log(f"[문구 교체] #{post.get('id')} 생성 실패: {exc}")
+            continue
+        if not text or "영향을 줄 수" in text:
+            result["skipped"] += 1
+            continue
+        if db.apply_impact_wording(conn, int(post["id"]), text):
+            result["rewritten"] += 1
+        else:
+            result["skipped"] += 1
+    try:
+        result["left"] = db.vague_impact_count(conn)
+    except Exception:  # noqa: BLE001
+        result["left"] = -1
+    return result
 
 
 def backfill_cards(conn, limit: int = 5, days: int = 10) -> dict:

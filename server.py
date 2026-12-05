@@ -1609,6 +1609,32 @@ def _ssr_patch_pulse(html: str, ticker: dict) -> str:
     if now_bits:
         html = html.replace('id="alertBarNow">김프 · 공포탐욕 · 롱 비율 현재 수치<',
                             f'id="alertBarNow">지금 {" · ".join(now_bits)}<')
+
+    # 파생지표 3칸(김프·펀딩비·미결제약정)도 첫 HTML 에 실제 값으로 칠한다(3회차 B-08).
+    # 위 LIVE 바에 이미 있는 값을 아래 칸에서 '—/불러오는 중'으로 보이게 두지 않는다.
+    def stamp(item: dict) -> str:
+        as_of = str((item or {}).get("as_of") or "")
+        return (f" · {_ssr_mdhm(as_of)} KST" if as_of else "")
+
+    cells = {
+        # (지표 키, 기본 설명, 출처를 덧붙일지) — 김프는 기본 설명이 이미 계산식이라 출처를 겹치지 않는다.
+        "derivKimp": ("kimchi_premium", "업비트 ÷ 해외 환산", False),
+        "derivFunding": ("funding_rate", "8시간 정산", True),
+        "derivOi": ("open_interest", "BTC 수량", True),
+    }
+    for cell_id, (key, base, with_source) in cells.items():
+        item = items.get(key) or {}
+        display = str(item.get("display") or "").strip()
+        if not display:
+            continue
+        html = html.replace(f'id="{cell_id}">—<', f'id="{cell_id}">{_ssr_esc(display)}<')
+        source = str(item.get("source") or "").strip() if with_source else ""
+        bits = [base] + ([source] if source else [])
+        meta = " · ".join(bits) + stamp(item)
+        if (ticker or {}).get("stale"):
+            meta += " · 지연"
+        html = html.replace(f'id="{cell_id}Meta">{_ssr_esc(base)} · 불러오는 중<',
+                            f'id="{cell_id}Meta">{_ssr_esc(meta)}<')
     return html
 
 

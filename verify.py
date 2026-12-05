@@ -47,6 +47,8 @@ import naver_drafts  # noqa: E402
 import server  # noqa: E402
 import thumbnail  # noqa: E402  (2회차 공유 카드 렌더·문장 선택)  (운영자 비밀번호·세션 규칙을 한 곳에서 가져온다)
 import collector  # noqa: E402  (공포탐욕 구간 이동 판정·상태 파일 검사)
+import digest  # noqa: E402  (3회차 아침 국내 공시 요약)
+import briefing  # noqa: E402  (3회차 브리핑의 공시 요약 칸)
 
 # 수집기 실행 테스트는 실제 네트워크 대신 스텁 단계로 검사한다 (작업 파일도 임시 경로)
 server.COLLECT_STATE_PATH = VERIFY_TMP / "collector_state.json"
@@ -831,6 +833,66 @@ def server_checks(port: int) -> None:
               and 'id="channelRows"' in console_src and "function renderChannelTable" in app_src,
               "어드민: 채널별 가입률 · 7일 재방문율 · Pro/문의 신호",
               f"7일 재방문 {analytics['revisit']['rate']}% · Pro 대기 {analytics['interest']['pro_waitlist']}건")
+        # --- 3회차 B-04: '영향을 줄 수 있습니다' → '확인할 것 — 원문 표의 ○○' 사실 문장
+        samples = [
+            content.dart_impact_line("테스트", "테스트 주요사항보고서(유상증자결정)", "코스닥"),
+            content.dart_impact_line("테스트", "테스트 전환사채권발행결정", "코스닥"),
+            content.dart_impact_line("테스트", "테스트 기타시장안내(관리종목지정우려종목)", "코스닥"),
+            content.impact_check_line({"source_name": "업비트·Binance·USD/KRW", "topic": "market-shock",
+                                       "title": "김치프리미엄 +3.28%"}),
+            content.impact_check_line({"source_name": "미 SEC EDGAR", "title": "아마존(AMZN), 8-K 수시공시 제출"}),
+        ]
+        banned_phrases = ("영향을 줄 수 있습니다", "영향을 미칠 수 있습니다", "닿을 수 있습니다",
+                          "반응할 수 있습니다", "나타날 수 있습니다", "커질 수 있습니다")
+        check(all("확인할 것" in line for line in samples)
+              and not any(p in line for line in samples for p in banned_phrases),
+              "3회차 문구: 전망 문장 대신 '확인할 것 — 원문 표의 ○○'", samples[0][:44])
+        check("확인 포인트" in index_src and "시장 영향" not in index_src,
+              "3회차 화면: '시장 영향' 라벨을 '확인 포인트'로 교체")
+
+        # --- 3회차 B-17: 직전 영업일 국내 공시 요약 (하루 1장 · 08시 슬롯 · 카드 게이트)
+        sample_summary = {"day": "2026-12-04", "total": 23, "groups": [
+            {"kind": "supply", "label": digest.TYPE_LABELS["supply"], "count": 12,
+             "companies": [("서한", "45.0억원"), ("두산", None)], "minute_start": "07:34",
+             "minute_end": "17:03", "meaning": digest.TYPE_MEANINGS["supply"]},
+            {"kind": "rights", "label": digest.TYPE_LABELS["rights"], "count": 5,
+             "companies": [("서울전자통신", "8,094,713주")], "minute_start": "10:55",
+             "minute_end": "18:20", "meaning": digest.TYPE_MEANINGS["rights"]},
+            {"kind": "other", "label": digest.TYPE_LABELS["other"], "count": 6,
+             "companies": [("KB금융", None)], "minute_start": "07:30",
+             "minute_end": "18:00", "meaning": digest.TYPE_MEANINGS["other"]},
+        ]}
+        digest_post = digest.build_post(sample_summary, config.iso_kst())
+        check(content.card_schema.gate(digest_post["card"], digest_post) == []
+              and "국내 공시" in digest_post["title"] and "23건" in digest_post["conclusion"]
+              and digest_post["topic"] == "daily-digest",
+              "3회차 공시 요약: 유형별 건수·회사명·금액 카드가 게이트를 통과",
+              digest_post["title"])
+        check(digest.due(config.now_kst().replace(hour=8, minute=0))
+              and not digest.due(config.now_kst().replace(hour=22, minute=0)),
+              "3회차 공시 요약: 06~11시 슬롯에만 발행")
+        with db.session() as conn:
+            brief = briefing.build_briefing(conn, now=config.now_kst())
+        check("digest" in brief, "3회차 브리핑: '국내 공시 요약' 칸을 응답에 포함")
+        brief_src = (config.PUBLIC_DIR / "briefing.html").read_text(encoding="utf-8")
+        check('id="digestCard"' in brief_src and "digest.permalink" in brief_src,
+              "3회차 브리핑: 요약 글 링크 블록(3초 결론 보기)")
+
+        # --- 3회차 B-08: 첫 HTML 에 김프·펀딩비·미결제약정 실제 값 (—/불러오는 중 제거)
+        ssr_ticker = {"generated_at": "2026-12-06T00:09:03+09:00", "stale": False,
+                      "values": {"kimchi_premium": 4.63, "long_pct": 70.7, "fear_greed": 9},
+                      "items": [{"key": "kimchi_premium", "display": "+4.63%",
+                                 "source": "업비트·Binance·USD/KRW", "as_of": "2026-12-06T00:09:07+09:00"},
+                                {"key": "funding_rate", "display": "+0.0083%",
+                                 "source": "Binance USDⓈ-M 선물", "as_of": "2026-12-06T00:09:04+09:00"},
+                                {"key": "open_interest", "display": "119,031 BTC",
+                                 "source": "Binance USDⓈ-M 선물", "as_of": "2026-12-06T00:09:02+09:00"}]}
+        ssr_html = server._ssr_patch_pulse(index_src, ssr_ticker)
+        check('id="derivKimp">+4.63%<' in ssr_html and 'id="derivFunding">+0.0083%<' in ssr_html
+              and 'id="derivOi">119,031 BTC<' in ssr_html
+              and 'id="derivFundingMeta">8시간 정산 · 불러오는 중' not in ssr_html,
+              "3회차 첫 화면: 파생지표 3칸을 첫 HTML 에 실제 값으로")
+
         ticker_pos = html.find('class="ticker"')
         hero_pos = html.find('class="hero"')
         featured_pos = html.find('id="featured"')
@@ -4391,14 +4453,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261205v62' in index_html and 'app.js?v=20261205v62' in index_html
-          and 'track.js?v=20261205v62' in index_html
-          and 'push.js?v=20261205v62' in index_html
-          and 'style.css?v=20261205v62' in signup_html
-          and 'track.js?v=20261205v62' in signup_html
-          and 'push.js?v=20261205v62' in signup_html
-          and 'admin.css?v=20261205v62' in admin_html_cache
-          and 'app.js?v=20261205v62' in admin_html_cache,
+    check('style.css?v=20261205v63' in index_html and 'app.js?v=20261205v63' in index_html
+          and 'track.js?v=20261205v63' in index_html
+          and 'push.js?v=20261205v63' in index_html
+          and 'style.css?v=20261205v63' in signup_html
+          and 'track.js?v=20261205v63' in signup_html
+          and 'push.js?v=20261205v63' in signup_html
+          and 'admin.css?v=20261205v63' in admin_html_cache
+          and 'app.js?v=20261205v63' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v61 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,

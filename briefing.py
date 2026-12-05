@@ -519,6 +519,25 @@ def _streak_badge(streak: int) -> str:
     return "시작" if streak == 0 else f"{streak}일"
 
 
+def _digest_block(conn, now: datetime) -> dict | None:
+    """아침 브리핑의 '어제 국내 공시 요약' 칸 — 하루 1장 요약 글(3회차 B-17)이 있을 때만."""
+    import db
+
+    post = db.latest_topic_post(conn, "daily-digest", days=2)
+    if not post:
+        return None
+    card = post.get("card") if isinstance(post.get("card"), dict) else {}
+    numbers = [str(n.get("label") or "") + " " + str(n.get("display") or "")
+               for n in (card.get("numbers") or [])[:3] if n.get("label")]
+    return {
+        "title": str(post.get("title") or ""),
+        "conclusion": str(post.get("conclusion") or ""),
+        "permalink": f"/p/{int(post['id'])}",
+        "numbers": [n.strip() for n in numbers if n.strip()],
+        "published_at": post.get("published_at"),
+    }
+
+
 def build_briefing(conn, *, user: dict | None = None, market: dict | None = None,
                    now: datetime | None = None) -> dict:
     """GET /api/briefing — 오늘 확인할 항목. 회원별 내용은 '내 관심자산' 칸에만 들어간다."""
@@ -564,6 +583,7 @@ def build_briefing(conn, *, user: dict | None = None, market: dict | None = None
             "items": [_post_brief(p) for p in overnight[:8]],
         },
         "today_events": today_events,
+        "digest": _digest_block(conn, now),
         "upcoming_events": _upcoming_events(now),
         "indicators": _indicator_block(market),
         "watch": _watch_block(conn, user, market, today_posts),

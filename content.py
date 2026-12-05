@@ -319,7 +319,8 @@ def card_checkpoint_line(card: dict) -> str:
         parts.append(" · ".join(derived[:2]))
     if points:
         parts.append("확인할 것: " + " / ".join(points[:2]))
-    return (parts[0] + (" " + parts[1] if len(parts) > 1 else "")) if parts else "원문 표의 숫자와 일정을 그대로 확인했습니다."
+    text = ". ".join(p.strip().rstrip(". ") for p in parts if p.strip())
+    return (text + ".") if text else "원문 표의 숫자와 일정을 그대로 확인했습니다."
 
 
 def with_card(post: dict, card: dict, level: str | None = None, dedupe: str | None = None) -> dict:
@@ -568,32 +569,132 @@ def dart_company_tags(corp: str) -> list[str]:
     return out
 
 
-def dart_impact_line(corp: str, report: str, market_label: str) -> str:
-    """공시 종류별 '그래서 무엇을 보면 되는지' 한 줄 — 원문에 없는 수치는 넣지 않는다."""
-    who = f"{corp}({market_label})" if market_label else corp
+# ---------------------------------------------------------------- 확인 항목 (3회차)
+# '영향을 줄 수 있습니다' 같은 전망 문장 대신, 원문에서 확인할 항목만 적는다.
+# (사용자 기준: 사실·수치는 원문에서만, 해석·전망은 쓰지 않는다)
+
+DART_EXT_LABELS = {
+    "risk": "감사의견·횡령·회생",
+    "manage": "관리종목·거래정지",
+    "supply": "단일판매·공급계약",
+    "rights": "유상증자",
+    "cb": "전환사채·신주인수권",
+    "buyback": "자기주식",
+    "bonus": "무상증자",
+    "earnings": "실적·잠정실적",
+    "control": "최대주주·주식등의 대량보유",
+    "other": "공시",
+}
+
+DART_EXT_CHECK = {
+    "risk": "감사의견 종류·지적 사항, 횡령·배임 금액, 회생 절차 일정(원문 표)",
+    "manage": "지정 사유·개선 기간·지정일(원문 표)",
+    "supply": "계약금액·계약 기간·최근 매출액 대비 비율(원문 표)",
+    "rights": "신주 수·발행가액·납입일·상장 예정일(원문 표)",
+    "cb": "권면총액·전환가액·전환 청구기간·납입일(원문 표)",
+    "buyback": "취득·소각 수량, 취득 기간, 소각 예정일(원문 표)",
+    "bonus": "신주 수·발행 기준일·상장 예정일(원문 표)",
+    "earnings": "매출·영업이익·순이익과 직전 분기·전년 동기 비교(원문 표)",
+    "control": "지분율·변동 사유·거래 일정(원문 표)",
+    "other": "공시 유형·접수 시각·첨부 서류(원문)",
+}
+
+
+def dart_type_ext(report: str) -> str:
+    """공시명 → 확인 항목·요약 카드에 쓰는 유형 키(5유형 + 무상증자·실적·지분·기타)."""
     text = _clean(report)
-    if any(k in text for k in ("상장폐지", "관리종목", "감사의견", "횡령", "배임", "회생절차", "파산")):
-        return (f"{who}의 상장 유지·거래정지와 관련된 공시로, 해당 종목의 거래 가능성과 "
-                f"같은 시장 종목 수급에 영향을 줄 수 있습니다.")
-    if any(k in text for k in ("자기주식", "주식소각", "주식 소각", "소각결정")):
-        return (f"{who}의 자기주식 취득·소각 공시로, 유통 주식 수 변화가 주당 가치와 "
-                f"수급에 영향을 줄 수 있습니다.")
-    if any(k in text for k in ("유상증자", "무상증자", "전환사채", "신주인수권", "교환사채")):
-        return (f"{who}의 자본 조달·주식 발행 공시로, 주식 희석과 조달 자금의 사용처가 "
-                f"수급과 주가에 영향을 줄 수 있습니다.")
+    if any(k in text for k in ("감사의견", "횡령", "배임", "회생절차", "파산")):
+        return "risk"
+    if any(k in text for k in ("관리종목", "거래정지", "불성실공시", "상장폐지", "매매거래정지")):
+        return "manage"
     if any(k in text for k in ("단일판매", "공급계약")):
-        return (f"{who}의 단일판매·공급계약 공시로, 계약 규모가 향후 매출 추정과 "
-                f"해당 업종 수급에 영향을 줄 수 있습니다.")
-    if "잠정" in text:
-        return (f"{who}의 잠정 실적 공시로, 공개된 매출·영업이익이 시장 기대와 비교되며 "
-                f"주가에 직접 영향을 줄 수 있습니다.")
-    if any(k in text for k in ("영업양수", "영업양도", "합병", "분할")):
-        return (f"{who}의 사업 구조 변경 공시로, 매출 구성과 지배구조 변화가 "
-                f"밸류에이션 가정에 영향을 줄 수 있습니다.")
-    if "최대주주" in text:
-        return (f"{who}의 최대주주·지분 변동 공시로, 지배구조와 오버행(잠재 매도 물량) "
-                f"해석에 영향을 줄 수 있습니다.")
-    return (f"{who}의 공시로, 해당 종목과 같은 업종 수급에 영향을 줄 수 있습니다.")
+        return "supply"
+    if "무상증자" in text:
+        return "bonus"
+    if "유상증자" in text:
+        return "rights"
+    if any(k in text for k in ("전환사채", "신주인수권부사채", "교환사채")):
+        return "cb"
+    if any(k in text for k in ("자기주식", "자사주", "주식소각", "주식 소각")):
+        return "buyback"
+    if any(k in text for k in ("잠정실적", "영업(잠정)", "실적공시")):
+        return "earnings"
+    if any(k in text for k in ("최대주주", "주식등의대량보유", "주식등의 대량보유",
+                               "합병", "분할", "영업양수", "영업양도")):
+        return "control"
+    return "other"
+
+
+def dart_impact_line(corp: str, report: str, market_label: str) -> str:
+    """공시 유형별 '원문에서 확인할 항목' 한 줄 — 전망·영향 표현 없이 사실만 적는다."""
+    who = f"{corp}({market_label})" if market_label else corp
+    kind = dart_type_ext(report)
+    label = DART_EXT_LABELS.get(kind, "")
+    check = DART_EXT_CHECK.get(kind) or DART_EXT_CHECK["other"]
+    head = f"{who} {label} 공시" if label and label != "공시" else f"{who} 공시"
+    return f"{head}. 확인할 것 — {check}."
+
+
+def impact_check_line(post: dict) -> str | None:
+    """이미 저장된 글의 '영향을 줄 수 있습니다' 문장을 사실 확인 항목으로 바꾼다.
+
+    원문 본문은 저장돼 있지 않으므로 제목·출처·접수 시각처럼 글에 남은 값만 쓴다
+    (없는 수치를 만들지 않는다). 카드가 있는 글은 카드의 확인 항목을 그대로 쓴다.
+    """
+    source = _clean(post.get("source_name"))
+    title = _clean(post.get("title"))
+    topic = _clean(post.get("topic"))
+    card = post.get("card") if isinstance(post.get("card"), dict) else None
+    if card and (card.get("next_checkpoints") or card.get("numbers")):
+        return card_checkpoint_line(card)
+
+    tags = [str(t) for t in (post.get("tags") or []) if str(t).strip()]
+    corp = _clean((post.get("affected_assets") or [None])[0]) or (tags[0] if tags else "")
+
+    if "DART" in source:
+        market_label = ""
+        for candidate in ("코스피", "코스닥", "코넥스"):
+            if candidate in tags:
+                market_label = candidate
+                break
+        return dart_impact_line(corp or title, title, market_label)
+
+    if topic == "market-shock":
+        if "공포탐욕" in title or "공포탐욕" in source:
+            return ("Alternative.me 공포탐욕지수 원문. 확인할 것 — 지수 산정 항목별 값, "
+                    "최근 7일 추세, 김치프리미엄 변화.")
+        if "김치프리미엄" in title:
+            return ("김치프리미엄은 업비트 BTC 원화가 ÷ (BTC/USD × USD/KRW) − 1로 계산한 값. "
+                    "확인할 것 — 거래소 간 가격 차, USD/KRW, 역송금 물량.")
+        return ("업비트·Binance 시세 관측값. 확인할 것 — 전일 종가 대비 변동, "
+                "저가·고가 대비 현재가, 다음 ±5% 단계.")
+
+    if "SEC" in source:
+        form = "8-K"
+        for candidate in ("10-K", "10-Q", "8-K"):
+            if candidate in title.upper():
+                form = candidate
+                break
+        return f"미 SEC {form} 제출. 확인할 것 — {SEC_CHECK.get(form, SEC_CHECK['default'])}."
+
+    if "연방준비제도" in source or "Fed" in source or "연준" in source:
+        return f"연준 공식 자료. 확인할 것 — {FED_CHECK['general-macro']}."
+
+    if source in EXCHANGE_NAMES.values() or any(k in source for k in ("빗썸", "업비트", "바이낸스")):
+        kind = exchange_notice_kind(title, "") or "general"
+        label = EXCHANGE_KIND_LABELS.get(kind, "거래소 공지")
+        check = EXCHANGE_CHECK.get(kind) or EXCHANGE_CHECK["general"]
+        return f"{source} {label}. 확인할 것 — {check}."
+
+    for keyword, check in MACRO_CHECK:
+        if keyword in source:
+            return f"{source} 발표. 확인할 것 — {check}."
+
+    time_label = _clean(post.get("published_at"))[:16].replace("T", " ")
+    check = "원문 수치와 기준 시각"
+    if time_label:
+        check += f"(접수 {time_label} KST)"
+    return f"{source or '공식 원문'} 발표. 확인할 것 — {check}."
 
 
 # 공시 원문 표에서 사건을 보여 주는 값 — 큰 금액·주식수·비율.
@@ -698,48 +799,20 @@ FED_RULES: list[tuple[str, list[str], str, str]] = [
     ("appointment", ["appoint", "names new"], "연준, 인사 발표", "general-macro"),
 ]
 
-FED_IMPACT = {
-    "fomc-minutes": (
-        "금리 경로를 가늠하는 문구가 담기는 문서로, 달러·미 국채 10년물 금리·나스닥 성장주·비트코인의 "
-        "할인율 가정에 직접 영향을 줄 수 있습니다. 위원별 금리 전망 표현의 변화가 확인 포인트입니다."
-    ),
-    "fomc-statement": (
-        "정책금리 결정과 성명 문구가 함께 나오는 발표로, 달러·미 국채금리·나스닥·비트코인의 "
-        "할인율 가정이 이 문구에 반응할 수 있습니다. 금리 결정과 향후 경로 문구를 함께 봐야 합니다."
-    ),
-    "enforcement": (
-        "특정 금융기관에 대한 제재·시정조치로, 그 기관과 같은 업권(은행·지주)의 규제 비용 인식에 "
-        "영향을 줄 수 있습니다. 제재 대상과 사유가 원문에 적힌 그대로인지가 확인 포인트입니다."
-    ),
-    "survey": (
-        "은행의 유동성·자금 관리 행태를 보여주는 조사로, 단기 자금시장(SOFR·단기 국채)과 "
-        "지급준비금 해석의 참고 자료가 됩니다. 은행·금융주 투자 심리에 간접적으로 닿을 수 있습니다."
-    ),
-    "payments": (
-        "지급결제·수수료 제도 관련 발표로, 은행·핀테크·결제대행 업권의 비용 구조에 "
-        "영향을 줄 수 있습니다. 적용 시점과 대상 기관이 확인 포인트입니다."
-    ),
-    "regulation": (
-        "금융규제 방향과 적용 시점을 담은 발표로, 은행·금융지주·핀테크의 자본 비용과 "
-        "밸류에이션 가정에 영향을 줄 수 있습니다. 최종규칙인지 제안 단계인지가 핵심입니다."
-    ),
-    "general-macro": (
-        "연준이 공개한 공식 자료로, 달러·금리·위험자산 심리에 닿을 수 있습니다. "
-        "다만 발표 유형(규제·조사·지급결제·행사)에 따라 시장 파급력이 크게 달라집니다."
-    ),
-    "discount-rate-minutes": (
-        "지역연준이 권고한 할인율(discount rate) 결정을 담은 의사록으로, 연준의 유동성 공급 창구 "
-        "금리 운용을 보여줍니다. 단기 자금시장과 은행 조달 비용 해석의 참고 자료입니다."
-    ),
-    "loan-thresholds": (
-        "소비자신용·리스 거래에 규제가 적용되는 기준 금액을 정하는 행정적 발표로, "
-        "카드·캐피탈·은행 소비자금융의 실무 기준에 닿습니다. 주가·금리 방향에 대한 직접 영향은 제한적입니다."
-    ),
-    "appraisal-exemption": (
-        "고가 주택담보대출의 감정평가 요건을 면제하는 소액 대출 기준을 정하는 발표로, "
-        "모기지·주택담보대출 업권의 실무 기준에 닿습니다. 주가·금리 방향에 대한 직접 영향은 제한적입니다."
-    ),
+FED_CHECK = {
+    "fomc-minutes": "위원별 금리 전망 표현, 정책금리 경로 문구",
+    "fomc-statement": "정책금리 결정, 향후 경로 문구",
+    "enforcement": "제재 대상 기관, 사유, 부과된 조치",
+    "survey": "응답 항목별 수치, 조사 기준 분기",
+    "payments": "적용 시점, 대상 기관, 수수료 항목",
+    "regulation": "적용 대상, 시행 시점, 최종규칙·제안 단계 구분",
+    "general-macro": "발표 유형, 원문 수치, 기준 시각",
+    "discount-rate-minutes": "지역연준별 권고 할인율과 표결",
+    "loan-thresholds": "기준 금액, 적용 시점",
+    "appraisal-exemption": "면제 기준 금액, 적용 시점",
 }
+
+FED_IMPACT = FED_CHECK  # 이전 이름 유지(다른 모듈 참조용) — 값은 확인 항목이다
 
 # 요약 3번째 줄: 문서 유형별로 '원문에서 무엇을 확인해야 하는지'를 구체적으로 적는다.
 # ("세부 내용과 수치는 원문에서 확인하세요" 같은 반복 안내문은 쓰지 않는다)
@@ -848,8 +921,8 @@ def fed_post(item: dict, verified_at: str, source_text: str = "") -> dict:
         "source_hash": sha256_url(item["link"]),
         "verified_at": verified_at,
         "market_impact": (
-            f"{' · '.join(assets)}에 영향을 줄 수 있습니다. "
-            + FED_IMPACT.get(topic, FED_IMPACT["general-macro"])
+            f"{' · '.join(assets)} 관련 연준 발표. "
+            + f"확인할 것 — {FED_CHECK.get(topic, FED_CHECK['general-macro'])}."
         ),
         "tags": _fed_tags(topic),
         "published_at": published_iso,
@@ -931,16 +1004,26 @@ FORM8K_ITEMS = {
     "9.01": "재무제표 및 첨부서류",
 }
 
-SEC_IMPACT = {
-    "2.02": "실적 관련 수시공시로, 공개된 매출·이익이 시장 기대와 비교되며 주가에 직접 영향을 줄 수 있습니다.",
-    "5.02": "경영진 변동 공시로, 전략의 연속성에 대한 시장 판단에 영향을 줄 수 있습니다.",
-    "1.01": "주요 계약 공시로, 향후 매출과 비용 구조 해석에 영향을 줄 수 있습니다.",
-    "2.03": "자금조달 관련 공시로, 재무구조와 이자비용 해석에 영향을 줄 수 있습니다.",
-    "7.01": "기업이 자발적으로 공개한 정보로, 해당 종목과 동종 업종 심리에 영향을 줄 수 있습니다.",
-    "8.01": "기업이 공개한 주요 사항으로, 해당 종목의 수급에 영향을 줄 수 있습니다.",
-    "10-Q": "분기 실적과 재무 상태를 보여주는 정기 보고서로, 직전 분기 대비 변화가 주가에 영향을 줄 수 있습니다.",
-    "10-K": "연간 사업 구조와 위험 요인을 담은 보고서로, 중장기 밸류에이션 가정에 영향을 줄 수 있습니다.",
+# SEC 서식·8-K 항목별 '원문에서 확인할 항목' — 전망 문장 없이 사실만.
+SEC_CHECK = {
+    "2.02": "실적 자료의 매출·이익 수치와 직전 분기·전년 동기 비교",
+    "1.01": "계약 상대·계약 기간·계약 금액",
+    "2.01": "거래 대상·거래 금액·손익 반영 시점",
+    "2.03": "조달 금액·금리·만기",
+    "3.01": "통지 사유·시정 기간",
+    "4.02": "재작성 대상 기간·사유",
+    "5.01": "새 최대주주·지분율",
+    "5.02": "선임·사임 인물과 사유",
+    "7.01": "공개 경로·공개 내용",
+    "8.01": "사건의 성격·규모",
+    "9.01": "첨부된 재무제표·전시자료",
+    "10-Q": "매출·영업이익·현금흐름의 직전 분기 대비 변화",
+    "10-K": "부문별 매출과 위험 요인 문구의 전년 대비 변화",
+    "default": "신고 항목·첨부 서류·접수 시각",
 }
+
+# 이전 이름은 다른 모듈·검증 스크립트가 참조할 수 있어 남긴다(값은 확인 항목으로 교체).
+SEC_IMPACT = SEC_CHECK
 
 # 요약 3번째 줄: 서식·항목별로 '원문에서 무엇을 확인해야 하는지'를 구체적으로 적는다.
 SEC_DETAIL = {
@@ -1021,9 +1104,8 @@ def sec_post(company: dict, filing: dict, verified_at: str, source_text: str = "
         "source_hash": sha256_url(filing.get("index_url") or sec_index_url(company["cik"], filing["accessionNumber"])),
         "verified_at": verified_at,
         "market_impact": (
-            f"{name_ko}({company['ticker']}){subject_particle(name_ko)} {sector_phrase}으로, 이 공시가 같은 업종 종목과 "
-            f"나스닥 성장주 수급에 영향을 줄 수 있습니다. "
-            + SEC_IMPACT.get(impact_key, SEC_IMPACT.get(form, "개별 기업 공시로, 해당 종목과 동종 업종 심리에 영향을 줄 수 있습니다."))
+            f"{name_ko}({company['ticker']}) {form} 제출. "
+            f"확인할 것 — {SEC_CHECK.get(impact_key, SEC_CHECK.get(form, SEC_CHECK['default']))}."
         ),
         "tags": list(dict.fromkeys([company["ticker"], "나스닥", "미국주식", sector, "공시"])),
         "published_at": config.iso_kst(published) if published else None,
@@ -1130,6 +1212,27 @@ EXCHANGE_KIND_LABELS = {
     "maintenance": "점검·서비스 중단",
     "trading_warning": "거래 유의 종목",
     "general": "거래소 공지",
+}
+
+# 거래소 공지 유형별 '원문에서 확인할 항목' — 영향·전망 표현 대신 사실만.
+# 공식 거시 발표처별 '원문에서 확인할 항목' — 전망 대신 원문 구성만 적는다.
+MACRO_CHECK: tuple[tuple[str, str], ...] = (
+    ("한국은행", "기준금리·물가·금융안정 판단 문구, 적용 시점"),
+    ("경제분석국", "GDP·PCE 수치, 직전 발표 대비 수정 폭, 기준 기간"),
+    ("BEA", "GDP·PCE 수치, 직전 발표 대비 수정 폭, 기준 기간"),
+    ("노동통계국", "발표 수치, 직전 발표 대비 변화, 기준 기간"),
+    ("노동부", "지표 수치, 직전 발표 대비 변화, 기준 기간"),
+    ("증권거래위원회", "적용 대상, 시행 시점, 제안·최종규칙 구분"),
+)
+
+EXCHANGE_CHECK = {
+    "listing": "상장·거래 개시 시각, 거래 유의 사항",
+    "delisting": "거래지원 종료 시각, 출금 마감 시각",
+    "deposit_withdrawal": "입출금 중단·재개 시각, 대상 네트워크",
+    "network_upgrade": "입출금 중단 시각·재개 시각, 대상 네트워크",
+    "maintenance": "점검 시작·정상화 시각",
+    "trading_warning": "지정 사유, 지정 기간",
+    "general": "공지 시각, 대상 자산, 적용 시점",
 }
 
 # 순서가 중요하다 — 상장폐지 → 유의 종목 → 상장 → 네트워크 → 점검 → 입출금 순으로 먼저 맞는 것을 고른다.
@@ -1266,21 +1369,9 @@ def exchange_notice_post(item: dict, verified_at: str, source_text: str = "") ->
     }
     conclusion = f"{head} {tails.get(kind, tails['general'])}"
 
-    impacts = {
-        "listing": (f"{asset_label}의 신규 거래 개시로 유동성과 가격 발견에 영향을 줄 수 있고, "
-                    f"같은 섹터 자산의 수급에도 영향을 줄 수 있습니다."),
-        "delisting": (f"{asset_label}의 거래지원 종료로 보유자의 매도·출금 경로와 가격에 "
-                      f"영향을 줄 수 있습니다."),
-        "deposit_withdrawal": (f"{asset_label} 입출금 제한으로 국내외 가격 차이와 단기 수급에 "
-                               f"영향을 줄 수 있습니다."),
-        "network_upgrade": (f"{asset_label} 입출금 일정 변동으로 단기 수급과 가격 괴리에 "
-                            f"영향을 줄 수 있습니다."),
-        "maintenance": (f"{asset_label} 거래·입출금 일시 중단으로 단기 주문과 수급에 "
-                        f"영향을 줄 수 있습니다."),
-        "trading_warning": (f"{asset_label}의 거래 유의 종목 지정으로 투자 경계가 높아져 "
-                            f"수급에 영향을 줄 수 있습니다."),
-    }
-    impact = impacts.get(kind) or f"{exchange_name}의 공지로, 관련 자산 수급에 영향을 줄 수 있습니다."
+    subject = f"{asset_label} " if asset_label else ""
+    impact = (f"{exchange_name} {subject}{EXCHANGE_KIND_LABELS.get(kind, '공지')}. "
+              f"확인할 것 — {EXCHANGE_CHECK.get(kind) or EXCHANGE_CHECK['general']}.")
     if not numbers and when:
         numbers = [f"공지 {config.fmt_kst(published, '%m/%d %H:%M')}"]
 
@@ -1340,8 +1431,7 @@ RSS_SOURCES: dict[str, dict] = {
             "발표문의 핵심 문장과 수치, 적용 시점이 원문에서 확인할 항목입니다."
         ),
         "impact": (
-            "한국은행 공식 발표로, 원화 환율·국고채 금리·코스피와 국내 크립토 시장 심리에 "
-            "영향을 줄 수 있습니다. 금리·물가 판단 문구의 변화가 확인 포인트입니다."
+            "한국은행 공식 발표. 확인할 것 — 기준금리 결정, 물가·금융안정 판단 문구, 적용 시점."
         ),
         "skip": ("채용", "입찰", "공모전", "경제교육", "언론보도해명"),
         "s_grade": ("통화정책방향", "기준금리", "금융통화위원회"),
@@ -1360,8 +1450,7 @@ RSS_SOURCES: dict[str, dict] = {
             "직전 발표 대비 수정 폭과 기준 기간이 원문에서 확인할 항목입니다."
         ),
         "impact": (
-            "미국 성장·물가 지표로, 달러·미 국채금리·나스닥 성장주의 할인율 가정과 비트코인 수급에 "
-            "영향을 줄 수 있습니다. 직전 발표 대비 수정 방향이 확인 포인트입니다."
+            "BEA 공식 발표. 확인할 것 — GDP·PCE 수치, 직전 발표 대비 수정 폭, 기준 기간."
         ),
         "skip": ("outdoor recreation", "arts and cultural", "marine economy", "travel and tourism",
                  "multinational enterprises", "direct investment", "international transactions"),
@@ -1382,8 +1471,7 @@ RSS_SOURCES: dict[str, dict] = {
             "직전 발표 대비 변화와 기준 기간이 원문에서 확인할 항목입니다."
         ),
         "impact": (
-            "미국 노동시장 지표로, 연준 금리 경로 기대와 달러·나스닥·비트코인 수급에 "
-            "영향을 줄 수 있습니다. 직전 발표 대비 방향이 확인 포인트입니다."
+            "미 노동부 공식 발표. 확인할 것 — 지표 수치, 직전 발표 대비 변화, 기준 기간."
         ),
         "skip": (),
         # 노동부 피드는 고용·물가·실업수당 지표만 받는다(나머지는 개별 사업장 단속 보도자료).
@@ -1405,8 +1493,7 @@ RSS_SOURCES: dict[str, dict] = {
             "적용 대상과 시행 시점, 제안 단계인지 최종규칙인지가 원문에서 확인할 항목입니다."
         ),
         "impact": (
-            "미 SEC의 규제·단속 발표로, 미국 증시와 크립토(가상자산) 업권의 규제 비용 인식에 "
-            "영향을 줄 수 있습니다. 적용 대상과 시행 시점이 확인 포인트입니다."
+            "미 SEC 보도자료. 확인할 것 — 적용 대상, 시행 시점, 제안·최종규칙 구분."
         ),
         "skip": ("advisory committee", "sunshine act", "roundtable"),
         "limit": 3,   # 영문 제목 그대로 싣는 피드라 한 번에 많이 올리지 않는다
@@ -1510,7 +1597,7 @@ def rss_post(source_key: str, item: dict, verified_at: str, source_text: str = "
         "source_url": link,
         "source_hash": sha256_url(link),
         "verified_at": verified_at,
-        "market_impact": (f"{' · '.join(assets)}에 영향을 줄 수 있습니다. " + src["impact"]),
+        "market_impact": ((f"관련 자산: {' · '.join(assets)}. " if assets else "") + src["impact"]),
         "tags": list(dict.fromkeys(src["tags"])),
         "published_at": published_iso,
         "topic": src["topic"],
@@ -1647,8 +1734,8 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
         ]
         assets = [f"{symbol}/KRW", "알트코인", "나스닥 성장주"]
         impact = (
-            f"{symbol} {rule['move']}은 국내 크립토 시장과 나스닥 성장주 심리에 동시에 닿을 수 있습니다. "
-            "알트코인 낙폭·상승 폭과 김치프리미엄 변화가 확인 포인트입니다."
+            f"업비트 {symbol}/KRW 시세 관측값. 확인할 것 — 전일 종가 대비 {observed:+.2f}%, "
+            "알트코인 낙폭, 김치프리미엄 변화."
         )
         tags = [symbol, rule["move"], "코인", "시세"]
     elif rule["kind"] == "kimp":
@@ -1673,8 +1760,8 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
         ]
         assets = ["BTC", "국내 크립토", "원화 수급"]
         impact = (
-            "국내외 가격 차이가 벌어지면 원화 수급과 차익거래(역송금) 움직임이 함께 나타날 수 있습니다. "
-            "업비트·해외 거래소 가격과 환율 변화가 확인 포인트입니다."
+            "업비트 BTC 원화가 ÷ (BTC/USD × USD/KRW) − 1로 계산한 값. "
+            "확인할 것 — 거래소 간 가격 차, USD/KRW, 역송금 물량."
         )
         tags = ["김치프리미엄", "BTC", "코인"] + (["역프리미엄"] if observed < 0 else [])
     else:  # 공포탐욕지수
@@ -1688,8 +1775,8 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
         numbers = [f"공포탐욕지수 {display}", f"기준 {int(rule['threshold'])} {bound} · 관측값 {int(observed)}"]
         assets = ["비트코인", "크립토 심리", "김치프리미엄"]
         impact = (
-            "시장 심리가 한쪽으로 쏠리면 변동성과 수급이 함께 커질 수 있습니다. "
-            "공포탐욕지수의 산정 방식과 최근 추세, 김치프리미엄 변화가 확인 포인트입니다."
+            "Alternative.me 공포탐욕지수 원문. 확인할 것 — 지수 산정 항목별 값, 최근 7일 추세, "
+            "김치프리미엄 변화."
         )
         tags = ["공포탐욕지수", "코인", "심리"]
 

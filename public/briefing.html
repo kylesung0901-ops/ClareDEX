@@ -23,8 +23,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261205v62">
-<script src="assets/track.js?v=20261205v62" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261205v63">
+<script src="assets/track.js?v=20261205v63" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
 </head>
 <body class="briefing-page">
@@ -102,6 +102,20 @@
     <ul class="brief-list" id="overnightList">
       <li class="brief-empty">확인 중입니다.</li>
     </ul>
+  </section>
+
+  <!-- 어제 국내 공시 요약 (하루 1장 · 08시 발행) -->
+  <section class="brief-card" id="digestCard" aria-labelledby="digestTitle" hidden>
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="digestTitle">국내 공시 요약</p>
+        <p class="brief-card-sub" id="digestSub">직전 영업일 DART 접수분을 유형별로 묶었습니다.</p>
+      </div>
+      <span class="brief-count" id="digestCount">—</span>
+    </div>
+    <p class="brief-digest-line" id="digestLine"></p>
+    <ul class="brief-list" id="digestList"></ul>
+    <a class="brief-link" id="digestLink" href="./" hidden>공시 요약 3초 결론 보기 →</a>
   </section>
 
   <!-- 오늘 일정 -->
@@ -349,6 +363,25 @@
         }
         list.appendChild(li);
       });
+    }
+
+    var digest = data.digest || null;
+    var digestCard = $("#digestCard");
+    if (digest && digest.title) {
+      digestCard.hidden = false;
+      $("#digestSub").textContent = "직전 영업일 DART 접수분" + (digest.published_at ? " · " + when(digest.published_at) + " 발행" : "");
+      $("#digestCount").textContent = (digest.numbers || []).length + "종";
+      $("#digestLine").textContent = digest.conclusion || digest.title;
+      var dlist = $("#digestList");
+      dlist.innerHTML = "";
+      (digest.numbers || []).forEach(function (line) {
+        dlist.appendChild(el("li", "brief-item", line));
+      });
+      var dlink = $("#digestLink");
+      dlink.href = digest.permalink || "./";
+      dlink.hidden = false;
+    } else {
+      digestCard.hidden = true;
     }
 
     var events = data.today_events || [];
