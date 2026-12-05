@@ -1871,6 +1871,11 @@
     $("#editorialStamp").textContent = today.updated_at ? `저장 ${fmtDate(today.updated_at)}` : "저장된 문구";
 
     const preview = $("#editorialPreview");
+    // 히어로 메인 카피는 줄바꿈(\n)마다 한 줄 — 첫 화면과 같은 3줄로 미리보기를 그린다(PR #69).
+    const heroLines = String(hero.main || "").split(/\r?\n/).map((ln) => ln.trim()).filter(Boolean);
+    const heroPreview = heroLines.length
+      ? heroLines.map(esc).join("<br>")
+      : '<span class="muted">기본 3줄 문구</span>';
     const cardTitle = today.enabled && today.title ? today.title : (d.suggest && d.suggest.title) || "오늘 확인된 공식 원문";
     const cardBody = today.enabled && (today.conclusion || today.assets)
       ? [today.conclusion, today.assets].filter(Boolean).join(" ")
@@ -1881,7 +1886,7 @@
     preview.innerHTML = `
       <div class="preview-hero">
         <span class="preview-eyebrow">OFFICIAL BREAKING</span>
-        <h3>${esc(hero.main || "")}</h3>
+        <h3>${heroPreview}</h3>
         <p>${esc(hero.sub || "")}</p>
         <span class="preview-cta">내 종목 S등급 푸시 받기 →</span>
       </div>
