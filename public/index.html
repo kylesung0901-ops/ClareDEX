@@ -33,12 +33,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261205v61">
-<script src="assets/track.js?v=20261205v61" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261205v62">
+<script src="assets/track.js?v=20261205v62" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261205v61" defer></script>
+<script src="assets/push.js?v=20261205v62" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
-<script src="assets/app.js?v=20261205v61" defer></script>
+<script src="assets/app.js?v=20261205v62" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -2290,7 +2290,7 @@
       ? `나머지 숫자 ${nums.lockedCount}개와 계산 근거가 더 있습니다. 휴대폰 인증 한 번이면 계속 무료로 열립니다.` : "");
     const gate = (!member && nums.lockedCount)
       ? `<div class="card-gate" data-gate="unlock_numbers"><p class="card-gate-text">${esc(unlockTeaser)}</p>`
-        + `<a class="btn btn-gold btn-sm card-gate-cta" data-cta="unlock_numbers" href="signup.html?cta_id=unlock_numbers">무료로 전체 보기</a></div>`
+        + `<a class="btn btn-gold btn-sm card-gate-cta" data-cta="unlock_numbers" href="signup.html?cta_id=unlock_numbers${nextParam(post)}">무료로 전체 보기</a></div>`
       : "";
     const numbersHtml = nums.items.length
       ? `<section class="dcard-sec"><h3>숫자 해석</h3><table class="dcard-table"><thead><tr><th>항목</th><th>실제</th><th>비교</th><th>계산값</th></tr></thead><tbody>${rows}</tbody></table>${gate}</section>`
@@ -2335,7 +2335,7 @@
       watchHtml = member
         ? `<div class="dcard-watch"><button class="btn btn-quiet btn-sm" type="button" data-detail-watch="${esc(asset.symbol)}" aria-pressed="false">⭐ ${esc(asset.name || asset.symbol)} 관심종목 알림 켜기</button><span class="dcard-note">밤사이 공시는 아침 8시 한 장으로</span></div>`
         : `<div class="dcard-watch"><p class="card-gate-text">${esc((asset.name || asset.symbol) + "에 새 공시가 뜨면 바로 알려 드릴까요? 밤사이 공시는 아침 8시에 한 장으로 모아 드립니다.")}</p>`
-          + `<a class="btn btn-gold btn-sm" data-cta="click_watch_star" href="signup.html?cta_id=watch_star&watch=${encodeURIComponent(asset.symbol)}">이 종목 알림 켜기</a></div>`;
+          + `<a class="btn btn-gold btn-sm" data-cta="click_watch_star" href="signup.html?cta_id=watch_star&watch=${encodeURIComponent(asset.symbol)}${nextParam(post)}">이 종목 알림 켜기</a></div>`;
     }
 
     /* 급변 글(코인) 결핍형 문구 — 지금 값은 제목의 부호 있는 %에서만 읽는다(없으면 숫자를 만들지 않는다). */
@@ -2344,7 +2344,7 @@
       const m = String(post.title || "").match(/[+-]\d+(?:\.\d+)?%/);
       const pct = m ? m[0] : "";
       changeHtml = `<div class="card-gate" data-gate="unlock_change"><p class="card-gate-text">${esc((pct ? "지금 " + pct + ". " : "") + "펀딩비·미결제약정·김프가 같이 어떻게 바뀌었는지 한 화면에.")}</p>`
-        + `<a class="btn btn-gold btn-sm" data-cta="unlock_change" href="signup.html?cta_id=unlock_change">실시간 지표 알림 켜기</a></div>`;
+        + `<a class="btn btn-gold btn-sm" data-cta="unlock_change" href="signup.html?cta_id=unlock_change${nextParam(post)}">실시간 지표 알림 켜기</a></div>`;
     }
 
     box.innerHTML = changeHtml + numbersHtml + historyHtml + nextHtml + watchHtml;
@@ -2364,14 +2364,14 @@
     if (gate) {
       const kind = gate.getAttribute("data-gate") || "unlock_numbers";
       try { window.ClareDEXTrack && window.ClareDEXTrack.postEvent(kind, DETAIL.post ? DETAIL.post.title : ""); } catch (err) { /* noop */ }
-      if (gate.tagName === "BUTTON") location.href = `signup.html?cta_id=${encodeURIComponent(kind)}`;
+      if (gate.tagName === "BUTTON") location.href = `signup.html?cta_id=${encodeURIComponent(kind)}${nextParam(DETAIL.post)}`;
       return;
     }
     const watchBtn = e.target.closest("[data-detail-watch]");
     if (watchBtn) {
       const symbol = watchBtn.getAttribute("data-detail-watch");
       try { window.ClareDEXTrack && window.ClareDEXTrack.postEvent("click_watch_star", symbol); } catch (err) { /* noop */ }
-      if (!isMember()) { location.href = `signup.html?cta_id=watch_star&watch=${encodeURIComponent(symbol)}`; return; }
+      if (!isMember()) { location.href = `signup.html?cta_id=watch_star&watch=${encodeURIComponent(symbol)}${nextParam(DETAIL.post)}`; return; }
       watchBtn.disabled = true;
       try {
         const res = await fetch("/api/me/watchlist/toggle", {
@@ -2473,7 +2473,7 @@
     $("#flowCard").classList.toggle("is-locked", DETAIL.locked);
     $("#flowLock").hidden = !DETAIL.locked;
     const watch = watchKeyForPost(post);
-    $("#flowCta").href = "signup.html?from=detail-s" + (watch ? `&watch=${encodeURIComponent(watch)}` : "");
+    $("#flowCta").href = "signup.html?from=detail-s" + (watch ? `&watch=${encodeURIComponent(watch)}` : "") + nextParam(post);
 
     $("#detailSource").textContent = `${post.source_grade || "공식 원문"} · 확인 시각 ${absTime(post.verified_at)} KST — 클레어덱스는 공식 원문에서 확인한 사실만 3초 요약으로 정리합니다.`;
 
@@ -2482,7 +2482,7 @@
     if (detailSignup) {
       const watchKey = watchKeyForPost(post);
       detailSignup.href = "signup.html?cta_id=detail_signup"
-        + (watchKey ? `&watch=${encodeURIComponent(watchKey)}` : "");
+        + (watchKey ? `&watch=${encodeURIComponent(watchKey)}` : "") + nextParam(post);
     }
 
     $("#commentList").textContent = "";
@@ -2526,12 +2526,32 @@
     return live ? `${location.origin}/p/${id}` : `${location.origin}${location.pathname}#post-${id}`;
   }
 
+  /* 글에서 가입으로 넘어갈 때 복귀 주소를 함께 보낸다 — 가입 뒤 그 속보로 돌아와 이어 본다. */
+  function nextParam(post) {
+    return post && post.id ? `&next=${encodeURIComponent("/p/" + post.id)}` : "";
+  }
+
+  /* 공유 링크에는 utm_source=share 를 붙인다 — 받은 사람이 어디로 왔는지 어드민에서 '직접 접속'과 나눈다.
+     정규 주소(canonical)는 그대로 두고, 공유할 때만 파라미터를 더한다. */
+  function shareUrl(post, medium) {
+    const base = postLink(post);
+    const live = /(^|\.)claredex\.com$/.test(location.hostname || "");
+    if (!live) return base;
+    try {
+      const u = new URL(base);
+      u.searchParams.set("utm_source", "share");
+      u.searchParams.set("utm_medium", medium || "copy");
+      u.searchParams.set("utm_campaign", "post_" + encodeURIComponent(post.id));
+      return u.toString();
+    } catch (e) { return base; }
+  }
+
   /* 공유 한 번 — 가능하면 기기의 공유 시트, 아니면 링크 복사. 누른 것 자체를 따로 센다. */
-  async function sharePost(post) {
+  async function sharePost(post, medium) {
     if (!post) return false;
-    const url = postLink(post);
+    const url = shareUrl(post, medium || (navigator.share ? "native" : "copy"));
     trackPost("post_share_click", post.title);
-    if (navigator.share) {
+    if (navigator.share && (!medium || medium === "native")) {
       try { await navigator.share({ title: post.title, url: url }); return true; }
       catch (e) { /* 사용자가 취소했거나 공유 시트가 없으면 복사로 */ }
     }
@@ -2570,7 +2590,7 @@
     shareBtn.addEventListener("click", async () => {
       const post = DETAIL.post;
       if (!post) return;
-      const url = postLink(post);
+      const url = shareUrl(post, navigator.share ? "native" : "copy");
       const ok = await sharePost(post);
       const label = $("#detailShareLabel");
       const hint = $("#detailShareHint");

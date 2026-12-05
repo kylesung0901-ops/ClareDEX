@@ -482,6 +482,7 @@
     })));
     renderDist($("#visitorCampaignDist"), (d.campaigns || []).map((x) => ({ name: x.name, count: x.visitors })));
     renderDist($("#visitorReferrerDist"), (d.referrers || []).map((x) => ({ name: x.name, count: x.visitors })));
+    renderChannelTable(d);
     renderDiagnostics(d.diagnostics || [], d);
     renderSignupSteps(d.signup_steps || [], d.gate || {});
     renderVisitorFacts(d);
@@ -649,6 +650,48 @@
   }
 
   /* 체류 · 유입 태그 · 게이트 전환을 한눈에 */
+  /* 2회차: 채널별 가입률·7일 재방문 + Pro/문의(매출 전 단계) 신호 */
+  function renderChannelTable(d) {
+    const body = $("#channelRows");
+    if (!body) return;
+    const rows = d.sources || [];
+    const revisit = d.revisit || {};
+    const interest = d.interest || {};
+    const meta = $("#visitorChannelMeta");
+    if (meta) {
+      meta.textContent = revisit.visitors
+        ? `7일 재방문 ${pct(revisit.rate)} (${num(revisit.returning)}/${num(revisit.visitors)}명) · 채널별 가입률`
+        : "아직 7일 재방문 기록이 없습니다 · 채널별 가입률";
+    }
+    const facts = $("#visitorInterestFacts");
+    if (facts) {
+      const items = [
+        ["Pro 대기 신청", `${num(interest.pro_waitlist)}명`, `Pro 버튼 클릭 ${num(interest.pro_clicks)}회`],
+        ["1:1 문의", `${num(interest.inquiry)}건`, `문의 클릭 ${num(interest.inquiry_clicks)}회`],
+        ["7일 재방문율", revisit.visitors ? pct(revisit.rate) : "—",
+          revisit.visitors ? `다시 온 사람 ${num(revisit.returning)}명 · ${num(revisit.visitors)}명 중` : "표본 없음"]
+      ].map(([label, value, sub]) => `<div class="diag-fact">
+        <span class="diag-fact-label">${esc(label)}</span>
+        <b class="diag-fact-value">${esc(value)}</b>
+        <span class="diag-fact-sub">${esc(sub)}</span>
+      </div>`).join("");
+      facts.innerHTML = items;
+    }
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="7" class="loading">이 기간에 기록된 방문 세션이 없습니다.</td></tr>';
+      return;
+    }
+    body.innerHTML = rows.map((r) => `<tr>
+      <td><b>${esc(r.channel || "—")}</b></td>
+      <td>${num(r.visitors)}</td>
+      <td>${num(r.sessions)}</td>
+      <td>${num(r.signups)}</td>
+      <td>${r.sessions ? pct(r.conversion) : "—"}</td>
+      <td>${num(r.returning_7d || 0)} / ${num(r.visitors_7d || 0)}</td>
+      <td>${r.visitors_7d ? pct(r.revisit_rate_7d) : "—"}</td>
+    </tr>`).join("");
+  }
+
   function renderVisitorFacts(d) {
     const box = $("#visitorFacts");
     if (!box) return;

@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261205v61">
+<link rel="stylesheet" href="admin.css?v=20261205v62">
 </head>
 <body>
 
@@ -209,6 +209,24 @@
         </div>
 
         <div class="kpi-grid kpi-grid-4" id="visitorKpis"></div>
+
+        <!-- 2회차: 유입경로별 가입률 · 7일 재방문 · Pro/문의(매출 전 단계) 신호를 한 표에서 -->
+        <div class="panel table-panel" id="visitorChannelPanel">
+          <div class="panel-head" style="padding:16px 16px 0;margin-bottom:8px">
+            <h3>채널별 가입률 · 7일 재방문</h3>
+            <span class="meta" id="visitorChannelMeta">채널별 방문자 → 가입 · 같은 채널 재방문(7일)</span>
+          </div>
+          <div class="diag-facts is-row" id="visitorInterestFacts" style="padding:0 16px 12px"></div>
+          <div class="table-scroll">
+            <table class="data">
+              <thead>
+                <tr><th>유입 채널</th><th>방문자</th><th>세션</th><th>가입(회원 세션)</th><th>가입률</th><th>7일 재방문</th><th>재방문율</th></tr>
+              </thead>
+              <tbody id="channelRows"><tr><td colspan="7" class="loading">채널 전환을 계산하는 중…</td></tr></tbody>
+            </table>
+          </div>
+          <p class="hint" style="padding:0 16px 14px">가입률 = 회원이 된 세션 ÷ 그 채널 세션. 재방문율 = 최근 7일 같은 채널에서 두 번 이상 온 방문자 ÷ 그 채널 방문자. 독자가 공유한 링크(utm_source=share)는 ‘링크 공유’로 따로 셉니다.</p>
+        </div>
 
         <!-- 🩺 자동 병목 진단 · 보완 처방: 숫자를 해석하지 않아도 약한 곳과 할 일이 먼저 보인다 -->
         <div class="panel diag-panel" id="visitorDiagnostics">
@@ -900,6 +918,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261205v61"></script>
+<script src="app.js?v=20261205v62"></script>
 </body>
 </html>

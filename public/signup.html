@@ -33,9 +33,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261205v61">
-<script src="assets/track.js?v=20261205v61" defer></script>
-<script src="assets/push.js?v=20261205v61" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261205v62">
+<script src="assets/track.js?v=20261205v62" defer></script>
+<script src="assets/push.js?v=20261205v62" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
 </head>
 <body>
@@ -250,6 +250,7 @@
         <div class="success-icon" aria-hidden="true">✓</div>
         <h2>비상벨이 켜졌습니다</h2>
         <p>가입이 완료되었습니다. 고른 자산에 S등급 급변이 확인되면 3초 결론을 푸시로 보내드립니다.</p>
+        <a class="btn btn-gold btn-block" id="returnToPost" href="/" hidden>보던 속보로 돌아가기 →</a>
         <div class="watch-summary" id="watchSummary"></div>
         <div class="alert-summary" id="alertSummary" hidden></div>
 
@@ -448,6 +449,19 @@
   function trackCta(name, label) {
     try { if (window.ClareDEXTrack && window.ClareDEXTrack.cta) window.ClareDEXTrack.cta(name, label || CTA_ID); } catch (e) { /* noop */ }
   }
+
+  /* 글 페이지에서 넘어온 복귀 주소(next) — 가입이 끝나면 그 속보로 돌아간다.
+     사이트 안 주소만 허용한다(//evil.com·http://…·줄바꿈은 버린다). */
+  const NEXT_URL = (function () {
+    try {
+      const raw = String(new URLSearchParams(location.search).get("next") || "").trim();
+      if (!raw || raw.length > 160) return "";
+      if (!raw.startsWith("/") || raw.startsWith("//")) return "";
+      if (/[\\\u0000-\u001f]/.test(raw)) return "";
+      if (raw.startsWith("/signup")) return "";
+      return raw;
+    } catch (e) { return ""; }
+  })();
 
   /* config.WATCHLIST_ASSETS 와 같은 목록 (수정 시 두 곳을 함께 바꾼다) */
   const ASSETS = [
@@ -1420,6 +1434,17 @@
            <p class="alert-summary-body"><b>${esc(alertLabel(rule))}</b><span>조건 도달 시 푸시 1건 · ${ALERT_COOLDOWN_MINUTES / 60}시간 쿨다운으로 중복 발송을 막습니다</span></p>`
         : `<p class="alert-summary-head">지표 조건 알림</p>
            <p class="alert-summary-body">이번 가입에서는 지표 조건 알림을 켜지 않았습니다. <a href="signup.html?alert=kimp_high">김프·공포탐욕·롱숏 지표 알림 설정 →</a></p>`;
+    }
+
+    /* 글에서 넘어온 방문이면 완료 화면 맨 위에 '보던 속보로 돌아가기'를 띄운다. */
+    const back = $("#returnToPost");
+    if (back) {
+      if (NEXT_URL) {
+        back.hidden = false;
+        back.setAttribute("href", NEXT_URL);
+      } else {
+        back.hidden = true;
+      }
     }
 
     const usingFallback = !EVENTS.length;

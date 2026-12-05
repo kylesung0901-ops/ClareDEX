@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -31,6 +32,7 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import config
 
@@ -2207,6 +2209,7 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
                                 importance=post["importance"], card=post["card"],
                                 tags=post["tags"], source_url=post.get("source_url"),
                                 published_at=post.get("published_at"))
+                            refresh_share_card(conn, int(existing["id"]))
                             log(f"[급변 속보] #{existing['id']} 단계 갱신 ±{old_stage}% → ±{stage}%")
                             continue
                         signal["history"] = coin_history(symbol, stage, rise=observed > 0)
@@ -2271,6 +2274,17 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     except Exception as exc:  # noqa: BLE001 — 백필 실패가 수집·발행을 막지 않는다
         source_status["cards"] = f"fail: {exc}"
         log(f"[카드 백필] 실패: {exc}")
+
+    # 공유 카드(OG) 신선도 — 백필·단계 갱신으로 제목·결론·수치가 바뀐 글만 다시 그린다.
+    # 배포 직후에는 기존 카드가 모두 옛 디자인이므로 10분마다 12장씩 새 카드로 바뀐다.
+    try:
+        cards = refresh_share_cards(conn, limit=40, days=14)
+        if cards["checked"]:
+            source_status["sharecards"] = (f"refreshed {cards['refreshed']} / checked {cards['checked']}"
+                                           f" · kept {cards['skipped']} · fail {cards['failed']}")
+    except Exception as exc:  # noqa: BLE001 — 카드 갱신 실패가 수집을 멈추지 않는다
+        source_status["sharecards"] = f"fail: {exc}"
+        log(f"[공유 카드] 실패: {exc}")
 
     # 초안(draft)으로 보류한 글은 푸시·SNS 로 내보내지 않는다 — 공개된 글만 나간다.
     published_posts = [p for p in new_posts if p.get("status") != "draft"]
@@ -2440,6 +2454,142 @@ def backfill_cards(conn, limit: int = 5, days: int = 10) -> dict:
             log(f"[카드 백필] #{post.get('id')} 실패: {exc}")
         time.sleep(0.3)  # 원문 서버에 부담을 주지 않는다
     return result
+
+
+# ---------------------------------------------------------------- 공유 카드(OG) 신선도
+# 글을 저장할 때 만든 이미지(public/images/posts/{id}.png)를 SNS·메신저 미리보기(og:image)가 쓴다.
+# 급변 단계 갱신·카드 백필처럼 글의 제목·결론·수치가 바뀌면 이미지의 숫자가 실제 글과 어긋난다
+# (예: 글이 -10.48% 인데 카드에는 -3.10%). 그래서 글 내용의 지문을 남겨 두고, 달라진 글만 다시 그린다.
+SHARE_CARDS_STATE_PATH = config.DATA_DIR / "share_cards_state.json"
+
+
+def _share_state_path(path: Path | str | None = None) -> Path:
+    if path is not None:
+        return Path(path)
+    raw = (os.environ.get("CLAREDEX_SHARE_CARDS_STATE") or "").strip()
+    return Path(raw) if raw else SHARE_CARDS_STATE_PATH
+
+
+def share_card_digest(post: dict) -> str:
+    """공유 카드에 실제로 그려지는 값만 골라 지문을 만든다(글자만 바뀌어도 다시 그린다)."""
+    post = dict(post or {})
+    for key in ("summary_lines", "key_numbers"):   # DB row 를 그대로 넘겨도 같은 지문이 나오게
+        if isinstance(post.get(key), str):
+            try:
+                post[key] = json.loads(post[key])
+            except Exception:  # noqa: BLE001
+                post[key] = []
+    if isinstance(post.get("card"), str):
+        try:
+            post["card"] = json.loads(post["card"]) if post["card"] else None
+        except Exception:  # noqa: BLE001
+            post["card"] = None
+    card = post.get("card") if isinstance(post.get("card"), dict) else {}
+    payload = {
+        "title": str(post.get("title") or ""),
+        "conclusion": thumbnail._conclusion_line(post),
+        "numbers": thumbnail._number_lines(post, limit=2),
+        "importance": str(post.get("importance") or ""),
+        "source": str(post.get("source_name") or ""),
+        "grade": str(post.get("source_grade") or ""),
+        "verified_at": str(post.get("verified_at") or ""),
+        "one_line": str((card or {}).get("one_line") or ""),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def refresh_share_cards(conn, limit: int = 12, days: int = 10,
+                        state_path: Path | str | None = None) -> dict:
+    """최근 글의 공유 카드 중 내용이 바뀌었거나 파일이 없는 것만 다시 그린다.
+
+    한 번에 limit 건만(수집 주기를 막지 않는다). 지문이 같으면 아무것도 하지 않는다.
+    실패는 그 글만 건너뛰고 다음 실행이 다시 시도한다 — 수집·발행을 멈추지 않는다.
+    """
+    result = {"checked": 0, "refreshed": 0, "skipped": 0, "failed": 0}
+    path = _share_state_path(state_path)
+    try:
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if not isinstance(state, dict):
+            state = {}
+    except Exception:  # noqa: BLE001 — 상태 파일이 깨져도 다시 그리면 된다
+        state = {}
+
+    try:
+        since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
+        rows = conn.execute(
+            "SELECT id, title, category, source_name, source_grade, verified_at, importance,"
+            " summary_lines, key_numbers, conclusion, card, image_path"
+            "  FROM posts WHERE COALESCE(status, 'published') = 'published'"
+            "    AND COALESCE(published_at, verified_at) >= ?"
+            "  ORDER BY COALESCE(published_at, verified_at) DESC LIMIT 400",
+            (since,)).fetchall()
+    except Exception as exc:  # noqa: BLE001
+        result["failed"] += 1
+        log(f"[공유 카드] 대상 조회 실패: {exc}")
+        return result
+
+    for row in rows:
+        post = dict(row)
+        for key in ("summary_lines", "key_numbers"):
+            raw = post.get(key)
+            if isinstance(raw, str):
+                try:
+                    post[key] = json.loads(raw)
+                except Exception:  # noqa: BLE001
+                    post[key] = []
+        if isinstance(post.get("card"), str):
+            try:
+                post["card"] = json.loads(post["card"]) if post["card"] else None
+            except Exception:  # noqa: BLE001
+                post["card"] = None
+        result["checked"] += 1
+        digest = share_card_digest(post)
+        image = config.IMAGE_DIR / f"{post['id']}.png"
+        if state.get(str(post["id"])) == digest and image.exists():
+            result["skipped"] += 1
+            continue
+        if result["refreshed"] >= limit:
+            result["skipped"] += 1
+            continue
+        try:
+            thumbnail.render(post)
+            conn.execute("UPDATE posts SET image_path = ? WHERE id = ?",
+                         (f"/images/posts/{post['id']}.png", int(post["id"])))
+            conn.commit()
+            state[str(post["id"])] = digest
+            result["refreshed"] += 1
+        except Exception as exc:  # noqa: BLE001 — 한 장 실패가 나머지를 막지 않는다
+            result["failed"] += 1
+            log(f"[공유 카드] #{post['id']} 실패: {exc}")
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        log(f"[공유 카드] 상태 저장 실패: {exc}")
+    return result
+
+
+def refresh_share_card(conn, post_id: int) -> bool:
+    """글 1건의 공유 카드를 즉시 다시 그린다(급변 단계 갱신 직후 — 숫자가 어긋난 채 공유되지 않게)."""
+    row = db.get_post(conn, int(post_id))
+    if not row:
+        return False
+    try:
+        thumbnail.render(row)
+        state_path = _share_state_path()
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        except Exception:  # noqa: BLE001
+            state = {}
+        state[str(post_id)] = share_card_digest(row)
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log(f"[공유 카드] #{post_id} 즉시 갱신 실패: {exc}")
+        return False
 
 
 def dispatch_event_reminders(conn, now: datetime | None = None, send_fn=None) -> dict:

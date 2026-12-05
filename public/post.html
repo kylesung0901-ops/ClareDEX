@@ -32,8 +32,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/style.css?v=20261205v61">
-<script src="/assets/track.js?v=20261205v61" defer></script>
+<link rel="stylesheet" href="/assets/style.css?v=20261205v62">
+<script src="/assets/track.js?v=20261205v62" defer></script>
 <script src="/assets/install.js?v=20261204v56" defer></script>
 <script type="application/ld+json">{{JSON_LD}}</script>
 </head>
@@ -105,6 +105,10 @@
       <button class="btn btn-gold" type="button" id="postShare">이 속보 공유하기</button>
       <a class="btn btn-quiet" href="/">최신 속보 전체 보기</a>
     </div>
+    <p class="post-share-links" aria-label="다른 앱으로 공유">
+      <a href="#" id="shareTelegram" target="_blank" rel="noopener">텔레그램으로 보내기</a>
+      <a href="#" id="shareX" target="_blank" rel="noopener">X로 보내기</a>
+    </p>
 
     {{RELATED}}
 
@@ -130,11 +134,53 @@
 </footer>
 
 <script>
+  /* 2회차: 이 글에서 가입하면 가입 뒤에 이 글로 돌아온다 — 고른 종목·글 맥락을 그대로 이어받는다. */
+  (function () {
+    "use strict";
+    var here = location.pathname || "/";
+    document.querySelectorAll('a[href^="signup.html"]').forEach(function (a) {
+      try {
+        var u = new URL(a.getAttribute("href"), location.origin);
+        if (!u.searchParams.get("next")) u.searchParams.set("next", here);
+        a.setAttribute("href", u.pathname + "?" + u.searchParams.toString());
+      } catch (e) { /* 링크 하나가 이상해도 나머지는 그대로 */ }
+    });
+  })();
+</script>
+<script>
   /* 글 페이지 계측 — 공유 링크로 들어왔는지(도착)와 그 글을 실제로 봤는지를 나눠 남긴다. */
   (function () {
     "use strict";
     var btn = document.getElementById("postShare");
     var title = document.title || "";
+    /* 공유 링크에는 utm_source=share 를 붙인다 — 받은 사람의 유입이 '직접 접속'과 섞이지 않게. */
+    function shareUrl(medium) {
+      var canonical = document.querySelector('link[rel="canonical"]');
+      var base = canonical ? canonical.href : location.href;
+      if (!/(^|\.)claredex\.com$/.test(location.hostname || "")) return base;
+      try {
+        var u = new URL(base);
+        u.searchParams.set("utm_source", "share");
+        u.searchParams.set("utm_medium", medium || "copy");
+        var article = document.querySelector(".post-article");
+        var pid = article ? article.getAttribute("data-post-id") : "";
+        u.searchParams.set("utm_campaign", "post_" + (pid || "post"));
+        return u.toString();
+      } catch (e) { return base; }
+    }
+    function bindShareLink(id, build) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      var href = build(shareUrl(id === "shareTelegram" ? "telegram" : "x"));
+      el.setAttribute("href", href);
+      el.addEventListener("click", function () { stage("post_share_click"); });
+    }
+    bindShareLink("shareTelegram", function (url) {
+      return "https://t.me/share/url?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent(title);
+    });
+    bindShareLink("shareX", function (url) {
+      return "https://twitter.com/intent/tweet?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent(title);
+    });
     function stage(name) {
       try {
         if (window.ClareDEXTrack && window.ClareDEXTrack.postEvent) window.ClareDEXTrack.postEvent(name, title);
@@ -148,8 +194,7 @@
     stage("post_page_view");
     if (!btn) return;
     btn.addEventListener("click", function () {
-      var url = document.querySelector('link[rel="canonical"]');
-      var link = url ? url.href : location.href;
+      var link = shareUrl(navigator.share ? "native" : "copy");
       function done(ok) {
         btn.textContent = ok ? "링크가 복사되었습니다" : "주소창의 주소를 복사해 주세요";
         setTimeout(function () { btn.textContent = "이 속보 공유하기"; }, 2600);
