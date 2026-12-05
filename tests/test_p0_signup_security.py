@@ -2,7 +2,8 @@
 
 - POST /api/signup: 휴대폰 번호 없이(관심종목+이메일/이 기기) 201 · 번호 미인증도 201
 - GET/POST /api/alerts: 세션 전용(비로그인 401 · not_member 미노출 · phone 쿼리 무시)
-- /api/admin/users·CSV: 전화번호 기본 마스킹 · 세션 토큰 미포함
+- /api/admin/users·CSV: 운영자 세션에는 전화번호 전체 · 마케팅 동의/일시 · 세션 토큰 미포함
+  (PR #70 — 동의받은 연락처를 어드민이 바로 보고 CSV 로 내려받아 쓴다. 비로그인은 401 그대로.)
 - /api/admin/security: 활성 세션 목록 + 즉시 취소
 - /api/track: P0 이벤트 이름(signup_page_view · click_cta 등) 수집 · CTA 보드 집계
 - 3종 고지 · CTA n-gram 유사도(≥0.6 재생성) 단위 검사
@@ -206,25 +207,60 @@ class SignupWithoutPhoneHttpTest(unittest.TestCase):
             conn.execute("DELETE FROM alert_rules WHERE phone = ?", (phone,))
             conn.commit()
 
-    def test_admin_user_phone_masked_and_csv_excludes_tokens(self) -> None:
+    def test_admin_phone_full_and_csv_includes_consent(self) -> None:
+        """PR #70 — 운영자 세션은 연락처 전체 · CSV 는 마케팅 동의/일시까지 · 토큰·해시는 제외."""
         if not self.admin_cookie:
             self.skipTest("운영자 로그인 실패")
         phone = "010-7777-2031"
+        email = "p0-admin@claredex.test"
+        agreed_at = "2026-12-05T21:10:00+09:00"
+        with db.session() as conn:
+            conn.execute("DELETE FROM users WHERE email = ? OR phone = ?", (email, phone))
+            conn.commit()
+            db.upsert_user(conn, email=email, name="어드민확인", provider="email", watchlist=["BTC"],
+                           phone=phone, email_verified=True, phone_verified=True,
+                           marketing_agreed=True, marketing_agreed_at=agreed_at)
+            conn.commit()
+
         status, _, raw = _request(self.base + "/api/admin/users?q=" + urllib.parse.quote(phone),
                                   cookie=self.admin_cookie)
         body = _json(raw)
         self.assertEqual(status, 200, body)
-        self.assertNotIn(phone, raw, "관리 표 응답에 전체 번호가 그대로 나오면 안 된다")
-        if body.get("items"):
-            self.assertIn("****", str(body["items"][0].get("phone")))
+        items = body.get("items") or []
+        self.assertTrue(items, body)
+        self.assertEqual(items[0].get("phone"), phone, "운영자 회원 목록은 전체 번호를 내려야 한다")
+        self.assertEqual(items[0].get("phone_masked"), db.mask_phone(phone),
+                         "phone_masked 는 예전 화면 호환용으로 마스킹 사본을 함께 준다")
+        self.assertFalse(body.get("phone_masked"), "응답 플래그는 '마스킹 안 함'이어야 한다")
+        self.assertNotIn("claredex_member_session", raw)
+        self.assertNotIn("password_hash", raw)
 
         status, headers, raw = _request(self.base + "/api/admin/export/members.csv?q="
                                         + urllib.parse.quote(phone), cookie=self.admin_cookie)
         self.assertEqual(status, 200, raw[:200])
         self.assertIn("text/csv", headers.get("Content-Type", ""))
-        self.assertNotIn(phone, raw)
-        self.assertNotIn("claredex_member_session", raw)
-        self.assertNotIn("password_hash", raw)
+        text = raw
+        self.assertIn(phone, text, "CSV 에 전체 번호가 들어가야 한다")
+        self.assertIn("마케팅 동의,마케팅 동의일시", text)
+        self.assertIn(agreed_at, text, "동의 일시가 CSV 에 함께 내려가야 한다")
+        self.assertIn("동의", text)
+        self.assertNotIn("****", text)
+        self.assertNotIn("claredex_member_session", text)
+        self.assertNotIn("password_hash", text)
+
+        # 보안 유지 — 비로그인은 회원 목록·CSV 모두 401, 공개 /api/alerts 도 그대로 401.
+        status, _, _ = _request(self.base + "/api/admin/users?q=" + urllib.parse.quote(phone))
+        self.assertEqual(status, 401)
+        status, _, _ = _request(self.base + "/api/admin/export/members.csv?q="
+                                + urllib.parse.quote(phone))
+        self.assertEqual(status, 401)
+        status, _, raw = _request(self.base + "/api/alerts?phone=" + urllib.parse.quote(phone))
+        self.assertEqual(status, 401, raw)
+        self.assertNotIn("not_member", raw)
+
+        with db.session() as conn:
+            conn.execute("DELETE FROM users WHERE email = ? OR phone = ?", (email, phone))
+            conn.commit()
 
     def test_admin_sessions_list_and_revoke(self) -> None:
         if not self.admin_cookie:

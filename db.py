@@ -4355,9 +4355,8 @@ def delivery_ops(conn: sqlite3.Connection, hours: int = 24, limit: int = 20) -> 
     recent = [dict(r) for r in conn.execute(
         "SELECT * FROM alert_deliveries ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
     ).fetchall()]
-    # P0-6: 알림 이력의 전화번호는 기본 마스킹(010-****-1234).
-    for row in recent:
-        row["phone"] = mask_phone(row.get("phone"))
+    # PR #70: 운영자 알림 발송 운영 화면은 받는 번호를 전체로 보여 준다(발송 문제 확인·재연락용).
+    #   이 함수는 /api/admin/alerts-ops(운영자 세션 전용)에서만 쓰인다.
     modes = {m: 0 for m in DELIVERY_MODES}
     for row in conn.execute("SELECT delivery_mode, COUNT(*) AS n FROM users GROUP BY delivery_mode").fetchall():
         modes[normalize_delivery_mode(row["delivery_mode"])] = int(row["n"] or 0)
