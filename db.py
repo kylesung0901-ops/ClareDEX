@@ -11,6 +11,7 @@ import html
 import json
 import os
 import re
+import secrets
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
@@ -404,6 +405,62 @@ CREATE TABLE IF NOT EXISTS site_settings (
     updated_at TEXT NOT NULL,
     updated_by TEXT
 );
+
+-- P2 수정·승인 큐: 글의 검토 상태는 posts.review_status 에, 값 수정 이력은 여기에 남긴다.
+CREATE TABLE IF NOT EXISTS post_edits (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id      INTEGER NOT NULL,
+    field        TEXT NOT NULL,
+    before_value TEXT,
+    after_value  TEXT,
+    actor        TEXT,
+    edited_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_post_edits_post ON post_edits(post_id, id DESC);
+
+-- P2 종목별 알림 규칙: 관심종목마다 등급 범위·유형·조용 시간·발송 방식을 저장한다.
+CREATE TABLE IF NOT EXISTS watch_rules (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL,
+    symbol        TEXT NOT NULL,
+    grade_scope   TEXT NOT NULL DEFAULT 'S_and_A',
+    types         TEXT NOT NULL DEFAULT '[]',
+    quiet_start   TEXT NOT NULL DEFAULT '22:00',
+    quiet_end     TEXT NOT NULL DEFAULT '07:00',
+    delivery_mode TEXT NOT NULL DEFAULT 'instant',
+    updated_at    TEXT NOT NULL,
+    UNIQUE(user_id, symbol)
+);
+
+-- P2 놓친 사건 탐지 결과 — 같은 사건은 하루에 한 번만 열린 채로 둔다.
+CREATE TABLE IF NOT EXISTS system_findings (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind        TEXT NOT NULL,
+    severity    TEXT NOT NULL DEFAULT 'B',
+    title       TEXT NOT NULL,
+    detail      TEXT,
+    ref         TEXT NOT NULL,
+    source_url  TEXT,
+    status      TEXT NOT NULL DEFAULT 'open',
+    detected_at TEXT NOT NULL,
+    resolved_at TEXT,
+    UNIQUE(kind, ref, detected_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_findings_status ON system_findings(status, detected_at DESC);
+
+-- P2 컴플라이언스 점검 기록(글·편집기 문구). 점검 시각과 결과를 남긴다.
+CREATE TABLE IF NOT EXISTS compliance_scans (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope      TEXT NOT NULL,
+    ref        TEXT,
+    ok         INTEGER NOT NULL,
+    findings   TEXT NOT NULL DEFAULT '[]',
+    scanned_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_compliance_scans_at ON compliance_scans(scanned_at DESC);
 """
 
 
@@ -502,6 +559,7 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_visitor_events_cta ON visitor_events(cta_id)")
         # 글 품질 엔진(PR #37): 결론·핵심 수치·영향 자산·품질 점수·경고 사유.
         post_cols = {r[1] for r in conn.execute("PRAGMA table_info(posts)")}
+        review_added = "review_status" not in post_cols
         for column, ddl in (
             ("conclusion", "ALTER TABLE posts ADD COLUMN conclusion TEXT"),
             ("key_numbers", "ALTER TABLE posts ADD COLUMN key_numbers TEXT"),
@@ -514,9 +572,29 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
             ("card_flags", "ALTER TABLE posts ADD COLUMN card_flags TEXT"),
             ("event_id", "ALTER TABLE posts ADD COLUMN event_id TEXT"),
             ("dedupe_key", "ALTER TABLE posts ADD COLUMN dedupe_key TEXT"),
+            # P2 수정·승인 큐: 공개 여부(posts.status)와 별도로 검토 상태를 둔다.
+            ("review_status", "ALTER TABLE posts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'draft'"),
+            ("reviewed_at", "ALTER TABLE posts ADD COLUMN reviewed_at TEXT"),
+            ("reviewed_by", "ALTER TABLE posts ADD COLUMN reviewed_by TEXT"),
+            ("review_note", "ALTER TABLE posts ADD COLUMN review_note TEXT"),
         ):
             if column not in post_cols:
                 conn.execute(ddl)
+        # 기존 글의 검토 상태를 공개 상태에 맞춘다 — 처음 컴럼을 더할 때 한 번만.
+        #   (운영자가 일부러 '검토'로 되돌린 공개 글을 재시작이 '발행'으로 덮지 않게)
+        if review_added:
+            # ALTER TABLE 의 DEFAULT 'draft' 가 기존 행을 채우므로 'draft' 를 기준으로 되돌린다.
+            conn.execute(
+                "UPDATE posts SET review_status = 'published'"
+                " WHERE review_status IN ('draft', '') AND COALESCE(status, 'published') = 'published'"
+            )
+            conn.execute(
+                "UPDATE posts SET review_status = 'held'"
+                " WHERE review_status IN ('draft', '') AND COALESCE(status, '') = 'draft'"
+            )
+        user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+        if "calendar_token" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN calendar_token TEXT")
         # 같은 회사·같은 공시 유형·같은 날·같은 핵심 금액은 한 건 — NULL(기존 글)은 충돌하지 않는다.
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_dedupe ON posts(dedupe_key)"
@@ -831,8 +909,8 @@ def insert_post(conn: sqlite3.Connection, post: dict[str, Any]) -> tuple[int | N
              verified_at, summary_lines, market_impact, tags, image_path,
              is_member_early, created_at, published_at, topic, importance, status,
              conclusion, key_numbers, affected_assets, quality_score, quality_flags,
-             card, card_version, card_flags, event_id, dedupe_key)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             card, card_version, card_flags, event_id, dedupe_key, review_status)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(source_hash) DO NOTHING
         """,
         (
@@ -863,6 +941,9 @@ def insert_post(conn: sqlite3.Connection, post: dict[str, Any]) -> tuple[int | N
             json.dumps(post.get("card_flags") or [], ensure_ascii=False),
             post.get("event_id"),
             post.get("dedupe_key"),
+            # 공개 상태가 'draft' 면 검토도 'draft', 바로 공개된 글은 검토를 마친 것으로 본다.
+            str(post.get("review_status") or ("draft" if str(post.get("status") or "published") == "draft"
+                                              else "published")),
         ),
         )
     except sqlite3.IntegrityError:
@@ -4524,6 +4605,356 @@ def count_naver_published_today(conn: sqlite3.Connection, today: str | None = No
         " AND substr(COALESCE(published_at, attempted_at), 1, 10) = ?", (day,)
     ).fetchone()
     return int(row["n"] or 0) if row else 0
+
+
+# ---------------------------------------------------------------- P2 수정·승인 큐
+
+REVIEW_STATUSES = ("draft", "review", "approved", "published", "held")
+REVIEW_LABELS = {"draft": "초안", "review": "검토 중", "approved": "승인",
+                 "published": "발행", "held": "보류"}
+# 허용 전이 — 발행은 '승인'을 거쳐야만 한다(초안·검토 중 상태에서 바로 공개 차단).
+REVIEW_TRANSITIONS = {
+    "draft": {"review", "held"},
+    "review": {"approved", "draft", "held"},
+    "approved": {"published", "review", "held"},
+    "published": {"held", "review"},
+    "held": {"draft", "review"},
+}
+
+
+def normalize_review_status(value: Any, default: str = "draft") -> str:
+    text = str(value or "").strip().lower()
+    return text if text in REVIEW_STATUSES else default
+
+
+def set_review_status(conn: sqlite3.Connection, post_id: int, to_status: str, *,
+                      actor: str = "operator", note: str | None = None) -> dict[str, Any]:
+    """검토 상태 전이. 발행은 'approved'에서만. 공개 여부(posts.status)도 함께 맞춘다."""
+    target = normalize_review_status(to_status, "")
+    if not target:
+        raise ValueError("unknown review status")
+    row = conn.execute("SELECT * FROM posts WHERE id = ?", (int(post_id),)).fetchone()
+    if not row:
+        return {}
+    post = row_to_post(row)
+    current = normalize_review_status(post.get("review_status"), "draft")
+    if target == current:
+        return post
+    if target not in REVIEW_TRANSITIONS.get(current, set()):
+        raise ValueError(f"{REVIEW_LABELS.get(current, current)} → {REVIEW_LABELS.get(target, target)}"
+                         " 전이는 허용되지 않습니다.")
+    if target == "published" and current != "approved":
+        raise ValueError("검토 완료(승인) 전에는 공개할 수 없습니다.")
+    now = config.iso_kst()
+    public_status = post.get("status") or "published"
+    published_at = post.get("published_at")
+    if target == "published":
+        public_status = "published"
+        published_at = published_at or now
+    elif target == "held":
+        public_status = "draft"
+    conn.execute(
+        "UPDATE posts SET review_status = ?, status = ?, published_at = ?,"
+        " reviewed_at = ?, reviewed_by = ?, review_note = COALESCE(?, review_note) WHERE id = ?",
+        (target, public_status, published_at, now, actor, note, int(post_id)),
+    )
+    conn.commit()
+    return get_post(conn, int(post_id)) or {}
+
+
+def list_review_queue(conn: sqlite3.Connection, status: str | None = None,
+                      limit: int = 40) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM posts WHERE 1=1"
+    params: list[Any] = []
+    if status in REVIEW_STATUSES:
+        sql += " AND COALESCE(review_status, 'draft') = ?"
+        params.append(status)
+    else:
+        # 기본은 발행 전 단계(초안·검토·승인)와 보류만 — 큐의 목적.
+        sql += " AND COALESCE(review_status, 'draft') IN ('draft','review','approved','held')"
+    sql += " ORDER BY CASE COALESCE(review_status,'draft') WHEN 'review' THEN 0 WHEN 'draft' THEN 1"
+    sql += " WHEN 'approved' THEN 2 ELSE 3 END, id DESC LIMIT ?"
+    params.append(max(1, min(int(limit), 200)))
+    rows = conn.execute(sql, params).fetchall()
+    return [row_to_post(r) for r in rows]
+
+
+def review_queue_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    rows = conn.execute(
+        "SELECT COALESCE(review_status, 'draft') AS s, COUNT(*) AS n FROM posts GROUP BY s"
+    ).fetchall()
+    counts = {key: 0 for key in REVIEW_STATUSES}
+    for row in rows:
+        key = str(row["s"] or "draft")
+        counts[key if key in counts else "draft"] = int(row["n"] or 0)
+    counts["pending"] = counts["draft"] + counts["review"] + counts["approved"] + counts["held"]
+    return counts
+
+
+def record_post_edit(conn: sqlite3.Connection, post_id: int, field: str, before: Any,
+                     after: Any, actor: str = "operator") -> None:
+    conn.execute(
+        "INSERT INTO post_edits (post_id, field, before_value, after_value, actor, edited_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (int(post_id), str(field), json.dumps(before, ensure_ascii=False),
+         json.dumps(after, ensure_ascii=False), actor, config.iso_kst()),
+    )
+
+
+def update_card_numbers(conn: sqlite3.Connection, post_id: int,
+                        numbers: list[dict], actor: str = "operator") -> dict[str, Any]:
+    """카드의 숫자 표를 인라인 편집한다 — 수정 전/후를 post_edits 에 남긴다."""
+    row = conn.execute("SELECT * FROM posts WHERE id = ?", (int(post_id),)).fetchone()
+    if not row:
+        return {}
+    post = row_to_post(row)
+    card_data = post.get("card") if isinstance(post.get("card"), dict) else None
+    if not card_data:
+        raise ValueError("이 글에는 정보 카드가 없습니다.")
+    cleaned: list[dict] = []
+    for item in numbers or []:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        if not label:
+            continue
+        entry = {
+            "label": label[:80],
+            "actual": _number_or_none(item.get("actual")),
+            "consensus": _number_or_none(item.get("consensus")),
+            "previous": _number_or_none(item.get("previous")),
+            "unit": str(item.get("unit") or "").strip()[:20],
+            "derived": str(item.get("derived") or "").strip()[:160] or None,
+            "source_field": str(item.get("source_field") or "").strip()[:120] or None,
+        }
+        entry["display"] = str(item.get("display") or "").strip()[:80] or None
+        cleaned.append(entry)
+    before = card_data.get("numbers") or []
+    card_data = dict(card_data)
+    card_data["numbers"] = cleaned
+    card_data["edited_at"] = config.iso_kst()
+    card_data["edited_by"] = actor
+    raw = json.dumps(card_data, ensure_ascii=False)
+    flags = []
+    try:
+        import card as card_schema
+
+        violations = card_schema.gate(card_data, post)
+        flags = violations
+    except Exception:  # noqa: BLE001 — 게이트 재계산 실패가 저장을 막지 않는다
+        flags = post.get("card_flags") or []
+    conn.execute(
+        "UPDATE posts SET card = ?, card_flags = ?, key_numbers = ? WHERE id = ?",
+        (raw, json.dumps(flags, ensure_ascii=False),
+         json.dumps([n.get("display") or n.get("label") for n in cleaned], ensure_ascii=False),
+         int(post_id)),
+    )
+    record_post_edit(conn, int(post_id), "card.numbers", before, cleaned, actor)
+    conn.commit()
+    return get_post(conn, int(post_id)) or {}
+
+
+def _number_or_none(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip().replace(",", "").replace("−", "-")
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def list_post_edits(conn: sqlite3.Connection, post_id: int, limit: int = 20) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM post_edits WHERE post_id = ? ORDER BY id DESC LIMIT ?",
+        (int(post_id), max(1, min(int(limit), 100))),
+    ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        for key in ("before_value", "after_value"):
+            try:
+                item[key] = json.loads(item[key] or "null")
+            except Exception:  # noqa: BLE001
+                pass
+        out.append(item)
+    return out
+
+
+def grade_distribution(conn: sqlite3.Connection, days: int = 7) -> dict[str, Any]:
+    """등급 분포 모니터 — 오늘·최근 N일 S/A/B/C 비율. S/A가 40%를 넘으면 경고."""
+    since = (config.now_kst() - timedelta(days=max(1, days))).strftime("%Y-%m-%d")
+    today = config.now_kst().strftime("%Y-%m-%d")
+
+    def _dist(sql: str, params: tuple[Any, ...]) -> dict[str, int]:
+        rows = conn.execute(sql, params).fetchall()
+        dist = {k: 0 for k in ("S", "A", "B", "C")}
+        for row in rows:
+            level = str(row["importance"] or "B").upper()
+            dist[level if level in dist else "B"] += int(row["n"] or 0)
+        return dist
+
+    base = "SELECT UPPER(COALESCE(importance,'B')) AS importance, COUNT(*) AS n FROM posts"
+    period = _dist(base + " WHERE datetime(COALESCE(published_at, verified_at)) >= datetime(?)"
+                   " GROUP BY importance", (since + " 00:00:00",))
+    today_dist = _dist(base + " WHERE substr(COALESCE(published_at, verified_at), 1, 10) = ?"
+                       " GROUP BY importance", (today,))
+    total = sum(period.values())
+    sa = period["S"] + period["A"]
+    today_total = sum(today_dist.values())
+    today_sa = today_dist["S"] + today_dist["A"]
+    return {
+        "days": days,
+        "period": {"dist": period, "total": total,
+                   "sa_ratio": round(sa / total * 100, 1) if total else None,
+                   "warn": bool(total and sa / total > 0.4)},
+        "today": {"dist": today_dist, "total": today_total,
+                  "sa_ratio": round(today_sa / today_total * 100, 1) if today_total else None,
+                  "warn": bool(today_total and today_sa / today_total > 0.4)},
+        "rule": "S/A 비율이 40%를 넘으면 등급이 정보를 주지 못하는 상태로 봅니다.",
+    }
+
+
+# ---------------------------------------------------------------- P2 관심종목 규칙 · 캘린더 토큰
+
+def save_watch_rules(conn: sqlite3.Connection, user_id: int, rules: list[dict]) -> list[dict[str, Any]]:
+    """회원의 종목별 알림 규칙을 통째로 저장한다(보낸 목록이 최종 상태)."""
+    import p2
+
+    now = config.iso_kst()
+    cleaned = []
+    for raw in rules or []:
+        if not isinstance(raw, dict):
+            continue
+        symbol = str(raw.get("symbol") or "").strip()[:40]
+        if not symbol:
+            continue
+        rule = p2.normalize_rule(raw)
+        cleaned.append((int(user_id), symbol, rule["grade_scope"],
+                        json.dumps(rule["types"], ensure_ascii=False),
+                        rule["quiet_start"], rule["quiet_end"], rule["delivery_mode"], now))
+    conn.execute("DELETE FROM watch_rules WHERE user_id = ?", (int(user_id),))
+    if cleaned:
+        conn.executemany(
+            "INSERT INTO watch_rules (user_id, symbol, grade_scope, types, quiet_start, quiet_end,"
+            " delivery_mode, updated_at) VALUES (?,?,?,?,?,?,?,?)", cleaned)
+    conn.commit()
+    return list_watch_rules(conn, int(user_id))
+
+
+def list_watch_rules(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM watch_rules WHERE user_id = ? ORDER BY id", (int(user_id),)
+    ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["types"] = json.loads(item.get("types") or "[]")
+        except Exception:  # noqa: BLE001
+            item["types"] = []
+        out.append(item)
+    return out
+
+
+def ensure_calendar_token(conn: sqlite3.Connection, user_id: int) -> str:
+    """내 캘린더 구독 토큰 — 없으면 만든다. 회원 id 를 그대로 노출하지 않는 랜덤 값."""
+    row = conn.execute("SELECT calendar_token FROM users WHERE id = ?", (int(user_id),)).fetchone()
+    if not row:
+        return ""
+    token = str(row["calendar_token"] or "").strip()
+    if token:
+        return token
+    token = secrets.token_urlsafe(24)
+    conn.execute("UPDATE users SET calendar_token = ? WHERE id = ?", (token, int(user_id)))
+    conn.commit()
+    return token
+
+
+def get_user_by_calendar_token(conn: sqlite3.Connection, token: str) -> dict[str, Any] | None:
+    value = str(token or "").strip()
+    if not value or len(value) < 16:
+        return None
+    row = conn.execute("SELECT * FROM users WHERE calendar_token = ?", (value,)).fetchone()
+    return dict(row) if row else None
+
+
+# ---------------------------------------------------------------- P2 놓친 사건 · 컴플라이언스
+
+def upsert_findings(conn: sqlite3.Connection, findings: list[dict], day: str | None = None) -> int:
+    """같은 날 같은 사건은 한 번만 남긴다. 이미 있으면 내용만 갱신한다."""
+    now = config.iso_kst()
+    day_key = day or now[:10]
+    added = 0
+    for item in findings or []:
+        ref = f"{day_key}|{item.get('ref')}"
+        exists = conn.execute(
+            "SELECT id FROM system_findings WHERE kind = ? AND ref = ?",
+            (str(item.get("kind")), ref)).fetchone()
+        if exists:
+            conn.execute(
+                "UPDATE system_findings SET title = ?, detail = ?, severity = ? WHERE id = ?",
+                (str(item.get("title")), str(item.get("detail") or ""),
+                 str(item.get("severity") or "B"), int(exists["id"])))
+            continue
+        conn.execute(
+            "INSERT INTO system_findings (kind, severity, title, detail, ref, source_url,"
+            " status, detected_at) VALUES (?,?,?,?,?,?,'open',?)",
+            (str(item.get("kind")), str(item.get("severity") or "B"), str(item.get("title")),
+             str(item.get("detail") or ""), ref, item.get("source_url") or "", now))
+        added += 1
+    conn.commit()
+    return added
+
+
+def list_findings(conn: sqlite3.Connection, status: str = "open", limit: int = 50) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM system_findings"
+    params: list[Any] = []
+    if status in ("open", "resolved"):
+        sql += " WHERE status = ?"
+        params.append(status)
+    sql += " ORDER BY detected_at DESC, id DESC LIMIT ?"
+    params.append(max(1, min(int(limit), 200)))
+    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def resolve_finding(conn: sqlite3.Connection, finding_id: int) -> bool:
+    cur = conn.execute(
+        "UPDATE system_findings SET status = 'resolved', resolved_at = ? WHERE id = ? AND status = 'open'",
+        (config.iso_kst(), int(finding_id)))
+    conn.commit()
+    return bool(cur.rowcount)
+
+
+def record_compliance_scan(conn: sqlite3.Connection, scope: str, ref: str | None,
+                           findings: list[dict], ok: bool | None = None) -> dict[str, Any]:
+    now = config.iso_kst()
+    conn.execute(
+        "INSERT INTO compliance_scans (scope, ref, ok, findings, scanned_at) VALUES (?,?,?,?,?)",
+        (str(scope), ref, 1 if (ok if ok is not None else not findings) else 0,
+         json.dumps(findings or [], ensure_ascii=False), now))
+    conn.commit()
+    return {"scope": scope, "ref": ref, "ok": not findings, "findings": findings, "scanned_at": now}
+
+
+def latest_compliance_scans(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM compliance_scans ORDER BY id DESC LIMIT ?", (max(1, min(int(limit), 100)),)
+    ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["findings"] = json.loads(item.get("findings") or "[]")
+        except Exception:  # noqa: BLE001
+            item["findings"] = []
+        item["ok"] = bool(item.get("ok"))
+        out.append(item)
+    return out
 
 
 if __name__ == "__main__":

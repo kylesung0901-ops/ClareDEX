@@ -322,8 +322,8 @@ class GrowthHttpTest(unittest.TestCase):
     def test_hero_copy_and_four_ctas(self) -> None:
         _, _, raw = _request(self.base + "/")
         # PR #42 — 히어로 카피가 '발표 전 체크리스트 → 발표 후 3초 결론'으로 바뀌었다.
-        self.assertIn("내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지", raw)
-        self.assertIn("공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다.", raw)
+        self.assertIn("뉴스는 '공시했다'에서 끝납니다. 클레어덱스는 매출 대비 몇 %, 희석 몇 %, 과거엔 어땠는지까지.", raw)
+        self.assertIn("공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음.", raw)
         self.assertIn('data-cta="hero_signup"', raw)
         self.assertIn("signup.html?cta_id=hero_signup", raw)
         self.assertIn('data-cta="hero_telegram"', raw)

@@ -99,6 +99,7 @@ import card as card_schema  # noqa: E402
 import collector  # noqa: E402
 import content  # noqa: E402
 import db  # noqa: E402
+import p2  # noqa: E402
 import push_service  # noqa: E402
 import sns_studio  # noqa: E402
 import telegram_alerts  # noqa: E402
@@ -1061,6 +1062,24 @@ def _public_post_json(post: dict) -> dict:
     return out
 
 
+def _gated_public_post_json(post: dict, tier: str) -> dict:
+    """P2 게이팅 — 비회원 응답에는 잠긴 숫자 값·과거 기록 원값을 싣지 않는다.
+
+    화면은 gated 카드(첫 숫자 1개·과거 표본 수·확인 시점 1개)만 그린다.
+    회원 응답은 카드 전체를 그대로 준다.
+    """
+    out = _public_post_json(post)
+    card = out.get("card") if isinstance(out.get("card"), dict) else None
+    out["tier"] = tier
+    out["member"] = tier != p2.GUEST
+    if card:
+        out["card"] = p2.gated_card(card, tier)
+        if tier == p2.GUEST and out.get("key_numbers"):
+            # 원문 덩어리 key_numbers 도 첫 항목만 — 잠긴 값을 우회로 내보내지 않는다.
+            out["key_numbers"] = list(out["key_numbers"])[:1]
+    return out
+
+
 def _admin_post_json(post: dict) -> dict:
     out = _post_json(post)
     out["status"] = post.get("status") or "published"
@@ -1124,8 +1143,11 @@ _SSR_BLOCK_RE = re.compile(
 )
 
 
-def _preload_posts() -> list[dict]:
-    """최신 공개 글 상위 20건 (첫 화면에 필요한 필드만, flow 는 뺀다)."""
+def _preload_posts(tier: str = p2.GUEST) -> list[dict]:
+    """최신 공개 글 상위 20건 (첫 화면에 필요한 필드만, flow 는 뺀다).
+
+    P2 — 첫 HTML 에도 비회원 잠금값을 싣지 않는다(프리로드가 게이팅을 우회하지 않게).
+    """
     with db.session() as conn:
         posts = db.list_posts(conn, limit=PRELOAD_POST_LIMIT)
         counts = db.engagement_counts(conn, [int(p["id"]) for p in posts])
@@ -1133,8 +1155,12 @@ def _preload_posts() -> list[dict]:
     for post in posts:
         item = _public_post_json(post)
         item.pop("flow", None)          # 상세 모달용 순서도 — 첫 응답을 무겁게 하지 않는다
-        if item.get("card"):
-            item["card"] = _public_card_slim(item["card"])
+        card = item.get("card")
+        if isinstance(card, dict):
+            item["card"] = (p2.gated_card(card, p2.GUEST) if tier == p2.GUEST
+                             else _public_card_slim(card))
+        if tier == p2.GUEST and item.get("key_numbers"):
+            item["key_numbers"] = list(item["key_numbers"])[:1]
         item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
         items.append(item)
     return items
@@ -1142,8 +1168,8 @@ def _preload_posts() -> list[dict]:
 
 # ---------------------------------------------------------------- 운영 문구 편집기 (PR #37)
 # 히어로 카피·오늘의 한 장을 코드 수정 없이 /admin/ 에서 바꾼다.
-HERO_DEFAULT_MAIN = "내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지"
-HERO_DEFAULT_SUB = "공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다."
+HERO_DEFAULT_MAIN = "뉴스는 '공시했다'에서 끝납니다. 클레어덱스는 매출 대비 몇 %, 희석 몇 %, 과거엔 어땠는지까지."
+HERO_DEFAULT_SUB = "공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음."
 EDITORIAL_FIELDS = {
     "hero_main": ("히어로 메인 카피", 120),
     "hero_sub": ("히어로 서브 카피", 200),
@@ -1217,7 +1243,7 @@ def _ssr_featured_editorial(today: dict) -> str:
     )
 
 
-def build_home_preload() -> dict:
+def build_home_preload(tier: str = p2.GUEST) -> dict:
     """첫 화면이 필요로 하는 모든 초기 데이터 (글 · 통계 · 시세 · 공식 일정 · 운영 문구)."""
     with db.session() as conn:
         stats = db.confirmation_stats(conn)
@@ -1233,7 +1259,8 @@ def build_home_preload() -> dict:
         calendar = {"events": []}
     return {
         "generated_at": config.iso_kst(),
-        "posts": _preload_posts(),
+        "tier": tier,
+        "posts": _preload_posts(tier),
         "stats": {
             "today": {"date": stats["date"], "count": stats["today"]},
             "recent": {"date": stats["recent_date"], "count": stats["recent_count"]},
@@ -2266,8 +2293,9 @@ def _card_meta_html(post: dict) -> str:
             " · ".join(parts) + "</section>")
 
 
-def _recap_html(recap: list[dict] | None) -> str:
-    rows = [r for r in (recap or []) if r.get("status") == "recorded"]
+def _recap_html(recap: list[dict] | None, tier: str = p2.MEMBER) -> str:
+    view = p2.recap_view(recap or [], tier)
+    rows = [r for r in view.get("items") or [] if r.get("status") == "recorded"]
     if not rows:
         return ""
     labels = {0: "발표 직후", 10: "10분", 60: "1시간", 1440: "24시간"}
@@ -2281,13 +2309,136 @@ def _recap_html(recap: list[dict] | None) -> str:
                      f"<dd>BTC ${float(value):,.0f}</dd></div>")
     if not cells:
         return ""
+    gate = _gate_cta_html(str(view.get("teaser") or ""), "무료로 전체 복기 보기", "unlock_recap")
     return ('<section class="post-card-recap" aria-labelledby="postCardRecap">'
             '<h2 class="post-h2" id="postCardRecap">발표 후 복기</h2>'
-            '<dl class="post-card-history-grid">' + "".join(cells) + "</dl>"
+            '<dl class="post-card-history-grid">' + "".join(cells) + "</dl>" + gate +
             '<p class="post-card-disclaimer">발표 시각 기준 공개 캘들로 기록한 값입니다. 원달러·김프는 기록 시점에 따라 비어 있을 수 있습니다.</p></section>')
 
 
-def build_post_page(post: dict, base: str | None = None, related: list[dict] | None = None) -> str:
+def _gate_cta_html(teaser: str, cta: str, cta_id: str) -> str:
+    """비회원 결핍형 가입 유도 — 무엇이 더 있는지 먼저 말하고 버튼 하나만 둔다."""
+    if not teaser or not cta:
+        return ""
+    return ('<div class="card-gate" data-gate="' + _ssr_esc(cta_id) + '">'
+            f'<p class="card-gate-text">{_ssr_esc(teaser)}</p>'
+            f'<a class="btn btn-gold btn-sm card-gate-cta" href="signup.html?cta_id={_ssr_esc(cta_id)}"'
+            f' data-cta="{_ssr_esc(cta_id)}">{_ssr_esc(cta)}</a></div>')
+
+
+def _gated_numbers_html(gated: dict) -> str:
+    view = gated.get("numbers") or {}
+    items = view.get("items") or []
+    if not items:
+        return ""
+    rows = []
+    for num in items:
+        if num.get("locked"):
+            actual = '<span class="gate-blur" aria-label="무료 회원에게 열립니다">•••</span>'
+            compare = "<span class=\"gate-blur\">•••</span>"
+            derived = "<span class=\"gate-blur\">•••</span>"
+            field = "—"
+            row_class = ' class="gate-locked"'
+        else:
+            actual = _ssr_esc(str(num.get("display") or ""))
+            compare = _ssr_esc(str(num.get("compare") or "—"))
+            derived = _ssr_esc(str(num.get("derived") or "—"))
+            field = _ssr_esc(str(num.get("source_field") or "—"))
+            row_class = ""
+        rows.append(f'<tr{row_class}><th scope="row">{_ssr_esc(num.get("label"))}</th>'
+                    f'<td class="card-actual">{actual}</td><td>{compare}</td>'
+                    f'<td class="card-derived">{derived}</td><td class="card-field">{field}</td></tr>')
+    gate = _gate_cta_html(view.get("teaser") or "", view.get("cta") or "", "unlock_numbers")
+    return ('<section class="post-card-numbers" aria-labelledby="postCardNumbers" data-post-card="numbers">'
+            '<h2 class="post-h2" id="postCardNumbers">숫자 해석</h2>'
+            '<p class="post-card-lead">원문 표에서 파싱한 값과 그 값으로 계산한 파생값입니다. '
+            '예상치는 출처가 확인된 경우에만 표시합니다.</p>'
+            '<table class="post-card-table"><thead><tr><th scope="col">항목</th><th scope="col">실제</th>'
+            '<th scope="col">비교</th><th scope="col">계산값</th><th scope="col">원문 칸</th></tr></thead>'
+            '<tbody>' + "".join(rows) + "</tbody></table>" + gate + '</section>')
+
+
+def _gated_context_html(gated: dict) -> str:
+    items = [str(c) for c in gated.get("context") or [] if str(c).strip()]
+    if not items:
+        return ""
+    return ('<section class="post-card-context" aria-labelledby="postCardContext">'
+            '<h2 class="post-h2" id="postCardContext">맥락</h2><ul>'
+            + "".join(f"<li>{_ssr_esc(i)}</li>" for i in items) + "</ul></section>")
+
+
+def _gated_history_html(gated: dict) -> str:
+    history = gated.get("history")
+    if not isinstance(history, dict):
+        return ""
+    if history.get("locked"):
+        gate = _gate_cta_html(str(history.get("teaser") or "") + " — 과거 사례이며 미래를 예측하지 않습니다.",
+                              str(history.get("cta") or ""), "unlock_history")
+        return ('<section class="post-card-history is-teaser" aria-labelledby="postCardHistory"'
+                ' data-post-card="history">'
+                '<h2 class="post-h2" id="postCardHistory">과거 기록</h2>'
+                f'<p class="post-card-teaser">{_ssr_esc(history.get("teaser") or "")}</p>'
+                + gate + '</section>')
+    rows = [
+        ("표본", f"{history.get('n')}건"), ("기간", history.get("period") or "—"),
+        ("지표", history.get("metric") or "—"),
+        ("중앙값", f"{history.get('median'):+.2f}%"),
+        ("범위", f"{history.get('min'):+.2f}% ~ {history.get('max'):+.2f}%"),
+        ("상승/하락", f"{history.get('up')} / {history.get('down')}"),
+        ("산식", history.get("formula") or "—"),
+    ]
+    body = "".join(f"<div><dt>{_ssr_esc(k)}</dt><dd>{_ssr_esc(str(v))}</dd></div>" for k, v in rows)
+    return ('<section class="post-card-history" aria-labelledby="postCardHistory" data-post-card="history">'
+            '<h2 class="post-h2" id="postCardHistory">과거 기록</h2>'
+            f'<p class="post-card-basis">{_ssr_esc(history.get("basis") or "")}</p>'
+            f'<dl class="post-card-history-grid">{body}</dl>'
+            f'<p class="post-card-disclaimer">{_ssr_esc(history.get("disclaimer") or card_schema.HISTORY_DISCLAIMER)}</p></section>')
+
+
+def _gated_next_html(gated: dict) -> str:
+    view = gated.get("next_checkpoints") or {}
+    items = [i for i in view.get("items") or [] if not i.get("locked")]
+    if not items:
+        return ""
+    rows = []
+    for item in items:
+        when = item.get("when_kst") or "시점 미정"
+        rows.append(f"<li><strong>{_ssr_esc(when)}</strong> {_ssr_esc(item.get('what'))}</li>")
+    gate = _gate_cta_html(view.get("teaser") or "", "무료로 전체 보기", "unlock_checkpoints")
+    calendar = ("<button class=\"btn btn-quiet btn-sm\" type=\"button\" id=\"addMyCalendar\">"
+                "내 캘린더에 추가</button>" if view.get("calendar_cta") else "")
+    return ('<section class="post-card-next" aria-labelledby="postCardNext">'
+            '<h2 class="post-h2" id="postCardNext">다음 확인 시점</h2><ul>' + "".join(rows) + "</ul>"
+            + gate + calendar + '</section>')
+
+
+def _post_watch_block(post: dict, gated: dict | None, tier: str) -> str:
+    """관심종목 별표 + 내 캘린더 — 로그인 전에는 결핍형 가입 문구로 바뀐다."""
+    assets = post.get("affected_assets") or []
+    if not assets:
+        assets = [a.get("symbol") for a in (gated or {}).get("affected") or [] if a.get("symbol")]
+    symbol = str(assets[0]) if assets else ""
+    if not symbol:
+        return ""
+    label = p2.asset_label(symbol).get("name") or symbol
+    if tier == p2.GUEST:
+        upsell = p2.watch_upsell(symbol, label)
+        return ('<section class="post-watch-block" aria-label="관심종목 알림">'
+                f'<p class="post-watch-head">{_ssr_esc(upsell["headline"])}</p>'
+                f'<p class="post-watch-body">{_ssr_esc(upsell["body"])}</p>'
+                '<a class="btn btn-gold btn-sm post-watch-btn" data-watch-symbol="'
+                f'{_ssr_esc(symbol)}" data-cta="click_watch_star"'
+                f' href="signup.html?cta_id=watch_star&watch={_ssr_esc(symbol)}">'
+                f'{_ssr_esc(upsell["cta"])}</a></section>')
+    return ('<section class="post-watch-block" aria-label="관심종목 알림">'
+            f'<button class="btn btn-quiet btn-sm post-watch-btn" type="button"'
+            f' data-watch-symbol="{_ssr_esc(symbol)}" aria-pressed="false">'
+            f'⭐ {_ssr_esc(label)} 관심종목 알림 켜기</button>'
+            '<p class="post-watch-note">새 공시는 바로, 밤사이 공시는 아침 8시 한 장으로 모아 보냅니다.</p></section>')
+
+
+def build_post_page(post: dict, base: str | None = None, related: list[dict] | None = None,
+                    tier: str = p2.GUEST) -> str:
     """글 1건 → 서버 렌더링 HTML(/p/<id>). OG·canonical·NewsArticle JSON-LD 포함.
 
     수익을 암시하는 문구는 넣지 않는다 — 사실(원문·시각·수치)과 출처만 보여 준다.
@@ -2317,6 +2468,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
                   f'<span class="dot" aria-hidden="true">·</span>{_ssr_grade_tag(post)}'
                   f'<span class="dot" aria-hidden="true">·</span>출처 {_ssr_esc(source_name)}')
 
+    gated = p2.gated_card(card, tier) if card else None
     numbers_html_search = ""
     if numbers and not card:
         items = "".join(f"<li>{_ssr_esc(n)}</li>" for n in numbers)
@@ -2383,16 +2535,18 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CANONICAL": _ssr_esc(canonical),
         "JSON_LD": _js_json(json_ld),
         "POST_ID": str(post_id),
+        "TIER": _ssr_esc(tier),
+        "WATCH_BLOCK": _post_watch_block(post, gated, tier),
         "LABEL_LINE": label_line,
         "BYLINE": _ssr_esc(f"원문 발표 {published_label} · 확인 {verified_label} · 게시 지연 {_ago_label(delay)}"),
         "CONCLUSION": _ssr_esc(conclusion or title),
         "NUMBERS": numbers_html_search,
-        "CARD_NUMBERS": _card_numbers_html(card) if card else "",
-        "CARD_CONTEXT": _card_context_html(card) if card else "",
-        "CARD_HISTORY": _card_history_html(card) if card else "",
-        "CARD_NEXT": _card_next_html(card) if card else "",
+        "CARD_NUMBERS": _gated_numbers_html(gated) if gated else "",
+        "CARD_CONTEXT": _gated_context_html(gated) if gated else "",
+        "CARD_HISTORY": _gated_history_html(gated) if gated else "",
+        "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
-        "CARD_RECAP": _recap_html(post.get("recap")),
+        "CARD_RECAP": _recap_html(post.get("recap"), tier),
         "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/images/og-claredex.png"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
@@ -2643,7 +2797,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": "not found"}, 404)
             return
         try:
-            preload = build_home_preload()
+            with db.session() as conn:
+                tier = p2.tier_of(self._member_user(conn))
+            preload = build_home_preload(tier)
             html = render_home_html(path.read_text(encoding="utf-8"), preload)
         except Exception as exc:  # noqa: BLE001 — 프리로드가 깨져도 원본 HTML 로 내려보낸다
             print(f"[home] 프리로드 실패: {exc}")
@@ -2690,7 +2846,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with db.session() as conn:
                 related = db.list_posts(conn, limit=5)
-            html = build_post_page(post, related=related)
+                tier = p2.tier_of(self._member_user(conn))
+            html = build_post_page(post, related=related, tier=tier)
         except Exception as exc:  # noqa: BLE001 — 템플릿이 깨져도 글 주소가 500 으로 죽지 않게
             print(f"[post] 렌더링 실패: {exc}")
             self._send_json({"ok": False, "error": "글 화면을 만들지 못했습니다."}, 500)
@@ -3378,15 +3535,16 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 limit = 50
             with db.session() as conn:
+                tier = p2.tier_of(self._member_user(conn))
                 posts = db.list_posts(conn, category=category, tag=tag, q=q, limit=limit,
                                       importance=importance, topic=topic)
                 counts = db.engagement_counts(conn, [int(p["id"]) for p in posts])
             items = []
             for post in posts:
-                item = _public_post_json(post)
+                item = _gated_public_post_json(post, tier)
                 item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
                 items.append(item)
-            self._send_json({"ok": True, "count": len(items), "posts": items})
+            self._send_json({"ok": True, "count": len(items), "tier": tier, "posts": items})
             return
         engagement_post_id = _post_id_from_route(route, "/engagement")
         if engagement_post_id is not None:
@@ -3406,8 +3564,83 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "code": "not_found",
                                  "error": "해당 글이 없거나 공개되지 않았습니다."}, 404)
                 return
-            self._send_json({"ok": True, "post": _public_post_json(post),
-                             "permalink": content.permalink_url(post)}, 200)
+            with db.session() as conn:
+                tier = p2.tier_of(self._member_user(conn))
+            self._send_json({"ok": True, "post": _gated_public_post_json(post, tier),
+                             "tier": tier, "permalink": content.permalink_url(post)}, 200)
+            return
+        if route == "/api/assets/search":
+            # P2 관심종목 검색 — DART corp_code·티커·코인 심볼 매핑 + DB에 쌓인 회사명.
+            qtext = (qs.get("q") or [""])[0].strip()
+            with db.session() as conn:
+                rows = conn.execute(
+                    "SELECT DISTINCT title, affected_assets FROM posts ORDER BY id DESC LIMIT 400"
+                ).fetchall()
+            extras: list[str] = []
+            for row in rows:
+                try:
+                    for name in json.loads(row["affected_assets"] or "[]"):
+                        if str(name).strip():
+                            extras.append(str(name).strip())
+                except Exception:  # noqa: BLE001
+                    continue
+            self._send_json({"ok": True, "query": qtext,
+                             "items": p2.search_assets(qtext, extras)}, 200)
+            return
+        if route == "/api/briefing/mine":
+            # P2 아침 8시 맞춤 브리핑 — 로그인한 회원만.
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인이 필요합니다."}, 401)
+                    return
+                posts = db.list_posts(conn, limit=200)
+                payload = p2.personal_briefing(conn, user, market=get_market_payload(), posts=posts)
+            self._send_json(payload, 200)
+            return
+        if route == "/api/me/calendar":
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인이 필요합니다."}, 401)
+                    return
+                payload = p2.my_calendar(conn, user)
+            self._send_json(payload, 200)
+            return
+        if route == "/api/me/calendar.ics":
+            # 캘린더 앱이 쿠키 없이 구독할 수 있게 회원별 토큰을 쓴다(추측 불가한 랜덤 값).
+            token = (qs.get("token") or [""])[0]
+            with db.session() as conn:
+                user = db.get_user_by_calendar_token(conn, token)
+                if not user:
+                    self._send_json({"ok": False, "error": "구독 주소가 올바르지 않습니다."}, 404)
+                    return
+                payload = p2.my_calendar(conn, user)
+            body = p2.calendar_ics(payload["events"]).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/calendar; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Disposition", 'inline; filename="claredex-my-calendar.ics"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+        if route == "/api/me/watch-rules":
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인이 필요합니다."}, 401)
+                    return
+                watchlist = db.member_preferences(user).get("watchlist") or []
+                rules = db.list_watch_rules(conn, int(user["id"]))
+            self._send_json({"ok": True, **p2.rule_summary(rules, watchlist),
+                             "grade_scopes": [{"key": k, "label": v} for k, v in p2.GRADE_SCOPE_LABELS.items()],
+                             "delivery_modes": [{"key": k, "label": v} for k, v in p2.DELIVERY_MODE_LABELS.items()]}, 200)
             return
         if route == "/api/latency":
             # 공개 속도 증빙(Latency Ledger) — 최근 공개 글의 발표→게시 지연 실측값만.
@@ -3644,6 +3877,68 @@ class Handler(BaseHTTPRequestHandler):
             hide_total = sum(len(g["hide_ids"]) for g in groups)
             self._send_json({"ok": True, "count": len(groups), "duplicate_count": hide_total,
                              "groups": groups}, 200)
+            return
+        if route == "/api/admin/review-queue":
+            # P2 수정·승인 큐 — 발행 전 단계 + 보류 글. 원문 옆 숫자 표 편집용 카드 포함.
+            if not self._require_admin():
+                return
+            status = (qs.get("status") or ["pending"])[0]
+            try:
+                limit = max(1, min(int((qs.get("limit") or ["30"])[0]), 100))
+            except ValueError:
+                limit = 30
+            with db.session() as conn:
+                items = db.list_review_queue(conn, status if status in db.REVIEW_STATUSES else None, limit)
+                counts = db.review_queue_counts(conn)
+                edits = {int(p["id"]): db.list_post_edits(conn, int(p["id"]), 8) for p in items[:10]}
+            payload_items = []
+            for post in items:
+                item = _admin_post_json(post)
+                item["review_status"] = db.normalize_review_status(post.get("review_status"), "draft")
+                item["review_label"] = db.REVIEW_LABELS.get(item["review_status"], item["review_status"])
+                item["can_publish"] = item["review_status"] == "approved"
+                item["edits"] = edits.get(int(post["id"]), [])
+                payload_items.append(item)
+            self._send_json({"ok": True, "counts": counts, "items": payload_items,
+                             "labels": db.REVIEW_LABELS,
+                             "transitions": {k: sorted(v) for k, v in db.REVIEW_TRANSITIONS.items()}}, 200)
+            return
+        if route == "/api/admin/grade-distribution":
+            if not self._require_admin():
+                return
+            try:
+                days = max(1, min(int((qs.get("days") or ["7"])[0]), 90))
+            except ValueError:
+                days = 7
+            with db.session() as conn:
+                dist = db.grade_distribution(conn, days)
+            self._send_json({"ok": True, **dist}, 200)
+            return
+        if route == "/api/admin/missed-events":
+            if not self._require_admin():
+                return
+            with db.session() as conn:
+                findings = db.list_findings(conn, status="open", limit=100)
+                resolved = db.list_findings(conn, status="resolved", limit=10)
+            self._send_json({"ok": True, "count": len(findings), "findings": findings,
+                             "recent_resolved": resolved,
+                             "note": "30분 주기 점검 결과입니다. BTC/ETH ±5%·±10%, 발표 결과 글 누락, 시총 상위 공시 미수집을 봅니다."}, 200)
+            return
+        if route == "/api/admin/compliance":
+            if not self._require_admin():
+                return
+            with db.session() as conn:
+                scans = db.latest_compliance_scans(conn, 20)
+                sample = db.list_posts(conn, limit=120, include_hidden=True)
+            post_scans = [p2.scan_post(p) for p in sample if isinstance(p.get("card"), dict)]
+            failed = [x for x in post_scans if x["blocked"]]
+            pages = {name: (config.PUBLIC_DIR / name).read_text(encoding="utf-8", errors="replace")
+                     for name in ("index.html", "post.html", "signup.html", "briefing.html")
+                     if (config.PUBLIC_DIR / name).exists()}
+            self._send_json({"ok": True, "scans": scans, "checked_posts": len(post_scans),
+                             "failed_posts": len(failed), "failures": failed[:10],
+                             "notices": p2.scan_notices(pages),
+                             "banned_labels": [label for label, _ in p2.BANNED_PATTERNS]}, 200)
             return
         if route == "/api/admin/comments":
             if not self._require_admin():
@@ -4089,12 +4384,84 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "status 는 published 또는 hidden 입니다."}, 400)
                 return
             with db.session() as conn:
+                existing = db.get_post(conn, post_id)
+                if not existing:
+                    self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
+                    return
+                # P2: '초안 공개'는 검토 완료(승인) 전에는 막는다.
+                review = db.normalize_review_status(existing.get("review_status"), "draft")
+                if status == "published" and review not in ("approved", "published"):
+                    self._send_json({
+                        "ok": False, "code": "review_required",
+                        "error": "검토 완료(승인) 전에는 공개할 수 없습니다. 수정·승인 큐에서 승인해 주세요.",
+                        "review_status": review,
+                    }, 409)
+                    return
                 post = db.set_post_status(conn, post_id, status)
+                if post and status == "published":
+                    post = db.set_review_status(conn, post_id, "published", actor="operator")
+                elif post and status == "draft":
+                    post = db.set_review_status(conn, post_id, "held", actor="operator")
             if not post:
                 self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
                 return
             audit("post_status", f"#{post_id} → {status} · {post['title'][:60]}", self._client_ip())
             self._send_json({"ok": True, "post": _admin_post_json(post)})
+            return
+
+        if route == "/api/admin/posts/review":
+            if not self._require_admin():
+                return
+            try:
+                post_id = int(body.get("id"))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "글 id 가 필요합니다."}, 400)
+                return
+            to_status = str(body.get("to") or "").strip()
+            note = str(body.get("note") or "").strip()[:300] or None
+            if to_status not in db.REVIEW_STATUSES:
+                self._send_json({"ok": False, "code": "bad_status",
+                                 "error": "draft·review·approved·published·held 중 하나입니다."}, 400)
+                return
+            try:
+                with db.session() as conn:
+                    post = db.set_review_status(conn, post_id, to_status, note=note)
+            except ValueError as exc:
+                self._send_json({"ok": False, "code": "bad_transition", "error": str(exc)}, 409)
+                return
+            if not post:
+                self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
+                return
+            audit("post_review", f"#{post_id} → {to_status} · {post['title'][:50]}", self._client_ip())
+            self._send_json({"ok": True, "post": _admin_post_json(post),
+                             "review_status": db.normalize_review_status(post.get("review_status"), "draft")})
+            return
+
+        if route == "/api/admin/posts/numbers":
+            if not self._require_admin():
+                return
+            try:
+                post_id = int(body.get("id"))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "글 id 가 필요합니다."}, 400)
+                return
+            numbers = body.get("numbers")
+            if not isinstance(numbers, list):
+                self._send_json({"ok": False, "error": "numbers 는 배열이어야 합니다."}, 400)
+                return
+            try:
+                with db.session() as conn:
+                    post = db.update_card_numbers(conn, post_id, numbers, actor="operator")
+                    edits = db.list_post_edits(conn, post_id, 10)
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+                return
+            if not post:
+                self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
+                return
+            audit("post_numbers_edit", f"#{post_id} · 숫자 {len(numbers)}행", self._client_ip())
+            self._send_json({"ok": True, "post": _admin_post_json(post), "edits": edits,
+                             "card_flags": post.get("card_flags") or []})
             return
 
         if route == "/api/admin/posts/delete":
@@ -4113,6 +4480,63 @@ class Handler(BaseHTTPRequestHandler):
                 return
             audit("post_delete", f"#{post_id} · {(post or {}).get('title', '')[:60]}", self._client_ip())
             self._send_json({"ok": True, "deleted": post_id})
+            return
+
+        if route == "/api/admin/missed-events/scan":
+            if not self._require_admin():
+                return
+            result = run_missed_event_scan()
+            audit("missed_events_scan", f"새 경고 {result.get('added')}건", self._client_ip())
+            self._send_json({"ok": True, **result}, 200)
+            return
+
+        if route == "/api/admin/findings/resolve":
+            if not self._require_admin():
+                return
+            try:
+                finding_id = int(body.get("id"))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "경고 id 가 필요합니다."}, 400)
+                return
+            with db.session() as conn:
+                resolved = db.resolve_finding(conn, finding_id)
+            if not resolved:
+                self._send_json({"ok": False, "error": "해당 경고가 없습니다."}, 404)
+                return
+            audit("finding_resolve", f"#{finding_id}", self._client_ip())
+            self._send_json({"ok": True, "resolved": finding_id}, 200)
+            return
+
+        if route == "/api/admin/compliance/scan":
+            if not self._require_admin():
+                return
+            scope = str(body.get("scope") or "posts").strip()
+            ref = str(body.get("ref") or "").strip() or None
+            with db.session() as conn:
+                if scope == "editorial":
+                    scan = p2.scan_editorial(_editorial_settings())
+                    db.record_compliance_scan(conn, "editorial", ref or "hero", scan["findings"])
+                elif scope == "post":
+                    try:
+                        post = db.get_post(conn, int(ref or 0))
+                    except (TypeError, ValueError):
+                        post = None
+                    if not post:
+                        self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
+                        return
+                    scan = p2.scan_post(post)
+                    db.record_compliance_scan(conn, "post", str(post["id"]), scan["findings"])
+                else:
+                    posts = db.list_posts(conn, limit=120, include_hidden=True)
+                    scans = [p2.scan_post(p) for p in posts if isinstance(p.get("card"), dict)]
+                    scan = {"ok": not any(s["blocked"] for s in scans), "scope": "posts",
+                            "checked": len(scans),
+                            "failed": sum(1 for s in scans if s["blocked"]),
+                            "failures": [s for s in scans if s["blocked"]][:10]}
+                    db.record_compliance_scan(conn, "posts", ref, scan["failures"])
+            audit("compliance_scan", f"{scope} · 위반 {scan.get('failed', len(scan.get('findings') or []))}건",
+                  self._client_ip())
+            self._send_json({"ok": True, **scan}, 200)
             return
 
         if route == "/api/admin/collect":
@@ -4425,6 +4849,51 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "user": user})
             return
 
+        if route == "/api/me/watchlist/toggle":
+            # P2 관심종목 별표 — 글 상세에서 한 번 누를 때마다 추가/해제.
+            symbol = str(body.get("symbol") or "").strip()[:40]
+            if not symbol:
+                self._send_json({"ok": False, "error": "종목을 지정해 주세요."}, 400)
+                return
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인이 필요합니다."}, 401)
+                    return
+                current = list(db.member_preferences(user).get("watchlist") or [])
+                if symbol in current:
+                    current.remove(symbol)
+                    watched = False
+                else:
+                    if len(current) >= MEMBER_WATCHLIST_MAX:
+                        self._send_json({"ok": False, "code": "watchlist_full",
+                                         "error": f"관심종목은 최대 {MEMBER_WATCHLIST_MAX}개까지입니다."}, 400)
+                        return
+                    current.append(symbol)
+                    watched = True
+                db.set_watchlist_by_id(conn, int(user["id"]), current)
+            self._send_json({"ok": True, "watched": watched, "symbol": symbol,
+                             "watchlist": current}, 200)
+            return
+
+        if route == "/api/me/watch-rules":
+            # 종목별 등급·유형·조용 시간·발송 방식 저장(보낸 목록이 최종 상태).
+            rules = body.get("rules")
+            if not isinstance(rules, list):
+                self._send_json({"ok": False, "error": "rules 는 배열이어야 합니다."}, 400)
+                return
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인이 필요합니다."}, 401)
+                    return
+                saved = db.save_watch_rules(conn, int(user["id"]), rules)
+                watchlist = db.member_preferences(user).get("watchlist") or []
+            self._send_json({"ok": True, **p2.rule_summary(saved, watchlist)}, 200)
+            return
+
         if route == "/api/event-reminders":
             # 공식 일정 '발표 10분 전 알림 예약' 저장 — 로그인 회원만(비로그인은 가입 화면으로).
             event_id = str(body.get("event_id") or "").strip()
@@ -4666,7 +5135,13 @@ class Handler(BaseHTTPRequestHandler):
         audit("editorial_update", " · ".join(f"{k}={str(v)[:24]}" for k, v in values.items()),
               self._client_ip())
         settings = _editorial_settings()
-        self._send_json({"ok": True, "warning": warning, **settings})
+        # P2 컴플라이언스 점검기 — 히어로 문구를 저장할 때도 금지어를 스캔해 결과를 돌려준다.
+        compliance = p2.scan_editorial(settings)
+        with db.session() as conn:
+            db.record_compliance_scan(conn, "editorial", "hero", compliance["findings"])
+        if compliance["findings"]:
+            warning = (warning + " " if warning else "") + "히어로 문구에 금지 표현이 있습니다. 아래 점검 결과를 확인해 주세요."
+        self._send_json({"ok": True, "warning": warning, "compliance": compliance, **settings})
 
 
 # ---------------------------------------------------------------- 일정 알림 발송 루프 (PR #42)
@@ -4706,13 +5181,46 @@ def start_event_reminder_loop(interval: float = EVENT_REMINDER_TICK_SECONDS):
 ALERT_OPS_TICK_SECONDS = 60.0
 
 
+MISSED_EVENT_SCAN_SECONDS = 1800.0   # 30분 주기
+
+
+def run_missed_event_scan(now: datetime | None = None) -> dict:
+    """놓친 사건 탐지 1회 — BTC/ETH 단계·발표 결과 글·시총 상위 공시 미수집.
+
+    DART 목록 조회는 실패해도 나머지 점검을 막지 않는다(경고만 남기지 않고 건너뛴다).
+    """
+    now = now or config.now_kst()
+    with db.session() as conn:
+        posts = db.list_posts(conn, limit=400, include_hidden=True)
+    try:
+        market = get_market_payload()
+    except Exception as exc:  # noqa: BLE001
+        market = {"ok": False, "items": [], "error": str(exc)}
+    dart_rows = None
+    dart_note = "건너뜀"
+    try:
+        rows = collector.fetch_dart_api(limit=20) or collector.fetch_dart_rss(limit=40)
+        if rows:
+            dart_rows = rows
+            dart_note = f"{len(rows)}건 확인"
+    except Exception as exc:  # noqa: BLE001
+        dart_note = f"조회 실패: {str(exc)[:80]}"
+    findings = p2.detect_missed_events(
+        posts=posts, calendar=config.load_calendar(), market=market, now=now, dart_rows=dart_rows)
+    with db.session() as conn:
+        added = db.upsert_findings(conn, findings, day=now.strftime("%Y-%m-%d"))
+        open_count = len(db.list_findings(conn, status="open", limit=100))
+    return {"scanned_at": config.iso_kst(now), "found": len(findings), "added": added,
+            "open": open_count, "dart": dart_note, "findings": findings}
+
+
 def start_alert_ops_loop(interval: float = ALERT_OPS_TICK_SECONDS):
     """CLAREDEX_ALERT_OPS=0 이면 켜지 않는다(테스트용)."""
     flag = str(os.environ.get("CLAREDEX_ALERT_OPS", "1")).strip().lower()
     if flag in ("0", "false", "no", "off"):
         return None
 
-    state = {"last_telegram_poll": 0.0}
+    state = {"last_telegram_poll": 0.0, "last_missed_scan": 0.0}
 
     def loop() -> None:
         while True:
@@ -4722,10 +5230,17 @@ def start_alert_ops_loop(interval: float = ALERT_OPS_TICK_SECONDS):
                     collector.dispatch_daily_digests(conn, now=now)
                 with db.session() as conn:
                     briefing.capture_recap_snapshots(conn, now=now)
-                if now.hour == 7 and now.minute >= 30:
+                # 사용자 결정(2026-12-05): 아침 브리핑 시각은 08:00 하나로 통일.
+                if now.hour == p2.BRIEFING_HOUR and now.minute >= 0:
                     with db.session() as conn:
                         telegram_alerts.broadcast_morning_briefing(
                             conn, now=now, market=get_market_payload())
+                # P2 놓친 사건 탐지 — 30분마다 한 번.
+                if time.time() - state["last_missed_scan"] > MISSED_EVENT_SCAN_SECONDS:
+                    state["last_missed_scan"] = time.time()
+                    result = run_missed_event_scan(now=now)
+                    if result.get("added"):
+                        print(f"[놓친 사건] 새 경고 {result['added']}건")
                 if telegram_alerts.configured() and time.time() - state["last_telegram_poll"] > 300:
                     with db.session() as conn:
                         telegram_alerts.poll_updates(conn, now=now)

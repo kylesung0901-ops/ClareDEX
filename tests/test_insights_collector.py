@@ -387,8 +387,8 @@ class WiringTest(unittest.TestCase):
 
     def test_dockerfile_copies_reel_modules(self):
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("insights_collector.py", dockerfile)
-        self.assertIn("sns_breaking.py", dockerfile)
+        self.assertIn("COPY *.py ./", dockerfile)
+        self.assertIn("COPY *.py ./", dockerfile)
 
 
 if __name__ == "__main__":

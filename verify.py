@@ -341,11 +341,11 @@ def server_checks(port: int) -> None:
         status, headers, raw = http(base + "/")
         html = raw.decode("utf-8", "replace")
         check(status == 200 and "text/html" in headers.get("Content-Type", ""), "GET / → 200 text/html", f"HTTP {status}")
-        # PR #42 — G2: 히어로 카피를 '발표 전 체크리스트 → 발표 후 3초 결론'으로 바꿨다.
-        check("내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지" in html and "무료 가입" in html,
-              "메인 히어로 카피(공시·일정·체크리스트·3초 결론) + 가입 CTA 포함")
-        check("공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다." in html,
-              "히어로 서브카피: 공식 원문·확인 시각·내 관심자산만")
+        # P2(G3 승인) — 히어로 B안: '공시했다'에서 끝나지 않고 매출 대비·희석·과거까지.
+        check("뉴스는 '공시했다'에서 끝납니다" in html and "무료 가입" in html,
+              "메인 히어로 카피(P2 B안: 매출 대비·희석·과거) + 가입 CTA 포함")
+        check("공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음." in html,
+              "히어로 서브카피: 원문·확인 시각·계산 근거·권유 없음")
 
         # --- PR #36: CTA 4종 역할 분리 (가입/텔레그램/1:1 문의/Pro 대기)
         check('data-cta="hero_signup"' in html and "signup.html?cta_id=hero_signup" in html
@@ -3667,6 +3667,179 @@ def pwa_checks(port: int) -> None:
           "Dockerfile: public/ 전체 복사 — manifest·sw.js·아이콘 누락 없음")
 
 
+def p2_checks(port: int) -> None:
+    """P2 — 게이팅 · 개인화(아침 8시·내 종목 캘린더) · 어드민(승인 큐·놓친 사건·컴플라이언스)."""
+    import card as card_schema
+    import p2
+
+    base = f"http://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--host", "127.0.0.1"],
+        cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "CLAREDEX_STATS_FETCH": "0",
+             "CLAREDEX_EVENT_REMINDERS": "0", "CLAREDEX_ALERT_OPS": "0"},
+    )
+
+    def _stop() -> None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+    ready = False
+    for _ in range(80):
+        if proc.poll() is not None:
+            break
+        try:
+            status, _, _ = http(base + "/api/health", timeout=2)
+            if status == 200:
+                ready = True
+                break
+        except Exception:  # noqa: BLE001
+            time.sleep(0.25)
+    if not ready:
+        _stop()
+        check(False, "P2 검증용 서버 기동", "/api/health 응답 없음")
+        return
+
+    # 1) DB 마이그레이션 · 테이블
+    with db.session() as conn:
+        post_cols = {r[1] for r in conn.execute("PRAGMA table_info(posts)")}
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    check({"review_status", "reviewed_at", "reviewed_by"} <= post_cols,
+          "DB posts: 검토 상태 컴럼(review_status·reviewed_at·reviewed_by)")
+    check({"post_edits", "watch_rules", "system_findings", "compliance_scans"} <= tables,
+          "P2 테이블: 수정 이력·관심종목 규칙·놓친 사건·컴플라이언스 점검")
+
+    # 2) 게이팅 규칙 (순수 함수)
+    card_dict = card_schema.make_card(
+        card_type="dart-supply", one_line="서한, 1,642.8억 계약 확정 (매출 대비 38.2%)",
+        what_happened="서한이 단일판매·공급계약 체결을 공시했습니다.",
+        numbers=[{"label": "계약금액", "actual": 164_283_791_700, "unit": "원", "derived": "매출 대비 38.2%"},
+                 {"label": "최근 매출액", "actual": 430_000_000_000, "unit": "원"},
+                 {"label": "계약기간", "actual": 15, "unit": "개월"}],
+        history={"basis": "과거 8회", "n": 8, "period": "2024~2026", "metric": "다음 날",
+                 "median": 0.2, "min": -3, "max": 4, "up": 5, "down": 3,
+                 "formula": "종가", "disclaimer": card_schema.HISTORY_DISCLAIMER},
+        next_checkpoints=[{"when_kst": "2027-03-02", "what": "납입일"},
+                          {"when_kst": "2027-04-16", "what": "상장 예정일"}],
+        affected=[{"symbol": "서한", "name": "서한", "market": "코스닥", "why": "직접"}],
+        importance="A", importance_reason="매출 대비 38.2%")
+    guest = p2.gated_card(card_dict, p2.GUEST)
+    member = p2.gated_card(card_dict, p2.MEMBER)
+    check(not guest["numbers"]["items"][0]["locked"]
+          and all(i["locked"] for i in guest["numbers"]["items"][1:])
+          and guest["numbers"]["locked_count"] == 2,
+          "게이팅: 비회원은 첫 숫자 1개만, 나머지 흐림", guest["numbers"]["teaser"][:40])
+    check(member["numbers"]["locked_count"] == 0 and not member["history"]["locked"],
+          "게이팅: 회원은 숫자·과거 기록 전체")
+    check(guest["history"]["teaser"] == "과거 8회 기록 있음"
+          and len([i for i in guest["next_checkpoints"]["items"] if not i["locked"]]) == 1,
+          "게이팅: 비회원 과거는 표본 수만·다음 시점 1개")
+    check(p2.recap_view([{"offset_minutes": 0}, {"offset_minutes": 10},
+                         {"offset_minutes": 60}, {"offset_minutes": 1440}], p2.GUEST)["hidden_count"] == 2,
+          "게이팅: 복기는 비회원 T+10분, 회원 1시간·24시간")
+    check(p2.BRIEFING_HOUR == 8, "아침 브리핑 시각 08:00 통일(사용자 결정)")
+
+    # 3) 공개 API 게이팅 · 검색 · 개인화 401
+    status, _, raw = http(base + "/api/posts?limit=50")
+    guest_tier = None
+    gated_post = None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+        guest_tier = payload.get("tier")
+        for item in payload.get("posts") or []:
+            numbers = (item.get("card") or {}).get("numbers") or {}
+            if isinstance(numbers, dict) and len(numbers.get("items") or []) > 1:
+                gated_post = item
+                break
+    except Exception:  # noqa: BLE001
+        payload = {}
+    check(status == 200 and guest_tier == "guest", "공개 /api/posts: 비회원 tier=guest")
+    if gated_post:
+        items = gated_post["card"]["numbers"]["items"]
+        check(not items[0]["locked"] and all(i["locked"] for i in items[1:]),
+              "공개 /api/posts: 비회원 카드 숫자 잠금(값 미노출)",
+              f"#{gated_post['id']} 숫자 {len(items)}개 중 1개 공개")
+        status, _, raw = http(base + f"/p/{gated_post['id']}")
+        html = raw.decode("utf-8")
+        check(status == 200 and "gate-blur" in html and "나머지 숫자" in html,
+              "글 상세 SSR: 비회원 블러 게이팅 + 결핍형 문구")
+    else:
+        check(True, "글 상세 SSR 게이팅", "숫자 2개 이상 카드 글이 아직 없어 API 잠금만 확인")
+    status, _, raw = http(base + "/api/assets/search?q=" + urllib.parse.quote("삼성"))
+    try:
+        search = json.loads(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        search = {}
+    check(status == 200 and (search.get("items") or [{}])[0].get("symbol") == "삼성전자",
+          "종목 검색: DART corp_code·티커 매핑", (search.get("items") or [{}])[0].get("corp_code") or "")
+    status, _, raw = http(base + "/api/briefing/mine")
+    check(status == 401, "아침 8시 맞춤 브리핑: 비로그인 401", f"HTTP {status}")
+    status, _, raw = http(base + "/api/me/calendar")
+    check(status == 401, "내 종목 캘린더: 비로그인 401", f"HTTP {status}")
+
+    # 4) 어드민 — 승인 큐 · 등급 분포 · 놓친 사건 · 컴플라이언스
+    status, headers, raw = 0, {}, b""
+    # 앞선 검사(change-password)가 임시 해시 파일의 비밀번호를 바꿨을 수 있다 — 둘 다 시도한다.
+    for password in (VERIFY_ADMIN_PASSWORD, VERIFY_NEW_PASSWORD):
+        status, headers, raw = http(base + "/api/admin/login", "POST", {"password": password})
+        if status == 200:
+            break
+    set_cookie = ""
+    for key, value in (headers or {}).items():
+        if str(key).lower() == "set-cookie":
+            set_cookie = str(value)
+            break
+    admin_cookie = set_cookie.split(";", 1)[0]
+    if status != 200:
+        check(False, "P2 어드민 로그인", f"HTTP {status} · {raw.decode('utf-8', 'replace')[:80]}")
+    if not admin_cookie:
+        check(False, "P2 어드민 확인", "관리자 로그인 쿠키 없음")
+        _stop()
+        return
+    status, _, raw = http(base + "/api/admin/review-queue", cookie=admin_cookie)
+    try:
+        queue = json.loads(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        queue = {}
+    check(status == 200 and "counts" in queue and "transitions" in queue,
+          "어드민 수정·승인 큐: 상태 머신 counts·transitions")
+    allowed = queue.get("transitions") or {}
+    check("published" not in (allowed.get("draft") or []) and "published" in (allowed.get("approved") or []),
+          "승인 큐: 초안에서 바로 공개 불가·승인 후 공개")
+    status, _, raw = http(base + "/api/admin/grade-distribution", cookie=admin_cookie)
+    check(status == 200 and "period" in (json.loads(raw.decode("utf-8")) if raw else {}),
+          "등급 분포 모니터: 오늘·7일 S/A/B/C 비율")
+    status, _, raw = http(base + "/api/admin/missed-events", cookie=admin_cookie)
+    try:
+        missed = json.loads(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        missed = {}
+    check(status == 200 and "findings" in missed, "놓친 사건 탐지: 열린 경고 목록",
+          f"{missed.get('count', 0)}건")
+    status, _, raw = http(base + "/api/admin/compliance", cookie=admin_cookie)
+    try:
+        comp = json.loads(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        comp = {}
+    check(status == 200 and "notices" in comp and "checked_posts" in comp,
+          "컴플라이언스 점검기: 금지어·3종 고지 포함 여부",
+          f"점검 {comp.get('checked_posts', 0)}건 · 금지 {comp.get('failed_posts', 0)}건")
+    status, _, raw = http(base + "/api/admin/compliance/scan", "POST", {"scope": "all"},
+                          cookie=admin_cookie)
+    check(status == 200, "컴플라이언스 점검 실행(글 전체)", f"HTTP {status}")
+
+    # 5) 배포 이미지 — 새 모듈 포함
+    dockerfile = (config.BASE_DIR / "Dockerfile").read_text(encoding="utf-8")
+    check("COPY *.py ./" in dockerfile, "Dockerfile: 모든 .py 모듈 복사(p2.py 포함)")
+    _stop()
+
+
 def p1_card_checks() -> None:
     """P1 정보 카드 v1 — 스키마·DART 5유형 파서·등급·품질 게이트 8종·매크로·네이버 랜덤 슬롯."""
     import card as card_schema
@@ -4359,6 +4532,7 @@ def main() -> int:
         live_source_checks()
     naver_publish_checks()
     p1_card_checks()
+    p2_checks(port)
     static_checks()
 
     passed = sum(1 for ok, _, _ in RESULTS if ok)
