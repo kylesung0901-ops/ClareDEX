@@ -689,6 +689,47 @@ def _finding(kind: str, severity: str, title: str, detail: str, ref: str,
             "ref": ref, "source_url": source_url}
 
 
+def coin_cover(posts: list[dict]) -> dict[tuple[str, str, str], int]:
+    """최근 글의 코인 급변 카드에서 (심볼, 날짜, 방향) → 도달한 최대 단계를 뽑는다.
+
+    급변 글은 단계가 올라갈 때 새 글을 만들지 않고 기존 글을 갱신한다(±5% → ±7%).
+    그래서 제목의 숫자만 보면 '±5% 단계 글이 없다'는 오탐이 생긴다. 카드의 stage 가
+    기준값 이상이면 그 단계는 이미 다룬 것으로 본다.
+    """
+    cover: dict[tuple[str, str, str], int] = {}
+    for post in posts:
+        card = post.get("card")
+        if not isinstance(card, dict):
+            continue
+        try:
+            stage = int(card.get("stage") or 0)
+        except (TypeError, ValueError):
+            stage = 0
+        if stage <= 0:
+            continue
+        direction = str(card.get("direction") or "")
+        if not direction:
+            one_line = str(card.get("one_line") or "")
+            direction = "drop" if "하락" in one_line else "rise" if "상승" in one_line else ""
+        if not direction:
+            continue
+        symbol = ""
+        for asset in card.get("affected") or []:
+            mark = str((asset or {}).get("symbol") or "")
+            if mark.endswith("/KRW"):
+                symbol = mark[:-4]
+                break
+        if not symbol:
+            continue
+        try:
+            day = config.parse_kst(str(post.get("published_at") or post.get("verified_at") or ""))
+        except Exception:  # noqa: BLE001
+            continue
+        key = (symbol, day.strftime("%Y-%m-%d"), direction)
+        cover[key] = max(cover.get(key, 0), stage)
+    return cover
+
+
 def detect_missed_events(*, posts: list[dict], calendar: dict | None, market: dict | None,
                          now: datetime | None = None, dart_rows: list[dict] | None = None) -> list[dict]:
     """30분 주기 점검 — 큰 사건이 우리 글에 없으면 경고를 만든다.
@@ -701,6 +742,8 @@ def detect_missed_events(*, posts: list[dict], calendar: dict | None, market: di
     findings: list[dict] = []
     items = {str(i.get("key")): i for i in (market or {}).get("items") or []}
     recent = [p for p in posts if _recent(p, now, hours=26)]
+    cover = coin_cover(recent)
+    day = now.strftime("%Y-%m-%d")
 
     for key, symbol in (("btc_krw", "BTC"), ("eth_krw", "ETH")):
         item = items.get(key) or {}
@@ -711,6 +754,10 @@ def detect_missed_events(*, posts: list[dict], calendar: dict | None, market: di
         if level is None:
             continue
         direction = "상승" if change > 0 else "하락"
+        direction_key = "rise" if change > 0 else "drop"
+        # 카드 stage 가 기준 단계 이상이면(예: ±10% 글이 ±5% 를 덮는다) 이미 다룬 것으로 본다.
+        if cover.get((symbol, day, direction_key), 0) >= level:
+            continue
         has_post = any(
             symbol in str(p.get("title") or "") and "급변" in str(p.get("title") or "")
             and abs(float(p.get("_delta") or 0)) >= level
@@ -728,7 +775,7 @@ def detect_missed_events(*, posts: list[dict], calendar: dict | None, market: di
                 "coin_move", "S" if level >= 10 else "A",
                 f"{symbol} 일중 {direction} {change:+.2f}% — 단계 글 없음",
                 f"{symbol} 전일 종가 대비 {change:+.2f}%입니다. {int(level)}% 단계 급변 글이 아직 없습니다.",
-                f"{symbol}:{now.strftime('%Y-%m-%d')}:{int(level)}", item.get("source_url") or ""))
+                f"{symbol}:{day}:{int(level)}", item.get("source_url") or ""))
 
     for event in (calendar or {}).get("events") or []:
         try:
@@ -793,7 +840,9 @@ BANNED_PATTERNS: tuple[tuple[str, re.Pattern], ...] = (
     ("호재·악재", re.compile(r"호재|악재")),
     ("확실·보장", re.compile(r"(?<!불)확실(?:한|히|합니다)|(?<!불)보장(?:합니다|된다|된|해)")),
     ("수익률 수치", re.compile(r"수익률\s*[-+]?\d")),
-    ("방향 단정", re.compile(r"오를\s*것|상승할\s*것|하락할\s*것|급등\s*기대|급락\s*기대|사라|진입\s*타이밍")),
+    ("방향 단정", re.compile(r"오를\s*것|상승할\s*것|하락할\s*것|급등\s*기대|급락\s*기대|수급\s*개선\s*기대"
+                            r"|(?<![가-힣])사라(?=$|[\s.,!?])"
+                            r"|진입\s*타이밍")),
 )
 NOTICE_KEYS: tuple[tuple[str, str], ...] = (
     ("유사투자자문업", "유사투자자문업자로 정식 금융투자업자가 아닙니다"),

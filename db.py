@@ -4586,6 +4586,60 @@ def card_gate_sample(conn: sqlite3.Connection, days: int = 7, limit: int = 400) 
     return out
 
 
+def card_backfill_candidates(conn: sqlite3.Connection, days: int = 10,
+                             limit: int = 6) -> list[dict[str, Any]]:
+    """카드가 없는 최근 국내 공시 글 — DART 원문을 다시 읽어 카드를 채울 대상.
+
+    공개 상태(published)만 고른다. 초안·숨김은 건드리지 않고, 이미 카드가 있으면 제외한다.
+    """
+    since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
+    rows = conn.execute(
+        "SELECT * FROM posts"
+        " WHERE COALESCE(status, 'published') = 'published'"
+        "   AND category = 'kr-stock'"
+        "   AND card IS NULL"
+        "   AND source_url LIKE '%rcpNo=%'"
+        "   AND COALESCE(published_at, verified_at) >= ?"
+        " ORDER BY COALESCE(published_at, verified_at) DESC LIMIT ?",
+        (since, max(1, min(int(limit), 50))),
+    ).fetchall()
+    return [row_to_post(row) for row in rows]
+
+
+def apply_card_backfill(conn: sqlite3.Connection, post_id: int, *, conclusion: str,
+                        key_numbers: list[str], summary_lines: list[str], market_impact: str,
+                        importance: str, affected_assets: list[str],
+                        card: dict[str, Any]) -> bool:
+    """백필 결과를 글에 쓴다. 그 사이 카드가 생긴 글은 덮어쓰지 않는다(card IS NULL 조건)."""
+    cur = conn.execute(
+        """UPDATE posts SET card = ?, card_version = ?, conclusion = ?, key_numbers = ?,
+               summary_lines = ?, market_impact = ?, importance = ?, affected_assets = ?
+           WHERE id = ? AND card IS NULL""",
+        (json.dumps(card, ensure_ascii=False), str(card.get("version") or "v1"),
+         str(conclusion or ""), json.dumps(key_numbers or [], ensure_ascii=False),
+         json.dumps(summary_lines or [], ensure_ascii=False), str(market_impact or ""),
+         str(importance or "B").upper(), json.dumps(affected_assets or [], ensure_ascii=False),
+         int(post_id)),
+    )
+    conn.commit()
+    return bool(cur.rowcount)
+
+
+def card_coverage(conn: sqlite3.Connection, days: int = 10) -> dict[str, Any]:
+    """최근 N일 글의 카드 보유율 — 백필 효과를 같은 기준으로 다시 잰다."""
+    since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
+    row = conn.execute(
+        "SELECT COUNT(*) AS total,"
+        "       SUM(CASE WHEN card IS NOT NULL THEN 1 ELSE 0 END) AS with_card"
+        "  FROM posts WHERE COALESCE(published_at, verified_at) >= ?",
+        (since,),
+    ).fetchone()
+    total = int(row["total"] or 0) if row else 0
+    with_card = int(row["with_card"] or 0) if row else 0
+    return {"days": days, "total": total, "with_card": with_card,
+            "pct": round(with_card / total * 100, 1) if total else None}
+
+
 def upsert_metric_daily(conn: sqlite3.Connection, metric: str, date_kst: str, value: float,
                         source: str | None = None) -> None:
     conn.execute(

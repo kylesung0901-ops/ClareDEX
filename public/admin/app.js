@@ -774,8 +774,7 @@
     const passText = q.pass_rate === null ? "—" : `${q.pass_rate}%`;
     $("#cardQualityLead").innerHTML =
       `카드 통과율 <b>${passText}</b> (${num(q.passed)}/${num(q.with_card)}) · 카드 없음 <b>${num(q.missing_card)}</b> · S/A 비율 <b>${q.sa_ratio === null ? "—" : q.sa_ratio + "%"}</b>`
-      + (q.sa_ratio !== null && q.sa_ratio > 40 ? ' <span class="badge warn">S/A 40% 초과</span>' : "");
-    const dist = q.importance_dist || {};
+      + (q.sa_ratio !== null && q.sa_ratio > 40 ? ' <span class="badge warn">S/A 40% 초과</span>' : "");    const dist = q.importance_dist || {};
     $("#cardQualityGrid").innerHTML = ["S", "A", "B", "C"].map((lv) =>
       `<div class="card-quality-cell"><span>${lv}</span><b>${num(dist[lv] || 0)}</b></div>`).join("");
     const fails = q.top_failures || [];
@@ -784,6 +783,34 @@
           `<li>${esc(f.label)} <span class="muted">(${esc(f.code)})</span> <b>${num(f.count)}</b></li>`).join("") + "</ul>"
       : '<span class="badge ok">차단 사유 없음 — 최근 글 100% 통과</span>';
   }
+
+  /* 카드 백필 — 카드가 없는 최근 국내 공시 글의 DART 원문을 다시 읽어 카드를 채운다.
+     수집기도 10분마다 5건씩 자동으로 채우므로, 이 버튼은 바로 앞당겨 볼 때만 쓴다. */
+  (function bindCardBackfill() {
+    const btn = $("#cardBackfillBtn");
+    const msg = $("#cardBackfillMsg");
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+      const label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "카드 채우는 중…";
+      if (msg) msg.textContent = "DART 원문을 다시 읽고 있습니다(최대 1~2분).";
+      try {
+        const { data } = await api("admin/cards/backfill", postJSON({ limit: 10 }));
+        if (msg) {
+          const cov = data.coverage || {};
+          msg.textContent = `채움 ${num(data.filled)}건 / 확인 ${num(data.checked)}건 · 건너뜀 ${num(data.skipped)}건`
+            + (cov.pct === null || cov.pct === undefined ? "" : ` · 최근 10일 카드 ${cov.pct}%`);
+        }
+        await loadPosts();
+      } catch (e) {
+        if (msg) msg.textContent = "카드를 채우지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    });
+  })();
 
   function renderPager(box, p, reload) {
     const from = p.total === 0 ? 0 : p.offset + 1;

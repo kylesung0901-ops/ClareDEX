@@ -4642,8 +4642,28 @@ class Handler(BaseHTTPRequestHandler):
             if not self._require_admin():
                 return
             result = run_missed_event_scan()
-            audit("missed_events_scan", f"새 경고 {result.get('added')}건", self._client_ip())
+            audit("missed_events_scan",
+                  f"새 경고 {result.get('added')}건 · 해소 {result.get('resolved')}건",
+                  self._client_ip())
             self._send_json({"ok": True, **result}, 200)
+            return
+
+        if route == "/api/admin/cards/backfill":
+            # 기존 국내 공시 글에 정보 카드를 채운다(P1 카드 백필). 되돌릴 수 있는 추가 작업이다 —
+            # 카드가 이미 있는 글은 건드리지 않고, 원문·게이트를 통과한 것만 저장한다.
+            if not self._require_admin():
+                return
+            try:
+                limit = int(body.get("limit") or 10)
+            except (TypeError, ValueError):
+                limit = 10
+            limit = max(1, min(limit, 20))
+            with db.session() as conn:
+                result = collector.backfill_cards(conn, limit=limit)
+                coverage = db.card_coverage(conn, days=10)
+            audit("cards_backfill", f"채움 {result.get('filled')}건 · 확인 {result.get('checked')}건",
+                  self._client_ip())
+            self._send_json({"ok": True, **result, "coverage": coverage}, 200)
             return
 
         if route == "/api/admin/findings/resolve":
@@ -5342,6 +5362,37 @@ ALERT_OPS_TICK_SECONDS = 60.0
 MISSED_EVENT_SCAN_SECONDS = 1800.0   # 30분 주기
 
 
+def _resolve_covered_findings(conn, posts: list[dict], now: datetime) -> int:
+    """이미 글이 나온 경고를 자동으로 닫는다 — 목록이 실제 상태와 어긋나지 않게.
+
+    급변 글은 단계가 올라갈 때 기존 글을 갱신하므로, ±5% 경고가 남아 있어도 ±10% 글이
+    있으면 해소된 것이다. 카드 stage 와 event_id 로만 판단하고, 근거가 없으면 열어 둔다.
+    """
+    cover = p2.coin_cover(posts)
+    event_ids = {str(p.get("event_id")) for p in posts if p.get("event_id")}
+    titles = [str(p.get("title") or "") for p in posts]
+    resolved = 0
+    for finding in db.list_findings(conn, status="open", limit=200):
+        ref = str(finding.get("ref") or "")
+        if "|" in ref:
+            ref = ref.split("|", 1)[1]
+        if finding.get("kind") == "coin_move":
+            match = re.fullmatch(r"([A-Z0-9]{2,10}):(\d{4}-\d{2}-\d{2}):(\d+)", ref)
+            if not match:
+                continue
+            signed = re.search(r"대비\s*([+-]?\d+(?:\.\d+)?)\s*%", str(finding.get("detail") or ""))
+            direction = "rise" if signed and not signed.group(1).startswith("-") else "drop"
+            if cover.get((match.group(1), match.group(2), direction), 0) >= int(match.group(3)):
+                if db.resolve_finding(conn, int(finding["id"])):
+                    resolved += 1
+        elif finding.get("kind") == "event_result_missing":
+            key = ref[len("event:"):] if ref.startswith("event:") else ref
+            if key in event_ids or (key and any(key[:12] in title for title in titles)):
+                if db.resolve_finding(conn, int(finding["id"])):
+                    resolved += 1
+    return resolved
+
+
 def run_missed_event_scan(now: datetime | None = None) -> dict:
     """놓친 사건 탐지 1회 — BTC/ETH 단계·발표 결과 글·시총 상위 공시 미수집.
 
@@ -5367,9 +5418,10 @@ def run_missed_event_scan(now: datetime | None = None) -> dict:
         posts=posts, calendar=config.load_calendar(), market=market, now=now, dart_rows=dart_rows)
     with db.session() as conn:
         added = db.upsert_findings(conn, findings, day=now.strftime("%Y-%m-%d"))
+        resolved = _resolve_covered_findings(conn, posts, now)
         open_count = len(db.list_findings(conn, status="open", limit=100))
     return {"scanned_at": config.iso_kst(now), "found": len(findings), "added": added,
-            "open": open_count, "dart": dart_note, "findings": findings}
+            "resolved": resolved, "open": open_count, "dart": dart_note, "findings": findings}
 
 
 def start_alert_ops_loop(interval: float = ALERT_OPS_TICK_SECONDS):

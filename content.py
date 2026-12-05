@@ -1309,7 +1309,10 @@ def exchange_notice_post(item: dict, verified_at: str, source_text: str = "") ->
         card = None
     if card:
         post = with_card(post, card, level)
-        post["affected_assets"] = assets or post["affected_assets"]
+        # 대상 자산을 못 읽은 공지(점검·네트워크 등)는 카드의 affected 가 비어 있어
+        # with_card 가 affected_assets 키를 만들지 않는다 — 여기서 KeyError 로 수집 전체가
+        # 멈추던 회귀를 막는다(P1 카드 배포 뒤 빗썸·바이낸스 공지 수집 중단).
+        post["affected_assets"] = assets or post.get("affected_assets") or []
         post["source_state"] = "ok" if numbers else "no_numbers"
         return post
     return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
