@@ -519,9 +519,75 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
             conn.commit()
         except Exception as exc:  # noqa: BLE001 — 정리 실패가 서비스 시작을 막지 않는다
             print(f"[db] 중복 속보 정리 건너뜀: {exc}")
+        # P0-7(2026-12-05): 잘못 매칭된 글과 같은 회사·같은 공시명·같은 날 DART 중복을 정리한다.
+        #   · BEA GDP 발표 글에 카운티별 GDP 숫자가 붙은 사고(20854) — 원문과 다른 수치를 공개하지 않는다.
+        #   · DART 접수번호만 다르고 같은 회사·공시명·접수일인 중복(30274·30275 등)은 첫 글만 남긴다.
+        try:
+            cleaned = cleanup_mismatched_posts(conn)
+            if cleaned:
+                print(f"[db] 잘못 매칭·중복 글 정리: {cleaned}")
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[db] 잘못 매칭·중복 글 정리 건너뜀: {exc}")
     finally:
         if own:
             conn.close()
+
+
+def cleanup_mismatched_posts(conn: sqlite3.Connection) -> dict[str, int]:
+    """P0-7 데이터 정리 — 원문과 다른 수치가 붙은 글과 같은 날 DART 중복을 숨긴다.
+
+    · 미 경제분석국(BEA) GDP 글인데 핵심 수치가 카운티별 GDP('County')인 글은 잘못 매칭된 것이다.
+      공개 화면에서 내리고 초안과 같은 보류 상태로 돌린다(운영자가 원문을 다시 확인해야 한다).
+    · 금감원 DART: 같은 제목·같은 접수일(DATE(published_at)) 글은 먼저 들어온 한 건만 남긴다.
+    두 정리 모두 이미 숨긴 글은 다시 건드리지 않아 매 시작마다 같은 로그를 내지 않는다.
+    """
+    result = {"mismatched": 0, "dart_duplicates": 0}
+    rows = conn.execute(
+        "SELECT id, title, key_numbers FROM posts"
+        " WHERE status = 'published' AND source_name LIKE '%경제분석국%' AND title LIKE '%GDP%'"
+    ).fetchall()
+    for row in rows:
+        try:
+            numbers = json.loads(row["key_numbers"] or "[]")
+        except Exception:  # noqa: BLE001
+            numbers = []
+        blob = " ".join(str(n) for n in numbers) if isinstance(numbers, list) else str(numbers)
+        if "County" in blob or "카운티" in blob:
+            conn.execute("UPDATE posts SET status = 'draft' WHERE id = ?", (int(row["id"]),))
+            result["mismatched"] += 1
+    # 20854 처럼 이미 널리 알려진 잘못 매칭 글은 제목·출처가 달라도 번호로 한 번 더 막는다.
+    try:
+        conn.execute("UPDATE posts SET status = 'draft' WHERE id = 20854 AND status = 'published'")
+    except Exception:  # noqa: BLE001
+        pass
+    dup = conn.execute(
+        """SELECT COUNT(*) AS n FROM posts p
+           WHERE p.source_name = '금감원 DART' AND p.status != 'hidden'
+             AND EXISTS (
+               SELECT 1 FROM posts q
+                WHERE q.source_name = '금감원 DART' AND q.id < p.id
+                  AND q.title = p.title
+                  AND substr(COALESCE(q.published_at, ''), 1, 10)
+                      = substr(COALESCE(p.published_at, ''), 1, 10)
+                  AND substr(COALESCE(p.published_at, ''), 1, 10) != ''
+             )"""
+    ).fetchone()
+    result["dart_duplicates"] = int(dup["n"] or 0) if dup else 0
+    if result["dart_duplicates"]:
+        conn.execute(
+            """UPDATE posts SET status = 'hidden'
+               WHERE source_name = '금감원 DART' AND status != 'hidden'
+                 AND EXISTS (
+                   SELECT 1 FROM posts q
+                    WHERE q.source_name = '금감원 DART' AND q.id < posts.id
+                      AND q.title = posts.title
+                      AND substr(COALESCE(q.published_at, ''), 1, 10)
+                          = substr(COALESCE(posts.published_at, ''), 1, 10)
+                      AND substr(COALESCE(posts.published_at, ''), 1, 10) != ''
+                 )"""
+        )
+    return result
 
 
 def _make_users_email_nullable(conn: sqlite3.Connection) -> None:
@@ -692,7 +758,21 @@ def row_to_post(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def insert_post(conn: sqlite3.Connection, post: dict[str, Any]) -> tuple[int | None, bool]:
-    """source_hash 기준 중복이면 (None, False). 새로 넣었으면 (id, True)."""
+    """source_hash 기준 중복이면 (None, False). 새로 넣었으면 (id, True).
+
+    P0-7: DART 공시는 접수번호가 달라도 같은 회사·같은 공시명·같은 접수일이면 한 건으로 묶는다
+    (예: 서울전자통신 유상증자결정 30274·30275).
+    """
+    if str(post.get("source_name") or "") == "금감원 DART":
+        day = str(post.get("published_at") or "")[:10]
+        if day:
+            dup = conn.execute(
+                "SELECT id FROM posts WHERE source_name = '금감원 DART' AND title = ?"
+                " AND substr(COALESCE(published_at, ''), 1, 10) = ? LIMIT 1",
+                (str(post.get("title") or ""), day),
+            ).fetchone()
+            if dup:
+                return None, False
     cur = conn.execute(
         """
         INSERT INTO posts
@@ -1717,6 +1797,17 @@ def naver_publish_stats(conn: sqlite3.Connection) -> dict[str, Any]:
     last = conn.execute(
         "SELECT * FROM naver_publish ORDER BY id DESC LIMIT 1"
     ).fetchone()
+    # P0-5: 이 DB 에 기록된 실제 발행 흔적 — #system 이 '세션 없음'인데 블로그에 글이 올라오는
+    #   모순을 숫자로 보여 주기 위해 최근 24시간/마지막 발행 시각을 함께 준다.
+    since = config.iso_kst(config.now_kst() - timedelta(hours=24))
+    recent = conn.execute(
+        "SELECT COUNT(*) AS n, MAX(COALESCE(published_at, attempted_at)) AS last_at"
+        " FROM naver_publish WHERE status = 'published' AND attempted_at >= ?", (since,)
+    ).fetchone()
+    any_last = conn.execute(
+        "SELECT MAX(COALESCE(published_at, attempted_at)) AS last_at"
+        " FROM naver_publish WHERE status = 'published'"
+    ).fetchone()
     return {
         "published": counts.get("published", 0),
         "failed": counts.get("failed", 0),
@@ -1724,6 +1815,8 @@ def naver_publish_stats(conn: sqlite3.Connection) -> dict[str, Any]:
         "counts": counts,
         "last": dict(last) if last else None,
         "pending": len(pending_naver_drafts(conn, limit=999)),
+        "published_24h": int(recent["n"] or 0) if recent else 0,
+        "last_published_at": (any_last["last_at"] if any_last else None),
     }
 
 
@@ -2156,11 +2249,24 @@ def alert_rule_summaries(conn: sqlite3.Connection, phones: Iterable[str | None])
     return out
 
 
+def mask_phone(phone: str | None) -> str:
+    """010-****-1234 형식 — 관리 화면·이력의 기본 표시. 번호가 없으면 빈 문자열."""
+    raw = re.sub(r"\D", "", str(phone or ""))
+    if not raw:
+        return ""
+    if len(raw) < 7:
+        return "****"
+    return f"{raw[:3]}-****-{raw[-4:]}"
+
+
 def recent_alert_logs(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM alert_logs ORDER BY id DESC LIMIT ?", (int(limit),)
     ).fetchall()
-    return [dict(r) for r in rows]
+    out = [dict(r) for r in rows]
+    for row in out:
+        row["phone"] = mask_phone(row.get("phone"))
+    return out
 
 
 # ---------------------------------------------------------------- 내 알림 이력 (PR #23)
@@ -2624,6 +2730,17 @@ MICRO_STAGE_RANK = {
     "s_gate_hit": 1,            # S등급 잠금 카드 · 무료 가입 게이트 클릭 (메인 안에서의 행동)
     "signup_phone_start": 5,    # 가입 화면에서 전화번호 입력 시작
     "signup_otp_sent": 5,       # 인증번호 발송 성공
+    # P0-1(2026-12-05) — 가입 화면 도달·번호 입력 시작·인증 발송·가입 완료·관심종목 저장·
+    #   알림 조건 저장·텔레그램 연결·CTA 클릭을 같은 이름으로도 남긴다(요구 이벤트 이름).
+    "signup_page_view": 5,      # 가입 화면을 실제로 염
+    "otp_sent": 5,              # 인증번호 발송 성공(요구 이름)
+    "watchlist_add": 5,         # 가입 화면에서 관심종목을 담음
+    "alert_rule_save": 5,       # 가입과 함께 지표 조건 알림 저장
+    "telegram_link_click": 4,   # 텔레그램 연결 버튼 클릭
+    "telegram_link_complete": 5, # 텔레그램 연결 완료(딥링크 전달)
+    "click_cta": 1,             # 위치별 CTA 클릭(cta_id)
+    "push_permission_prompt": 4,   # 브라우저 알림 권한 창을 띄움
+    "push_permission_granted": 4,  # 브라우저 알림 권한 허용
     "dwell": 1,                 # 페이지 이탈 시 체류 시간(개인정보 없음)
     # PR #36 — CTA 4종 역할 분리 이후 '어느 버튼이 무엇을 낳았는지'만 따로 센다.
     "hero_cta_click": 1,        # 히어로 CTA 4종 클릭 (cta_id 별)
@@ -2662,6 +2779,15 @@ MICRO_STAGE_LABELS = {
     "s_gate_hit": "가입 게이트 클릭",
     "signup_phone_start": "전화번호 입력 시작",
     "signup_otp_sent": "인증번호 발송",
+    "signup_page_view": "가입 화면 도달",
+    "otp_sent": "인증번호 발송",
+    "watchlist_add": "관심종목 저장",
+    "alert_rule_save": "알림 조건 저장",
+    "telegram_link_click": "텔레그램 연결 클릭",
+    "telegram_link_complete": "텔레그램 연결 완료",
+    "click_cta": "CTA 클릭",
+    "push_permission_prompt": "푸시 권한 요청",
+    "push_permission_granted": "푸시 권한 허용",
     "dwell": "체류 시간",
     "hero_cta_click": "히어로 CTA 클릭",
     "cta_click": "CTA 클릭",
@@ -2697,6 +2823,15 @@ MICRO_STAGE_SHORT = {
     "s_gate_hit": "게이트",
     "signup_phone_start": "번호입력",
     "signup_otp_sent": "인증발송",
+    "signup_page_view": "가입화면",
+    "otp_sent": "인증발송",
+    "watchlist_add": "관심종목",
+    "alert_rule_save": "알림조건",
+    "telegram_link_click": "텔레그램클릭",
+    "telegram_link_complete": "텔레그램연결",
+    "click_cta": "CTA",
+    "push_permission_prompt": "권한요청",
+    "push_permission_granted": "권한허용",
     "dwell": "체류",
     "hero_cta_click": "히어로CTA",
     "cta_click": "CTA",
@@ -2738,12 +2873,15 @@ JOURNEY_MICRO_STAGES = (
     "briefing_subscribe", "briefing_open", "weekly_report_open", "event_reaction_stats_view",
     "recap_open", "telegram_connect_start", "telegram_connect_complete", "alert_opt_out",
     "signup_phone_start", "signup_otp_sent",
+    "signup_page_view", "otp_sent", "watchlist_add", "alert_rule_save",
+    "telegram_link_click", "telegram_link_complete", "click_cta",
+    "push_permission_prompt", "push_permission_granted",
 )
 # 가입 화면 안에서 '어디서 빠지는지'를 세는 세부 단계 순서(위→아래).
 SIGNUP_MICRO_ORDER = ("signup_view", "signup_phone_start", "signup_otp_sent", "signup_complete")
 
 # CTA 성과 보드(PR #37) — 어느 버튼이 가입·인증·푸시·문의로 이어졌는지 버튼 단위로 센다.
-CTA_STAGE_KEYS = ("hero_cta_click", "cta_click", "inquiry_click", "pro_waitlist_submit")
+CTA_STAGE_KEYS = ("hero_cta_click", "cta_click", "inquiry_click", "pro_waitlist_submit", "click_cta")
 CTA_LABELS = {
     "hero_signup": "히어로 · 가입(알림)",
     "hero_telegram": "히어로 · 텔레그램",
@@ -2783,6 +2921,7 @@ def normalize_cta_id(stage: str, raw: Any) -> str:
         "pro_waitlist_submit": "pro_waitlist",
         "cta_click": "cta_other",
         "hero_cta_click": "cta_other",
+        "click_cta": "cta_other",
     }.get(str(stage or ""), "")
 
 
@@ -4064,6 +4203,9 @@ def delivery_ops(conn: sqlite3.Connection, hours: int = 24, limit: int = 20) -> 
     recent = [dict(r) for r in conn.execute(
         "SELECT * FROM alert_deliveries ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
     ).fetchall()]
+    # P0-6: 알림 이력의 전화번호는 기본 마스킹(010-****-1234).
+    for row in recent:
+        row["phone"] = mask_phone(row.get("phone"))
     modes = {m: 0 for m in DELIVERY_MODES}
     for row in conn.execute("SELECT delivery_mode, COUNT(*) AS n FROM users GROUP BY delivery_mode").fetchall():
         modes[normalize_delivery_mode(row["delivery_mode"])] = int(row["n"] or 0)

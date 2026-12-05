@@ -20,11 +20,19 @@
   };
   const SOURCE_LABEL = {
     fed: "연준 보도자료 RSS", sec: "SEC EDGAR", dart: "OpenDART 공시",
-    ecos: "한국은행 ECOS", market: "시장 지표 API"
+    ecos: "한국은행 ECOS", market: "시장 지표 API",
+    rss_dol: "미 노동부 RSS", rss_bok: "한국은행 RSS",
+    rss_bea: "미 경제분석국(BEA)", rss_sec_press: "SEC 보도자료 RSS",
+    upbit: "업비트 공지", bithumb: "빗썸 공지", binance: "바이낸스 공지",
+    shock: "급변 속보", alerts: "비상벨 발송"
   };
   const SOURCE_DESC = {
     fed: "federalreserve.gov", sec: "data.sec.gov", dart: "opendart.fss.or.kr",
-    ecos: "ecos.bok.or.kr", market: "업비트 · OKX · F&G · 환율"
+    ecos: "ecos.bok.or.kr", market: "업비트 · OKX · F&G · 환율",
+    rss_dol: "dol.gov (403 시 BLS 대체 경로)", rss_bok: "bok.or.kr",
+    rss_bea: "bea.gov", rss_sec_press: "sec.gov/newsroom",
+    upbit: "업비트 공지 API", bithumb: "빗썸 공지", binance: "바이낸스 공지",
+    shock: "기준선 돌파 판정", alerts: "웹 푸시 · 텔레그램"
   };
   const VIEW_META = {
     overview: { title: "대시보드", eyebrow: "Overview" },
@@ -803,32 +811,16 @@
     btn.textContent = "내보내는 중…";
     try {
       const p = state.users;
-      let offset = 0;
-      const rows = [];
-      while (offset < 10000) {
-        const qs = new URLSearchParams({ q: p.q, provider: p.provider, status: p.status, limit: "500", offset: String(offset) });
-        const { data } = await api("admin/users?" + qs);
-        rows.push(...(data.items || []));
-        if ((data.items || []).length < 500) break;
-        offset += 500;
-      }
-      const lines = [["이메일", "이름", "연락처", "이메일 인증", "휴대폰 인증", "마케팅 활용 동의", "마케팅 동의 시각", "가입경로", "관심자산", "가입일", "상태"].join(",")];
-      rows.forEach((u) => lines.push([
-        u.email, u.name || "", u.phone || "",
-        u.email_verified ? "인증" : "미인증", u.phone_verified ? "인증" : "미인증",
-        u.marketing_agreed ? "동의" : "미동의", u.marketing_agreed_at || "",
-        PROVIDER_LABEL[u.provider] || u.provider || "",
-        (u.watchlist || []).join(" "), u.created_at, u.status === "paused" ? "정지" : "활성"
-      ].map(csvCell).join(",")));
-      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+      /* P0-6: 서버가 CSV 를 만든다 — 전화번호는 마스킹, 세션 토큰·비밀번호 해시는 제외.
+         전체 번호가 필요하면 include_phone=1 을 붙이며, 그때는 감사 로그가 남는다. */
+      const qs = new URLSearchParams({ q: p.q, provider: p.provider, status: p.status });
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      a.href = "/api/admin/export/members.csv?" + qs.toString();
       a.download = `claredex-members-${new Date().toISOString().slice(0, 10)}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-      toast(`회원 ${rows.length}명을 CSV로 내보냈습니다.`, "ok");
+      toast("회원 CSV를 내보냈습니다(전화번호 마스킹 · 세션 토큰 제외).", "ok");
     } catch (e) {
       if (!(e instanceof AuthError || e instanceof StaticMode)) toast("CSV 내보내기에 실패했습니다.", "err");
     } finally {
@@ -1150,12 +1142,17 @@
     const v = String(value || "").trim();
     if (!v) return { kind: "muted", label: "기록 없음" };
     if (v.startsWith("ok")) {
-      const m = v.match(/\((\d+)\)/);
-      return { kind: "ok", label: m ? `정상 · ${m[1]}건` : "정상" };
+      const m = v.match(/^(ok)\s*\((.*)\)$/);
+      return { kind: "ok", label: m ? `정상 · ${m[2].slice(0, 42)}` : "정상" };
     }
-    if (v === "no-key") return { kind: "muted", label: "키 없음" };
-    if (v.startsWith("fail")) return { kind: "signal", label: "실패" };
-    return { kind: "muted", label: v.slice(0, 30) };
+    /* P0-4: 키 미설정·403·이번 실행 0건은 '건너뜀'이 아니라 고쳐야 할 상태로 보인다. */
+    if (v === "no-key" || v.startsWith("no-key")) {
+      return { kind: "warn", label: "키 미설정 · ECOS_API_KEY" };
+    }
+    if (v.startsWith("fail")) return { kind: "signal", label: "실패 · " + v.replace(/^fail:?\s*/, "").slice(0, 40) };
+    if (v.startsWith("none")) return { kind: "warn", label: v.slice(0, 52) };
+    if (v.startsWith("skip")) return { kind: "muted", label: v.slice(0, 40) };
+    return { kind: "muted", label: v.slice(0, 40) };
   }
 
   /* ------------------------------------------------ 알림 발송 운영 (PR #44) */
@@ -1263,7 +1260,7 @@
       <dl class="stat-box"><dt>마지막 실행</dt><dd>${last.last_run_at ? esc(rel(last.last_run_at)) : "—"}</dd></dl>
       <dl class="stat-box"><dt>결과</dt><dd>${running ? "실행 중" : (last.ok === true ? "성공" : (last.ok === false ? "실패" : "—"))}</dd></dl>
       <dl class="stat-box"><dt>신규 글 / 누적</dt><dd>${num(last.new_posts)} / ${num(last.total_posts)}</dd></dl>
-      <dl class="stat-box"><dt>소요 시간</dt><dd>${last.duration_s != null ? esc(last.duration_s) + "초" : "—"}</dd></dl>`;
+      <dl class="stat-box"><dt>소요 시간</dt><dd>${durationLabel(last.duration_s)}</dd></dl>`;
 
     const sourceStatus = last.source_status || {};
     const keys = Object.keys(SOURCE_LABEL);
@@ -1275,7 +1272,7 @@
       </div>`;
     }).join("");
 
-    renderNaverPublish(d.naver || {}, last.naver || {});
+    renderNaverPublish(d.naver || {}, last.naver || {}, d.naver_runtime || {});
 
     const log = last.log || [];
     $("#collectLog").innerHTML = log.length
@@ -1313,8 +1310,16 @@
     dry_run: { kind: "muted", label: "모의 실행" }
   };
 
-  function renderNaverPublish(stats, run) {
-    const session = run.session || {};
+  /* P0-4: 0초/— 로 보이던 소요 시간은 '기록 없음'과 실제 짧은 실행을 구분해 표시한다. */
+  function durationLabel(value) {
+    if (value == null || value === "" || isNaN(Number(value))) return "기록 없음";
+    const n = Number(value);
+    if (n <= 0) return "기록 없음 (0초로 저장됨)";
+    return (n < 10 ? n.toFixed(1) : Math.round(n)) + "초";
+  }
+
+  function renderNaverPublish(stats, run, runtime) {
+    const session = (runtime && runtime.session) || run.session || {};
     const st = NAVER_STATUS[run.status] || { kind: "muted", label: run.status || "기록 없음" };
     $("#naverStamp").textContent = run.finished_at ? `마지막 시도 ${fmtDate(run.finished_at)}` : "—";
     $("#naverStats").innerHTML = `
@@ -1333,9 +1338,27 @@
         return `<div>· ${esc(it.title || "#" + it.draft_id)} <span class="cell-sub">${esc(it.status)}</span>${url}</div>`;
       }).join("") + `</div>`);
     }
+    const statePath = session.path || "data/naver_state.json";
+    const pathSrc = session.path_source ? ` (${esc(session.path_source)})` : "";
     const sess = session.available
-      ? `<div class="naver-line ok-line">세션 준비됨 · ${esc(session.path || "")}${session.age_days != null ? ` (${esc(session.age_days)}일 전 저장)` : ""}</div>`
-      : `<div class="naver-line warn-line">네이버 로그인 세션 없음 · <code>data/naver_state.json</code> 을 올리면 발행이 시작됩니다.</div>`;
+      ? `<div class="naver-line ok-line">세션 준비됨 · <code>${esc(statePath)}</code>${pathSrc}${session.age_days != null ? ` (${esc(session.age_days)}일 전 저장)` : ""}</div>`
+      : `<div class="naver-line warn-line">네이버 로그인 세션 없음 · <code>${esc(statePath)}</code>${pathSrc} 을 올리면 이 서버에서 발행이 시작됩니다.</div>`;
+    /* P0-5: 이 서버가 보는 세션 경로와, DB 에 기록된 실제 발행 흔적을 함께 보여 준다.
+       경로가 다르면(다른 컨테이너·크론·NAVER_STORAGE_STATE) 여기 숫자로 드러난다. */
+    const runtimeBits = [];
+    if (runtime && runtime.published_24h != null) {
+      runtimeBits.push(`DB 기록 발행(24시간) <b>${num(runtime.published_24h)}건</b>`);
+    }
+    if (runtime && runtime.last_published_at) {
+      runtimeBits.push(`마지막 DB 발행 ${esc(fmtDate(runtime.last_published_at))}`);
+    }
+    if (session.path) runtimeBits.push(`세션 경로 <code>${esc(session.path)}</code> (${esc(session.path_source || "기본")})`);
+    if (runtimeBits.length) {
+      lines.push(`<div class="naver-line meta">${runtimeBits.join(" · ")}</div>`);
+      if (run.status === "no_session" && Number(runtime.published_24h || 0) > 0) {
+        lines.push(`<div class="naver-line warn-line">이 서버는 세션이 없다고 보는데 DB 에는 24시간 내 발행 기록이 있습니다 — <b>다른 프로세스(크론·다른 컨테이너)가 발행 중</b>일 수 있습니다. 호스트에서 <code>crontab -l</code>·<code>docker ps</code>로 확인하세요.</div>`);
+      }
+    }
     $("#naverSession").innerHTML = lines.join("") + sess;
   }
 
@@ -1875,7 +1898,8 @@
       ["검색 노출", "noindex, nofollow"],
       ["서버 시각", fmtDate(data.server_time) + " KST"]
     ];
-    $("#securityInfo").innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+    $("#securityInfo").innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")
+    renderSessions(data);;
     $("#securityStamp").textContent = auth.updated_at ? `변경 ${rel(auth.updated_at)}` : "초기 비밀번호 사용 중";
     const badge = $("#securityBadge");
     badge.className = "badge " + (auth.storage === "default" ? "warn" : "ok");
@@ -1892,6 +1916,41 @@
           <span class="detail">${esc(a.detail || "")}${a.ip ? ` <span style="color:#aeb4bc">· ${esc(a.ip)}</span>` : ""}</span>
         </div>`).join("");
     }
+  }
+
+  /* P0-6: 활성 세션 목록 + 즉시 취소 */
+  function renderSessions(data) {
+    const tbody = $("#sessionTable") && $("#sessionTable").querySelector("tbody");
+    if (!tbody) return;
+    const sessions = data.sessions || [];
+    $("#sessionStamp").textContent = `${sessions.length}개 · ${fmtDate(data.server_time)}`;
+    if (!sessions.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-note">활성 세션이 없습니다.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = sessions.map((s) => `
+      <tr>
+        <td class="mono">${esc(s.ip || "—")}${s.current ? ' <span class="badge ok"><span class="pip"></span>현재</span>' : ""}</td>
+        <td class="cell-sub" title="${esc(s.device || "")}">${esc(String(s.device || "—").slice(0, 46))}</td>
+        <td>${esc(fmtDate(s.created_at))}</td>
+        <td>${esc(fmtDate(s.last_seen))}</td>
+        <td>${esc(fmtDate(s.expires_at))}</td>
+        <td>${s.current ? '<span class="cell-sub">현재 세션</span>'
+          : `<button class="btn btn-sm" type="button" data-revoke="${esc(s.id)}">취소</button>`}</td>
+      </tr>`).join("");
+    tbody.querySelectorAll("[data-revoke]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const { status, data: res } = await api("admin/sessions/revoke", postJSON({ id: btn.dataset.revoke }));
+          toast(status === 200 && res.revoked ? "세션을 취소했습니다." : "이미 끝난 세션입니다.", "ok");
+          await loadSecurity();
+        } catch (e) {
+          btn.disabled = false;
+          if (!(e instanceof AuthError || e instanceof StaticMode)) toast("세션을 취소하지 못했습니다.", "err");
+        }
+      });
+    });
   }
 
   $("#pwForm").addEventListener("submit", async (ev) => {

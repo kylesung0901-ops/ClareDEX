@@ -21,12 +21,14 @@ import urllib.request
 from datetime import datetime
 
 import config
+import utm
 
 HELP_REPLY = "고객지원은 https://t.me/claredex_kr 입니다. 개별 투자 상담은 불가합니다."
 LINK_OK_REPLY = ("클레어덱스 알림이 연결되었습니다. 이제 S등급 속보와 아침 브리핑을 이 대화로 보내 드립니다.\n"
                  "질문·상담은 고객지원 https://t.me/claredex_kr 로 부탁드립니다.")
 LINK_EXPIRED_REPLY = ("연결 링크가 만료되었거나 이미 사용되었습니다. "
-                      "claredex.com/briefing 에서 새 연결 링크를 만들어 주세요.")
+                      + utm.site_link("telegram_bot", "/briefing", campaign="telegram_relink")
+                      + " 에서 새 연결 링크를 만들어 주세요.")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 POLL_STATE_PATH = config.DATA_DIR / "telegram_poll_state.json"
 
@@ -82,8 +84,17 @@ def get_json(url: str, timeout: float = 10.0) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def with_notice(text: str) -> str:
+    """P0-7: 봇 메시지에도 3종 고지 한 줄을 붙인다(이미 있으면 두 번 넣지 않는다)."""
+    body = str(text or "").rstrip()
+    if not body or "유사투자자문업자" in body:
+        return body
+    return f"{body}\n\n{config.TELEGRAM_NOTICE}"
+
+
 def send_message(chat_id: str | int, text: str, post_fn=None) -> dict:
     """봇 → 회원 1:1 메시지. 실패하면 {ok: False, error} 를 그대로 돌려준다."""
+    text = with_notice(text)
     if not configured():
         return {"ok": False, "error": "bot_token_unconfigured"}
     if str(os.environ.get("CLAREDEX_TELEGRAM_DRY_RUN", "")).strip().lower() in ("1", "true", "yes"):
@@ -207,8 +218,10 @@ def _briefing_text(payload: dict) -> str:
     indicators = payload.get("indicators") or []
     if indicators:
         lines.append("지표 · " + " · ".join(f"{i.get('label')} {i.get('display')}" for i in indicators))
-    lines.append("자세히: https://www.claredex.com/briefing")
+    # P0-2: 봇으로 나가는 사이트 링크에는 utm_source=telegram_bot 을 붙인다.
+    lines.append("자세히: " + utm.site_link("telegram_bot", "/briefing", campaign="morning_briefing"))
     lines.append("개별 투자 상담 불가 · 과거 사례는 미래를 예측하지 않습니다.")
+    lines.append(" · ".join(config.LEGAL_NOTICES))
     return "\n".join(lines)
 
 

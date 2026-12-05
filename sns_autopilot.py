@@ -374,6 +374,17 @@ def publish_threads(text: str, *, token: str | None = None, user_id: str | None 
                 "error": str(exc), **payload}
 
 
+TELEGRAM_NOTICE = config.TELEGRAM_NOTICE
+
+
+def telegram_with_notice(text: str) -> str:
+    """채널 글 끝에 3종 고지 한 줄을 붙인다(이미 있으면 그대로)."""
+    body = str(text or "").rstrip()
+    if not body or "유사투자자문업자" in body:
+        return body
+    return f"{body}\n\n{TELEGRAM_NOTICE}"
+
+
 def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None = None,
                      opener: ig_reels_publish.Opener | None = None,
                      photo_url: str | None = None) -> dict:
@@ -388,6 +399,8 @@ def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None
     if missing:
         return {"ok": False, "status": "skipped", "reason": "missing_credentials", "missing": missing}
     opener = opener or ig_reels_publish.default_opener
+    # P0-7: 텔레그램 채널 글에는 3종 고지를 한 줄로 붙인다(같은 문장이 이미 있으면 두 번 넣지 않는다).
+    text = telegram_with_notice(text)
     if photo_url:
         method, payload = "sendPhoto", {"chat_id": chat_id, "photo": photo_url, "caption": text}
     else:

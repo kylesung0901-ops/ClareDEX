@@ -220,7 +220,8 @@ class PublishTest(unittest.TestCase):
                                      photo_url="https://www.claredex.com/media/breaking/x.png")
         self.assertTrue(result["ok"])
         self.assertIn("sendPhoto", captured["url"])
-        self.assertEqual(captured["params"].get("caption"), "본문")
+        self.assertTrue(captured["params"].get("caption").startswith("본문"))
+        self.assertIn("유사투자자문업자", captured["params"].get("caption"))  # P0-7 3종 고지
 
     def test_telegram_without_photo_uses_message(self) -> None:
         captured: dict = {}

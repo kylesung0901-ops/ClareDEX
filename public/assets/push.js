@@ -74,15 +74,23 @@
     }
     let permission = Notification.permission;
     if (permission !== "granted") {
+      try {
+        if (window.ClareDEXTrack && window.ClareDEXTrack.stage) {
+          window.ClareDEXTrack.stage("push_permission_prompt", { once: true });
+        }
+      } catch (e) { /* noop */ }
       permission = await Notification.requestPermission();
     }
     if (permission !== "granted") {
-      throw new Error("알림 권한을 허용해야 푸시가 도착합니다.");
+      throw new Error("알림 권한을 허용해야 푸시가 도착합니다. 주소창 옆 자물쇠 → 알림 → 허용으로 바꾸면 다시 켤 수 있습니다.");
     }
     /* 권한을 실제로 허용한 순간만 한 번 남긴다(이미 허용된 상태의 재연결은 세지 않는다) */
     try {
       if (window.ClareDEXTrack && window.ClareDEXTrack.cta) {
         window.ClareDEXTrack.cta("push_permission_allow", "이 기기 푸시 허용");
+      }
+      if (window.ClareDEXTrack && window.ClareDEXTrack.stage) {
+        window.ClareDEXTrack.stage("push_permission_granted", { once: true });
       }
     } catch (e) { /* 계측 실패는 푸시를 막지 않는다 */ }
 

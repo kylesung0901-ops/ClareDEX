@@ -27,9 +27,11 @@ SITE_HOSTS = ("claredex.com", "www.claredex.com")
 # 채널 이름 → utm_source. 값은 어드민 유입 채널 분류(db.SOURCE_UTM_RULES)와 맞춘다.
 CHANNEL_SOURCES = {
     "telegram": "telegram",
+    "telegram_bot": "telegram_bot",
     "threads": "threads",
     "instagram": "instagram",
     "naver_blog": "naver_blog",
+    "editorial": "editorial",
 }
 DEFAULT_MEDIUM = "social"
 
@@ -53,11 +55,13 @@ def is_site_url(url: str | None) -> bool:
     return any(host == site or host.endswith("." + site) for site in SITE_HOSTS)
 
 
-def tag_url(url: str | None, source: str, medium: str = DEFAULT_MEDIUM) -> str:
-    """우리 사이트 주소에 utm_source·utm_medium 을 붙인다.
+def tag_url(url: str | None, source: str, medium: str = DEFAULT_MEDIUM,
+            campaign: str | None = None) -> str:
+    """우리 사이트 주소에 utm_source·utm_medium(·utm_campaign)을 붙인다.
 
     - 우리 사이트가 아니거나 주소가 비어 있으면 그대로 돌려준다.
     - 이미 utm_source 가 있으면 그대로 둔다(운영자가 만든 캠페인 링크 보존).
+    - campaign 을 주면 utm_campaign 도 함께 붙인다(글 id 또는 캠페인 이름).
     """
     text = str(url or "").strip()
     source = str(source or "").strip()
@@ -73,16 +77,20 @@ def tag_url(url: str | None, source: str, medium: str = DEFAULT_MEDIUM) -> str:
     query.append(("utm_source", source))
     if medium and not any(key == "utm_medium" for key, _ in query):
         query.append(("utm_medium", str(medium)))
+    campaign = str(campaign or "").strip()
+    if campaign and not any(key == "utm_campaign" for key, _ in query):
+        query.append(("utm_campaign", campaign))
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", urlencode(query), parts.fragment))
 
 
-def site_link(source: str, path: str = "/", medium: str = DEFAULT_MEDIUM) -> str:
+def site_link(source: str, path: str = "/", medium: str = DEFAULT_MEDIUM,
+              campaign: str | None = None) -> str:
     """우리 사이트 주소를 채널 태그와 함께 만든다. path 에 이미 물음표가 있어도 된다."""
     base = str(config.WEB_URL or "https://www.claredex.com/").rstrip("/")
     path = str(path or "/")
     if not path.startswith("/"):
         path = "/" + path
-    return tag_url(base + path, source, medium)
+    return tag_url(base + path, source, medium, campaign=campaign)
 
 
 def source_for(channel: str) -> str:

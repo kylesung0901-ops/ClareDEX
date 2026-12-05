@@ -146,6 +146,8 @@ class AlertsApiWordingTest(unittest.TestCase):
         headers = {"Accept": "application/json"}
         if data is not None:
             headers["Content-Type"] = "application/json"
+        if getattr(self, "cookie", ""):
+            headers["Cookie"] = self.cookie
         req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
@@ -160,12 +162,22 @@ class AlertsApiWordingTest(unittest.TestCase):
         self.assertTrue(code, sms)
         status, _ = self._req("/api/auth/verify-sms-otp", "POST", {"phone": self.phone, "code": code})
         self.assertEqual(status, 200)
-        status, signed = self._req("/api/signup", "POST", {
+        payload = json.dumps({
             "phone": self.phone, "name": "문구회원", "watchlist": ["BTC"],
             "alert_rule": {"metric": "kimp_pct", "operator": ">=", "threshold": 3.0,
                            "label": "김프 +3.0% 이상"},
-        })
+        }).encode("utf-8")
+        req = urllib.request.Request(self.base + "/api/signup", data=payload, method="POST",
+                                     headers={"Content-Type": "application/json",
+                                              "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            status = resp.status
+            signed = json.loads(resp.read() or b"{}")
+            raw_cookie = resp.headers.get("Set-Cookie") or ""
         self.assertIn(status, (200, 201), signed)
+        # P0-6: /api/alerts 는 세션 전용 — 가입 응답의 세션 쿠키로만 접근한다.
+        self.cookie = raw_cookie.split(";", 1)[0]
+        self.assertTrue(self.cookie.startswith("claredex_member_session="), raw_cookie)
 
     def test_messages_use_indicator_alert_wording(self) -> None:
         self._member()
@@ -178,8 +190,10 @@ class AlertsApiWordingTest(unittest.TestCase):
         self.assertEqual(saved.get("message"), "지표 알림 조건을 저장했습니다.")
         self.assertNotIn("타점", json.dumps(saved, ensure_ascii=False))
 
+        # 쿼리 phone 은 무시되고 쿠키 회원의 설정만 돌려준다(번호는 마스킹).
         status, fetched = self._req("/api/alerts?phone=" + self.phone)
         self.assertEqual(status, 200, fetched)
+        self.assertIn("****", str(fetched.get("phone") or ""))
         self.assertNotIn("타점", json.dumps(fetched, ensure_ascii=False))
 
         status, off = self._req("/api/alerts", "POST", {"phone": self.phone, "active": False})
