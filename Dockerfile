@@ -20,6 +20,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 네이버 블로그 자동 발행용 브라우저 (실패해도 앱 자체는 뜨도록 별도 레이어)
 RUN python -m playwright install --with-deps chromium || echo "WARN: playwright chromium 설치 실패 — 네이버 발행은 playwright_missing 으로 기록됩니다"
 
+# 모든 파이썬 모듈을 복사한다 — 새 모듈(card.py·macro_results.py·naver_schedule.py·p2.py 등)이
+# Dockerfile 목록에서 빠져 컨테이너가 재시작 루프에 빠지는 일을 막는다(2026-12-05 핫픽스).
 COPY *.py ./
 COPY calendar.json ./calendar.json
 COPY release_history.json ./release_history.json

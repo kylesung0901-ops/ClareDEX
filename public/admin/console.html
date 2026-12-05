@@ -411,6 +411,27 @@
           <div class="card-quality-fails" id="cardQualityFails"></div>
         </div>
 
+        <div class="panel" id="gradeDistPanel" hidden>
+          <div class="panel-head">
+            <h3>등급 분포 모니터</h3>
+            <span class="meta" id="gradeDistStamp">—</span>
+          </div>
+          <p class="hint" style="margin-top:0">오늘·최근 7일 S/A/B/C 비율입니다. S/A가 40%를 넘으면 등급이 정보를 주지 못하는 상태로 봅니다.</p>
+          <div class="collect-stats" id="gradeDistStats"></div>
+        </div>
+
+        <div class="panel" id="reviewQueuePanel" hidden>
+          <div class="panel-head">
+            <h3>수정·승인 큐</h3>
+            <span class="meta" id="reviewQueueStamp">—</span>
+          </div>
+          <p class="hint" style="margin-top:0">
+            초안 → 검토 → 승인 → 발행 순서입니다. <b>검토 완료(승인) 전에는 '초안 공개'가 막힙니다.</b>
+            원문 옆 숫자 표는 그 자리에서 고칠 수 있고, 수정 전/후 값은 이력에 남습니다.
+          </p>
+          <div id="reviewQueue" class="review-queue"><p class="hint">불러오는 중…</p></div>
+        </div>
+
         <div class="toolbar">
           <input class="input" id="postSearch" type="search" placeholder="제목 · 요약 · 태그 검색" autocomplete="off" aria-label="글 검색 — 제목·요약·태그">
           <select class="select" id="postCategory" aria-label="카테고리 필터"><option value="all">카테고리 전체</option></select>
@@ -543,6 +564,21 @@
           </div>
         </div>
 
+        <div class="panel" id="compliancePanel">
+          <div class="panel-head">
+            <h3>컴플라이언스 점검기</h3>
+            <span class="meta" id="complianceStamp">금지어 · 고지 포함 여부</span>
+          </div>
+          <p class="hint" style="margin-top:0">
+            매수·매도·목표가·호재·악재·확실·보장·수익률 ○% 표현과 3종 고지·과거 통계 고지 포함 여부를 봅니다.
+            히어로 저장 때도 자동으로 돕니다.
+          </p>
+          <div class="page-actions" style="margin-bottom:10px">
+            <button class="btn btn-signal" type="button" id="runCompliance">지금 점검</button>
+          </div>
+          <div id="complianceBody" class="review-queue"><p class="hint">불러오는 중…</p></div>
+        </div>
+
         <div class="panel">
           <div class="panel-head"><h3>첫 화면 미리보기</h3><span class="meta">저장 후 <code>/</code> 첫 HTML 과 같은 내용</span></div>
           <div class="editor-preview" id="editorialPreview"></div>
@@ -594,6 +630,21 @@
             <div class="panel-head"><h3>시스템 정보</h3><span class="meta">read-only</span></div>
             <dl class="dl" id="systemInfo"></dl>
           </div>
+        </div>
+
+        <div class="panel" id="missedEventsPanel">
+          <div class="panel-head">
+            <h3>놓친 사건 탐지</h3>
+            <span class="meta" id="missedEventsStamp">30분 주기</span>
+          </div>
+          <p class="hint" style="margin-top:0">
+            BTC/ETH 일중 ±5%·±10%인데 단계 글이 없거나, 공식 일정 발표 뒤 결과 글이 없거나,
+            시총 상위 종목 공시가 수집되지 않았을 때 경고합니다.
+          </p>
+          <div class="page-actions" style="margin-bottom:10px">
+            <button class="btn btn-signal" type="button" id="scanMissed">지금 점검</button>
+          </div>
+          <ul class="review-queue" id="missedEventsList"><li class="hint">불러오는 중…</li></ul>
         </div>
 
         <div class="panel">

@@ -396,7 +396,7 @@ class PushCopyTest(unittest.TestCase):
     def test_deploy_files_include_push_service(self) -> None:
         dockerfile = (config.BASE_DIR / "Dockerfile").read_text(encoding="utf-8")
         requirements = (config.BASE_DIR / "requirements.txt").read_text(encoding="utf-8")
-        self.assertIn("push_service.py", dockerfile)
+        self.assertIn("COPY *.py ./", dockerfile)
         self.assertIn("pywebpush", requirements)
         self.assertTrue((config.PUBLIC_DIR / "sw.js").is_file())
 

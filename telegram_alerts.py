@@ -205,6 +205,14 @@ BRIEFING_SEND_STATE = config.DATA_DIR / "briefing_send_state.json"
 
 def _briefing_text(payload: dict) -> str:
     lines = [f"클레어덱스 · {payload.get('format_title') or '오늘 확인할 항목'} ({payload.get('date_kst')})"]
+    # P2 아침 8시 맞춤 브리핑 — 회원별 4줄(내 종목 공시·일정·코인·복기).
+    if payload.get("briefing_lines"):
+        lines.append(payload.get("title") or "아침 8시 · 내 종목 한 장")
+        lines.extend(str(x) for x in payload["briefing_lines"])
+        lines.append("자세히: " + utm.site_link("telegram_bot", "/briefing", campaign="morning_briefing"))
+        lines.append("개별 투자 상담 불가 · 과거 사례는 미래를 예측하지 않습니다.")
+        lines.append(" · ".join(config.LEGAL_NOTICES))
+        return "\n".join(lines)
     overnight = payload.get("overnight") or {}
     lines.append(f"밤사이 공식 공시 {overnight.get('count', 0)}건")
     for item in (overnight.get("items") or [])[:3]:
@@ -241,12 +249,18 @@ def broadcast_morning_briefing(conn, now: datetime | None = None, market: dict |
     subscribers = [s for s in _subscribers(conn) if str(s.get("telegram_chat_id") or "").strip()]
     if not subscribers:
         return {"ok": True, "sent": 0, "subscribers": 0}
-    payload = briefing.build_briefing(conn, market=market, now=now)
-    text = _briefing_text(payload)
+    import p2
+
     send_fn = send_fn or send_message
     sent = 0
     failed = 0
     for sub in subscribers:
+        # 회원마다 관심종목만 모은 아침 브리핑을 만든다(발송 실패가 다른 회원을 막지 않는다).
+        try:
+            payload = p2.personal_briefing(conn, sub, market=market, now=now)
+        except Exception:  # noqa: BLE001 — 개인화 계산 실패 시 공통 브리핑으로 폴백
+            payload = briefing.build_briefing(conn, market=market, now=now)
+        text = _briefing_text(payload)
         result = send_fn(sub["telegram_chat_id"], text) or {}
         if result.get("ok"):
             sent += 1

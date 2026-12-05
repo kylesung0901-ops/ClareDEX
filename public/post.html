@@ -58,7 +58,7 @@
 </header>
 
 <main class="col post-main" id="main" tabindex="-1">
-  <article class="post-article" data-post-id="{{POST_ID}}">
+  <article class="post-article" data-post-id="{{POST_ID}}" data-tier="{{TIER}}">
     <p class="post-label">{{LABEL_LINE}}</p>
     <h1 class="post-title">{{TITLE_TEXT}}</h1>
     <p class="post-byline">{{BYLINE}}</p>
@@ -87,6 +87,8 @@
     {{IMPACT}}
 
     {{CARD_META}}
+
+    {{WATCH_BLOCK}}
 
     <section class="post-source" aria-labelledby="postSource">
       <h2 class="post-h2" id="postSource">원문 출처</h2>
@@ -163,6 +165,57 @@
       }
       done(false);
     });
+  })();
+</script>
+<script>
+  /* P2 게이팅 · 관심종목 별표 — 로그인 전에는 가입 동선, 로그인 후에는 저장. */
+  (function () {
+    "use strict";
+    var article = document.querySelector(".post-article");
+    var tier = article ? article.getAttribute("data-tier") : "guest";
+    function event(name, extra) {
+      try {
+        if (window.ClareDEXTrack && window.ClareDEXTrack.postEvent) window.ClareDEXTrack.postEvent(name, extra || "");
+        else if (window.ClareDEXTrack && window.ClareDEXTrack.stage) window.ClareDEXTrack.stage(name, { once: true });
+      } catch (e) { /* 계측 실패는 화면을 막지 않는다 */ }
+    }
+    document.querySelectorAll(".card-gate-cta").forEach(function (a) {
+      a.addEventListener("click", function () {
+        var gate = a.closest(".card-gate");
+        event("click_" + ((gate && gate.getAttribute("data-gate")) || "unlock_numbers").replace("unlock_", "unlock_"));
+      });
+    });
+    var watchBtn = document.querySelector(".post-watch-btn");
+    if (watchBtn) {
+      watchBtn.addEventListener("click", function (e) {
+        var symbol = watchBtn.getAttribute("data-watch-symbol") || "";
+        event("click_watch_star", symbol);
+        if (tier !== "member") return;   /* 비회원은 링크(signup)로 이동한다 */
+        e.preventDefault();
+        watchBtn.disabled = true;
+        fetch("/api/me/watchlist/toggle", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ symbol: symbol })
+        }).then(function (r) { return r.json().catch(function () { return {}; }); })
+          .then(function (data) {
+            if (!data.ok) throw new Error(data.error || "저장하지 못했습니다");
+            var on = !!(data.watched);
+            watchBtn.setAttribute("aria-pressed", String(on));
+            watchBtn.textContent = on ? "⭐ " + symbol + " 알림 켜짐" : "⭐ " + symbol + " 관심종목 알림 켜기";
+          })
+          .catch(function (err) { alert(err.message || "저장하지 못했습니다"); })
+          .then(function () { watchBtn.disabled = false; });
+      });
+    }
+    var cal = document.getElementById("addMyCalendar");
+    if (cal) {
+      cal.addEventListener("click", function () {
+        event("calendar_add_click", "my_calendar");
+        location.href = "/briefing#my-calendar";
+      });
+    }
+    if (document.querySelector("[data-post-card=\"numbers\"]")) event("view_card_numbers", article ? article.getAttribute("data-post-id") : "");
+    if (document.querySelector(".post-card-history.is-teaser")) event("view_history_teaser", article ? article.getAttribute("data-post-id") : "");
   })();
 </script>
 </body>

@@ -148,6 +148,25 @@
     <ul class="watch-brief-list" id="watchList"><li class="brief-empty">로그인 후 확인할 수 있습니다.</li></ul>
   </section>
 
+  <!-- 내 아침 8시 · 내 종목 캘린더 (P2) -->
+  <section class="brief-card" id="myMorningCard" aria-labelledby="myMorningTitle" hidden>
+    <div class="brief-card-head">
+      <div>
+        <p class="section-label" id="myMorningTitle">내 아침 8시 · 내 종목</p>
+        <p class="brief-card-sub" id="myMorningSub">매일 08:00 KST · 밤사이 내 종목 공시 · 오늘 일정 · 코인 3칸 · 어제 복기 한 줄</p>
+      </div>
+    </div>
+    <ul class="brief-list" id="myMorningList"></ul>
+    <div class="my-calendar" id="myCalendar">
+      <p class="section-label">내 종목 캘린더</p>
+      <ul class="brief-list" id="myCalendarList"><li class="brief-empty">불러오는 중…</li></ul>
+      <div class="brief-cta-row">
+        <button class="btn btn-quiet btn-sm" id="myCalendarCopy" type="button">캘린더 구독 주소 복사</button>
+        <a class="btn btn-ghost btn-sm" id="myCalendarIcs" href="#" target="_blank" rel="noopener" hidden>ICS 열기</a>
+      </div>
+    </div>
+  </section>
+
   <!-- 주간 리포트 -->
   <section class="brief-card" id="weeklyCard" aria-labelledby="weeklyTitle">
     <div class="brief-card-head">
@@ -739,11 +758,66 @@
     });
   });
 
+  /* ---------------------------------------------------------- 내 아침 8시 · 내 종목 캘린더 (P2) */
+  function loadMyMorning() {
+    if (!state.member) return;
+    var card = $("#myMorningCard");
+    if (!card) return;
+    card.hidden = false;
+    Promise.all([getJSON("/api/briefing/mine"), getJSON("/api/me/calendar")]).then(function (rs) {
+      var b = rs[0].body || {};
+      var list = $("#myMorningList");
+      list.innerHTML = "";
+      if (rs[0].status === 200 && b.ok) {
+        $("#myMorningSub").textContent = (b.watchlist || []).length
+          ? (b.watchlist.join(" · ") + " · 매일 " + b.time_kst + " KST")
+          : "관심종목을 정하면 내 종목만 모아 드립니다.";
+        (b.briefing_lines || []).forEach(function (line) {
+          var li = el("li", "brief-item", line);
+          if (line.indexOf("·") === 0) li.classList.add("brief-item-sub");
+          list.appendChild(li);
+        });
+        if (!(b.briefing_lines || []).length) list.appendChild(el("li", "brief-empty", "아직 브리핑 재료가 없습니다."));
+      } else {
+        list.appendChild(el("li", "brief-empty", "내 브리핑을 불러오지 못했습니다."));
+      }
+      var c = rs[1].body || {};
+      var cal = $("#myCalendarList");
+      cal.innerHTML = "";
+      if (rs[1].status === 200 && c.ok) {
+        (c.events || []).slice(0, 8).forEach(function (ev) {
+          var li = el("li", "brief-item");
+          li.appendChild(el("b", "", ev.date_kst + " " + (ev.time_kst || "")));
+          li.appendChild(el("span", "brief-meta", ev.title + " · " + (ev.asset || "")));
+          cal.appendChild(li);
+        });
+        if (!(c.events || []).length) cal.appendChild(el("li", "brief-empty", "관심종목의 다음 확인 시점이 아직 없습니다."));
+        var copy = $("#myCalendarCopy");
+        var ics = $("#myCalendarIcs");
+        if (copy && c.subscribe_url) copy.setAttribute("data-url", c.subscribe_url);
+        if (ics && c.subscribe_url) { ics.href = c.subscribe_url; ics.hidden = false; }
+      } else {
+        cal.appendChild(el("li", "brief-empty", "캘린더 일정을 불러오지 못했습니다."));
+      }
+    });
+  }
+
+  var calCopy = $("#myCalendarCopy");
+  if (calCopy) calCopy.addEventListener("click", function () {
+    var url = calCopy.getAttribute("data-url");
+    if (!url) { calCopy.textContent = "내 종목 일정이 아직 없습니다"; return; }
+    var absolute = new URL(url, location.origin).href;
+    if (navigator.clipboard) navigator.clipboard.writeText(absolute).then(function () { calCopy.textContent = "복사했습니다"; });
+    else calCopy.textContent = absolute;
+    track("calendar_add_click", "my_calendar", false);
+  });
+
   /* ---------------------------------------------------------- 시작 */
   state.member = false;
   Promise.all([loadMember(), loadBriefing()]).then(function () {
     state.member = state.member || false;
     if (!state.member) shapeGuest();
+    else loadMyMorning();
     paintSubscribe();
     loadBriefing();
   });

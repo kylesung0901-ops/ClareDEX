@@ -1035,3 +1035,15 @@ table.data td.num { font-size: 12px; color: #475569; }
 .card-quality-cell b { font-size: 16px; }
 .card-quality-fails ul { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; }
 .card-quality-fails li { margin: 3px 0; }
+
+/* P2 수정·승인 큐 · 놓친 사건 · 컴플라이언스 */
+.review-queue { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.review-row { border: 1px solid #e3e6ec; border-radius: 10px; padding: 12px 14px; background: #fbfcfe; }
+.review-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.review-head .cell-title { max-width: 560px; white-space: normal; }
+.review-nums { margin-top: 8px; }
+.review-nums .input { width: 100%; min-width: 90px; padding: 5px 7px; font-size: 12px; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.review-edits { margin-top: 8px; font-size: 12px; color: #5d6470; }
+.review-edits summary { cursor: pointer; }
+.review-edits ul { margin: 6px 0 0; padding-left: 18px; }

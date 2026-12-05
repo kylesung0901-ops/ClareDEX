@@ -190,11 +190,11 @@
     if (name === "overview") { loadOverview(); loadQuality(); }
     else if (name === "visitors") loadAnalytics();
     else if (name === "members") loadUsers();
-    else if (name === "posts") { loadPosts(); loadDuplicates(); loadQuality(); }
+    else if (name === "posts") { loadPosts(); loadDuplicates(); loadQuality(); loadReviewQueue(); loadGradeDist(); }
     else if (name === "comments") loadComments();
     else if (name === "leads") loadLeads();
-    else if (name === "editorial") loadEditorial();
-    else if (name === "system") loadSystem();
+    else if (name === "editorial") { loadEditorial(); loadCompliance(); }
+    else if (name === "system") { loadSystem(); loadMissedEvents(); }
     else if (name === "alerts") loadAlertsOps();
     else if (name === "blog") loadDrafts();
     else if (name === "security") loadSecurity();
@@ -963,6 +963,212 @@
       if (!(e instanceof AuthError || e instanceof StaticMode)) toast("상태 변경에 실패했습니다.", "err");
     }
   }
+
+  /* ------------------------------------------------------------- P2 수정·승인 큐 */
+  const REVIEW_LABEL = { draft: "초안", review: "검토 중", approved: "승인", published: "발행", held: "보류" };
+
+  async function loadReviewQueue() {
+    const panel = $("#reviewQueuePanel");
+    const box = $("#reviewQueue");
+    if (!panel || !box) return;
+    try {
+      const { data } = await api("admin/review-queue?limit=20");
+      panel.hidden = false;
+      const counts = data.counts || {};
+      $("#reviewQueueStamp").textContent =
+        `초안 ${num(counts.draft || 0)} · 검토 ${num(counts.review || 0)} · 승인 ${num(counts.approved || 0)} · 보류 ${num(counts.held || 0)}`;
+      const items = data.items || [];
+      state.reviewSource = {};
+      items.forEach((p) => { state.reviewSource[p.id] = ((p.card && p.card.numbers) || []).slice(); });
+      if (!items.length) {
+        box.innerHTML = '<p class="badge ok">발행 전 대기 중인 글이 없습니다.</p>';
+        return;
+      }
+      box.innerHTML = items.map((post) => {
+        const rs = post.review_status || "draft";
+        const nums = (post.card && post.card.numbers) || [];
+        const rows = nums.map((n, i) => `
+          <tr data-idx="${i}">
+            <td><input class="input" data-f="label" value="${esc(n.label || "")}" aria-label="항목"></td>
+            <td><input class="input" data-f="display" value="${esc(n.display || "")}" aria-label="표시값"></td>
+            <td><input class="input" data-f="derived" value="${esc(n.derived || "")}" aria-label="계산값"></td>
+            <td class="muted" style="font-size:11px">${esc(n.source_field || "—")}</td>
+          </tr>`).join("");
+        const actions = [];
+        if (rs === "draft") actions.push(["review", "검토 시작"]);
+        if (rs === "review") actions.push(["approved", "승인"], ["draft", "초안으로"]);
+        if (rs === "approved") actions.push(["published", "발행"], ["review", "검토로"]);
+        if (rs === "held") actions.push(["review", "검토 시작"], ["draft", "초안으로"]);
+        if (rs !== "held") actions.push(["held", "보류"]);
+        const edits = post.edits || [];
+        return `<div class="review-row" data-id="${post.id}">
+          <div class="review-head">
+            <b class="cell-title" title="${esc(post.title)}">${esc(post.title)}</b>
+            <span class="badge ${rs === "approved" ? "ok" : rs === "published" ? "navy" : "warn"}">${esc(REVIEW_LABEL[rs] || rs)}</span>
+            <span class="badge muted">${esc(post.importance || "B")}등급</span>
+            ${(post.card_flags || []).length ? `<span class="badge warn">게이트 ${(post.card_flags || []).length}</span>` : ""}
+          </div>
+          <p class="cell-sub">#${post.id} · ${esc(post.source_name || "")} · ${esc(fmtDate(post.verified_at))}</p>
+          ${nums.length ? `<div class="table-scroll"><table class="data review-nums"><thead><tr><th>항목</th><th>표시값</th><th>계산값</th><th>원문 칸</th></tr></thead><tbody>${rows}</tbody></table></div>
+            <div class="review-actions"><button class="btn btn-sm" type="button" data-review-save="${post.id}">숫자 저장</button></div>` : '<p class="muted">이 글에는 정보 카드 숫자가 없습니다.</p>'}
+          <div class="review-actions">
+            ${actions.map(([to, label]) => `<button class="btn btn-sm ${to === "published" ? "btn-primary" : ""}" type="button" data-review-to="${to}" data-review-id="${post.id}">${label}</button>`).join("")}
+          </div>
+          ${edits.length ? `<details class="review-edits"><summary>수정 이력 ${edits.length}건</summary><ul>${edits.map((e) => `<li>${esc(fmtDate(e.edited_at))} · ${esc(e.field)} · ${esc(e.actor || "")}</li>`).join("")}</ul></details>` : ""}
+        </div>`;
+      }).join("");
+    } catch (e) {
+      if (!(e instanceof AuthError || e instanceof StaticMode)) box.innerHTML = '<p class="hint">큐를 불러오지 못했습니다.</p>';
+    }
+  }
+
+  async function loadGradeDist() {
+    const panel = $("#gradeDistPanel");
+    const box = $("#gradeDistStats");
+    if (!panel || !box) return;
+    try {
+      const { data } = await api("admin/grade-distribution?days=7");
+      panel.hidden = false;
+      $("#gradeDistStamp").textContent = `최근 ${data.days}일`;
+      const block = (label, d) => {
+        const dist = d.dist || {};
+        return `<div><div class="muted" style="font-size:11px">${label} · ${num(d.total)}건</div>
+          <div class="card-quality-grid">${["S", "A", "B", "C"].map((lv) => `<div class="card-quality-cell"><span>${lv}</span><b>${num(dist[lv] || 0)}</b></div>`).join("")}</div>
+          <div class="muted" style="font-size:11px">S/A ${d.sa_ratio == null ? "—" : d.sa_ratio + "%"} ${d.warn ? '<span class="badge warn">40% 초과</span>' : ""}</div></div>`;
+      };
+      box.innerHTML = block("오늘", data.today || {}) + block(`최근 ${data.days}일`, data.period || {});
+    } catch (e) { panel.hidden = true; }
+  }
+
+  const reviewQueueEl = $("#reviewQueue");
+  if (reviewQueueEl) reviewQueueEl.addEventListener("click", async (ev) => {
+    const toBtn = ev.target.closest("[data-review-to]");
+    if (toBtn) {
+      const id = Number(toBtn.dataset.reviewId);
+      const to = toBtn.dataset.reviewTo;
+      toBtn.disabled = true;
+      try {
+        const { status, data } = await api("admin/posts/review", postJSON({ id, to, note: toBtn.dataset.note || "" }));
+        if (status !== 200 || !data.ok) { toast(data.error || "상태를 바꾸지 못했습니다.", "err"); toBtn.disabled = false; return; }
+        toast(`${REVIEW_LABEL[to] || to}(으)로 바꿨습니다.`, "ok");
+        await loadReviewQueue();
+        await loadPosts();
+      } catch (e) { toBtn.disabled = false; }
+      return;
+    }
+    const saveBtn = ev.target.closest("[data-review-save]");
+    if (saveBtn) {
+      const row = saveBtn.closest(".review-row");
+      const id = Number(saveBtn.dataset.reviewSave);
+      const numbers = $$("tbody tr", row).map((tr) => {
+        const inputs = $$("input", tr);
+        const old = state.reviewSource && state.reviewSource[id] && state.reviewSource[id][Number(tr.dataset.idx)];
+        return {
+          label: inputs[0].value, display: inputs[1].value, derived: inputs[2].value,
+          actual: old ? old.actual : null, consensus: old ? old.consensus : null,
+          previous: old ? old.previous : null, unit: old ? old.unit : "",
+          source_field: old ? old.source_field : ""
+        };
+      });
+      saveBtn.disabled = true;
+      try {
+        const { status, data } = await api("admin/posts/numbers", postJSON({ id, numbers }));
+        if (status !== 200 || !data.ok) { toast(data.error || "저장하지 못했습니다.", "err"); saveBtn.disabled = false; return; }
+        toast("숫자 표를 저장했습니다. 수정 이력에 남았습니다.", "ok");
+        await loadReviewQueue();
+      } catch (e) { saveBtn.disabled = false; }
+    }
+  });
+
+  /* ------------------------------------------------------------- P2 놓친 사건 · 컴플라이언스 */
+  function renderMissedEvents(data) {
+    const box = $("#missedEventsList");
+    if (!box) return;
+    const items = data.findings || [];
+    $("#missedEventsStamp").textContent = items.length ? `열린 경고 ${items.length}건` : "열린 경고 없음";
+    if (!items.length) {
+      box.innerHTML = '<li class="badge ok">지금은 놓친 사건이 없습니다.</li>';
+      return;
+    }
+    box.innerHTML = items.map((f) => `<li class="review-row" data-finding="${f.id}">
+      <div class="review-head"><span class="badge ${f.severity === "S" ? "warn" : "navy"}">${esc(f.severity)}</span>
+      <b>${esc(f.title)}</b></div>
+      <p class="cell-sub">${esc(f.detail || "")}</p>
+      <p class="cell-sub">${esc(fmtDate(f.detected_at))}${f.source_url ? ` · <a href="${esc(f.source_url)}" target="_blank" rel="noopener">원문</a>` : ""}</p>
+      <div class="review-actions"><button class="btn btn-sm" type="button" data-resolve-finding="${f.id}">확인함</button></div>
+    </li>`).join("");
+  }
+
+  async function loadMissedEvents() {
+    const box = $("#missedEventsList");
+    if (!box) return;
+    try {
+      const { data } = await api("admin/missed-events");
+      renderMissedEvents(data);
+    } catch (e) { if (!(e instanceof AuthError || e instanceof StaticMode)) box.innerHTML = '<li class="hint">불러오지 못했습니다.</li>'; }
+  }
+
+  const missedListEl = $("#missedEventsList");
+  if (missedListEl) missedListEl.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("[data-resolve-finding]");
+    if (!btn) return;
+    btn.disabled = true;
+    try {
+      const { status, data } = await api("admin/findings/resolve", postJSON({ id: Number(btn.dataset.resolveFinding) }));
+      if (status !== 200 || !data.ok) { toast(data.error || "처리하지 못했습니다.", "err"); btn.disabled = false; return; }
+      toast("확인 처리했습니다.", "ok");
+      loadMissedEvents();
+    } catch (e) { btn.disabled = false; }
+  });
+
+  const scanMissedEl = $("#scanMissed");
+  if (scanMissedEl) scanMissedEl.addEventListener("click", async () => {
+    scanMissedEl.disabled = true;
+    scanMissedEl.textContent = "점검 중…";
+    try {
+      const { data } = await api("admin/missed-events/scan", postJSON({}));
+      toast(`점검 완료 · 새 경고 ${num(data.added || 0)}건 (DART ${esc(data.dart || "")})`, "ok");
+      loadMissedEvents();
+    } catch (e) { /* 오류 토스트는 api 가 처리 */ }
+    finally { scanMissedEl.disabled = false; scanMissedEl.textContent = "지금 점검"; }
+  });
+
+  function renderCompliance(data) {
+    const box = $("#complianceBody");
+    if (!box) return;
+    const notices = data.notices || {};
+    const pages = Object.keys(notices.pages || {});
+    const missing = pages.filter((p) => !(notices.pages[p] || {}).ok);
+    $("#complianceStamp").textContent = `최근 점검 · 글 ${num(data.checked_posts || 0)}건`;
+    box.innerHTML = `<div class="collect-stats">
+      <div><span>카드 글 점검</span><b>${num(data.checked_posts || 0)}</b></div>
+      <div><span>금지 표현 있는 글</span><b>${num(data.failed_posts || 0)}</b></div>
+      <div><span>3종 고지 누락 화면</span><b>${missing.length ? num(missing.length) : 0}</b></div>
+    </div>
+    ${missing.length ? `<p class="badge warn">고지 누락: ${missing.map(esc).join(" · ")}</p>` : '<p class="badge ok">공개 화면 고지 포함</p>'}
+    ${(data.failures || []).length ? `<ul>${data.failures.map((f) => `<li><b>#${f.post_id}</b> ${esc(f.title)} — ${f.findings.map((x) => esc(x.word)).join(", ")}</li>`).join("")}</ul>` : '<p class="badge ok">최근 글에서 금지 표현 0건</p>'}`;
+  }
+
+  async function loadCompliance() {
+    const box = $("#complianceBody");
+    if (!box) return;
+    try {
+      const { data } = await api("admin/compliance");
+      renderCompliance(data);
+    } catch (e) { if (!(e instanceof AuthError || e instanceof StaticMode)) box.innerHTML = '<p class="hint">불러오지 못했습니다.</p>'; }
+  }
+
+  const runComplianceEl = $("#runCompliance");
+  if (runComplianceEl) runComplianceEl.addEventListener("click", async () => {
+    runComplianceEl.disabled = true;
+    runComplianceEl.textContent = "점검 중…";
+    try {
+      const { data } = await api("admin/compliance/scan", postJSON({ scope: "all" }));
+      toast(`점검 완료 · 금지 표현 있는 글 ${num(data.failed || 0)}건`, "ok");
+      loadCompliance();
+    } catch (e) { /* noop */ }
+    finally { runComplianceEl.disabled = false; runComplianceEl.textContent = "지금 점검"; }
+  });
 
   function confirmDeletePost(post) {
     openModal({

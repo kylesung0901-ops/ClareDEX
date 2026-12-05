@@ -113,8 +113,8 @@
   <section class="hero" aria-labelledby="heroTitle">
     <div class="hero-copy">
       <span class="eyebrow">OFFICIAL BREAKING · KST</span>
-      <h1 id="heroTitle"><!--ssr:hero-main-->내 종목 공시·일정, 발표 전 체크리스트부터 발표 후 3초 결론까지<!--/ssr:hero-main--></h1>
-      <p class="hero-sub"><!--ssr:hero-sub-->공식 원문과 확인 시각(KST)만. 찌라시 없이 내 관심자산에 걸린 것만 받습니다.<!--/ssr:hero-sub--></p>
+      <h1 id="heroTitle"><!--ssr:hero-main-->뉴스는 '공시했다'에서 끝납니다. 클레어덱스는 매출 대비 몇 %, 희석 몇 %, 과거엔 어땠는지까지.<!--/ssr:hero-main--></h1>
+      <p class="hero-sub"><!--ssr:hero-sub-->공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음.<!--/ssr:hero-sub--></p>
 
       <div class="hero-cta" id="heroCta" role="group" aria-label="시작하기">
         <a class="btn btn-gold hero-cta-main" id="heroSignup" href="signup.html?cta_id=hero_signup" data-cta="hero_signup">내 종목 알림 켜기 <span aria-hidden="true">→</span></a>
@@ -499,6 +499,7 @@
       <h2 class="detail-title" id="detailTitle"></h2>
       <div class="detail-summary" id="detailSummary"></div>
       <p class="detail-impact" id="detailImpact" hidden><b>시장 영향</b><span id="detailImpactText"></span></p>
+      <div class="detail-card" id="detailCard" hidden></div>
       <figure class="detail-image" id="detailImage" hidden><img id="detailImageEl" alt=""></figure>
 
       <section class="flow-card" id="flowCard" aria-label="아하 알고리즘 순서도">
@@ -643,6 +644,21 @@
         </div>
       </div>
 
+      <div class="prefs-block">
+        <div class="prefs-block-head">
+          <p class="prefs-label">알림 유형</p>
+          <span class="prefs-count" id="prefsTypeState">전체</span>
+        </div>
+        <div class="prefs-chips" id="prefsTypes" role="group" aria-label="알림 받을 유형">
+          <button class="prefs-chip" type="button" data-type="dart" aria-pressed="false">국내 공시</button>
+          <button class="prefs-chip" type="button" data-type="us-filing" aria-pressed="false">미국 공시</button>
+          <button class="prefs-chip" type="button" data-type="exchange" aria-pressed="false">거래소 공지</button>
+          <button class="prefs-chip" type="button" data-type="macro" aria-pressed="false">지표 발표</button>
+          <button class="prefs-chip" type="button" data-type="coin" aria-pressed="false">코인 급변</button>
+        </div>
+        <p class="prefs-hint">고른 유형만 알립니다. 아무것도 고르지 않으면 등급 기준으로 전부 보냅니다.</p>
+      </div>
+
       <div class="prefs-block prefs-rule-block">
         <div class="prefs-block-head">
           <p class="prefs-label">지표 조건 알림</p>
@@ -679,6 +695,24 @@
           </button>
         </div>
         <p class="prefs-hint">하루 한 번을 고르면 밤사이 알림을 버리지 않고 아침 한 통으로 모아 보냅니다.</p>
+      </div>
+
+      <div class="prefs-block" id="prefsBriefingBlock">
+        <div class="prefs-block-head">
+          <p class="prefs-label">아침 8시 브리핑</p>
+          <span class="prefs-count" id="prefsBriefingState">—</span>
+        </div>
+        <p class="prefs-hint" id="prefsBriefingNote">밤사이 내 종목 공시 · 오늘 일정 · 코인 3칸 · 어제 복기 한 줄을 매일 08:00 KST에 한 장으로 모읍니다.</p>
+        <button class="btn btn-quiet btn-sm" id="prefsBriefingBtn" type="button">아침 브리핑 받기</button>
+      </div>
+
+      <div class="prefs-block" id="prefsCalendarBlock">
+        <p class="prefs-label">내 종목 캘린더</p>
+        <p class="prefs-hint" id="prefsCalendarNote">관심종목 공시의 납입일·전환청구 시작일·거래정지 해제 예정일을 내 캘린더에 넣습니다.</p>
+        <div class="prefs-push-actions">
+          <button class="btn btn-quiet btn-sm" id="prefsCalendarCopy" type="button">구독 주소 복사</button>
+          <a class="btn btn-ghost btn-sm" id="prefsCalendarOpen" href="/briefing#my-calendar">일정 보기</a>
+        </div>
       </div>
 
       <div class="prefs-block">
@@ -1444,6 +1478,16 @@
     const removing = favs.includes(key);
     favs = removing ? favs.filter((k) => k !== key) : favs.concat(key);
     trackFeature(removing ? "watch_remove" : "watch_add", key);
+    try { window.ClareDEXTrack && window.ClareDEXTrack.postEvent("click_watch_star", key); } catch (e) { /* noop */ }
+    /* 로그인 회원이면 별표를 계정에도 저장한다(다른 기기·아침 브리핑과 같은 목록). */
+    if (isMember()) {
+      fetch("/api/me/watchlist/toggle", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol: key })
+      }).then((r) => r.json().catch(() => ({}))).then((data) => {
+        if (data && data.ok) track("watchlist_add", { title: key });
+      }).catch(() => {});
+    }
     saveFavs();
     renderFav();
     renderFeed();
@@ -2188,16 +2232,157 @@
     return state.posts.find((x) => String(x.id) === String(id)) || null;
   }
 
+  /* ------------------------------------------------ P2 게이팅 카드 (상세 모달)
+     비회원: 첫 숫자 1개 · 과거는 표본 수 · 다음 시점 1개 · 복기 T+10분.
+     회원: 전부. 값은 서버가 이미 등급별로 잘라 보내고, 스냅샷에는 같은 규칙을 여기서 적용한다. */
+  function gatedNumbers(card, member) {
+    const raw = card && card.numbers;
+    const items = Array.isArray(raw) ? raw : (raw && raw.items) || [];
+    const lockedCount = Array.isArray(raw)
+      ? Math.max(0, items.length - (member ? items.length : 1))
+      : Number(raw.locked_count || 0);
+    return { items, lockedCount, teaser: (!Array.isArray(raw) && raw.teaser) || "" };
+  }
+
+  function numText(item) {
+    if (item.locked) return "•••";
+    const value = item.display || (item.actual != null ? String(item.actual) : "");
+    const compare = item.compare || [
+      item.consensus != null ? "예상 " + item.consensus : "",
+      item.previous != null ? "직전 " + item.previous : ""
+    ].filter(Boolean).join(" · ");
+    return { value, compare: compare || "—", derived: item.derived || "—" };
+  }
+
+  function renderDetailCard(post) {
+    const box = $("#detailCard");
+    if (!box) return;
+    const card = post && post.card;
+    if (!card) { box.hidden = true; box.innerHTML = ""; return; }
+    const member = isMember() || !!post.member;
+    const nums = gatedNumbers(card, member);
+    const rows = nums.items.map((item) => {
+      const t = numText(item);
+      const locked = item.locked || (!member && nums.items.indexOf(item) > 0);
+      return `<tr class="${locked ? "gate-locked" : ""}"><th scope="row">${esc(item.label || "")}</th>`
+        + `<td class="dcard-actual">${locked ? '<span class="gate-blur">•••</span>' : esc(t.value)}</td>`
+        + `<td>${locked ? '<span class="gate-blur">•••</span>' : esc(t.compare)}</td>`
+        + `<td>${locked ? '<span class="gate-blur">•••</span>' : esc(t.derived)}</td></tr>`;
+    }).join("");
+    const unlockTeaser = nums.teaser || (nums.lockedCount
+      ? `나머지 숫자 ${nums.lockedCount}개와 계산 근거가 더 있습니다. 휴대폰 인증 한 번이면 계속 무료로 열립니다.` : "");
+    const gate = (!member && nums.lockedCount)
+      ? `<div class="card-gate" data-gate="unlock_numbers"><p class="card-gate-text">${esc(unlockTeaser)}</p>`
+        + `<a class="btn btn-gold btn-sm card-gate-cta" data-cta="unlock_numbers" href="signup.html?cta_id=unlock_numbers">무료로 전체 보기</a></div>`
+      : "";
+    const numbersHtml = nums.items.length
+      ? `<section class="dcard-sec"><h3>숫자 해석</h3><table class="dcard-table"><thead><tr><th>항목</th><th>실제</th><th>비교</th><th>계산값</th></tr></thead><tbody>${rows}</tbody></table>${gate}</section>`
+      : "";
+
+    let historyHtml = "";
+    const h = card.history;
+    if (h && typeof h === "object") {
+      if (!member || h.locked) {
+        const n = h.n || (h.teaser || "").replace(/[^0-9]/g, "");
+        historyHtml = `<section class="dcard-sec dcard-history is-teaser"><h3>과거 기록</h3>`
+          + `<p class="dcard-teaser">${esc(h.teaser || (n ? `과거 ${n}회 기록 있음` : "과거 기록 있음"))}</p>`
+          + `<button class="btn btn-quiet btn-sm" type="button" data-gate="unlock_history">전체 기록은 무료 회원에게</button>`
+          + `<p class="dcard-note">과거 사례이며 미래를 예측하지 않습니다</p></section>`;
+      } else if (h.median != null) {
+        historyHtml = `<section class="dcard-sec dcard-history"><h3>과거 기록</h3>`
+          + `<p class="dcard-teaser">${esc(h.teaser || "")}${h.basis ? " · " + esc(h.basis) : ""}</p>`
+          + `<div class="dcard-hist-grid"><span>표본 ${esc(String(h.n || "—"))}건</span>`
+          + `<span>중앙값 ${Number(h.median).toFixed(2)}%</span>`
+          + `<span>범위 ${Number(h.min).toFixed(2)}% ~ ${Number(h.max).toFixed(2)}%</span>`
+          + `<span>상승 ${esc(String(h.up == null ? "—" : h.up))} / 하락 ${esc(String(h.down == null ? "—" : h.down))}</span></div>`
+          + `<p class="dcard-note">${esc(h.disclaimer || "과거 사례이며 미래를 예측하지 않습니다")}</p></section>`;
+      }
+    }
+
+    let nextHtml = "";
+    const nextRaw = card.next_checkpoints;
+    const nextItems = Array.isArray(nextRaw) ? nextRaw : (nextRaw && nextRaw.items) || [];
+    const shownNext = nextItems.filter((x) => !x.locked).slice(0, member ? 9 : 1);
+    if (shownNext.length) {
+      const lis = shownNext.map((x) => `<li><strong>${esc(x.when_kst || "시점 미정")}</strong> ${esc(x.what || "")}</li>`).join("");
+      const hidden = Array.isArray(nextRaw) ? 0 : Number(nextRaw.locked_count || 0);
+      nextHtml = `<section class="dcard-sec"><h3>다음 확인 시점</h3><ul class="dcard-next">${lis}</ul>`
+        + (!member && hidden ? `<button class="btn btn-quiet btn-sm" type="button" data-gate="unlock_checkpoints">확인 시점 ${hidden}개 더 보기</button>` : "")
+        + (member ? `<button class="btn btn-quiet btn-sm" type="button" id="detailAddCalendar">내 캘린더에 추가</button>` : "")
+        + `</section>`;
+    }
+
+    const asset = (card.affected || [])[0] || (post.affected_assets || []).map((s) => ({ symbol: s, name: s }))[0];
+    let watchHtml = "";
+    if (asset && asset.symbol) {
+      watchHtml = member
+        ? `<div class="dcard-watch"><button class="btn btn-quiet btn-sm" type="button" data-detail-watch="${esc(asset.symbol)}" aria-pressed="false">⭐ ${esc(asset.name || asset.symbol)} 관심종목 알림 켜기</button><span class="dcard-note">밤사이 공시는 아침 8시 한 장으로</span></div>`
+        : `<div class="dcard-watch"><p class="card-gate-text">${esc((asset.name || asset.symbol) + "에 새 공시가 뜨면 바로 알려 드릴까요? 밤사이 공시는 아침 8시에 한 장으로 모아 드립니다.")}</p>`
+          + `<a class="btn btn-gold btn-sm" data-cta="click_watch_star" href="signup.html?cta_id=watch_star&watch=${encodeURIComponent(asset.symbol)}">이 종목 알림 켜기</a></div>`;
+    }
+
+    /* 급변 글(코인) 결핍형 문구 — 지금 값은 제목의 부호 있는 %에서만 읽는다(없으면 숫자를 만들지 않는다). */
+    let changeHtml = "";
+    if (!member && String(post.category || "") === "coin") {
+      const m = String(post.title || "").match(/[+-]\d+(?:\.\d+)?%/);
+      const pct = m ? m[0] : "";
+      changeHtml = `<div class="card-gate" data-gate="unlock_change"><p class="card-gate-text">${esc((pct ? "지금 " + pct + ". " : "") + "펀딩비·미결제약정·김프가 같이 어떻게 바뀌었는지 한 화면에.")}</p>`
+        + `<a class="btn btn-gold btn-sm" data-cta="unlock_change" href="signup.html?cta_id=unlock_change">실시간 지표 알림 켜기</a></div>`;
+    }
+
+    box.innerHTML = changeHtml + numbersHtml + historyHtml + nextHtml + watchHtml;
+    box.hidden = !box.innerHTML;
+    if (numbersHtml) track("view_card_numbers", { title: post.title, once: true });
+    if (historyHtml && /is-teaser/.test(historyHtml)) track("view_history_teaser", { title: post.title, once: true });
+  }
+
   function openDetailById(id, trigger) {
     const post = postById(id);
     if (post) openDetail(post, trigger);
   }
 
+  /* P2 게이트 버튼·관심종목 별표 — 상세 모달 안에서 한 곳에 위임한다. */
+  document.addEventListener("click", async (e) => {
+    const gate = e.target.closest("[data-gate]");
+    if (gate) {
+      const kind = gate.getAttribute("data-gate") || "unlock_numbers";
+      try { window.ClareDEXTrack && window.ClareDEXTrack.postEvent(kind, DETAIL.post ? DETAIL.post.title : ""); } catch (err) { /* noop */ }
+      if (gate.tagName === "BUTTON") location.href = `signup.html?cta_id=${encodeURIComponent(kind)}`;
+      return;
+    }
+    const watchBtn = e.target.closest("[data-detail-watch]");
+    if (watchBtn) {
+      const symbol = watchBtn.getAttribute("data-detail-watch");
+      try { window.ClareDEXTrack && window.ClareDEXTrack.postEvent("click_watch_star", symbol); } catch (err) { /* noop */ }
+      if (!isMember()) { location.href = `signup.html?cta_id=watch_star&watch=${encodeURIComponent(symbol)}`; return; }
+      watchBtn.disabled = true;
+      try {
+        const res = await fetch("/api/me/watchlist/toggle", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ symbol })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.error || "저장하지 못했습니다.");
+        watchBtn.setAttribute("aria-pressed", String(!!data.watched));
+        watchBtn.textContent = data.watched ? `⭐ ${symbol} 알림 켜짐` : `⭐ ${symbol} 관심종목 알림 켜기`;
+        track("watchlist_add", { title: symbol, once: false });
+        showToast(data.watched ? `${symbol} 알림을 켜 두었습니다.` : `${symbol} 알림을 껐습니다.`);
+      } catch (err) {
+        showToast(err.message || "저장하지 못했습니다.");
+      } finally { watchBtn.disabled = false; }
+      return;
+    }
+    if (e.target.closest("#detailAddCalendar")) {
+      location.href = "/briefing#my-calendar";
+    }
+  });
+
   function openDetail(post, trigger) {
     if (!post) return;
     DETAIL.post = post;
     DETAIL.trigger = trigger || null;
-    DETAIL.locked = imp(post) === "S" && !isMember();
+    /* P2: 속보 지연·S등급 통째 잠금은 쓰지 않는다. 결론·출처는 누구나, 깊이(숫자·과거·시점)만 게이팅. */
+    DETAIL.locked = false;
     DETAIL.counts = { like: 0, star: 0, bull: 0, caution: 0 };
     DETAIL.reacted = new Set(readLocal(reactedKey(post.id), []) || []);
 
@@ -2210,6 +2395,7 @@
     ].join('<span class="dot" aria-hidden="true">·</span>');
 
     $("#detailTitle").textContent = post.title;
+    renderDetailCard(post);
 
     const summaryBox = $("#detailSummary");
     summaryBox.textContent = "";
@@ -2854,7 +3040,8 @@
   ];
   const PREFS_MAX = 6;                 // 화면 상한 — 이미 담아 둔 것이 더 많으면 그대로 보존한다
   const prefsState = { assets: [], threshold: "S_only", sms: true, nickname: "",
-                       delivery: "instant", quietStart: "22:00", quietEnd: "07:00", telegram: false };
+                       delivery: "instant", quietStart: "22:00", quietEnd: "07:00", telegram: false,
+                       briefing: false, types: [] };
   let prefsBusy = false;
   let prefsOpenOnce = false;
   let prefsReturn = null;
@@ -2922,6 +3109,89 @@
     }
   }
 
+  function renderPrefsTypes() {
+    $$("#prefsTypes .prefs-chip").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(prefsState.types.indexOf(btn.dataset.type) >= 0));
+    });
+    const state = $("#prefsTypeState");
+    if (state) state.textContent = prefsState.types.length ? `${prefsState.types.length}개 선택` : "전체";
+  }
+
+  async function loadWatchRules() {
+    try {
+      const res = await fetch("/api/me/watch-rules", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) return;
+      const first = (data.rules || [])[0] || data.default || {};
+      prefsState.types = Array.isArray(first.types) ? first.types.slice() : [];
+      renderPrefsTypes();
+    } catch (e) { /* 규칙을 못 읽어도 저장은 막지 않는다 */ }
+  }
+
+  async function saveWatchRules(assets) {
+    if (!Array.isArray(assets) || !assets.length) return;
+    const rules = assets.map((symbol) => ({
+      symbol: symbol,
+      grade_scope: prefsState.threshold,
+      types: prefsState.types,
+      quiet_start: prefsState.quietStart,
+      quiet_end: prefsState.quietEnd,
+      delivery_mode: prefsState.delivery
+    }));
+    try {
+      await fetch("/api/me/watch-rules", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rules: rules })
+      });
+    } catch (e) { /* 규칙 저장 실패는 화면 저장을 막지 않는다 */ }
+  }
+
+  function renderPrefsBriefing() {
+    const state = $("#prefsBriefingState");
+    const btn = $("#prefsBriefingBtn");
+    if (state) state.textContent = prefsState.briefing ? "신청됨 · 매일 08:00" : "미신청";
+    if (btn) {
+      btn.textContent = prefsState.briefing ? "아침 브리핑 해제" : "아침 브리핑 받기";
+      btn.disabled = false;
+    }
+  }
+
+  async function toggleBriefing() {
+    const btn = $("#prefsBriefingBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "저장 중…"; }
+    try {
+      const res = await fetch("/api/briefing/subscribe", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscribed: !prefsState.briefing })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "신청하지 못했습니다.");
+      prefsState.briefing = !!data.subscribed;
+      renderPrefsBriefing();
+      prefsMsg(data.message || "저장했습니다.", true);
+      try { window.ClareDEXTrack && window.ClareDEXTrack.briefingEvent("briefing_subscribe", "prefs"); } catch (e) {}
+    } catch (err) {
+      prefsMsg(err.message || "신청하지 못했습니다.");
+      renderPrefsBriefing();
+    }
+  }
+
+  async function loadMyCalendarLink() {
+    const note = $("#prefsCalendarNote");
+    const copy = $("#prefsCalendarCopy");
+    if (!note || !copy) return;
+    try {
+      const res = await fetch("/api/me/calendar", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) return;
+      copy.dataset.url = data.subscribe_url ? new URL(data.subscribe_url, location.origin).href : "";
+      const n = Number(data.count || 0);
+      note.textContent = n
+        ? `관심종목 공시의 다음 확인 시점 ${n}개를 내 캘린더에 넣을 수 있습니다.`
+        : "관심종목에 다음 확인 시점이 있는 공시가 아직 없습니다. 새 공시가 쌓이면 자동으로 늘어납니다.";
+    } catch (err) { /* 링크를 못 채워도 설정 저장은 막지 않는다 */ }
+  }
+
   function applyPrefs(prefs) {
     prefsState.assets = Array.isArray(prefs.watchlist) ? prefs.watchlist.slice() : [];
     prefsState.threshold = prefs.alert_threshold === "S_and_A" ? "S_and_A" : "S_only";
@@ -2935,7 +3205,12 @@
       try { window.ClareDEXTrack && window.ClareDEXTrack.briefingEvent("telegram_connect_complete", "telegram"); } catch (e) {}
     }
     prefsState.telegram = !!prefs.telegram_linked;
+    prefsState.briefing = !!prefs.briefing_subscribed;
+    renderPrefsBriefing();
+    loadMyCalendarLink();
+    loadWatchRules();
     renderPrefsChips();
+    renderPrefsTypes();
     renderPrefsSeg();
     const sms = $("#prefsSms");
     if (sms) sms.checked = prefsState.sms;
@@ -3219,6 +3494,7 @@
       }
       const saved = data.preferences || {};
       applyPrefs(saved);
+      saveWatchRules(saved.watchlist || prefsState.assets);
       // 저장한 관심종목을 이 기기 '내 종목' 칩에도 반영한다 — 계정과 카드 배지가 어긋나지 않게.
       const known = (saved.watchlist || []).filter((k) => FAVORITES.some((f) => f.key === k));
       const added = known.filter((k) => favs.indexOf(k) < 0);
@@ -3276,8 +3552,27 @@
       try { window.ClareDEXTrack && window.ClareDEXTrack.briefingEvent("alert_opt_out", "quiet_hours"); } catch (e) {}
     }
   });
+  $$("#prefsTypes .prefs-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const type = btn.dataset.type;
+      if (!type) return;
+      prefsState.types = prefsState.types.indexOf(type) >= 0
+        ? prefsState.types.filter((t) => t !== type)
+        : prefsState.types.concat(type);
+      renderPrefsTypes();
+    });
+  });
   const prefsTelegramEl = $("#prefsTelegramBtn");
   if (prefsTelegramEl) prefsTelegramEl.addEventListener("click", connectTelegram);
+  const prefsBriefingEl = $("#prefsBriefingBtn");
+  if (prefsBriefingEl) prefsBriefingEl.addEventListener("click", toggleBriefing);
+  const prefsCalCopyEl = $("#prefsCalendarCopy");
+  if (prefsCalCopyEl) prefsCalCopyEl.addEventListener("click", async () => {
+    const url = prefsCalCopyEl.dataset.url;
+    if (!url) { prefsMsg("내 종목 일정이 아직 없습니다."); return; }
+    try { await navigator.clipboard.writeText(url); prefsMsg("캘린더 구독 주소를 복사했습니다. 캘린더 앱에서 'URL로 추가'에 붙여넣으세요.", true); }
+    catch (e) { prefsMsg(url, true); }
+  });
   const prefsNickEl = $("#prefsNickname");
   if (prefsNickEl) prefsNickEl.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); savePrefs(); } });
   document.addEventListener("keydown", (e) => {
