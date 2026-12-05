@@ -68,7 +68,17 @@ body {
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* 한글 조판: 어절(단어) 안에서 끊지 않는다 — '면/제하는', '합니/다.' 같은
+     음절 중간 절단과 1~2글자 고아 줄을 막는다. 긴 영문·URL 은 단어가
+     넘칠 때만 break-word 로 끊긴다. (2026-12-05 줄바꿈 전수 수정) */
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
+/* 긴 문단은 마지막 줄에 한 단어만 남기지 않도록, 제목은 줄 길이를 고르게. */
+h1, h2, h3, h4, h5, h6 { text-wrap: balance; }
+p, li, dd, dt, figcaption, blockquote, summary { text-wrap: pretty; }
+/* 의미 단위로 묶어야 하는 토큰(숫자+단위, 짧은 라벨)에 붙이는 유틸 */
+.nowrap, .nw { white-space: nowrap; }
 /* 히어로 뒤 샴페인·미드나잇 앰비언트 글로우 (지면 전체에 은은하게) */
 body::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
@@ -1090,11 +1100,11 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
 }
 
 /* ------------------------------------------------- 1단계 휴대폰 가입 퍼널 */
-.vf-step-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.vf-step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 .vf-badge {
   font-family: var(--mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase;
   background: var(--paper-2); border: 1px solid var(--line-2); color: var(--ink-2);
-  border-radius: 999px; padding: 3px 9px;
+  border-radius: 999px; padding: 3px 9px; white-space: nowrap;
 }
 .vf-badge.alarm { background: #fbf1ef; border-color: #edcfc9; color: #8a2f27; }
 .vf-step-note { font-size: 11px; color: var(--faint); }
@@ -1233,14 +1243,19 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
 .alt-title { font-size: 13px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
 .alt-live { font-family: var(--mono); font-size: 10px; color: var(--gold-deep); }
 .alt-now {
-  list-style: none; display: flex; gap: 6px; margin: 9px 0 0; padding: 0;
+  list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0 0; padding: 0;
 }
 .alt-now li {
   flex: 1 1 0; min-width: 0; background: #fff; border: 1px solid var(--line);
   border-radius: var(--radius-sm); padding: 7px 8px; text-align: center;
 }
-.alt-now span { display: block; font-size: 10px; color: var(--muted); letter-spacing: 0.02em; }
-.alt-now b { display: block; font-family: var(--mono); font-size: 13px; color: var(--ink); margin-top: 1px; }
+/* 지표 이름·값은 한 덩어리로 — 긴 값(-0.0019%)이 이웃 칸까지 좁혀
+   '71.4 / %' 처럼 숫자와 단위가 찢기지 않게 한다. */
+.alt-now span { display: block; font-size: 10px; color: var(--muted); letter-spacing: 0.02em; white-space: nowrap; }
+.alt-now b {
+  display: block; font-family: var(--mono); font-size: 13px; color: var(--ink); margin-top: 1px;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
 .alt-hint { margin: 9px 0 0; font-size: 11px; color: var(--body); line-height: 1.6; }
 .alt-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
 .alt-chip {
@@ -1281,6 +1296,8 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
 .alert-summary-body a { color: var(--gold-deep); font-weight: 700; text-decoration: none; }
 
 @media (max-width: 480px) {
+  /* 좁은 화면: 지표 4칸을 2×2 로 — 한 칸에 숫자·단위가 온전히 들어간다 */
+  .alt-now li { flex: 1 1 calc(50% - 3px); }
   .alt-now b { font-size: 12px; }
   .alt-chip { font-size: 11px; padding: 6px 9px; }
 }

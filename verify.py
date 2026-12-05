@@ -3466,7 +3466,10 @@ def naver_publish_checks() -> None:
     with db.session() as conn:
         before = db.naver_publish_stats(conn)
     real = naver_publish.run(limit=1)
-    check(real.get("status") in ("no_session", "playwright_missing", "nothing_pending"),
+    # schedule_wait·daily_limit·skipped 는 발행 슬롯 밖/한도 초과라 아무것도 보내지 않은 상태다
+    # (2026-12-05: 랜덤 슬롯 스케줄러가 붙으면서 검증 시각에 따라 이 상태가 정상적으로 나온다).
+    check(real.get("status") in ("no_session", "playwright_missing", "nothing_pending",
+                                 "schedule_wait", "daily_limit", "skipped"),
           "세션·브라우저 없으면 발행하지 않고 상태만 기록",
           f"status={real.get('status')} · {str(real.get('message'))[:70]}")
     with db.session() as conn:
@@ -4268,14 +4271,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261205v57' in index_html and 'app.js?v=20261205v57' in index_html
-          and 'track.js?v=20261205v57' in index_html
-          and 'push.js?v=20261205v57' in index_html
-          and 'style.css?v=20261205v57' in signup_html
-          and 'track.js?v=20261205v57' in signup_html
-          and 'push.js?v=20261205v57' in signup_html
-          and 'admin.css?v=20261205v57' in admin_html_cache
-          and 'app.js?v=20261205v57' in admin_html_cache,
+    check('style.css?v=20261205v58' in index_html and 'app.js?v=20261205v58' in index_html
+          and 'track.js?v=20261205v58' in index_html
+          and 'push.js?v=20261205v58' in index_html
+          and 'style.css?v=20261205v58' in signup_html
+          and 'track.js?v=20261205v58' in signup_html
+          and 'push.js?v=20261205v58' in signup_html
+          and 'admin.css?v=20261205v58' in admin_html_cache
+          and 'app.js?v=20261205v58' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v57 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
