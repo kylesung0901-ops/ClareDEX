@@ -2,7 +2,7 @@
 
 파이프라인
   collector.py → naver_drafts.py → **naver_publish.py**
-  (호스트 cron 이 07:10 · 19:10 에 collect.sh 를 호출한다)
+  (collect.sh 가 날짜별 랜덤 2슬롯(naver_schedule.py)에만 이 단계를 돌린다 — 하루 최대 2건)
 
 원칙
   · 네이버는 로그인 세션 없이는 한 줄도 올릴 수 없다. 그래서 세션(storage state)이 없으면
@@ -33,6 +33,7 @@ import config
 config.load_env()
 
 import db  # noqa: E402
+import naver_schedule  # noqa: E402
 
 BLOG_ID = (os.environ.get("NAVER_BLOG_ID") or "cryptobrothers").strip()
 STATE_PATH = Path(os.environ.get("NAVER_STORAGE_STATE") or (config.DATA_DIR / "naver_state.json"))
@@ -58,6 +59,8 @@ STATUS_LABEL = {
     "failed": "발행 실패",
     "skipped": "건너뜀",
     "dry_run": "모의 실행",
+    "schedule_wait": "발행 슬롯 대기",
+    "daily_limit": "오늘 발행 한도(2회) 도달",
 }
 
 
@@ -1401,10 +1404,36 @@ def publish_draft(draft: dict, headless: bool = True) -> dict:
                 pass
 
 
-def run(limit: int = 1, dry_run: bool = False, headless: bool = True) -> dict:
+def run(limit: int = 1, dry_run: bool = False, headless: bool = True,
+        respect_schedule: bool | None = None) -> dict:
     global _STATE
     config.ensure_dirs()
     db.init_db()
+
+    if respect_schedule is None:
+        respect_schedule = str(os.environ.get("CLAREDEX_NAVER_SCHEDULE", "1")).strip().lower() not in (
+            "0", "false", "no", "off")
+    slot = None
+    schedule = naver_schedule.status()
+    if respect_schedule and not dry_run:
+        with db.session() as conn:
+            published_today = db.count_naver_published_today(conn)
+        if published_today >= naver_schedule.MAX_PER_DAY:
+            _STATE = {"ok": True, "status": "daily_limit", "schedule": schedule,
+                      "message": "오늘 네이버 발행은 이미 2회입니다. 다음 날 슬롯으로 넘어갑니다.",
+                      "finished_at": config.iso_kst()}
+            _save_state()
+            log("[naver] 오늘 발행 한도(2회) 도달 — 건너뜀")
+            return _STATE
+        slot = naver_schedule.due_slot()
+        if slot is None:
+            _STATE = {"ok": True, "status": "schedule_wait", "schedule": schedule,
+                      "message": ("오늘 발행 슬롯이 아직입니다. "
+                                  f"오전 {schedule['slots'][0]['at']} · 오후 {schedule['slots'][1]['at']} (KST)"),
+                      "finished_at": config.iso_kst()}
+            _save_state()
+            log(f"[naver] 슬롯 대기 — 오늘 {schedule['slots'][0]['at']} / {schedule['slots'][1]['at']} KST")
+            return _STATE
 
     with db.session() as conn:
         stats = db.naver_publish_stats(conn)
@@ -1414,6 +1443,7 @@ def run(limit: int = 1, dry_run: bool = False, headless: bool = True) -> dict:
     session = session_info()
     base = {
         "blog_id": BLOG_ID,
+        "schedule": schedule,
         "limit": limit,
         "pending": stats.get("pending"),
         "published_total": stats.get("published"),
@@ -1507,6 +1537,8 @@ def run(limit: int = 1, dry_run: bool = False, headless: bool = True) -> dict:
             )
         if status == "published":
             published += 1
+            if slot:
+                naver_schedule.mark_used(slot["id"])
             log(f"[naver] 발행 완료 · {outcome.get('url')}")
         else:
             failed += 1
@@ -1539,23 +1571,33 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="세션·Playwright 상태만 출력")
     parser.add_argument("--headful", action="store_true", help="브라우저 창을 띄워 실행")
     parser.add_argument("--login", action="store_true", help="한 번만 직접 로그인해 storage state 저장")
+    parser.add_argument("--ignore-schedule", action="store_true",
+                        help="오늘의 랜덤 슬롯을 무시하고 즉시 발행(수동 점검용)")
+    parser.add_argument("--schedule-status", action="store_true", help="오늘의 발행 슬롯만 출력")
     args = parser.parse_args()
+
+    if args.schedule_status:
+        print(json.dumps(naver_schedule.status(), ensure_ascii=False, indent=2))
+        return 0
 
     if args.check:
         info = {"session": session_info(), "playwright": playwright_available(),
-                "blog_id": BLOG_ID, "state_path": str(STATE_PATH)}
+                "blog_id": BLOG_ID, "state_path": str(STATE_PATH),
+                "schedule": naver_schedule.status()}
         print(json.dumps(info, ensure_ascii=False, indent=2))
         return 0
 
     if args.login:
         return _interactive_login()
 
-    result = run(limit=args.limit, dry_run=args.dry_run, headless=not args.headful)
+    result = run(limit=args.limit, dry_run=args.dry_run, headless=not args.headful,
+                 respect_schedule=False if args.ignore_schedule else None)
     print(f"[naver] {result.get('status')} · {result.get('message')}")
     print("__RESULT__" + json.dumps(result, ensure_ascii=False, default=str))
     # 세션·Playwright 미준비는 "실패"가 아니라 "아직 발행할 수 없는 상태"다. cron 이 계속 돌도록 0 을 돌려준다.
     return 0 if result.get("status") in (
         "published", "nothing_pending", "dry_run", "no_session", "playwright_missing",
+        "schedule_wait", "daily_limit", "skipped",
     ) else 1
 
 

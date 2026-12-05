@@ -3,8 +3,9 @@
 #  1) collector.py   → 1차 공식 소스 수집 + 새 글 최대 5건 발행 (CLAREDEX_MAX_NEW_PER_RUN, 기본 5)
 #  2) naver_drafts.py → 새 글의 네이버 SEO 초안 생성
 #  3) naver_publish.py → 초안 1건을 blog.naver.com/cryptobrothers 로 발행
-#  ※ 10~15분 주기 수집 cron 에서는 CLAREDEX_NAVER_ENABLED=0 으로 2)·3)을 건너뛴다.
-#    (네이버 발행은 07:10 · 19:10 전용 실행에서만 1건 — CLAREDEX_NAVER_PER_RUN, 기본 1)
+#  ※ 네이버 발행은 날짜마다 다른 랜덤 2슬롯(오전·오후, naver_schedule.py)에만 한다.
+#    cron 은 10분 주기로 collect.sh 를 부르고, 2)·3)은 슬롯이 열린 실행에서만 돈다.
+#    (CLAREDEX_NAVER_PER_RUN 기본 1 · CLAREDEX_NAVER_SCHEDULE=0 이면 슬롯 무시)
 #  ※ 네이버 로그인 세션(data/naver_state.json)이 없으면 3)은 발행하지 않고 상태만 기록한다.
 #  ※ 실행 결과는 data/collector_state.json 에 기록되어 /admin 수집기 탭에 그대로 보인다.
 set -u
@@ -36,12 +37,27 @@ if [ "$NAVER_ENABLED" = "0" ]; then
   rc2=0
   rc3=0
 else
-  docker exec claredex-v2 python -c "import json, naver_drafts; print('__RESULT__' + json.dumps(naver_drafts.run(), ensure_ascii=False, default=str))" > "$TMP/2.out" 2>&1
-  rc2=$?
-  echo "$LOG_TAG naver_drafts exit=$rc2"
-  docker exec claredex-v2 python naver_publish.py --limit "$NAVER_LIMIT" > "$TMP/3.out" 2>&1
-  rc3=$?
-  echo "$LOG_TAG naver_publish exit=$rc3"
+  # 오늘의 랜덤 슬롯이 열렸는지 먼저 확인한다(슬롯이 아니면 초안만 늘리지 않는다).
+  NAVER_SCHEDULE_MODE="${CLAREDEX_NAVER_SCHEDULE:-1}"
+  DUE="1"
+  if [ "$NAVER_SCHEDULE_MODE" != "0" ]; then
+    DUE=$(docker exec claredex-v2 python -c "import naver_schedule; print('1' if naver_schedule.due_slot() else '0')" 2>/dev/null | tail -1)
+  fi
+  if [ "$DUE" != "1" ]; then
+    SLOTS=$(docker exec claredex-v2 python -c "import naver_schedule,json; s=naver_schedule.status(); print(f\"{s['slots'][0]['at']}·{s['slots'][1]['at']}\")" 2>/dev/null | tail -1)
+    echo "$LOG_TAG SKIP naver_drafts · naver_publish (슬롯 대기 — 오늘 $SLOTS KST)"
+    echo '__RESULT__{"created": 0, "skipped": true, "reason": "naver_schedule_wait"}' > "$TMP/2.out"
+    echo '__RESULT__{"status": "schedule_wait", "message": "오늘 발행 슬롯 대기", "slots": "'"$SLOTS"'"}' > "$TMP/3.out"
+    rc2=0
+    rc3=0
+  else
+    docker exec claredex-v2 python -c "import json, naver_drafts; print('__RESULT__' + json.dumps(naver_drafts.run(), ensure_ascii=False, default=str))" > "$TMP/2.out" 2>&1
+    rc2=$?
+    echo "$LOG_TAG naver_drafts exit=$rc2"
+    docker exec claredex-v2 python naver_publish.py --limit "$NAVER_LIMIT" > "$TMP/3.out" 2>&1
+    rc3=$?
+    echo "$LOG_TAG naver_publish exit=$rc3"
+  fi
 fi
 
 # 실행 로그를 그대로 남긴다 (__RESULT__ 줄은 사람이 읽기 쉽게 걸러서)

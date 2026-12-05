@@ -172,7 +172,9 @@ class DartPostTests(unittest.TestCase):
         self.assertEqual(post["source_name"], "금감원 DART")
         self.assertEqual(post["source_grade"], "1차 공식")
         self.assertEqual(post["topic"], "kr-filing")
-        self.assertEqual(post["importance"], "A")
+        # P1 등급 규칙: 시가총액이 확인되지 않는 자사주 공시는 B(일반) — 등급 인플레이션 방지.
+        self.assertEqual(post["importance"], "B")
+        self.assertTrue(post.get("card"))
         self.assertEqual(post["source_hash"], content.sha256_url(post["source_url"]))
         self.assertIn("코스닥", post["tags"])
         self.assertIn("월덱스", post["affected_assets"])
@@ -181,7 +183,10 @@ class DartPostTests(unittest.TestCase):
         post = content.dart_post(self._row(), VERIFIED, source_text=self.BODY)
         self.assertTrue(post["key_numbers"])
         joined = " ".join(post["key_numbers"])
-        self.assertTrue(any("," in n for n in post["key_numbers"]) or "%" in joined)
+        # P1 카드: 금액은 '억원' 표기로 줄이고 파생값을 함께 적는다(숫자가 원문에서 왔는지만 본다).
+        self.assertTrue(any("," in n or "%" in n or "억" in n for n in post["key_numbers"]) or "%" in joined)
+        self.assertTrue(post.get("card"))
+        self.assertNotEqual(post["card"]["one_line"], post["card"]["what_happened"])
         report = content.evaluate_quality(post)
         post["quality_score"], post["quality_flags"] = report["score"], report["flags"]
         self.assertEqual(content.quality_gate(post), "published")
@@ -257,7 +262,9 @@ class ExchangeNoticePostTests(unittest.TestCase):
         self.assertEqual(post["importance"], "A")
         self.assertEqual(post["affected_assets"], ["MANTRA"])
         self.assertTrue(post["key_numbers"])
-        self.assertIn("2026-12-02 10:30 KST", post["conclusion"])
+        # P1: 3초 결론은 한 줄 카드가 맡고, 원문 발표 시각은 card.source 에 그대로 남긴다.
+        self.assertEqual(post["conclusion"], post["card"]["one_line"])
+        self.assertTrue(post["card"]["source"]["published_at"].startswith("2026-12-02T10:30"))
         self.assertIn("영향 자산:", " ".join(post["summary_lines"]))
         self.assertEqual(content.quality_gate(post), "published")
         self.assertFalse(content.boilerplate_hits(" ".join(post["summary_lines"])))
@@ -269,7 +276,7 @@ class ExchangeNoticePostTests(unittest.TestCase):
             VERIFIED)
         self.assertEqual(post["importance"], "S")
         self.assertEqual(post["affected_assets"], ["SANC"])
-        self.assertIn("12/05 18:00", post["key_numbers"])
+        self.assertTrue(any("12/05 18:00" in n for n in post["key_numbers"]))
         self.assertIn("업비트", post["title"])
 
     def test_binance_english_notice_keeps_source_title(self) -> None:

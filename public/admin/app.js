@@ -761,6 +761,26 @@
     renderPager($("#userPager"), p, loadUsers);
   }
 
+  function renderCardQuality(q) {
+    const panel = $("#cardQualityPanel");
+    if (!panel) return;
+    if (!q || !q.total) { panel.hidden = true; return; }
+    panel.hidden = false;
+    $("#cardQualityStamp").textContent = `최근 ${q.days}일 · ${num(q.total)}건`;
+    const passText = q.pass_rate === null ? "—" : `${q.pass_rate}%`;
+    $("#cardQualityLead").innerHTML =
+      `카드 통과율 <b>${passText}</b> (${num(q.passed)}/${num(q.with_card)}) · 카드 없음 <b>${num(q.missing_card)}</b> · S/A 비율 <b>${q.sa_ratio === null ? "—" : q.sa_ratio + "%"}</b>`
+      + (q.sa_ratio !== null && q.sa_ratio > 40 ? ' <span class="badge warn">S/A 40% 초과</span>' : "");
+    const dist = q.importance_dist || {};
+    $("#cardQualityGrid").innerHTML = ["S", "A", "B", "C"].map((lv) =>
+      `<div class="card-quality-cell"><span>${lv}</span><b>${num(dist[lv] || 0)}</b></div>`).join("");
+    const fails = q.top_failures || [];
+    $("#cardQualityFails").innerHTML = fails.length
+      ? "<b>차단 사유 Top" + fails.length + "</b><ul>" + fails.map((f) =>
+          `<li>${esc(f.label)} <span class="muted">(${esc(f.code)})</span> <b>${num(f.count)}</b></li>`).join("") + "</ul>"
+      : '<span class="badge ok">차단 사유 없음 — 최근 글 100% 통과</span>';
+  }
+
   function renderPager(box, p, reload) {
     const from = p.total === 0 ? 0 : p.offset + 1;
     const to = Math.min(p.offset + p.items.length, p.total);
@@ -866,6 +886,7 @@
     const st = data.stats || {};
     $("#postStatsBadge").textContent = `전체 ${num(st.total)} · 공개 ${num(st.published)} · 초안 ${num(st.draft || 0)} · 숨김 ${num(st.hidden)}`;
     $("#navPosts").textContent = num(st.total);
+    renderCardQuality(data.quality);
 
     const rows = $("#postRows");
     if (!p.items.length) {
@@ -876,6 +897,7 @@
           <td>
             <span class="cell-title" title="${esc(post.title)}">${esc(post.title)}</span>
             <span class="cell-sub">#${post.id} · ${esc((post.tags || []).slice(0, 3).map((t) => "#" + t).join(" "))}</span>
+            ${(post.card_flags || []).length ? `<span class="badge warn" title="${esc((post.card_flags || []).map((f) => f.label).join(" · "))}">카드 차단 ${(post.card_flags || []).length}</span>` : (post.card ? '<span class="badge ok">카드 v1</span>' : '')}
           </td>
           <td><span class="badge navy">${esc(post.category_label || post.category)}</span></td>
           <td><span class="cell-sub" style="font-size:11px;color:#5d6470">${esc(post.source_name)}</span><br><span class="cell-sub">${esc(post.source_grade)}</span></td>

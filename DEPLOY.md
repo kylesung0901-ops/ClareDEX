@@ -84,21 +84,26 @@ docker exec claredex-v2 python verify.py
 
 | 시각 | 파일 | 내용 |
 |---|---|---|
-| **매 10~15분** | `/etc/cron.d/claredex-v2-collect` → `/usr/local/bin/claredex-collect.sh` | `collector.py --max-new 5` — 공식 RSS(연준·한국은행·BEA·노동부·SEC)·SEC 공시·시장 급변 속보를 그때그때 발행. 네이버 단계는 `CLAREDEX_NAVER_ENABLED=0` 으로 건너뜀 |
-| 07:10 / 19:10 | 같은 스크립트 (네이버 단계 포함) | `collector.py --max-new 5` → `naver_drafts.py`(초안) → `naver_publish.py --limit 1`(네이버 발행 1건) |
+| **매 10분** | `/etc/cron.d/claredex-v2-collect` → `/usr/local/bin/claredex-collect.sh` | `collector.py --max-new 5` — 공식 RSS(연준·한국은행·BEA·노동부·SEC)·SEC 공시·시장 급변 속보를 그때그때 발행. 네이버 초안·발행은 **그날의 랜덤 슬롯이 열린 실행에서만** 돈다(`naver_schedule.py`) |
+| 슬롯 2회/일 | 같은 스크립트 | 날짜별 결정적 랜덤 2슬롯(오전 05:00~09:59 · 오후 15:00~20:59 KST, 간격 6시간 이상) → `naver_drafts.py` → `naver_publish.py --limit 1` |
 | 03:30 | `/etc/cron.d/claredex-v2-backup` → `/usr/local/bin/claredex-backup.sh` | SQLite 백업 → `/root/claredex-v2/backups/` (14일 보관, gzip) |
 
 `/etc/cron.d/claredex-v2-collect` 예시(서버 시간이 KST 일 때):
 
 ```cron
-# 15분 주기 — 새 공시·속보를 밀리지 않고 바로 올린다(네이버 발행은 하지 않음)
-*/15 * * * * root CLAREDEX_MAX_NEW_PER_RUN=5 CLAREDEX_NAVER_ENABLED=0 /usr/local/bin/claredex-collect.sh >> /var/log/claredex-v2-collect.log 2>&1
-# 하루 2회 — 네이버 초안 생성 + 발행 1건까지
-10 7,19 * * * root CLAREDEX_MAX_NEW_PER_RUN=5 /usr/local/bin/claredex-collect.sh >> /var/log/claredex-v2-collect.log 2>&1
+# 10분 주기 — 새 공시·속보를 밀리지 않고 바로 올린다.
+# 네이버 초안·발행은 collect.sh 가 그날의 랜덤 슬롯(naver_schedule.py)을 확인해 스스로 거른다.
+*/10 * * * * root CLAREDEX_MAX_NEW_PER_RUN=5 /usr/local/bin/claredex-collect.sh >> /var/log/claredex-v2-collect.log 2>&1
 ```
 
-- 변수는 `collect.sh` 가 읽는 환경변수다. `CLAREDEX_MAX_NEW_PER_RUN`(기본 5) · `CLAREDEX_NAVER_PER_RUN`(기본 1) · `CLAREDEX_NAVER_ENABLED`(기본 1, 0이면 네이버 단계 생략).
-- 10분 주기로 돌리고 싶으면 `*/10` 으로 바꾸면 된다. 실행이 겹치면 `source_hash` 중복 검사로 같은 글은 한 번만 들어간다.
+> **서버 시간대 확인**: 2026-12-05까지 서버 시계가 UTC여서 07:10·19:10(UTC) 고정 실행이
+> 실제로 KST 16:10·04:10에 발행됐다. 슬롯은 KST로 계산하므로 cron 주기(`*/10`)와 무관하게
+> 안전하지만, 로그 시각을 읽기 쉽게 서버를 KST로 두거나 cron 파일 맨 위에 `CRON_TZ=Asia/Seoul`
+> 을 넣는 편이 좋다.
+
+- 변수는 `collect.sh` 가 읽는 환경변수다. `CLAREDEX_MAX_NEW_PER_RUN`(기본 5) · `CLAREDEX_NAVER_PER_RUN`(기본 1) · `CLAREDEX_NAVER_ENABLED`(기본 1, 0이면 네이버 단계 생략) · `CLAREDEX_NAVER_SCHEDULE`(기본 1, 0이면 슬롯 무시).
+- 오늘의 슬롯은 `docker exec claredex-v2 python naver_publish.py --schedule-status` 로 확인한다(예: `{"slots": [{"at": "06:41"}, {"at": "18:07"}]}`).
+- 실행이 겹치면 `source_hash` 중복 검사로 같은 글은 한 번만 들어간다.
 - 공포탐욕지수 일일 속보는 지표가 KST 09:00(UTC 00:00)에 갱신되므로, 그 전 실행(자정 직후)에서는 전날 지수를 발행하지 않고 건너뛴다. 09:00 이후 첫 실행에서 그날 지수 1건만 올라간다.
 - 유닛을 바꾼 뒤에는 `crontab`/`cron.d` 를 다시 읽히고(`systemctl reload cron`), 한 번 수동 실행해 `/admin` 수집기 탭의 `source_status` 에 `rss_bok`·`rss_bea`·`rss_dol`·`rss_sec_press`·`shock` 이 찍히는지 본다.
 
