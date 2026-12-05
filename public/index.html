@@ -1961,6 +1961,21 @@
     tickClock();
   }
 
+  function eventGateHtml() {
+    if (!nextEvent || isMember()) return "";
+    const when = new Date(nextEvent.datetime_kst).getTime();
+    const hours = (when - Date.now()) / 3600000;
+    if (!(hours > 0 && hours <= 36)) return "";
+    const dday = hours <= 24 ? "내일 " : "";
+    const time = String(nextEvent.datetime_kst || "").slice(11, 16);
+    const title = nextEvent.title || "공식 발표";
+    const watch = nextEvent.watch || nextEvent.id || "";
+    return `<li class="card-gate event-gate" data-gate="event_reminder">
+      <p class="card-gate-text">${esc(dday + time + " " + title)}. 지난 발표 뒤 BTC가 1시간 동안 어떻게 움직였는지 기록이 있습니다(과거 사례).</p>
+      <a class="btn btn-gold btn-sm" data-cta="event_reminder" href="signup.html?cta_id=event_reminder&watch=${encodeURIComponent(watch)}">발표 10분 전 알림 + 기록 보기</a>
+    </li>`;
+  }
+
   function renderSchedule() {
     const list = $("#eventList");
     const now = Date.now();
@@ -1969,7 +1984,8 @@
       list.innerHTML = '<li class="event-empty">예정된 공식 일정이 없습니다.</li>';
       return;
     }
-    list.innerHTML = upcoming.map((e) => {
+    const gate = eventGateHtml();
+    list.innerHTML = gate + upcoming.map((e) => {
       const when = mdhm(e.datetime_kst);
       const note = e.checkpoint ? `<span>${esc(e.checkpoint)}</span>` : "";
       const checklist = (e.checklist || []).slice(0, 3);
