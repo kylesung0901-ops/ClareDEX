@@ -44,7 +44,14 @@ CREATE TABLE IF NOT EXISTS posts (
     key_numbers     TEXT,
     affected_assets TEXT,
     quality_score   INTEGER,
-    quality_flags   TEXT
+    quality_flags   TEXT,
+    -- P1 정보 카드 v1: 공통 스키마(card.py) 를 JSON 으로 보관한다.
+    card            TEXT,
+    card_version    TEXT,
+    card_flags      TEXT,
+    -- 매크로 결과 글 ↔ 일정(event_id) 연결 · DART 중복 키(corp_code+report_type+rcept_dt+핵심 금액)
+    event_id        TEXT,
+    dedupe_key      TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category);
@@ -204,6 +211,17 @@ CREATE TABLE IF NOT EXISTS recap_snapshots (
     status         TEXT NOT NULL DEFAULT 'recorded',
     note           TEXT,
     PRIMARY KEY (event_id, offset_minutes)
+);
+
+-- P1 정보 카드 v1 — 하루 1번 갱신되는 지표(공포탐욕 등)의 일별 값.
+--   "이 구간(≤10)에 있었던 과거 일수와 그 뒤 7일 분포"를 우리 기록으로만 계산한다.
+CREATE TABLE IF NOT EXISTS metric_daily (
+    metric      TEXT NOT NULL,
+    date_kst    TEXT NOT NULL,
+    value       REAL NOT NULL,
+    source      TEXT,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (metric, date_kst)
 );
 
 -- 공식 일정 알림 예약 (PR #42) — 공식 일정 카드의 "발표 10분 전 알림 예약".
@@ -490,9 +508,23 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
             ("affected_assets", "ALTER TABLE posts ADD COLUMN affected_assets TEXT"),
             ("quality_score", "ALTER TABLE posts ADD COLUMN quality_score INTEGER"),
             ("quality_flags", "ALTER TABLE posts ADD COLUMN quality_flags TEXT"),
+            # P1 정보 카드 v1 — 기존 글은 NULL 로 두고(지어내지 않는다) 새 글부터 채운다.
+            ("card", "ALTER TABLE posts ADD COLUMN card TEXT"),
+            ("card_version", "ALTER TABLE posts ADD COLUMN card_version TEXT"),
+            ("card_flags", "ALTER TABLE posts ADD COLUMN card_flags TEXT"),
+            ("event_id", "ALTER TABLE posts ADD COLUMN event_id TEXT"),
+            ("dedupe_key", "ALTER TABLE posts ADD COLUMN dedupe_key TEXT"),
         ):
             if column not in post_cols:
                 conn.execute(ddl)
+        # 같은 회사·같은 공시 유형·같은 날·같은 핵심 금액은 한 건 — NULL(기존 글)은 충돌하지 않는다.
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_dedupe ON posts(dedupe_key)"
+            " WHERE dedupe_key IS NOT NULL"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_posts_event ON posts(event_id) WHERE event_id IS NOT NULL"
+        )
         conn.commit()
         _backfill_quality(conn)
         conn.commit()
@@ -742,6 +774,24 @@ def row_to_post(row: sqlite3.Row) -> dict[str, Any]:
             post[key] = []
         elif not isinstance(raw, list):
             post[key] = []
+    # 정보 카드 v1 — JSON 문자열을 그대로 dict 로 푼다. 없는 예전 글은 None.
+    raw_card = post.get("card")
+    if isinstance(raw_card, str) and raw_card.strip():
+        try:
+            post["card"] = json.loads(raw_card)
+        except Exception:  # noqa: BLE001
+            post["card"] = None
+    elif not isinstance(raw_card, dict):
+        post["card"] = None
+    for key in ("card_flags",):
+        raw = post.get(key)
+        if isinstance(raw, str):
+            try:
+                post[key] = json.loads(raw or "[]")
+            except Exception:  # noqa: BLE001
+                post[key] = []
+        elif raw is None:
+            post[key] = []
     if post.get("quality_score") in (None, ""):
         post["quality_score"] = None
     else:
@@ -773,14 +823,16 @@ def insert_post(conn: sqlite3.Connection, post: dict[str, Any]) -> tuple[int | N
             ).fetchone()
             if dup:
                 return None, False
-    cur = conn.execute(
-        """
+    try:
+        cur = conn.execute(
+            """
         INSERT INTO posts
             (title, category, source_name, source_grade, source_url, source_hash,
              verified_at, summary_lines, market_impact, tags, image_path,
              is_member_early, created_at, published_at, topic, importance, status,
-             conclusion, key_numbers, affected_assets, quality_score, quality_flags)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             conclusion, key_numbers, affected_assets, quality_score, quality_flags,
+             card, card_version, card_flags, event_id, dedupe_key)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(source_hash) DO NOTHING
         """,
         (
@@ -806,8 +858,17 @@ def insert_post(conn: sqlite3.Connection, post: dict[str, Any]) -> tuple[int | N
             json.dumps(post.get("affected_assets") or [], ensure_ascii=False),
             post.get("quality_score"),
             json.dumps(post.get("quality_flags") or [], ensure_ascii=False),
+            json.dumps(post.get("card"), ensure_ascii=False) if post.get("card") else None,
+            post.get("card_version"),
+            json.dumps(post.get("card_flags") or [], ensure_ascii=False),
+            post.get("event_id"),
+            post.get("dedupe_key"),
         ),
-    )
+        )
+    except sqlite3.IntegrityError:
+        # dedupe_key(회사·유형·접수일·핵심 금액) 유일 충돌 — 같은 공시를 두 번 저장하지 않는다.
+        conn.rollback()
+        return None, False
     conn.commit()
     if cur.rowcount == 0:
         return None, False
@@ -4348,6 +4409,121 @@ def recap_recorded_offsets(conn: sqlite3.Connection, event_id: str) -> set[int]:
         "SELECT offset_minutes FROM recap_snapshots WHERE event_id = ?", (str(event_id),)
     ).fetchall()
     return {int(r["offset_minutes"]) for r in rows}
+
+
+# ---------------------------------------------------------------- P1 정보 카드 v1
+
+def find_post_by_event(conn: sqlite3.Connection, event_id: str) -> dict[str, Any] | None:
+    """일정(event_id)에 연결된 결과 글 1건 — 매크로 결과 글 중복 생성 방지."""
+    row = conn.execute(
+        "SELECT * FROM posts WHERE event_id = ? ORDER BY id LIMIT 1", (str(event_id),)
+    ).fetchone()
+    return row_to_post(row) if row else None
+
+
+def find_shock_post(conn: sqlite3.Connection, day: str, symbol: str,
+                    direction: str) -> dict[str, Any] | None:
+    """같은 날·같은 자산·같은 방향의 급변 글 — 단계가 올라가면 새 글 대신 이 글을 갱신한다."""
+    marker = f"claredex-shock-{day}-{symbol.lower()}_{direction}"
+    row = conn.execute(
+        "SELECT * FROM posts WHERE category = 'coin' AND source_url LIKE ?"
+        " ORDER BY id DESC LIMIT 1", (f"%{marker}%",)
+    ).fetchone()
+    return row_to_post(row) if row else None
+
+
+def update_shock_post(conn: sqlite3.Connection, post_id: int, *, title: str, conclusion: str,
+                      summary_lines: list[str], key_numbers: list[str], market_impact: str,
+                      importance: str, card: dict[str, Any], tags: list[str],
+                      source_url: str | None = None,
+                      published_at: str | None = None) -> None:
+    """급변 단계 상승 — 기존 글을 새 단계 내용으로 갱신한다(타임라인은 card 안에 남는다)."""
+    conn.execute(
+        """UPDATE posts SET title = ?, conclusion = ?, summary_lines = ?, key_numbers = ?,
+               market_impact = ?, importance = ?, card = ?, card_version = ?, tags = ?,
+               source_url = COALESCE(?, source_url), published_at = COALESCE(?, published_at),
+               verified_at = ?
+           WHERE id = ?""",
+        (title, conclusion, json.dumps(summary_lines, ensure_ascii=False),
+         json.dumps(key_numbers, ensure_ascii=False), market_impact, importance,
+         json.dumps(card, ensure_ascii=False), str(card.get("version") or "v1"),
+         json.dumps(tags, ensure_ascii=False), source_url, published_at,
+         config.iso_kst(), int(post_id)),
+    )
+    conn.commit()
+
+
+def update_post_card(conn: sqlite3.Connection, post_id: int, card: dict[str, Any]) -> None:
+    conn.execute(
+        "UPDATE posts SET card = ?, card_version = ? WHERE id = ?",
+        (json.dumps(card, ensure_ascii=False), str(card.get("version") or "v1"), int(post_id)),
+    )
+    conn.commit()
+
+
+def count_importance_since(conn: sqlite3.Connection, since_iso: str) -> dict[str, int]:
+    rows = conn.execute(
+        "SELECT UPPER(COALESCE(importance, 'B')) AS lv, COUNT(*) AS n FROM posts"
+        " WHERE COALESCE(status, 'published') = 'published'"
+        "   AND COALESCE(published_at, verified_at) >= ? GROUP BY lv", (since_iso,)
+    ).fetchall()
+    return {str(r["lv"]): int(r["n"]) for r in rows}
+
+
+def card_gate_sample(conn: sqlite3.Connection, days: int = 7, limit: int = 400) -> list[dict[str, Any]]:
+    """최근 N일 글 — 어드민 #posts 품질 게이트 통과율 계산용."""
+    since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
+    rows = conn.execute(
+        "SELECT id, title, category, source_name, importance, status, card, card_flags,"
+        "       published_at, verified_at FROM posts"
+        " WHERE COALESCE(published_at, verified_at) >= ?"
+        " ORDER BY COALESCE(published_at, verified_at) DESC LIMIT ?",
+        (since, int(limit)),
+    ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        for key in ("card", "card_flags"):
+            raw = item.get(key)
+            if isinstance(raw, str) and raw.strip():
+                try:
+                    item[key] = json.loads(raw)
+                except Exception:  # noqa: BLE001
+                    item[key] = None if key == "card" else []
+            elif not isinstance(item.get(key), (dict, list)):
+                item[key] = None if key == "card" else []
+        out.append(item)
+    return out
+
+
+def upsert_metric_daily(conn: sqlite3.Connection, metric: str, date_kst: str, value: float,
+                        source: str | None = None) -> None:
+    conn.execute(
+        "INSERT INTO metric_daily (metric, date_kst, value, source, recorded_at)"
+        " VALUES (?, ?, ?, ?, ?)"
+        " ON CONFLICT(metric, date_kst) DO UPDATE SET value = excluded.value,"
+        "   source = excluded.source, recorded_at = excluded.recorded_at",
+        (str(metric), str(date_kst), float(value), source, config.iso_kst()),
+    )
+    conn.commit()
+
+
+def list_metric_daily(conn: sqlite3.Connection, metric: str, days: int = 365) -> list[dict[str, Any]]:
+    since = (config.now_kst() - timedelta(days=max(1, days))).strftime("%Y-%m-%d")
+    rows = conn.execute(
+        "SELECT * FROM metric_daily WHERE metric = ? AND date_kst >= ? ORDER BY date_kst",
+        (str(metric), since),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_naver_published_today(conn: sqlite3.Connection, today: str | None = None) -> int:
+    day = today or config.now_kst().strftime("%Y-%m-%d")
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM naver_publish WHERE status = 'published'"
+        " AND substr(COALESCE(published_at, attempted_at), 1, 10) = ?", (day,)
+    ).fetchone()
+    return int(row["n"] or 0) if row else 0
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ import html
 import json
 import re
 
+import card as card_schema
 import config
 
 # ---------------------------------------------------------------- 공통
@@ -309,6 +310,43 @@ def evaluate_quality(post: dict, repeat_counts: dict[str, int] | None = None,
     return {"score": max(0, min(100, int(round(score)))), "flags": flags, "details": details}
 
 
+def card_checkpoint_line(card: dict) -> str:
+    """시장 영향 대신 '무엇을 확인할지' 한 줄 — 방향 단정 없이 사실만 안내한다."""
+    points = [str(c.get("what") or "") for c in (card.get("next_checkpoints") or []) if c.get("what")]
+    derived = [str(n.get("derived") or "") for n in (card.get("numbers") or []) if n.get("derived")]
+    parts = []
+    if derived:
+        parts.append(" · ".join(derived[:2]))
+    if points:
+        parts.append("확인할 것: " + " / ".join(points[:2]))
+    return (parts[0] + (" " + parts[1] if len(parts) > 1 else "")) if parts else "원문 표의 숫자와 일정을 그대로 확인했습니다."
+
+
+def with_card(post: dict, card: dict, level: str | None = None, dedupe: str | None = None) -> dict:
+    """글에 정보 카드를 붙이고, 화면·피드가 쓰는 결론·핵심 수치·요약을 카드 기준으로 다시 세운다."""
+    post["card"] = card
+    post["card_version"] = card.get("version") or card_schema.CARD_VERSION
+    post["importance"] = str(level or card.get("importance") or post.get("importance") or "B").upper()
+    if dedupe:
+        post["dedupe_key"] = dedupe
+    post["conclusion"] = str(card.get("one_line") or "").strip()
+    display_numbers = []
+    for item in card.get("numbers") or []:
+        label = str(item.get("label") or "").strip()
+        display = str(item.get("display") or "").strip()
+        text = f"{label} {display}".strip() if display else label
+        if item.get("derived"):
+            text = f"{text} · {item['derived']}".strip(" ·")
+        if text:
+            display_numbers.append(text)
+    post["key_numbers"] = display_numbers[:3]
+    if card.get("affected"):
+        post["affected_assets"] = [a.get("symbol") for a in card["affected"] if a.get("symbol")] or post.get("affected_assets") or []
+    post["summary_lines"] = card_schema.summary_lines(card, post.get("affected_assets"))
+    post["market_impact"] = card_checkpoint_line(card)
+    return post
+
+
 def finalize_post(post: dict, *, conclusion: str, numbers: list[str], assets: list[str],
                   source_state: str) -> dict:
     """결론·핵심 수치·영향 자산으로 요약을 다시 세우고 품질 입력을 남긴다.
@@ -496,6 +534,11 @@ DART_MARKET_LABELS = {
     "코넥스": "코넥스",
     "기타": "기타법인",
 }
+
+
+def dart_type_of(report_nm: str) -> str | None:
+    """공시명 → P1 5유형 키(수집기·테스트에서 같은 판별을 쓴다)."""
+    return card_schema.dart_type(report_nm)
 
 
 def dart_importance(report: str) -> str:
@@ -930,7 +973,8 @@ def company_label(company: dict) -> str:
     return name_ko if name_ko.strip().upper() == ticker.upper() else f"{name_ko}({ticker})"
 
 
-def sec_post(company: dict, filing: dict, verified_at: str, source_text: str = "") -> dict:
+def sec_post(company: dict, filing: dict, verified_at: str, source_text: str = "",
+             exhibit_text: str = "") -> dict:
     """SEC 공시 1건 → 글. 본문(primary document)에서 읽은 수치만 핵심 수치로 쓴다."""
     form = filing["form"]
     form_ko, form_desc = FORM_META.get(form, ("공시", "미 SEC에 제출된 공시 서류입니다."))
@@ -973,8 +1017,8 @@ def sec_post(company: dict, filing: dict, verified_at: str, source_text: str = "
         "category": "us-stock",
         "source_name": "미 SEC EDGAR",
         "source_grade": config.SOURCE_GRADES["filing"],
-        "source_url": sec_index_url(company["cik"], filing["accessionNumber"]),
-        "source_hash": sha256_url(sec_index_url(company["cik"], filing["accessionNumber"])),
+        "source_url": filing.get("index_url") or sec_index_url(company["cik"], filing["accessionNumber"]),
+        "source_hash": sha256_url(filing.get("index_url") or sec_index_url(company["cik"], filing["accessionNumber"])),
         "verified_at": verified_at,
         "market_impact": (
             f"{name_ko}({company['ticker']}){subject_particle(name_ko)} {sector_phrase}으로, 이 공시가 같은 업종 종목과 "
@@ -986,13 +1030,25 @@ def sec_post(company: dict, filing: dict, verified_at: str, source_text: str = "
         "topic": "earnings" if form == "8-K" and "2.02" in items else "filing",
         "importance": sec_importance(form, items),
     }
+    # P1 정보 카드 — Item 번호별 한국어 정리 + 금액·이율·전환 조건 파싱.
+    try:
+        card, level = card_schema.sec_card(
+            company, dict(filing, index_url=post["source_url"]), source_text, exhibit_text, verified_at)
+    except Exception:  # noqa: BLE001 — 파싱 실패가 글 생성을 막지 않는다
+        card = None
+    if card:
+        post = with_card(post, card, level)
+        post["source_state"] = ("unreadable" if not source_text.strip() else
+                                "ok" if any(n.get("actual") is not None for n in card["numbers"]) else "no_numbers")
+        return post
     return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
                          source_state=source_state)
 
 
 # ---------------------------------------------------------------- 금감원 DART (OpenDART · 오늘의 공시 RSS)
 
-def dart_post(row: dict, verified_at: str, source_text: str = "") -> dict:
+def dart_post(row: dict, verified_at: str, source_text: str = "",
+              same_type_12m: int | None = None) -> dict:
     """DART 공시 1건 → 글.
 
     OpenDART API 행(corp_name·report_nm·rcept_no·rcept_dt)과 '오늘의 공시' RSS 행이 같은 모양으로
@@ -1040,6 +1096,22 @@ def dart_post(row: dict, verified_at: str, source_text: str = "") -> dict:
         "topic": "kr-filing",
         "importance": dart_importance(report),
     }
+    # P1 정보 카드 — 원문 표 파싱 → 숫자·맥락·등급·중복 키. 카드가 없을 때만 옛 경로로 돌아간다.
+    card = level = dedupe = None
+    try:
+        card, level, dedupe = card_schema.dart_card(
+            dict(row, link=url, published_kst=published), source_text, verified_at,
+            same_type_12m=same_type_12m)
+    except Exception as exc:  # noqa: BLE001 — 파싱 실패가 글 생성 자체를 막지는 않는다
+        card = None
+    if card:
+        post = with_card(post, card, level, dedupe)
+        if not source_text.strip():
+            source_state = "unreadable"
+        else:
+            source_state = "ok" if any(n.get("actual") is not None for n in card["numbers"]) else "no_numbers"
+        post["source_state"] = source_state
+        return post
     return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
                          source_state=source_state)
 
@@ -1231,6 +1303,15 @@ def exchange_notice_post(item: dict, verified_at: str, source_text: str = "") ->
         "topic": "exchange-notice",
         "importance": exchange_notice_importance(kind, title),
     }
+    try:
+        card, level = card_schema.exchange_card(dict(item, kind=kind), source_text, verified_at)
+    except Exception:  # noqa: BLE001
+        card = None
+    if card:
+        post = with_card(post, card, level)
+        post["affected_assets"] = assets or post["affected_assets"]
+        post["source_state"] = "ok" if numbers else "no_numbers"
+        return post
     return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
                          source_state=source_state)
 
@@ -1632,6 +1713,36 @@ def market_shock_post(signal: dict, verified_at: str) -> dict:
         "importance": shock_importance(rule, observed),
     }
     # 시세는 관측값 자체가 수치 근거다(원문 페이지 본문을 읽지 않아도 확인된 값).
+    try:
+        if rule.get("kind") == "price":
+            card, level, stage_info = card_schema.coin_shock_card(
+                signal, signal.get("values") or {},
+                published_iso=post["published_at"], verified_at=verified_at,
+                history=signal.get("history"), timeline=signal.get("timeline") or [],
+                source_url=source_url)
+            shock_info = stage_info
+        elif rule.get("kind") == "kimp":
+            card, level = card_schema.kimp_card(
+                signal, signal.get("values") or {}, published_iso=post["published_at"],
+                verified_at=verified_at, source_url=source_url)
+            shock_info = {}
+        else:
+            card = card_schema.fng_widget_card(
+                item, (signal.get("fng_stats") or {}).get("days"),
+                (signal.get("fng_stats") or {}).get("next7"))
+            level = card.get("importance") or "B"
+            shock_info = {}
+    except Exception:  # noqa: BLE001
+        card = None
+        shock_info = {}
+    if card:
+        post = with_card(post, card, level)
+        post["source_state"] = "ok"
+        if shock_info:
+            post["shock_stage"] = shock_info
+            post["shock_symbol"] = shock_info.get("symbol")
+            post["shock_direction"] = shock_info.get("direction")
+        return post
     return finalize_post(post, conclusion=conclusion, numbers=numbers, assets=assets,
                          source_state="ok" if numbers else "no_numbers")
 

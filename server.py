@@ -95,6 +95,7 @@ config.load_env()
 
 import authflow  # noqa: E402
 import briefing  # noqa: E402
+import card as card_schema  # noqa: E402
 import collector  # noqa: E402
 import content  # noqa: E402
 import db  # noqa: E402
@@ -1013,8 +1014,28 @@ def _member_json(user: dict, rule: dict | None) -> dict:
     }
 
 
+def _public_card(card: dict | None) -> dict | None:
+    """공개 카드 — 등급 규칙 계산 근거(rule_facts)는 운영자만 본다."""
+    if not isinstance(card, dict):
+        return None
+    out = {k: v for k, v in card.items() if k != "rule_facts"}
+    return out
+
+
+def _public_card_slim(card: dict | None) -> dict | None:
+    """첫 HTML 프리로드용 — 카드의 무거운 목록(과거 기록·타임라인·맥락)은 /p 페이지에서만 본다."""
+    out = _public_card(card)
+    if not out:
+        return None
+    return {"one_line": out.get("one_line"), "numbers": (out.get("numbers") or [])[:3],
+            "importance_reason": out.get("importance_reason"),
+            "confidence": out.get("confidence"), "type": out.get("type")}
+
+
 def _post_json(post: dict) -> dict:
     out = dict(post)
+    if out.get("card"):
+        out["card"] = _public_card(out["card"])
     out["category_label"] = config.CATEGORIES.get(post["category"], {}).get("label", post["category"])
     out["image_url"] = f"{config.PUBLIC_BASE_URL}{post['image_path']}" if post.get("image_path") else None
     level = str(out.get("importance") or config.IMPORTANCE_DEFAULT).upper()
@@ -1043,7 +1064,50 @@ def _public_post_json(post: dict) -> dict:
 def _admin_post_json(post: dict) -> dict:
     out = _post_json(post)
     out["status"] = post.get("status") or "published"
+    out["event_id"] = post.get("event_id")
+    out["card_flags"] = post.get("card_flags") or []
+    if isinstance(post.get("card"), dict):
+        out["card"] = post["card"]      # 운영자는 등급 규칙 근거까지 본다
     return out
+
+
+def admin_card_quality(days: int = 7) -> dict:
+    """#posts 품질 게이트 — 최근 N일 글의 카드 통과율과 유형별 실패 사유 Top5."""
+    with db.session() as conn:
+        rows = db.card_gate_sample(conn, days=days)
+    total = len(rows)
+    with_card = [r for r in rows if isinstance(r.get("card"), dict)]
+    passed = 0
+    failures: dict[str, int] = {}
+    by_type: dict[str, dict[str, int]] = {}
+    for row in with_card:
+        violations = card_schema.gate(row["card"], row)
+        card_type = str((row["card"] or {}).get("type") or "unknown")
+        by_type.setdefault(card_type, {"total": 0, "failed": 0})
+        by_type[card_type]["total"] += 1
+        if not violations:
+            passed += 1
+            continue
+        by_type[card_type]["failed"] += 1
+        for item in violations:
+            failures[item["code"]] = failures.get(item["code"], 0) + 1
+    top = [{"code": code, "label": card_schema.GATE_LABELS.get(code, code), "count": n}
+           for code, n in sorted(failures.items(), key=lambda kv: -kv[1])[:5]]
+    dist: dict[str, int] = {}
+    for row in rows:
+        level = str(row.get("importance") or "B").upper()
+        dist[level] = dist.get(level, 0) + 1
+    sa = dist.get("S", 0) + dist.get("A", 0)
+    return {
+        "days": days, "total": total, "with_card": len(with_card),
+        "passed": passed, "failed": len(with_card) - passed,
+        "pass_rate": round(passed / len(with_card) * 100, 1) if with_card else None,
+        "missing_card": total - len(with_card),
+        "top_failures": top,
+        "by_type": by_type,
+        "importance_dist": dist,
+        "sa_ratio": round(sa / total * 100, 1) if total else None,
+    }
 
 
 # ---------------------------------------------------------------- 첫 HTML 프리로드 (SSR)
@@ -1069,6 +1133,8 @@ def _preload_posts() -> list[dict]:
     for post in posts:
         item = _public_post_json(post)
         item.pop("flow", None)          # 상세 모달용 순서도 — 첫 응답을 무겁게 하지 않는다
+        if item.get("card"):
+            item["card"] = _public_card_slim(item["card"])
         item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
         items.append(item)
     return items
@@ -1249,7 +1315,8 @@ def _ssr_importance(post: dict) -> str:
 
 def _ssr_grade_tag(post: dict) -> str:
     lv = _ssr_importance(post)
-    cls = {"S": "badge-s", "A": "badge-a", "B": "badge-b"}[lv]
+    # C(참고)는 P1 에서 추가된 등급 — 피드·상세에서 "C 참고"로 보인다.
+    cls = {"S": "badge-s", "A": "badge-a", "B": "badge-b", "C": "badge-c"}.get(lv, "badge-b")
     label = config.IMPORTANCE_LEVELS[lv]["label"]
     return f'<span class="grade-tag badge-imp {cls}">{lv} {_ssr_esc(label)}</span>'
 
@@ -2073,7 +2140,10 @@ def load_public_post(post_id: int) -> dict | None:
         if not post or (post.get("status") or "published") != "published":
             return None
         counts = db.engagement_counts(conn, [post_id])
+        recap = db.list_recap_snapshots(conn, [str(post.get("event_id"))]).get(str(post.get("event_id")), []) \
+            if post.get("event_id") else []
     post.update(counts.get(post_id, {"reaction_count": 0, "comment_count": 0}))
+    post["recap"] = recap
     return post
 
 
@@ -2108,6 +2178,115 @@ def _text_short(text: object, limit: int = 160) -> str:
     return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
 
 
+def _card_num(value: object, unit: str | None = None) -> str:
+    return card_schema.fmt_num(value if isinstance(value, (int, float)) else None, unit or "")
+
+
+def _card_numbers_html(card: dict) -> str:
+    numbers = card.get("numbers") or []
+    if not numbers:
+        return ""
+    rows = []
+    for num in numbers:
+        compare = []
+        if num.get("consensus") is not None:
+            compare.append("예상 " + _card_num(num.get("consensus"), num.get("unit")))
+        if num.get("previous") is not None:
+            compare.append("직전 " + _card_num(num.get("previous"), num.get("unit")))
+        rows.append(
+            '<tr><th scope="row">' + _ssr_esc(num.get("label")) + "</th>"
+            '<td class="card-actual">' + _ssr_esc(str(num.get("display") or _card_num(num.get("actual"), num.get("unit")))) + "</td>"
+            '<td>' + _ssr_esc(" · ".join(compare) or "—") + "</td>"
+            '<td class="card-derived">' + _ssr_esc(num.get("derived") or "—") + "</td>"
+            '<td class="card-field">' + _ssr_esc(num.get("source_field") or "—") + "</td></tr>")
+    return ('<section class="post-card-numbers" aria-labelledby="postCardNumbers" data-post-card="numbers">'
+            '<h2 class="post-h2" id="postCardNumbers">숫자 해석</h2>'
+            '<p class="post-card-lead">원문 표에서 파싱한 값과 그 값으로 계산한 파생값입니다. 예상치는 출처가 확인된 경우에만 표시합니다.</p>'
+            '<table class="post-card-table"><thead><tr><th scope="col">항목</th><th scope="col">실제</th>'
+            '<th scope="col">비교</th><th scope="col">계산값</th><th scope="col">원문 칸</th></tr></thead>'
+            '<tbody>' + "".join(rows) + "</tbody></table></section>")
+
+
+def _card_context_html(card: dict) -> str:
+    items = [str(c) for c in card.get("context") or [] if str(c).strip()]
+    if not items:
+        return ""
+    return ('<section class="post-card-context" aria-labelledby="postCardContext">'
+            '<h2 class="post-h2" id="postCardContext">맥락</h2><ul>' +
+            "".join(f"<li>{_ssr_esc(i)}</li>" for i in items) + "</ul></section>")
+
+
+def _card_history_html(card: dict) -> str:
+    history = card.get("history") or None
+    if not isinstance(history, dict) or history.get("median") is None:
+        return ""
+    rows = [
+        ("표본", f"{history.get('n')}건"),
+        ("기간", history.get("period") or "—"),
+        ("지표", history.get("metric") or "—"),
+        ("중앙값", f"{history.get('median'):+.2f}%"),
+        ("범위", f"{history.get('min'):+.2f}% ~ {history.get('max'):+.2f}%"),
+        ("상승/하락", f"{history.get('up')} / {history.get('down')}"),
+        ("산식", history.get("formula") or "—"),
+    ]
+    body = "".join(f"<div><dt>{_ssr_esc(k)}</dt><dd>{_ssr_esc(str(v))}</dd></div>" for k, v in rows)
+    return ('<section class="post-card-history" aria-labelledby="postCardHistory" data-post-card="history">'
+            '<h2 class="post-h2" id="postCardHistory">과거 기록</h2>'
+            f'<p class="post-card-basis">{_ssr_esc(history.get("basis") or "")}</p>'
+            f'<dl class="post-card-history-grid">{body}</dl>'
+            f'<p class="post-card-disclaimer">{_ssr_esc(history.get("disclaimer") or card_schema.HISTORY_DISCLAIMER)}</p></section>')
+
+
+def _card_next_html(card: dict) -> str:
+    items = card.get("next_checkpoints") or []
+    if not items:
+        return ""
+    rows = []
+    for item in items:
+        when = item.get("when_kst") or "시점 미정"
+        rows.append(f"<li><strong>{_ssr_esc(when)}</strong> {_ssr_esc(item.get('what'))}</li>")
+    return ('<section class="post-card-next" aria-labelledby="postCardNext">'
+            '<h2 class="post-h2" id="postCardNext">다음 확인 시점</h2><ul>' + "".join(rows) + "</ul></section>")
+
+
+def _card_meta_html(post: dict) -> str:
+    card = post.get("card") or {}
+    if not isinstance(card, dict) or not card:
+        return ""
+    conf = str(card.get("confidence") or "확인 중")
+    parts = [f'<span class="post-card-confidence" data-confidence="{_ssr_esc(conf)}">신뢰도 {_ssr_esc(conf)}</span>']
+    if card.get("confidence_reason"):
+        parts.append(f'<span>{_ssr_esc(card["confidence_reason"])}</span>')
+    if card.get("importance_reason"):
+        parts.append(f'<span>등급 근거: {_ssr_esc(card["importance_reason"])}</span>')
+    session = card.get("us_session")
+    if session:
+        parts.append(f'<span>미국 장 시간대: {_ssr_esc(session)}</span>')
+    return ('<section class="post-card-meta" aria-label="신뢰도와 등급 근거">' +
+            " · ".join(parts) + "</section>")
+
+
+def _recap_html(recap: list[dict] | None) -> str:
+    rows = [r for r in (recap or []) if r.get("status") == "recorded"]
+    if not rows:
+        return ""
+    labels = {0: "발표 직후", 10: "10분", 60: "1시간", 1440: "24시간"}
+    cells = []
+    for row in sorted(rows, key=lambda r: int(r.get("offset_minutes") or 0)):
+        offset = int(row.get("offset_minutes") or 0)
+        value = row.get("btc_usd")
+        if value is None:
+            continue
+        cells.append(f"<div><dt>{labels.get(offset, str(offset) + '분')}</dt>"
+                     f"<dd>BTC ${float(value):,.0f}</dd></div>")
+    if not cells:
+        return ""
+    return ('<section class="post-card-recap" aria-labelledby="postCardRecap">'
+            '<h2 class="post-h2" id="postCardRecap">발표 후 복기</h2>'
+            '<dl class="post-card-history-grid">' + "".join(cells) + "</dl>"
+            '<p class="post-card-disclaimer">발표 시각 기준 공개 캘들로 기록한 값입니다. 원달러·김프는 기록 시점에 따라 비어 있을 수 있습니다.</p></section>')
+
+
 def build_post_page(post: dict, base: str | None = None, related: list[dict] | None = None) -> str:
     """글 1건 → 서버 렌더링 HTML(/p/<id>). OG·canonical·NewsArticle JSON-LD 포함.
 
@@ -2117,7 +2296,8 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
     post_id = int(post["id"])
     canonical = f"{origin}/p/{post_id}"
     title = str(post.get("title") or "")
-    conclusion = str(post.get("conclusion") or "").strip()
+    card = post.get("card") if isinstance(post.get("card"), dict) else {}
+    conclusion = str((card.get("one_line") if card else "") or post.get("conclusion") or "").strip()
     summary = [str(x) for x in (post.get("summary_lines") or []) if str(x).strip()]
     numbers = [str(x) for x in (post.get("key_numbers") or []) if str(x).strip()]
     assets = [str(x) for x in (post.get("affected_assets") or []) if str(x).strip()]
@@ -2138,7 +2318,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
                   f'<span class="dot" aria-hidden="true">·</span>출처 {_ssr_esc(source_name)}')
 
     numbers_html_search = ""
-    if numbers:
+    if numbers and not card:
         items = "".join(f"<li>{_ssr_esc(n)}</li>" for n in numbers)
         numbers_html_search = (f'<section class="post-numbers" aria-labelledby="postNumbers">'
                                f'<h2 class="post-h2" id="postNumbers">핵심 수치</h2>'
@@ -2154,7 +2334,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
                    # 서류 머리말·접수번호는 사건 설명이 아니다(원문 출처 표에 이미 있다).
                    and not line.startswith(("원문 제목:", "접수번호"))]
     summary_html = ""
-    if extra_lines:
+    if extra_lines and not card:
         items = "".join(f"<li>{_ssr_esc(line)}</li>" for line in extra_lines)
         summary_html = (f'<section class="post-summary" aria-labelledby="postSummary">'
                         f'<h2 class="post-h2" id="postSummary">요약</h2>'
@@ -2207,6 +2387,13 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "BYLINE": _ssr_esc(f"원문 발표 {published_label} · 확인 {verified_label} · 게시 지연 {_ago_label(delay)}"),
         "CONCLUSION": _ssr_esc(conclusion or title),
         "NUMBERS": numbers_html_search,
+        "CARD_NUMBERS": _card_numbers_html(card) if card else "",
+        "CARD_CONTEXT": _card_context_html(card) if card else "",
+        "CARD_HISTORY": _card_history_html(card) if card else "",
+        "CARD_NEXT": _card_next_html(card) if card else "",
+        "CARD_META": _card_meta_html(post) if card else "",
+        "CARD_RECAP": _recap_html(post.get("recap")),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/images/og-claredex.png"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,
@@ -3441,6 +3628,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "label": config.CATEGORIES.get(c["key"], {}).get("label", c["key"])}
                                for c in cats],
                 "stats": stats,
+                "quality": admin_card_quality(7),
             })
             return
         if route == "/api/admin/posts/duplicates":

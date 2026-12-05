@@ -401,6 +401,16 @@
 
         <div class="quality-strip" id="postQualityStrip" hidden></div>
 
+        <div class="panel" id="cardQualityPanel" hidden>
+          <div class="panel-head">
+            <h3>정보 카드 품질 게이트</h3>
+            <span class="meta" id="cardQualityStamp">—</span>
+          </div>
+          <p class="hint" style="margin-top:0" id="cardQualityLead">최근 7일 글의 카드 통과율과 차단 사유입니다. 차단된 글은 초안으로 남고 피드에 나가지 않습니다.</p>
+          <div class="card-quality-grid" id="cardQualityGrid"></div>
+          <div class="card-quality-fails" id="cardQualityFails"></div>
+        </div>
+
         <div class="toolbar">
           <input class="input" id="postSearch" type="search" placeholder="제목 · 요약 · 태그 검색" autocomplete="off" aria-label="글 검색 — 제목·요약·태그">
           <select class="select" id="postCategory" aria-label="카테고리 필터"><option value="all">카테고리 전체</option></select>

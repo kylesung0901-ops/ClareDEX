@@ -38,6 +38,7 @@ config.load_env()
 
 import content  # noqa: E402
 import db  # noqa: E402
+import macro_results  # noqa: E402
 import thumbnail  # noqa: E402
 
 # 공포탐욕 직전 상태 — 매일 같은 구간에서 속보를 다시 올리지 않기 위한 기록(JSON 한 줄).
@@ -340,6 +341,49 @@ def fetch_fed(limit: int = 5) -> list[dict]:
 # ------------------------------------------------------------------ SEC
 
 
+def sec_index_url(company: dict, filing: dict) -> str:
+    """SEC 공시 파일 목록(index) 주소 — 전환조건 같은 Exhibit 을 찾는 입구."""
+    try:
+        cik_int = str(int(str(company.get("cik") or "0")))
+    except ValueError:
+        return ""
+    nodash = str(filing.get("accessionNumber") or "").replace("-", "")
+    if not nodash:
+        return ""
+    return f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{nodash}/{filing.get('accessionNumber')}-index.htm"
+
+
+def fetch_sec_exhibit(company: dict, filing: dict) -> str:
+    """8-K 의 Exhibit 4.1(사채 조건)·99.1(실적 보도자료) 본문 — 전환가액·매출 표가 여기에 있다."""
+    if str(filing.get("form") or "") != "8-K":
+        return ""
+    index = sec_index_url(company, filing)
+    if not index:
+        return ""
+    try:
+        page = decode_html(http_get(index, headers={"User-Agent": config.SEC_USER_AGENT}))
+    except Exception as exc:  # noqa: BLE001
+        log(f"[SEC] Exhibit 목록 실패 {company.get('ticker')}: {exc}")
+        return ""
+    links = re.findall(r'href="([^"]+\.htm)"', page)
+    wanted: list[str] = []
+    for priority in ("ex4-1", "ex99-1", "ex4-2", "ex99-2"):
+        for link in links:
+            if priority in link.lower() and link not in wanted:
+                wanted.append(link)
+    if not wanted:
+        return ""
+    path = wanted[0]
+    url = path if path.startswith("http") else "https://www.sec.gov" + path
+    try:
+        body = extract_article_text(decode_html(http_get(url, headers={"User-Agent": config.SEC_USER_AGENT})))
+    except Exception as exc:  # noqa: BLE001
+        log(f"[SEC] Exhibit 본문 실패 {company.get('ticker')}: {exc}")
+        return ""
+    time.sleep(0.15)
+    return body[:ARTICLE_TEXT_LIMIT]
+
+
 def fetch_sec(limit_per_company: int = 2, forms: tuple[str, ...] = ("8-K", "10-Q", "10-K")) -> list[tuple[dict, dict]]:
     out: list[tuple[dict, dict]] = []
     for company in content.SEC_COMPANIES:
@@ -357,6 +401,7 @@ def fetch_sec(limit_per_company: int = 2, forms: tuple[str, ...] = ("8-K", "10-Q
             if form not in forms:
                 continue
             filing = {k: (recent.get(k) or [None] * (i + 1))[i] for k in keys}
+            filing["index_url"] = sec_index_url(company, filing)
             out.append((company, filing))
             taken += 1
             if taken >= limit_per_company:
@@ -525,8 +570,25 @@ def dart_report_text(rcept_no: str) -> str:
     return text[:ARTICLE_TEXT_LIMIT]
 
 
+def _dart_same_type_12m(conn, corp: str) -> int | None:
+    """이 회사의 최근 12개월 단일판매·공급계약 공시 건수(맥락 문장용)."""
+    if conn is None or not corp:
+        return None
+    try:
+        since = config.iso_kst(config.now_kst() - timedelta(days=365))
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM posts WHERE source_name = '금감원 DART'"
+            " AND title LIKE ? AND COALESCE(published_at, verified_at) >= ?",
+            (f"{corp}%단일판매%", since),
+        ).fetchone()
+        return int(row["n"] or 0) if row else 0
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def collect_dart_posts(verified_at: str, api_limit: int = 3,
-                       major_limit: int = DART_MAJOR_LIMIT) -> tuple[list[dict], str]:
+                       major_limit: int = DART_MAJOR_LIMIT,
+                       conn=None) -> tuple[list[dict], str]:
     """국내 공시 글 목록 + 수집 상태. 키가 있으면 OpenDART, 없으면 공식 RSS 로 동작한다."""
     rows: list[dict] = []
     origin = "rss"
@@ -542,7 +604,9 @@ def collect_dart_posts(verified_at: str, api_limit: int = 3,
     for row in rows:
         body = dart_report_text(row.get("rcept_no") or "")
         read += 1 if body else 0
-        posts.append(content.dart_post(row, verified_at, source_text=body))
+        same_type = (_dart_same_type_12m(conn, str(row.get("corp_name") or ""))
+                     if content.dart_type_of(row.get("report_nm") or "") == "dart-supply" else None)
+        posts.append(content.dart_post(row, verified_at, source_text=body, same_type_12m=same_type))
     if rows:
         status = f"ok ({origin} {len(rows)}건 · 본문 {read}건)"
     else:
@@ -1109,6 +1173,12 @@ def collect_market() -> dict:
     btc = upbit.get("KRW-BTC")
     if btc:
         values["btc_krw"] = float(btc["trade_price"])
+        # P1 정보 카드 — 급변 글의 '전일 종가'와 '24시간 고저' 기준.
+        for src_key, out_key in (("prev_closing_price", "btc_prev_close"),
+                                 ("high_price", "btc_high_24h"),
+                                 ("low_price", "btc_low_24h")):
+            if isinstance(btc.get(src_key), (int, float)):
+                values[out_key] = float(btc[src_key])
         items.append({
             "key": "btc_krw",
             "label": "BTC/KRW",
@@ -1123,6 +1193,11 @@ def collect_market() -> dict:
     eth = upbit.get("KRW-ETH")
     if eth:
         values["eth_krw"] = float(eth["trade_price"])
+        for src_key, out_key in (("prev_closing_price", "eth_prev_close"),
+                                 ("high_price", "eth_high_24h"),
+                                 ("low_price", "eth_low_24h")):
+            if isinstance(eth.get(src_key), (int, float)):
+                values[out_key] = float(eth[src_key])
         items.append({
             "key": "eth_krw",
             "label": "ETH/KRW",
@@ -1644,6 +1719,110 @@ def _is_fresh(published_iso: str | None, verified_iso: str) -> bool:
         return False
 
 
+def _coin_daily_candles(symbol: str = "BTC", count: int = 200) -> list[dict]:
+    """업비트 일봉 — 급변 글의 '과거 같은 크기 하락 뒤 24시간 분포' 계산용(공개 시세)."""
+    url = f"https://api.upbit.com/v1/candles/days?market=KRW-{symbol}&count={min(max(count, 30), 200)}"
+    data = http_json(url, timeout=15)
+    return list(data) if isinstance(data, list) else []
+
+
+def coin_history(symbol: str, stage: int, rise: bool = False) -> dict | None:
+    """과거 같은 크기(±stage%) 이상 움직인 날의 다음 날 변동 분포(우리 캔들 데이터)."""
+    try:
+        candles = _coin_daily_candles(symbol)
+    except Exception as exc:  # noqa: BLE001 — 실패하면 과거 기록을 표시하지 않는다(지어내지 않음)
+        log(f"[{symbol}] 과거 분포 계산용 일봉 실패: {exc}")
+        return None
+    changes: list[float] = []
+    for i in range(1, len(candles) - 1):
+        today, prev = candles[i], candles[i - 1]
+        try:
+            day_change = (float(today["trade_price"]) / float(prev["trade_price"]) - 1) * 100
+            next_change = (float(candles[i - 1]["trade_price"]) / float(today["trade_price"]) - 1) * 100
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            continue
+        if (day_change >= stage) if rise else (day_change <= -stage):
+            changes.append(next_change)
+    return content.card_schema.coin_drop_history(changes)
+
+
+def record_fng_daily(conn, payload: dict | None) -> None:
+    """공포탐욕지수 일별 값 저장 — 구간 체류 일수·이후 7일 분포의 표본이 된다."""
+    item = _fng_item(payload)
+    if not item:
+        return
+    day = content.daily_index_day(item.get("as_of")) or config.now_kst().date().isoformat()
+    try:
+        value = float(item.get("value"))
+    except (TypeError, ValueError):
+        return
+    try:
+        db.upsert_metric_daily(conn, "fear_greed", day, value, str(item.get("source") or "Alternative.me"))
+    except Exception as exc:  # noqa: BLE001
+        log(f"[공포탐욕] 일별 저장 실패: {exc}")
+
+
+def _fng_bucket(value: float) -> tuple[float, float]:
+    if value <= 10:
+        return (-1, 10)
+    if value <= 25:
+        return (11, 25)
+    if value <= 45:
+        return (26, 45)
+    if value <= 55:
+        return (46, 55)
+    if value <= 75:
+        return (56, 75)
+    return (76, 101)
+
+
+def fng_band_stats(conn, value: float) -> dict:
+    """이 구간에 있었던 과거 일수와 그 뒤 7일 BTC 분포(우리 기록 + 공개 일봉으로만 계산)."""
+    low, high = _fng_bucket(value)
+    rows = db.list_metric_daily(conn, "fear_greed", 365)
+    in_band = [r for r in rows if low <= float(r["value"]) <= high]
+    out = {"days": len(in_band) if rows else None, "next7": None}
+    if not in_band:
+        return out
+    try:
+        candles = _coin_daily_candles("BTC", 200)
+    except Exception:  # noqa: BLE001
+        return out
+    closes: dict[str, float] = {}
+    order: list[str] = []
+    for candle in reversed(candles):
+        day = str(candle.get("candle_date_time_kst") or "")[:10]
+        try:
+            closes[day] = float(candle["trade_price"])
+            order.append(day)
+        except (KeyError, TypeError, ValueError):
+            continue
+    changes: list[float] = []
+    for row in in_band:
+        day = str(row.get("date_kst"))
+        if day not in closes:
+            continue
+        try:
+            idx = order.index(day)
+        except ValueError:
+            continue
+        if idx + 7 >= len(order):
+            continue
+        later = closes[order[idx + 7]]
+        if closes[day]:
+            changes.append((later / closes[day] - 1) * 100)
+    if len(changes) >= 5:
+        ordered = sorted(changes)
+        mid = len(ordered) // 2
+        median = ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+        out["next7"] = {"n": len(changes), "median": round(median, 2),
+                        "min": round(min(changes), 2), "max": round(max(changes), 2),
+                        "up": sum(1 for c in changes if c > 0),
+                        "down": sum(1 for c in changes if c < 0),
+                        "period": f"{rows[0]['date_kst']}~{rows[-1]['date_kst']}" if rows else None}
+    return out
+
+
 def apply_quality_gate(conn, posts: list[dict]) -> dict[str, int]:
     """글마다 품질 점수·경고를 계산해 발행/초안을 정한다.
 
@@ -1654,9 +1833,18 @@ def apply_quality_gate(conn, posts: list[dict]) -> dict[str, int]:
     summary = {"published": 0, "draft": 0}
     for post in posts:
         report = content.evaluate_quality(post, repeat_counts=repeat_counts)
+        flags = list(report["flags"])
+        # P1 정보 카드 품질 게이트 — 차단 사유 8종. 카드가 없는 옛 글에는 적용하지 않는다.
+        card_flags: list[dict] = []
+        if post.get("card"):
+            card_flags = content.card_schema.gate(post["card"], post)
+            post["card_flags"] = card_flags
+            for item in card_flags:
+                if item["code"] not in flags:
+                    flags.append(item["code"])
         post["quality_score"] = report["score"]
-        post["quality_flags"] = report["flags"]
-        post["status"] = content.quality_gate(post)
+        post["quality_flags"] = flags
+        post["status"] = "draft" if card_flags else content.quality_gate(post)
         summary[post["status"]] = summary.get(post["status"], 0) + 1
         if post["status"] == "draft":
             log(f"  · 초안 보류 [{post['quality_score']}점] {post['title'][:52]} "
@@ -1901,14 +2089,16 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         sec_items = fetch_sec(limit_per_company=sec_limit)
         for company, filing in sec_items:
             body = fetch_article_text(sec_document_url(company, filing))
-            posts.append(content.sec_post(company, filing, verified_at, source_text=body))
+            exhibit = fetch_sec_exhibit(company, filing)
+            posts.append(content.sec_post(company, filing, verified_at, source_text=body,
+                                          exhibit_text=exhibit))
         source_status["sec"] = f"ok ({len(sec_items)})"
     except Exception as exc:  # noqa: BLE001
         source_status["sec"] = f"fail: {exc}"
         log(f"[SEC] 수집 실패: {exc}")
 
     try:
-        dart_posts, dart_status = collect_dart_posts(verified_at)
+        dart_posts, dart_status = collect_dart_posts(verified_at, conn=conn)
         posts.extend(dart_posts)
         source_status["dart"] = dart_status
     except Exception as exc:  # noqa: BLE001
@@ -1974,11 +2164,58 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
             log(f"[시장 지표] 수집 실패: {exc}")
         if market_payload:
             try:
+                record_fng_daily(conn, market_payload)
+            except Exception as exc:  # noqa: BLE001
+                log(f"[공포탐욕] 일별 기록 실패: {exc}")
+            try:
                 shock_signals = content.market_shock_signals(market_payload)
                 # 공포탐욕: 구간을 벗어난 날은 기준선 신호가 아니라 '이탈' 글을 만든다.
                 shock_signals = shock_signals + fng_exit_signals(market_payload)
                 kept, skipped = filter_shock_signals(conn, shock_signals)
+                day = config.now_kst().date().isoformat()
                 for signal in kept:
+                    rule = signal.get("rule") or {}
+                    if rule.get("kind") == "price":
+                        symbol = str(rule.get("symbol") or "BTC")
+                        observed = float(signal.get("observed") or 0)
+                        direction = "drop" if observed < 0 else "rise"
+                        stage = content.card_schema.coin_stage(observed)
+                        existing = db.find_shock_post(conn, day, symbol, direction)
+                        if existing:
+                            old_stage = int((existing.get("card") or {}).get("stage") or 0)
+                            if stage <= old_stage:
+                                skipped = ", ".join(filter(None, [skipped,
+                                          f"{rule.get('id')}(이미 ±{old_stage}% 단계)"]))
+                                continue
+                            # 단계 상승 — 새 글 대신 기존 글을 갱신하고 타임라인을 남긴다.
+                            old_card = existing.get("card") or {}
+                            signal["timeline"] = list(old_card.get("timeline") or []) + [{
+                                "when_kst": str((signal.get("item") or {}).get("as_of") or verified_at),
+                                "what": f"±{old_stage}% → ±{stage}% ({observed:+.2f}%)",
+                                "value": observed}]
+                            signal["history"] = old_card.get("history")
+                            post = content.market_shock_post(signal, verified_at)
+                            violations = content.card_schema.gate(post.get("card"), post)
+                            if violations:
+                                skipped = ", ".join(filter(None, [skipped,
+                                          f"{rule.get('id')}(단계 갱신 게이트 실패: {violations[0]['code']})"]))
+                                continue
+                            db.update_shock_post(
+                                conn, int(existing["id"]), title=post["title"],
+                                conclusion=post["conclusion"], summary_lines=post["summary_lines"],
+                                key_numbers=post["key_numbers"], market_impact=post["market_impact"],
+                                importance=post["importance"], card=post["card"],
+                                tags=post["tags"], source_url=post.get("source_url"),
+                                published_at=post.get("published_at"))
+                            log(f"[급변 속보] #{existing['id']} 단계 갱신 ±{old_stage}% → ±{stage}%")
+                            continue
+                        signal["history"] = coin_history(symbol, stage, rise=observed > 0)
+                    elif rule.get("kind") == "fng":
+                        try:
+                            signal["fng_stats"] = fng_band_stats(
+                                conn, float((signal.get("item") or {}).get("value") or 50))
+                        except Exception as exc:  # noqa: BLE001
+                            log(f"[공포탐욕] 구간 통계 실패: {exc}")
                     posts.append(content.market_shock_post(signal, verified_at))
                 source_status["shock"] = (
                     "ok (" + ", ".join(s["rule"]["id"] for s in kept) + ")"
@@ -1996,6 +2233,18 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
             source_status["shock"] = "skip (시세 없음)"
     else:
         source_status["shock"] = "skip (--no-market)"
+
+    # 매크로 결과 글 — 발표가 지난 S 일정(BLS 고용·CPI, Fed 성명)에 원문 값을 받아 붙인다.
+    try:
+        macro_posts = macro_results.collect(conn, verified_at)
+        if macro_posts:
+            posts.extend(macro_posts)
+        source_status["macro_results"] = (
+            f"ok ({len(macro_posts)})" if macro_posts else
+            f"none ({macro_results.LAST_RUN.get('reason') or '발표 결과 없음'})")
+    except Exception as exc:  # noqa: BLE001 — 매크로 실패가 다른 수집을 막지 않는다
+        source_status["macro_results"] = f"fail: {exc}"
+        log(f"[macro] 결과 글 생성 실패: {exc}")
 
     # 최신순 정렬 후 저장 (오래된 것부터 넣어 id 가 시간순이 되도록)
     # max_new 가 있으면 "가장 최근에 나온 새 글"부터 그 수만큼만 발행한다.

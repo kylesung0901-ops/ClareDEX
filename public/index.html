@@ -986,7 +986,7 @@
   /* 등급 라벨: S만 은은한 레드 포인트 */
   function gradeTag(p) {
     const lv = imp(p);
-    const cls = { S: "badge-s", A: "badge-a", B: "badge-b" }[lv] || "badge-b";
+    const cls = { S: "badge-s", A: "badge-a", B: "badge-b", C: "badge-c" }[lv] || "badge-b";
     return `<span class="grade-tag badge-imp ${cls}">${lv} ${IMP[lv]}</span>`;
   }
   function labelLine(p) {
@@ -1882,7 +1882,7 @@
 
   function eventGrade(e) {
     const lv = ["S", "A", "B"].includes(e.importance) ? e.importance : "A";
-    const cls = { S: "badge-s", A: "badge-a", B: "badge-b" }[lv];
+    const cls = { S: "badge-s", A: "badge-a", B: "badge-b", C: "badge-c" }[lv] || "badge-b";
     return `<span class="grade-tag badge-imp ${cls}" title="${esc(e.importance_label || "")}">${lv}</span>`;
   }
 

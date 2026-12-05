@@ -1027,3 +1027,11 @@ table.data td.num { font-size: 12px; color: #475569; }
   .kpi-grid.kpi-grid-5 { grid-template-columns: minmax(0, 1fr); }
   .kpi-value { font-size: 30px; }
 }
+
+/* P1 정보 카드 — #posts 품질 게이트 패널 */
+.card-quality-grid { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.card-quality-cell { flex: 1 1 80px; border: 1px solid rgba(0,0,0,.08); border-radius: 10px; padding: 8px 10px; display: flex; align-items: baseline; justify-content: space-between; }
+.card-quality-cell span { font-size: 11px; letter-spacing: .08em; color: #6b7280; }
+.card-quality-cell b { font-size: 16px; }
+.card-quality-fails ul { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; }
+.card-quality-fails li { margin: 3px 0; }

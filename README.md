@@ -428,7 +428,7 @@ python3 sns_studio.py reels --date 2026-12-04 --market live --out /tmp/reel.mp4
 ## 네이버 블로그 자동화 범위
 
 네이버는 2020년 글쓰기 API를 종료해 자동 발행은 **Playwright + 저장된 로그인 세션(storage state)** 으로 처리합니다(`naver_publish.py`).
-호스트 cron 이 10~15분마다 `collect.sh` 를 실행하면 `collector.py --max-new 5` 가 새 공식 발표·공시·급변 속보를 5건까지 사이트에 올리고, 07:10·19:10 실행에서는 이어서 `naver_drafts.py` → `naver_publish.py --limit 1` 이 돌아 네이버 블로그에 1건이 함께 올라갑니다(10~15분 주기 실행은 `CLAREDEX_NAVER_ENABLED=0` 으로 네이버 단계를 건너뜁니다).
+호스트 cron 이 10분마다 `collect.sh` 를 실행하면 `collector.py --max-new 5` 가 새 공식 발표·공시·급변 속보를 5건까지 사이트에 올립니다. 네이버 블로그는 고정 시각이 아니라 `naver_schedule.py` 가 날짜마다 정하는 랜덤 2슬롯(오전 05:00~09:59 · 오후 15:00~20:59 KST, 간격 6시간 이상)에만 `naver_drafts.py` → `naver_publish.py --limit 1` 이 돌아 하루 최대 2건이 올라갑니다.
 세션 파일(`data/naver_state.json`)이 없으면 발행을 시도하지 않고 `status="no_session"` 으로 기록하며, `/admin` 수집기 탭에 그대로 표시됩니다. 세션 만드는 방법은 `naver_publish.py` 상단 주석 참고 (`python naver_publish.py --login` → `data/naver_state.json` 을 서버로 복사).
 초안에는
 - SEO 제목(50자 이내)과 키워드 5~8개,

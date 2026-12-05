@@ -151,7 +151,12 @@ IMPORTANCE_LEVELS = {
     "S": {"label": "긴급", "order": 0, "color": "#B3261E"},
     "A": {"label": "주요", "order": 1, "color": "#8C6B2F"},
     "B": {"label": "일반", "order": 2, "color": "#5D5A50"},
+    # C(참고): P1 등급 규칙 — 피드에만 보이고 알림은 보내지 않는다.
+    #   [기재정정] 중 금액·일정 변화가 없는 정정, 스팩 관리종목 우려 예고, 단순 첨부 정정.
+    "C": {"label": "참고", "order": 3, "color": "#6B6B63"},
 }
+# 알림을 보내는 등급 — C 는 알림 대상이 아니다.
+ALERT_IMPORTANCE = ("S", "A")
 IMPORTANCE_DEFAULT = "B"
 
 CATEGORIES = {

@@ -3066,9 +3066,10 @@ def realtime_source_checks() -> None:
     dart_post["quality_score"], dart_post["quality_flags"] = dart_report["score"], dart_report["flags"]
     check(dart_post["category"] == "kr-stock" and dart_post["source_name"] == "금감원 DART"
           and dart_post["source_grade"] == "1차 공식" and dart_post["topic"] == "kr-filing"
-          and dart_post["importance"] in ("S", "A") and dart_post["key_numbers"]
+          and dart_post["importance"] in ("S", "A", "B", "C") and dart_post["key_numbers"]
+          and dart_post.get("card")
           and dart_post["affected_assets"] and dart_post["conclusion"],
-          "DART 글: kr-stock · 금감원 DART · 1차 공식 · kr-filing · S/A · 원문 수치",
+          "DART 글: kr-stock · 금감원 DART · 1차 공식 · kr-filing · 카드·원문 수치",
           f"{dart_post['importance']} · {dart_post['key_numbers'][0][:40]}")
     check(content.quality_gate(dart_post) == "published"
           and not content.boilerplate_hits(" ".join(dart_post["summary_lines"])),
@@ -3161,14 +3162,17 @@ def realtime_source_checks() -> None:
     check(day1["source_hash"] == hashlib.sha256(day1["source_url"].encode("utf-8")).hexdigest()
           and "#claredex-shock-2026-11-27-btc_drop" in day1["source_url"],
           "속보 source_url = 실제 출처 + 일자·조건 키(해시 일치)", day1["source_url"])
-    check(len(day1["summary_lines"]) == 3 and "-3.42%" in " ".join(day1["summary_lines"])
-          and "123,456,000원" in " ".join(day1["summary_lines"]),
+    day1_card = day1.get("card") or {}
+    check(len(day1["summary_lines"]) == 3 and "-3.42%" in day1["conclusion"]
+          and "123,456,000원" in " ".join(day1["summary_lines"])
+          and day1_card.get("numbers"),
           "속보 3줄 요약에 실제 관측값·시세 표기", day1["title"])
     payload_tokens = set(re.findall(r"\d[\d,]*\.?\d*",
                                     json.dumps(market(btc_delta=-3.42, kimp=3.24, fng=12),
                                                ensure_ascii=False)))
     summary_tokens = set(re.findall(r"\d[\d,]*\.?\d*", " ".join(day1["summary_lines"])))
-    stray = {t for t in summary_tokens if t not in payload_tokens} - {"24", "3.0"}
+    # 급변 단계(±3·±5·±7·±10%)와 '24시간' 표기는 시세 묶음에 없는 기준값이라 허용한다.
+    stray = {t for t in summary_tokens if t not in payload_tokens} - {"24", "3.0", "3", "5", "7", "10"}
     check(not stray, "속보 요약 숫자는 수집값·기준값 밖에서 만들지 않음", str(stray) if stray else "관측값만 사용")
     kimp_sig = next(s for s in hit if s["rule"]["id"] == "kimp_high")
     kimp_post = content.market_shock_post(kimp_sig, "2026-11-27T16:45:00+09:00")
@@ -3346,8 +3350,8 @@ def realtime_source_checks() -> None:
     deploy_path = config.BASE_DIR / "DEPLOY.md"
     if deploy_path.exists():  # 컨테이너 이미지에는 문서를 넣지 않는다(Dockerfile)
         deploy_text = deploy_path.read_text(encoding="utf-8")
-        check("*/15 * * * *" in deploy_text and "CLAREDEX_NAVER_ENABLED=0" in deploy_text,
-              "DEPLOY.md: 10~15분 주기 cron 예시")
+        check("*/10 * * * *" in deploy_text and "naver_schedule" in deploy_text,
+              "DEPLOY.md: 10분 주기 cron + 네이버 랜덤 슬롯 설명")
     else:
         check(True, "DEPLOY.md: 호스트 문서(이미지 미포함)", str(deploy_path))
 
@@ -3661,6 +3665,116 @@ def pwa_checks(port: int) -> None:
               "icons/icon-maskable-192.png", "icons/icon-maskable-512.png",
               "icons/apple-touch-icon.png")),
           "Dockerfile: public/ 전체 복사 — manifest·sw.js·아이콘 누락 없음")
+
+
+def p1_card_checks() -> None:
+    """P1 정보 카드 v1 — 스키마·DART 5유형 파서·등급·품질 게이트 8종·매크로·네이버 랜덤 슬롯."""
+    import card as card_schema
+    import macro_results
+    import naver_schedule
+
+    # 1) DB 마이그레이션
+    with db.session() as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(posts)")}
+    for column in ("card", "card_version", "card_flags", "event_id", "dedupe_key"):
+        check(column in cols, f"DB posts.{column} 컬럼")
+
+    # 2) 공통 스키마 키
+    fixture = card_schema.make_card(
+        card_type="dart-supply", one_line="서한, 1,642.8억 계약 확정 (매출 대비 38.2%)",
+        what_happened="서한의 공시에서 계약금액 164,283,791,700원을 확인했습니다.",
+        numbers=[{"label": "계약금액", "actual": 164_283_791_700, "unit": "원",
+                  "derived": "매출 대비 38.2%", "source_field": "계약금액 총액(원)"}],
+        history={"basis": "과거 12회", "n": 12, "period": "1년", "metric": "다음 날",
+                 "median": 0.2, "min": -3, "max": 4, "up": 7, "down": 5,
+                 "formula": "종가", "disclaimer": card_schema.HISTORY_DISCLAIMER},
+        next_checkpoints=[{"when_kst": "2026-11-30", "what": "계약 종료일 — 매출 인식 시점"}],
+        importance="A", importance_reason="매출 대비 38.2%", rule_facts={"expected": "A"})
+    required = ("one_line", "what_happened", "numbers", "context", "history", "affected",
+                "next_checkpoints", "source", "confidence", "confidence_reason", "importance",
+                "importance_reason", "tier", "disclaimer_set")
+    check(all(k in fixture for k in required), "카드 공통 스키마 14개 필드",
+          ",".join(k for k in required if k not in fixture))
+    check(fixture["one_line"] != fixture["what_happened"], "카드: 한 줄 결론 ≠ 사실 문장")
+    check(card_schema.passes(fixture, {"source_name": "금감원 DART"}),
+          "카드: 정상 카드 품질 게이트 통과")
+    check(len(card_schema.GATE_LABELS) == 8, "품질 게이트 차단 사유 8종")
+    check("C" in config.IMPORTANCE_LEVELS, "등급 규칙: C(참고) 등급 존재")
+
+    # 3) DART 5유형 파서 (실제 원문 표 모양)
+    supply = ("단일판매ㆍ공급계약체결 1. 판매ㆍ공급계약 내용 서해선 승강장안전문 제조설치 "
+              "2. 계약내역 조건부 계약여부 미해당 확정 계약금액 4,502,799,898 "
+              "계약금액 총액(원) 4,502,799,898 최근 매출액(원) 25,652,898,941 매출액 대비(%) 17.55 "
+              "3. 계약상대방 국가철도공단 - 최근 매출액(원) 2,009,045,819,994 "
+              "5. 계약기간 시작일 2025-08-20 종료일 2026-11-30")
+    facts = card_schema.parse_dart("단일판매ㆍ공급계약체결", supply)
+    check(facts.get("revenue") == 25_652_898_941 and abs((facts.get("revenue_pct") or 0) - 17.55) < 0.01,
+          "DART 공급계약: 매출 대비 % 재계산(상대방 매출액 혼동 없음)",
+          f"{facts.get('revenue_pct')}%")
+    check(card_schema.dart_type("주요사항보고서(유상증자결정)") == "dart-rights"
+          and card_schema.dart_type("주요사항보고서(전환사채권발행결정)") == "dart-cb"
+          and card_schema.dart_type("주요사항보고서(자기주식처분결정)") == "dart-buyback"
+          and card_schema.dart_type("기타시장안내(관리종목지정우려종목)") == "dart-manage",
+          "DART 5유형 판별")
+    rights = card_schema.parse_dart(
+        "주요사항보고서(유상증자결정)",
+        "1. 신주의 종류와 수 보통주식 (주) 8,094,713 3. 증자전 발행주식총수 (주) 보통주식 (주) 13,917,769 "
+        "6. 신주 발행가액 보통주식 (원) 1,816 7. 기준주가 보통주식 (원) 2,017")
+    check(abs((rights.get("dilution_pct") or 0) - 58.16) < 0.05, "DART 유상증자: 희석률 계산")
+    cb = card_schema.parse_dart(
+        "주요사항보고서(전환사채권발행결정)",
+        "2. 사채의 권면(전자등록)총액 (원) 2,000,000,000 전환가액 (원/주) 1,439 "
+        "주식총수 대비 비율(%) 9.11 최저 조정가액 (원) 1,008")
+    check(cb.get("refixing_floor") == 1008 and abs((cb.get("floor_ratio") or 0) - 70.0) < 0.2,
+          "DART CB: 전환가액·리픽싱 하한")
+    check(card_schema.grade_dart("dart-manage", {"spac_warning": True})[0] == "C",
+          "등급: 스팩 관리종목 우려 예고 → C")
+    check(card_schema.grade_dart("dart-supply", {"revenue_pct": 55})[0] == "S",
+          "등급: 매출 대비 50% 이상 계약 → S")
+
+    # 4) SEC · 코인 단계 · 매크로 모듈
+    sec = card_schema.parse_sec(
+        "8-K", ["8.01"],
+        "completed its offering of $13,000,000,000 aggregate principal amount of its 0.75% "
+        "convertible senior notes due 2030. The estimated net proceeds were approximately $12.960 billion.",
+        "initial conversion rate of 2.9306 shares of Common Stock per $1,000 principal amount")
+    check(sec.get("principal") == 13_000_000_000 and sec.get("conversion_price") == round(1000 / 2.9306, 2),
+          "SEC 8-K: 금액·표면이자·전환가 파싱")
+    check(card_schema.us_session(datetime(2026, 12, 4, 17, 5)) == "시간외",
+          "SEC: 미국 장 시간대(시간외) 표기")
+    check([card_schema.coin_stage(x) for x in (-3.1, -5.2, -7.4, -10.5)] == [3, 5, 7, 10],
+          "코인 급변 ±3·5·7·10 단계")
+    check(callable(macro_results.build_jobs_result) and callable(macro_results.build_cpi_result)
+          and callable(macro_results.fetch_fed_statement),
+          "매크로 결과 글 생성기(BLS 고용·CPI·Fed 성명)")
+
+    # 5) 네이버 랜덤 2슬롯
+    day = config.now_kst().date()
+    slots = naver_schedule.daily_slots(day)
+    morning = datetime.strptime(slots[0]["at"], "%H:%M")
+    evening = datetime.strptime(slots[1]["at"], "%H:%M")
+    gap = (evening - morning).total_seconds() / 60
+    check(len(slots) == 2 and morning.hour >= 5 and morning.hour < 10
+          and evening.hour >= 15 and evening.hour < 21 and gap >= 360,
+          "네이버: 오전·오후 랜덤 2슬롯(간격 6시간 이상)",
+          f"{slots[0]['at']} / {slots[1]['at']}")
+    check(naver_schedule.daily_slots(day) == slots, "네이버: 같은 날짜는 같은 시각(결정적)")
+
+    # 6) 화면 연결 (SSR·공개 JSON·어드민)
+    page = server.build_post_page({
+        "id": 1, "title": "서한 단일판매ㆍ공급계약체결", "category": "kr-stock",
+        "source_name": "금감원 DART", "source_grade": "1차 공식", "source_url": "https://dart.fss.or.kr/x",
+        "verified_at": config.iso_kst(), "published_at": config.iso_kst(),
+        "summary_lines": [], "key_numbers": [], "affected_assets": ["서한"],
+        "conclusion": fixture["one_line"], "card": fixture, "recap": []})
+    check("숫자 해석" in page and "과거 기록" in page and "다음 확인 시점" in page
+          and card_schema.HISTORY_DISCLAIMER in page,
+          "/p/<id>: 카드 섹션(숫자·과거 기록·다음 확인·고지) 렌더")
+    check("rule_facts" not in json.dumps(server._public_card(fixture), ensure_ascii=False),
+          "공개 카드: 등급 계산 근거(rule_facts) 비노출")
+    admin_js = (config.PUBLIC_DIR / "admin" / "app.js").read_text(encoding="utf-8")
+    check("renderCardQuality" in admin_js and "카드 차단" in admin_js,
+          "어드민 #posts: 카드 통과율·차단 사유 연결")
 
 
 def static_checks() -> None:
@@ -4244,6 +4358,7 @@ def main() -> int:
     if args.live_sources:
         live_source_checks()
     naver_publish_checks()
+    p1_card_checks()
     static_checks()
 
     passed = sum(1 for ok, _, _ in RESULTS if ok)
