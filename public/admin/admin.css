@@ -97,6 +97,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .input:focus { border-color: var(--navy); background: #fff; outline: none; box-shadow: 0 0 0 3px rgba(30, 58, 95, .1); }
 .login-err { color: var(--signal); font-size: 12.5px; min-height: 18px; margin: 2px 0 12px; }
+/* 2FA(인증 앱) 단계 — 코드 입력 아래 '비밀번호 다시 입력' */
+.totp-back {
+  margin-top: 8px; padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: 11.5px; color: var(--muted); text-decoration: underline;
+}
+.totp-back:hover { color: var(--ink); }
+#totpCode:read-only, #password:read-only { background: #f2f0ea; color: #8a8f98; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   border: 1px solid var(--line-2); background: #fff; color: var(--ink);

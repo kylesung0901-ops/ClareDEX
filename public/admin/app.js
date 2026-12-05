@@ -16,7 +16,11 @@
   const AUDIT_LABEL = {
     login: "로그인", login_fail: "로그인 실패", logout: "로그아웃",
     password_change: "비밀번호 변경", password_change_fail: "변경 실패",
-    post_status: "글 상태 변경", post_delete: "글 삭제", collect_start: "수집 실행"
+    post_status: "글 상태 변경", post_delete: "글 삭제", collect_start: "수집 실행",
+    login_totp_challenge: "2FA 코드 요구", totp_fail: "2FA 코드 실패",
+    totp_setup: "2FA 발급", totp_enable: "2FA 켜기", totp_cancel: "2FA 발급 취소",
+    totp_activate_fail: "2FA 켜기 실패", totp_disable: "2FA 끄기",
+    totp_disable_fail: "2FA 끄기 실패"
   };
   const SOURCE_LABEL = {
     fed: "연준 보도자료 RSS", sec: "SEC EDGAR", dart: "OpenDART 공시",
@@ -2108,6 +2112,8 @@
       return;
     }
     renderSecurity(data);
+    // 발급만 하고 확인 전인 키가 있으면 화면을 다시 열었을 때도 같은 키를 보여 준다(재발급 아님).
+    if (data.two_factor && data.two_factor.pending) await totpSetup(false, true);
   }
 
   function renderSecurity(data) {
@@ -2122,12 +2128,14 @@
       ["세션", "12시간 · HttpOnly · SameSite=Lax"],
       ["활성 세션", `${num(data.session_count)}개`],
       ["로그인 잠금", `${data.policy.login_max_fails}회 실패 / ${Math.round(data.policy.login_window / 60)}분`],
+      ["2단계 인증", data.two_factor && data.two_factor.enabled ? "켜짐 · 인증 앱 6자리" : "꺼짐"],
       ["API 보호", data.policy.api_auth],
       ["검색 노출", "noindex, nofollow"],
       ["서버 시각", fmtDate(data.server_time) + " KST"]
     ];
     $("#securityInfo").innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")
     renderSessions(data);;
+    renderTwoFactor(data.two_factor || {});
     $("#securityStamp").textContent = auth.updated_at ? `변경 ${rel(auth.updated_at)}` : "초기 비밀번호 사용 중";
     const badge = $("#securityBadge");
     badge.className = "badge " + (auth.storage === "default" ? "warn" : "ok");
@@ -2180,6 +2188,128 @@
       });
     });
   }
+
+  /* 2단계 인증(RFC 6238 TOTP) — 발급 → 6자리 확인 → 활성화/끄기 */
+  function renderTwoFactor(tf) {
+    const badge = $("#totpBadge");
+    const off = $("#totpOffBox"), setup = $("#totpSetupBox"), on = $("#totpOnBox");
+    if (!badge || !off || !setup || !on) return;
+    const enabled = !!(tf && tf.enabled);
+    const pending = !enabled && !!(tf && tf.pending);
+    badge.className = "badge " + (enabled ? "ok" : pending ? "warn" : "muted");
+    badge.innerHTML = `<span class="pip"></span>${enabled ? "켜짐" : pending ? "발급됨 · 확인 대기" : "꺼짐"}`;
+    off.hidden = enabled || pending;
+    setup.hidden = !pending;
+    on.hidden = !enabled;
+    if (pending) {
+      $("#totpErr").textContent = "";
+    }
+    if (enabled) {
+      $("#totpOnState").textContent = `${tf.algorithm || "SHA1"} · ${tf.digits || 6}자리 · ${tf.period || 30}초`;
+      $("#totpActivatedAt").textContent = tf.activated_at ? fmtDate(tf.activated_at) : "—";
+      $("#totpLastUsed").textContent = tf.last_used_at ? rel(tf.last_used_at) : "—";
+    }
+  }
+
+  function showTotpSetup(data) {
+    $("#totpKey").textContent = data.manual_key || data.secret || "—";
+    const link = $("#totpUri");
+    link.href = data.otpauth_uri || "#";
+    link.hidden = !data.otpauth_uri;
+    $("#totpOffBox").hidden = true;
+    $("#totpOnBox").hidden = true;
+    $("#totpSetupBox").hidden = false;
+    $("#totpBadge").className = "badge warn";
+    $("#totpBadge").innerHTML = '<span class="pip"></span>발급됨 · 확인 대기';
+    $("#totpErr").textContent = "";
+    $("#totpCode").value = "";
+    $("#totpCode").focus();
+  }
+
+  async function totpSetup(restart, quiet) {
+    const btn = restart ? $("#totpRestartBtn") : $("#totpStartBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const { status, data } = await api("admin/totp/setup", postJSON(restart ? { restart: true } : {}));
+      if (status !== 200) { toast(data.error || "2FA 설정을 시작하지 못했습니다.", "err"); return; }
+      state.totpSecret = data.secret;
+      showTotpSetup(data);
+      if (!quiet) {
+        toast(restart ? "새 키를 발급했습니다. 앱에 다시 등록해 주세요." : "키를 발급했습니다. 인증 앱에 등록해 주세요.", "ok");
+      }
+    } catch (e) {
+      if (!(e instanceof AuthError || e instanceof StaticMode)) toast("2FA 설정을 시작하지 못했습니다.", "err");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  $("#totpStartBtn") && $("#totpStartBtn").addEventListener("click", () => totpSetup(false));
+  $("#totpRestartBtn") && $("#totpRestartBtn").addEventListener("click", () => totpSetup(true));
+
+  $("#totpCopyKey") && $("#totpCopyKey").addEventListener("click", async () => {
+    const key = $("#totpKey").textContent.trim();
+    if (!key || key === "—") { toast("먼저 키를 발급해 주세요.", "err"); return; }
+    try {
+      await navigator.clipboard.writeText(key);
+      toast("키를 복사했습니다.", "ok");
+    } catch (e) {
+      toast("복사하지 못했습니다. 키를 직접 선택해 주세요.", "err");
+    }
+  });
+
+  $("#totpActivateBtn") && $("#totpActivateBtn").addEventListener("click", async () => {
+    const code = ($("#totpCode").value || "").replace(/\D/g, "");
+    const err = $("#totpErr");
+    err.textContent = "";
+    if (code.length !== 6) { err.textContent = "인증 앱의 6자리 코드를 입력해 주세요."; return; }
+    const btn = $("#totpActivateBtn");
+    btn.disabled = true;
+    try {
+      const { status, data } = await api("admin/totp/activate", postJSON({ code }));
+      if (status !== 200) { err.textContent = data.error || "코드가 맞지 않습니다."; return; }
+      $("#totpCode").value = "";
+      toast("2단계 인증을 켰습니다. 다음 로그인부터 6자리 코드가 필요합니다.", "ok");
+      await loadSecurity();
+    } catch (e) {
+      if (!(e instanceof AuthError || e instanceof StaticMode)) err.textContent = "활성화하지 못했습니다.";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $("#totpCancelBtn") && $("#totpCancelBtn").addEventListener("click", async () => {
+    try {
+      await api("admin/totp/cancel", postJSON({}));
+      toast("2FA 설정을 취소했습니다. (꺼진 상태 그대로)", "ok");
+      await loadSecurity();
+    } catch (e) {
+      if (!(e instanceof AuthError || e instanceof StaticMode)) toast("취소하지 못했습니다.", "err");
+    }
+  });
+
+  $("#totpDisableBtn") && $("#totpDisableBtn").addEventListener("click", async () => {
+    const err = $("#totpDisableErr");
+    err.textContent = "";
+    const password = $("#totpDisablePw").value;
+    const code = ($("#totpDisableCode").value || "").replace(/\D/g, "");
+    if (!password) { err.textContent = "현재 비밀번호를 입력해 주세요."; return; }
+    if (code.length !== 6) { err.textContent = "인증 앱의 현재 6자리 코드를 입력해 주세요."; return; }
+    const btn = $("#totpDisableBtn");
+    btn.disabled = true;
+    try {
+      const { status, data } = await api("admin/totp/disable", postJSON({ password, code }));
+      if (status !== 200) { err.textContent = data.error || "2FA 를 끄지 못했습니다."; return; }
+      $("#totpDisablePw").value = "";
+      $("#totpDisableCode").value = "";
+      toast("2단계 인증을 껐습니다.", "ok");
+      await loadSecurity();
+    } catch (e) {
+      if (!(e instanceof AuthError || e instanceof StaticMode)) err.textContent = "2FA 를 끄지 못했습니다.";
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   $("#pwForm").addEventListener("submit", async (ev) => {
     ev.preventDefault();

@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261204v55">
+<link rel="stylesheet" href="admin.css?v=20261205v57">
 </head>
 <body>
 
@@ -806,6 +806,61 @@
           </div>
         </div>
 
+        <div class="panel" id="totpPanel">
+          <div class="panel-head">
+            <h3>2단계 인증 (인증 앱)</h3>
+            <span class="badge muted" id="totpBadge"><span class="pip"></span>꺼짐</span>
+          </div>
+          <p class="hint">
+            비밀번호를 알아도 인증 앱(Google Authenticator · 1Password 등)의 6자리 코드가 없으면 로그인할 수 없습니다.
+            표준 TOTP(RFC 6238 · SHA1 · 30초)이고, 서버는 외부 인증 서비스에 연결하지 않습니다.
+          </p>
+          <p class="hint" style="margin-top:6px">
+            인증 기기를 잃어버렸다면 서버에서 <code>data/admin_totp.json</code> 을 지우고 재시작하면 꺼진 상태(비밀번호만)로 돌아갑니다.
+          </p>
+
+          <div id="totpOffBox" style="margin-top:14px">
+            <button class="btn btn-primary" type="button" id="totpStartBtn" style="padding:10px 18px">2FA 켜기</button>
+            <span class="meta" style="margin-left:10px">지금은 비밀번호만 확인합니다</span>
+          </div>
+
+          <div id="totpSetupBox" hidden>
+            <ol class="totp-steps" style="margin:14px 0 0;padding-left:18px;font-size:12px;line-height:1.9;color:#4a4f57">
+              <li>인증 앱에서 <b>키 직접 입력</b> 또는 아래 <b>앱에서 열기</b>로 계정을 추가하세요.</li>
+              <li>앱에 표시되는 <b>6자리 코드</b>를 넣고 활성화하세요. 그 전까지는 2FA 가 꺼진 상태입니다.</li>
+            </ol>
+            <div class="totp-key-row" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px">
+              <code class="mono" id="totpKey" style="font-size:13px;letter-spacing:.08em;padding:8px 10px;background:#f7f5f0;border:1px solid #e3dfd4;border-radius:7px">—</code>
+              <button class="btn btn-sm" type="button" id="totpCopyKey">키 복사</button>
+              <a class="btn btn-sm" id="totpUri" href="#" target="_blank" rel="noopener">앱에서 열기</a>
+              <button class="btn btn-sm" type="button" id="totpRestartBtn">키 다시 발급</button>
+            </div>
+            <div class="totp-code-row" style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
+              <input class="input" id="totpCode" type="text" inputmode="numeric" autocomplete="one-time-code"
+                     maxlength="6" placeholder="6자리 코드" style="max-width:160px;font-family:var(--mono);letter-spacing:.2em">
+              <button class="btn btn-primary" type="button" id="totpActivateBtn">2FA 활성화</button>
+              <button class="btn" type="button" id="totpCancelBtn">취소</button>
+            </div>
+            <div class="login-err" id="totpErr" role="alert"></div>
+          </div>
+
+          <div id="totpOnBox" hidden style="margin-top:14px">
+            <dl class="dl">
+              <dt>상태</dt><dd id="totpOnState">켜짐</dd>
+              <dt>켠 시각</dt><dd id="totpActivatedAt">—</dd>
+              <dt>마지막 사용</dt><dd id="totpLastUsed">—</dd>
+            </dl>
+            <div class="totp-code-row" style="display:flex;gap:8px;align-items:center;margin-top:14px;flex-wrap:wrap">
+              <input class="input" id="totpDisablePw" type="password" autocomplete="current-password"
+                     placeholder="현재 비밀번호" style="max-width:200px">
+              <input class="input" id="totpDisableCode" type="text" inputmode="numeric" autocomplete="one-time-code"
+                     maxlength="6" placeholder="현재 6자리 코드" style="max-width:160px;font-family:var(--mono);letter-spacing:.2em">
+              <button class="btn btn-danger" type="button" id="totpDisableBtn">2FA 끄기</button>
+            </div>
+            <div class="login-err" id="totpDisableErr" role="alert"></div>
+          </div>
+        </div>
+
         <div class="panel">
           <div class="panel-head"><h3>활성 세션</h3><span class="meta" id="sessionStamp">—</span></div>
           <p class="hint">IP·기기·마지막 사용 시각을 보고, 내가 아닌 세션은 즉시 끊을 수 있습니다. 토큰 원문은 화면에 쓰지 않습니다.</p>
@@ -840,6 +895,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261204v55"></script>
+<script src="app.js?v=20261205v57"></script>
 </body>
 </html>

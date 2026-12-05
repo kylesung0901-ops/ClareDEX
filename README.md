@@ -9,7 +9,7 @@ naver_drafts.py   글마다 네이버 SEO 초안(제목·키워드·본문 HTML�
 server.py         정적 파일 + JSON API 서버 (표준 라이브러리만 사용)
 verify.py         DB 무결성 + 실제 HTTP 자체 검증 (171개 항목)
 public/           메인 · 회원가입 · 관리자 콘솔(/admin: 대시보드·회원·콘텐츠·수집기·블로그 초안·보안)
-data/             claredex.db, market_cache.json, admin_auth.json(비밀번호 해시), collector_state.json
+data/             claredex.db, market_cache.json, admin_auth.json(비밀번호 해시), admin_totp.json(2FA 시크릿), collector_state.json
 calendar.json     공식 일정(기관 원문에서 확인한 발표 시각) — 저장소 루트에서 버전 관리, Dockerfile 로 이미지에 포함
 ```
 
@@ -53,6 +53,8 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 - **최초 비밀번호**: `ADMIN_PASSWORD` 환경변수(또는 `.env`). 없으면 개발용 기본값 `claredex-admin-2026` 으로 동작하고 기동 시 경고를 남깁니다.
 - **변경**: 로그인 후 **보안 · 설정 → 비밀번호 변경**. 현재 비밀번호를 확인한 뒤 새 비밀번호를 `data/admin_auth.json` 에 **PBKDF2-HMAC-SHA256 + salt(240,000회)** 해시로 저장합니다(권한 0600). 이 파일은 docker 볼륨(`./data:/app/data`)에 있어 **컨테이너를 재시작해도 유지**되며, 파일이 있으면 `ADMIN_PASSWORD` 보다 우선합니다.
 - **복구**: 비밀번호를 잊었으면 서버에서 `data/admin_auth.json` 을 지우고 컨테이너를 재시작하면 `.env` 의 `ADMIN_PASSWORD` 로 돌아갑니다.
+- **2단계 인증(선택)**: 로그인 후 **보안 · 설정 → 2단계 인증**에서 `2FA 켜기` → 인증 앱(Google Authenticator · 1Password 등)에 **수동 키 32자** 또는 `otpauth://` URI를 등록 → 앱의 **6자리 코드**를 넣고 `2FA 활성화`. 표준 TOTP(RFC 6238 · SHA1 · 30초 · ±1칸)이며 **외부 패키지 없이 표준 라이브러리만** 씁니다. **켜지 않은 기본 상태에서는 기존 비밀번호 로그인과 100% 똑같이 동작**하고, 켜면 `/api/admin/login` 이 비밀번호 + 6자리 코드를 함께 요구합니다(`totp_required`). 시크릿은 `data/admin_totp.json`(0600)에 저장됩니다.
+- **2FA 복구**: 인증 앱을 잃어버렸으면 서버에서 `data/admin_totp.json` 을 지우고 컨테이너를 재시작하면 2FA 가 꺼진 상태(비밀번호만)로 돌아갑니다. 다른 사람이 시크릿을 복사하지 않았는지 확인한 뒤 다시 켜세요.
 - 세션은 서버 메모리에만 두는 무작위 토큰이며 `HttpOnly; SameSite=Lax` 쿠키(12시간)로 전달됩니다. 서버를 재시작하면 모든 세션이 끊깁니다. 비밀번호를 바꾸면 현재 기기를 뺀 나머지 세션은 즉시 종료됩니다.
 - 같은 IP에서 5분에 10회 이상 틀리면 잠시 `429` 로 차단합니다.
 - `/api/admin/*` 와 `/api/naver-drafts` 는 모두 세션을 검사해 미로그인 시 `401` 을 돌려주고, 상태를 바꾸는 POST 는 같은 출처(Origin)만 허용합니다.
@@ -181,11 +183,15 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | POST | `/api/admin/posts/delete` | `{id}` 글 삭제(연결 초안 포함) |
 | POST | `/api/admin/collect` | 수집기 + 초안 생성 백그라운드 실행 (`202`, 실행 중 `409`) |
 | POST | `/api/admin/change-password` | `{current_password, new_password, confirm_password}` → `data/admin_auth.json` 해시 갱신 |
+| POST | `/api/admin/totp/setup` | `{restart?}` → 2FA 시크릿 발급(`otpauth_uri` · `manual_key` 32자). 아직 켜지지 않음 · 이미 켜져 있으면 409 |
+| POST | `/api/admin/totp/activate` | `{code}` 6자리 확인 → 2FA 켜기(틀리면 400 + 감사 로그) |
+| POST | `/api/admin/totp/cancel` | 발급만 한 시크릿 폐기(활성화 전 취소) |
+| POST | `/api/admin/totp/disable` | `{password, code}` → 2FA 끄기(시크릿 삭제). 비밀번호/코드 틀리면 400 |
 | POST | `/api/signup` | `{phone, watchlist, password?, email?, name?, marketing_agreed?, provider?, alert_rule?}` → **휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 성함/닉네임 선택**. users 저장(name·password_hash 포함) + 관심자산 즉시 저장 + **30일 세션 쿠키** (201). `alert_rule`(`{metric, operator, threshold, label?}`)을 보내면 지표 알림 조건도 함께 저장. 휴대폰 미인증 403 `verification_required` · 잘못된 이메일 형식 400 · 잘못된 alert_rule 400 `invalid_alert_rule` · 이미 다른 회원이 쓰는 이메일/휴대폰 409 `email_in_use` |
 | GET | `/api/alerts?phone=` | 내 지표 알림 조건 조회(활성 규칙 + 최근 이력). 가입되지 않은 번호 404 `not_member` |
 | POST | `/api/alerts` | `{phone, alert_rule:{metric, operator, threshold, label?}}` → 조건 저장·교체(활성 1개) · `{phone, active:false}` → 끄기 |
 | POST | `/api/watchlist` | `{email\|phone, watchlist}` → 관심자산 갱신 (이메일 없는 휴대폰 단독 회원은 `phone`) |
-| POST | `/api/admin/login` | `{password}` → 200 + `Set-Cookie: claredex_admin=…` (틀리면 401) |
+| POST | `/api/admin/login` | `{password, totp_code?}` → 200 + `Set-Cookie: claredex_admin=…` (틀리면 401). 2FA 가 켜져 있으면 코드 없이는 401 `totp_required`, 같은 코드 재사용은 401 `replayed_code` |
 | POST | `/api/admin/logout` | 세션 폐기 + 쿠키 만료 (`Max-Age=0`) |
 
 ## SNS 스튜디오 (`sns_studio.py`)
@@ -552,6 +558,7 @@ python3 naver_drafts.py --check   # 초안 문맥 검사만(생성 없이)
 - 대시보드: KPI 6종·14일 가입 추이(빈 날 0 포함)·분포·최근 목록 / 회원 목록 / 글 목록(상태)
 - 콘텐츠: 숨김 전환 시 공개 `/api/posts` 에서 제외 → 재공개, 임시 글 삭제 후 DB에서 사라짐
 - 비밀번호 변경: 현재 비밀번호 오류 401 · 10자 미만/확인 불일치 400 · 성공 200 → `admin_auth.json` 에 평문 없이 PBKDF2+salt(0600) → 이전 비밀번호 401 · 새 비밀번호 200 → 파일 재로딩 시에도 새 비밀번호만 통과
+- 어드민 2FA(TOTP): RFC 6238 공식 시험값 6건 일치 → 꺼짐 상태 로그인은 기존과 동일 → 발급(`otpauth://` URI + 32자 키) → 확인 전에는 2FA 요구 없음 → 틀린 코드 활성화 400 → 맞는 코드 활성화 200 → 코드 없는 로그인 401 `totp_required` → 틀린/재사용 코드 401(`replayed_code`) + 감사 로그 → 맞는 코드 200 + 쿠키 → 비밀번호+코드로 끄기 200 → 다시 비밀번호만으로 로그인
 - 수집 작업: 스텁 단계로 시작→완료 상태 파일 기록, 30초 내 재실행 거부
 - 정적 프리뷰: `export_static.py` 가 `public/data/naver-drafts.json` 을 만들지 않음, `posts.json`·`calendar.json` 에 중요도 포함, `stats.json` 생성, 숨김 글 미포함, `public/admin` 에 비밀번호·DB 파일 없음
 - POST `/api/signup` 201 → `/api/watchlist` 200 → SQLite 저장 확인, 같은 이메일 재가입 시 관심자산 보존, 잘못된 이메일 400, 미지원 자산 4xx, 없는 경로 404, 상위 경로 403, 테스트 서버 정상 종료
