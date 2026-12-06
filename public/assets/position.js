@@ -15,7 +15,7 @@
   };
   var HEADLINE_KEY = "claredex_pos_headline";
   var HEADLINE_SEEN = "claredex_pos_headline_seen";
-  var state = { variant: "", token: "", result: null, prefill: {}, consented: false };
+  var state = { variant: "", token: "", result: null, prefill: {}, consented: false, pendingFile: null };
 
   function $(sel) { return document.querySelector(sel); }
   function track(name, title) {
@@ -154,6 +154,20 @@
       msg("이미지는 8MB 이하만 올릴 수 있습니다.", true);
       return;
     }
+    /* 동의 전에 고른 이미지도 버리지 않는다 — 체크하는 순간 그 이미지로 바로 분석한다.
+       (모바일에서는 갤러리를 다시 여는 일이 번거롭다.) */
+    var box = $("#posConsent");
+    if (box && !box.checked) {
+      state.pendingFile = file;
+      msg("고른 이미지는 그대로 두었습니다. 위 동의에 체크하면 바로 분석합니다.", true);
+      box.focus();
+      return;
+    }
+    analyzeFile(file);
+  }
+
+  function analyzeFile(file) {
+    if (!file) return;
     if (!ensureConsent()) return;
     track("position_start", state.variant);
     busy(true, "이미지를 읽는 중… (원본은 분석 직후 삭제됩니다)");
@@ -427,6 +441,7 @@
     state.token = "";
     state.result = null;
     state.prefill = {};
+    state.pendingFile = null;
     setStep("upload");
     msg("");
     var form = $("#posForm");
@@ -464,6 +479,13 @@
     drop.addEventListener("drop", function (e) {
       var item = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       handleFile(item);
+    });
+    var consent = $("#posConsent");
+    if (consent) consent.addEventListener("change", function () {
+      if (!consent.checked || !state.pendingFile) return;
+      var pending = state.pendingFile;
+      state.pendingFile = null;
+      analyzeFile(pending);
     });
     var manual = $("#posManualOpen");
     if (manual) manual.addEventListener("click", openManual);
