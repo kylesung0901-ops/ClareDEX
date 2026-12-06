@@ -153,3 +153,9 @@
 - 잠금 제목 `지금 이 포지션의 핵심포인트` · 비가입자 응답에 `checkpoints`·`scenarios` 키 0 · 본문 문자열 0 · 금지어 0. 로그인 세션에서만 시나리오 4개 + 리스크 점검 + 다음 일정이 열린다.
 - `pytest` **772 passed**(+4) · `verify.py` **762/762**(+4) · 자산 `?v=20261206v66`.
 - 화면: PC 1440·모바일 390 실렌더, 가로 넘침 0px. 스크린샷 `downloads/claredex-position-diag/pc-map-and-keypoint.png` · `mobile-map-and-keypoint.png` · 해제 `pc-unlocked.png`/`mobile-unlocked.png`, 측정 JSON `map-keypoint.json`, 주석 이미지 `annotated-feedback.png`.
+
+### 모바일 업로드 수정 실측 (2026-12-06 23:58 KST, 배포 전 로컬)
+
+- `#posFile` `capture` 속성 **null**(이전 `environment`) · `accept="image/jpeg,image/png,image/webp,image/*"` · 드롭존 클릭 → 파일 선택창(filechooser) 이벤트 열림 · 스크린샷 파일 선택 → "고른 이미지는 그대로 두었습니다" → 동의 체크 → `/api/position/analyze` **1회** 호출 · 페이지 오류 0.
+- 드롭존 문구 두 줄: `갤러리 · 파일 · 카메라에서 고르기` / `PC는 끌어다 놓기 · JPG·PNG·WEBP 8MB 이하` · 모바일 390·PC 1440 가로 넘침 **0px** · 캡처 `browser/claredex-position-upload-mobile.png`·`-pc.png`.
+- `pytest` **780 passed**(+8) · `verify.py` **762/762** · 자산 `?v=20261206v67`.

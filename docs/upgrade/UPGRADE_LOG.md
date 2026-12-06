@@ -463,3 +463,28 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#79](https://github.com/kylesung0901-ops/ClareDEX/pull/79) → `live-prod-snapshot` 머지 커밋 `1d3723a` (2026-12-06 23:36 KST).
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 첫 진단 결과에서 위험 숫자 아래 3줄 지도가 보이고, 잠금 제목이 `지금 이 포지션의 핵심포인트`, 블러 위 예고 3줄에 내 숫자가 찍혀 있어야 한다.
+
+## 모바일 업로드 수정 · 2026-12-06 23:58 KST — PR [#80](https://github.com/kylesung0901-ops/ClareDEX/pull/80) (`fe17283`)
+
+### 0. 배경 — 사용자가 폰에서 짚은 것
+2026-12-06 23:48, 갤럭시에서 포지션 진단 업로드 박스를 눌렀더니 갤러리 선택창 없이 **삼성 카메라가 바로** 떴다(캡처: `attachments/2026-12-06/IMG_20261206_234815_547-*.jpg`). 사용자 말: "모바일에서 클릭하면 사진을 찍어서 바로 할 수도 있게 하지만 보통 사람들이 화면에 캡쳐해서 이미지를 업로드한단 말이야 모바일에서 이게 안돼 이거 제대로 되게 해 줘".
+
+### 1. 변경 내용
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 메인 업로드 input | `public/index.html` `#posFile` | `accept="image/jpeg,image/png,image/webp" capture="environment"` → **`capture` 제거**, `accept="image/jpeg,image/png,image/webp,image/*"` |
+| 드롭존 문구 | `index.html` · `style.css` | `차트 캡처를 끌어오거나 눌러서 올리기` → **`눌러서 차트 캡처 올리기`** · `JPG · PNG · WEBP · 8MB 이하 · 휴대폰 촬영 가능` → **`갤러리 · 파일 · 카메라에서 고르기`** + **`PC는 끌어다 놓기 · JPG·PNG·WEBP 8MB 이하`**(두 줄 고정) |
+| 동의 게이트 | `public/assets/position.js` | 동의 전에 고른 이미지를 버리지 않는다 — `state.pendingFile` 로 잡아 두고 동의 체크(`change`) 순간 그 파일로 분석. 갤러리를 두 번 열지 않는다 |
+| 회귀 테스트 | **`tests/test_position_upload_input.py`(신규 8)** | `#posFile`에 `capture` 없음 · `image/*` accept · 파일 input 어디에도 `capture` 없음 · 드롭존 클릭이 그 input을 연다 · `getUserMedia` 0 · 안내 문구 · pending 파일 흐름 |
+| verify.py | `verify.py` | 포지션 업로드 검사가 `capture="environment"` **있음**을 요구하던 것을 **"메인 input에 capture 없음"**으로 뒤집음 |
+| 자산 버전 | HTML 6개 · `verify.py` · 테스트 3개 | `?v=20261206v66` → **`?v=20261206v67`** |
+
+### 2. 검증
+- `pytest` **780 passed**(+8) · `verify.py` **762/762**.
+- 모바일 390px(Android UA · touch) Playwright: `#posFile` `capture=null` · 드롭존 클릭 → 파일 선택창(filechooser) 열림 · 스크린샷 선택 → "고른 이미지는 그대로 두었습니다" → 동의 체크 → `/api/position/analyze` 1회 호출 · 확인 폼 표시 · 페이지 오류 0.
+- PC 1440 · 모바일 390 가로 넘침 0px. 드롭존 캡처 `browser/claredex-position-upload-mobile.png` · `-pc.png`.
+
+### 3. 머지·배포
+- PR [#80](https://github.com/kylesung0901-ops/ClareDEX/pull/80) → `live-prod-snapshot` 머지 커밋 **`fe17283`** (2026-12-06 23:58 KST).
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 폰에서 업로드 박스를 누르면 **갤러리 · 파일 · 카메라** 선택창이 뜨고, 스크린샷을 고르면 동의 체크 후 바로 분석돼야 한다. 라이브 확인 값: `assets/position.js?v=20261206v67`.
