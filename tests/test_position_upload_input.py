@@ -54,7 +54,8 @@ class PositionUploadInputTest(unittest.TestCase):
     def test_drop_zone_opens_the_plain_input(self) -> None:
         js = _position_js()
         self.assertIn('var file = $("#posFile")', js)
-        self.assertIn("drop.addEventListener(\"click\", function () { file.click(); })", js)
+        self.assertIn('drop.addEventListener("click"', js)
+        self.assertIn("file.click();", js)
         self.assertNotIn("getUserMedia", js)
         self.assertNotIn("capture", js)
 

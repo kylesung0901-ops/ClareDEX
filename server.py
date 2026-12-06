@@ -36,6 +36,7 @@ public/ 정적 파일 + JSON API.
 
 내 포지션 시장관점 진단 (5회차)
   POST /api/position/analyze {consent:true, image?|manual?, variant?}  차트 캡처 추출(확인 폼) 또는 확인값으로 결과
+  GET  /api/market/quote?symbol=BTC&exchange=바이낸스   현재가 자동 채움 — 거래소 시세(실패 시 시장 캐시 환산)
   GET  /api/position/today   오늘 진단 건수 (0이면 화면에서 숨김)
   GET  /api/position/<token> 무료 결과 — 로그인 세션에만 checkpoints 본문 포함
   POST /api/position/<token>/unlock  로그인 세션에서 체크포인트 해제
@@ -1314,6 +1315,7 @@ def build_home_preload(tier: str = p2.GUEST) -> dict:
         kr_stats = db.kr_filing_stats(conn)
         latency = db.latency_ledger(conn)
         position_today = db.position_today_count(conn)
+        position_total = db.position_total_count(conn)
     try:
         ticker = get_market_payload()
     except Exception as exc:  # noqa: BLE001 — 시세가 없어도 첫 화면은 뜬다
@@ -1335,9 +1337,23 @@ def build_home_preload(tier: str = p2.GUEST) -> dict:
         "latency": latency,
         "ticker": ticker,
         "calendar": calendar,
-        "position": {"today": position_today},
+        "position": {"today": position_today, "total": position_total,
+                     "min": db.POSITION_COUNT_MIN},
         "editorial": _editorial_preload(),
     }
+
+
+def _ssr_position_count(preload: dict) -> str:
+    """첫 화면의 진단 배지 — 실제 누적 건수가 10건 이상일 때만 보여 준다(임의 숫자 없음)."""
+    info = preload.get("position") or {}
+    try:
+        total = int(info.get("total") or 0)
+    except (TypeError, ValueError):
+        total = 0
+    if total < db.POSITION_COUNT_MIN:
+        return ""
+    return (f'<span data-position-count="{total}" data-position-total="{total}">'
+            f'누적 {total:,}건 진단 완료</span>')
 
 
 def _editorial_preload() -> dict:
@@ -1985,10 +2001,7 @@ def render_home_html(source: str, preload: dict) -> str:
         "latency": _ssr_latency(preload.get("latency") or {}),
         "calendar-next": cal["next"],
         "calendar-list": cal["events"],
-        "position-count": (
-            f'<span data-position-count="{int((preload.get("position") or {}).get("today") or 0)}">'
-            f'오늘 {(preload.get("position") or {}).get("today")}명이 진단받음</span>'
-            if int((preload.get("position") or {}).get("today") or 0) else ""),
+        "position-count": _ssr_position_count(preload),
         "preload": ("<script>window.__CLAREDEX_PRELOAD__ = "
                     + _js_json(preload) + ";</script>"),
     }
@@ -2761,6 +2774,18 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 — 시세가 없어도 입력값으로 계산한다
             return {"items": [], "values": {}}
 
+    def _handle_market_quote(self, qs: dict) -> None:
+        """GET /api/market/quote — 확인 폼의 현재가 칸을 채울 시세 한 개."""
+        symbol = position_diag.normalize_symbol((qs.get("symbol") or [""])[0])
+        exchange = str((qs.get("exchange") or ["기타"])[0] or "기타")
+        market_type = str((qs.get("market_type") or ["futures"])[0] or "futures")
+        if not symbol:
+            self._send_json({"ok": False, "code": "symbol_required",
+                             "message": "종목을 먼저 입력해 주세요."}, 400)
+            return
+        quote = position_diag.quote_price(symbol, exchange, market_type, self._position_market())
+        self._send_json(quote, 200)
+
     def _position_result_json(self, row: dict, member: bool, conn=None) -> dict:
         """저장된 진단 1건 → 응답. 체크포인트는 로그인 세션에만 붙는다(비가입자 응답에 본문 없음)."""
         payload = row.get("payload") or {}
@@ -2777,6 +2802,8 @@ class Handler(BaseHTTPRequestHandler):
         if member:
             public["checkpoints"] = position_diag.build_checkpoints(
                 fields, result["risk"], result["snap"], result["stat"], result["events"])
+            public["flowchart"] = position_diag.build_flowchart(
+                fields, result["risk"], result["snap"], result["events"])
         return public
 
     def _handle_position_analyze(self, body: dict) -> None:
@@ -2830,6 +2857,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({
                 "ok": True, "need_manual": True, "image_deleted": True, "pii_masked": masked,
                 "extraction": fields, "vision": vision_info,
+                "ready": position_diag.ready_for_analysis(fields),
+                "missing": position_diag.missing_fields(fields),
                 "message": ("이미지는 처리 후 즉시 삭제했습니다. 아래 값이 맞는지 확인하고 고쳐 주세요."
                             if fields else
                             "이미지는 처리 후 즉시 삭제했습니다. 자동으로 읽지 못한 값은 직접 입력해 주세요."),
@@ -2841,18 +2870,14 @@ class Handler(BaseHTTPRequestHandler):
                              "error": "이미지를 올리거나 값을 직접 입력해 주세요."}, 400)
             return
         fields, masked = position_diag.clean_extraction(manual)
-        missing = []
-        if not fields.get("symbol"):
-            missing.append("symbol")
-        if not fields.get("side"):
-            missing.append("side")
-        if not fields.get("current"):
-            missing.append("current")
-        if not fields.get("leverage") and not fields.get("margin"):
-            missing.append("leverage")
+        if manual.get("auto_current") is True:
+            fields["current_source"] = "auto"
+        missing = position_diag.missing_fields(fields)
         if missing:
+            spot = (fields.get("market_type") or "futures") == "spot"
             self._send_json({"ok": False, "code": "missing_fields", "missing": missing,
-                             "error": "종목·롱/숏·현재가·레버리지를 확인해 주세요."}, 400)
+                             "error": ("종목·평균단가·현재가를 확인해 주세요." if spot else
+                                       "종목·롱/숏·현재가·레버리지를 확인해 주세요.")}, 400)
             return
         with db.session() as conn:
             member = self._member_user(conn)
@@ -2869,6 +2894,8 @@ class Handler(BaseHTTPRequestHandler):
         if member:
             public["checkpoints"] = position_diag.build_checkpoints(
                 fields, built["risk"], built["snap"], built["stat"], built["events"])
+            public["flowchart"] = position_diag.build_flowchart(
+                fields, built["risk"], built["snap"], built["events"])
         self._send_json({"ok": True, "need_manual": False, "result": public}, 200)
 
     def _handle_position_unlock(self, token: str) -> None:
@@ -3756,11 +3783,17 @@ class Handler(BaseHTTPRequestHandler):
             # 가입 화면이 김프·공포탐욕·롱비율 현재 수치와 지표 프리셋을 그릴 때 쓴다.
             self._send_json(get_market_payload(), 200)
             return
+        if route == "/api/market/quote":
+            # 포지션 확인 폼의 현재가 자동 채움 — 종목·거래소별 실시간 시세(실패 시 캐시 환산).
+            self._handle_market_quote(qs)
+            return
         if route == "/api/position/today":
-            # 5회차 — 오늘 진단 건수(0이면 화면에서 숨긴다). 익명 집계만 내려준다.
+            # 5회차 — 실제 진단 누적 건수(10건 미만이면 화면에서 숨김). 익명 집계만 내려준다.
             with db.session() as conn:
                 count = db.position_today_count(conn)
-            self._send_json({"ok": True, "today": count}, 200)
+                total = db.position_total_count(conn)
+            self._send_json({"ok": True, "today": count, "total": total,
+                             "min": db.POSITION_COUNT_MIN}, 200)
             return
         position_card = re.fullmatch(r"/api/position/card/([A-Za-z0-9_-]{16,64})\.png", route)
         if position_card:

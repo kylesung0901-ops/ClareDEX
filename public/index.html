@@ -33,13 +33,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261206v67">
-<script src="assets/track.js?v=20261206v67" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261207v68">
+<script src="assets/track.js?v=20261207v68" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261206v67" defer></script>
+<script src="assets/push.js?v=20261207v68" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
-<script src="assets/app.js?v=20261206v67" defer></script>
-<script src="assets/position.js?v=20261206v67" defer></script>
+<script src="assets/app.js?v=20261207v68" defer></script>
+<script src="assets/position.js?v=20261207v68" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -166,11 +166,27 @@
     </div>
 
     <div class="pos-card">
+      <div class="pos-type-bar" id="posTypeBar">
+        <span class="pos-type-label">어떤 포지션인가요?</span>
+        <div class="pos-type" role="group" aria-label="시장 구분 — 현물 또는 선물">
+          <button type="button" class="pos-type-btn is-on" id="posTypeFutures" data-market="futures" aria-pressed="true">선물(레버리지)</button>
+          <button type="button" class="pos-type-btn" id="posTypeSpot" data-market="spot" aria-pressed="false">현물</button>
+        </div>
+        <span class="pos-type-hint" id="posTypeHint">현물은 청산이 없고, 선물은 레버리지·청산가로 봅니다.</span>
+      </div>
       <div class="pos-step" id="posStepUpload">
         <div class="pos-drop" id="posDrop" role="button" tabindex="0" aria-describedby="posDropHelp">
           <input type="file" id="posFile" accept="image/jpeg,image/png,image/webp,image/*" hidden>
+          <div class="pos-upload-status" id="posUploadStatus" hidden>
+            <img class="pos-upload-thumb" id="posUploadThumb" alt="선택한 차트 캡처 미리보기" width="46" height="46">
+            <div class="pos-upload-text">
+              <b class="pos-upload-label"><span class="pos-upload-check" aria-hidden="true">✓</span> 이미지 업로드 완료</b>
+              <span class="pos-upload-file" id="posUploadFile"></span>
+              <span class="pos-upload-hint" id="posUploadHint">아래 동의 체크박스를 누르면 바로 분석합니다</span>
+            </div>
+          </div>
           <span class="pos-drop-badge">CHART CAPTURE</span>
-          <p class="pos-drop-main">눌러서 차트 캡처 올리기</p>
+          <p class="pos-drop-main" id="posDropMain">눌러서 차트 캡처 올리기</p>
           <p class="pos-drop-sub" id="posDropHelp"><span>갤러리 · 파일 · 카메라에서 고르기</span><span>PC는 끌어다 놓기 · JPG·PNG·WEBP 8MB 이하</span></p>
         </div>
         <p class="pos-privacy">원본 이미지는 <b>분석 직후 즉시 삭제</b>합니다(보관 0초). 계좌번호·UID·잔고 총액·주문번호는 읽지 않고 저장하지 않습니다.</p>
@@ -185,9 +201,9 @@
         <p class="pos-msg" id="posMsg" role="status"></p>
       </div>
 
-      <form class="pos-form" id="posForm" hidden autocomplete="off">
+      <form class="pos-form" id="posForm" hidden autocomplete="off" data-market="futures">
         <div class="pos-form-head">
-          <h3>읽은 값이 맞는지 확인해 주세요</h3>
+          <h3 id="posFormTitle">읽은 값이 맞는지 확인해 주세요</h3>
           <p id="posFormNote">자동으로 읽지 못한 값은 직접 입력해 주세요. 이미지는 이미 삭제되었습니다.</p>
         </div>
         <div class="pos-grid">
@@ -202,17 +218,23 @@
             </select>
           </label>
           <label class="pos-field"><span>종목</span><input id="posSymbol" maxlength="12" placeholder="BTC" inputmode="text"></label>
-          <label class="pos-field"><span>포지션</span>
+          <label class="pos-field" data-market="futures"><span>포지션</span>
             <select id="posSide"><option value="long">롱</option><option value="short">숏</option></select>
           </label>
-          <label class="pos-field"><span>레버리지 (배)</span><input id="posLeverage" type="number" inputmode="decimal" min="1" max="125" step="0.1" placeholder="10"></label>
-          <label class="pos-field"><span>진입가</span><input id="posEntry" type="number" inputmode="decimal" min="0" step="any" placeholder="64,000,000"></label>
-          <label class="pos-field"><span>현재가</span><input id="posCurrent" type="number" inputmode="decimal" min="0" step="any" placeholder="63,200,000"></label>
-          <label class="pos-field"><span>증거금</span><input id="posMargin" type="number" inputmode="decimal" min="0" step="any" placeholder="1,000,000"></label>
-          <label class="pos-field"><span>미실현 손익</span><input id="posPnl" type="number" inputmode="decimal" step="any" placeholder="-120,000"></label>
-          <label class="pos-field"><span>청산가</span><input id="posLiq" type="number" inputmode="decimal" min="0" step="any" placeholder="59,000,000"></label>
+          <label class="pos-field" data-market="futures"><span>레버리지 (배)</span><input id="posLeverage" type="number" inputmode="decimal" min="1" max="125" step="0.1" placeholder="10"></label>
+          <label class="pos-field"><span id="posEntryLabel">진입가</span><input id="posEntry" type="number" inputmode="decimal" min="0" step="any" placeholder="64,000,000"></label>
+          <label class="pos-field pos-field-current"><span>현재가 <em class="pos-auto-badge" id="posAutoBadge" hidden>자동</em></span>
+            <input id="posCurrent" type="number" inputmode="decimal" min="0" step="any" placeholder="시세를 불러오는 중…">
+            <span class="pos-current-note" id="posCurrentNote" hidden></span>
+            <button class="pos-current-refresh" id="posCurrentRefresh" type="button" hidden>시세로 채우기</button>
+          </label>
+          <label class="pos-field" data-market="futures"><span>증거금</span><input id="posMargin" type="number" inputmode="decimal" min="0" step="any" placeholder="1,000,000"></label>
+          <label class="pos-field" data-market="futures"><span>미실현 손익</span><input id="posPnl" type="number" inputmode="decimal" step="any" placeholder="-120,000"></label>
+          <label class="pos-field" data-market="futures"><span>청산가</span><input id="posLiq" type="number" inputmode="decimal" min="0" step="any" placeholder="59,000,000"></label>
+          <label class="pos-field" data-market="spot"><span>보유 수량 (선택)</span><input id="posSize" type="number" inputmode="decimal" min="0" step="any" placeholder="0.1"></label>
+          <label class="pos-field" data-market="spot"><span>투자금 (선택)</span><input id="posInvested" type="number" inputmode="decimal" min="0" step="any" placeholder="6,800,000"></label>
         </div>
-        <p class="pos-form-help">청산가를 비우면 레버리지로 참고값을 계산합니다(수수료·유지증거금 제외). 비어 있는 칸은 계산에서 빠집니다.</p>
+        <p class="pos-form-help" id="posFormHelp">청산가를 비우면 레버리지로 참고값을 계산합니다(수수료·유지증거금 제외). 비어 있는 칸은 계산에서 빠집니다.</p>
         <button class="btn btn-gold btn-block" id="posSubmit" type="submit">위험 숫자 확인 <span aria-hidden="true">→</span></button>
         <button class="pos-back" id="posBack" type="button">← 다시 올리기</button>
       </form>
@@ -222,6 +244,7 @@
           <p class="pos-result-kicker" id="posResultKicker">시장관점 진단</p>
           <h3 id="posResultTitle">포지션 위험 숫자</h3>
           <p class="pos-result-meta" id="posResultMeta"></p>
+          <p class="pos-auto-done" id="posAutoDone" hidden></p>
         </div>
         <div class="pos-risk-grid" id="posRiskGrid"></div>
 
@@ -244,15 +267,37 @@
             <h4>지금 이 포지션의 <em>핵심포인트</em></h4>
           </div>
           <div class="pos-locked-body" id="posLockedBody" aria-hidden="true">
-            <p><b>하락 시나리오</b> 현재가에서 청산가까지 거리와 최근 변동폭을 견준 값이 이 자리에 표시됩니다. 확인 지표와 가격 구간을 함께 적습니다.</p>
-            <p><b>과거 유사 국면</b> 같은 종목의 급변 뒤 24시간 통계가 표본과 함께 표시됩니다.</p>
-            <p><b>다음 주요 일정</b> FOMC·CPI처럼 확인해야 할 공식 일정이 시각과 함께 표시됩니다.</p>
-            <p><b>리스크 점검</b> 실효 레버리지·펀딩비 정산·증거금 비중을 숫자로 확인합니다.</p>
+            <p class="pos-blur-title">지금 이 포지션의 핵심포인트 — 내 숫자 기준 8개</p>
+            <p><b>① 청산가 방향 시나리오</b> 현재가에서 청산가까지 남은 거리와 오늘 24시간 변동폭을 같은 단위로 놓고, 하루 안에 닿을 수 있는 자리인지 확인합니다. 청산가 출처가 거래소 화면과 같은지, 유지증거금이 반영된 값인지 함께 적습니다.</p>
+            <p><b>② 24시간 밴드 안 내 위치</b> 오늘 저점·고점 사이에서 내 현재가가 몇 % 지점인지, 저점까지와 고점까지 남은 거리를 각각 적습니다. 숫자가 바뀌면 같은 자리인지 바로 비교할 수 있게 합니다.</p>
+            <p><b>③ 펀딩비 정산 금액</b> 명목가치 기준으로 8시간마다 어느 쪽이 얼마를 내고 받는지, 다음 정산 시각이 언제인지 계산합니다. 수수료는 빠진 값임을 밝힙니다.</p>
+            <p><b>④ 롱·숏 쏠림과 김프</b> 롱 계정 비율과 김치프리미엄을 함께 놓고, 쏠림이 한쪽으로 기울었을 때 확인해야 할 지표 두 개를 적습니다.</p>
+            <p><b>⑤ 과거 같은 구간 통계</b> 같은 종목의 급변 확인 글을 90일 표본으로 모아, 반대 방향 급변으로 이어진 건수와 비율을 표본 수와 함께 보여드립니다.</p>
+            <p><b>⑥ 다음 공식 일정</b> FOMC·CPI·고용지표처럼 시각이 정해진 일정을 확인 시각(KST)과 함께 나열하고, 그 전에 볼 숫자를 정해 둡니다.</p>
+            <p><b>⑦ 리스크 점검 4개</b> 청산가 출처 · 청산선까지 거리 · 수수료와 유지증거금 · 펀딩비 정산 방식을 한 줄씩 점검합니다.</p>
+            <p><b>⑧ 내 숫자 요약</b> 실효 레버리지·명목가치·증거금·미실현 손익률을 한 묶음으로 정리해, 숫자가 바뀌는 순간 어느 값이 먼저 달라지는지 보여드립니다.</p>
+            <p><b>⑨ 상승·하락 분기</b> 같은 숫자도 방향에 따라 확인할 항목이 달라집니다. 상승 시와 하락 시에 각각 어떤 값부터 보는지 순서로 적습니다.</p>
+            <p><b>⑩ 오늘의 확인 순서</b> 위 항목을 ①→⑨ 순서로 훑는 데 걸리는 시간과, 각 단계에서 확인하는 숫자를 한 장으로 묶습니다.</p>
+            <p><b>⑪ 시장 지표 원문</b> 펀딩비·미결제약정·롱숏·김프의 출처와 확인 시각을 그대로 적어, 숫자를 다시 확인할 수 있게 합니다.</p>
+            <p><b>⑫ 바뀐 숫자 알림 기준</b> 내 포지션 숫자가 어느 폭 이상 움직일 때 다시 확인하면 좋은지 기준을 적습니다.</p>
+            <p><b>순서도 마지막 단계</b> 상승 시와 하락 시에 각각 확인할 값이 이 자리에 표시됩니다. 지금 화면에서는 흐림으로 가려 두었습니다.</p>
+            <p><b>내 숫자로만 만든 문장</b> 입력한 평균단가·현재가·레버리지·청산가와 시장 데이터를 연결해 만들고, 방향을 단정하지 않습니다.</p>
           </div>
           <div class="pos-locked-cover">
+            <div class="pos-blur-flow" id="posLockedFlow">
+              <p class="pos-blur-flow-title">관점 확인 순서도 — 4단계 <span>가입 후 내 숫자로 채워집니다</span></p>
+              <div class="pos-blur-nodes">
+                <div class="pos-blur-node"><span>01</span><b>현재 위치 · 변동폭</b><i class="w9"></i><i class="w6"></i></div>
+                <div class="pos-blur-node"><span>02</span><b>수급 · 비용</b><i class="w8"></i><i class="w5"></i></div>
+                <div class="pos-blur-node"><span>03</span><b>다음 일정 · 지표</b><i class="w9"></i><i class="w4"></i></div>
+                <div class="pos-blur-node pos-blur-node-branch"><span>04</span><b>상승 · 하락 분기</b><i class="w5"></i><i class="w5"></i></div>
+              </div>
+              <p class="pos-flow-lock-note">각 단계에서 보는 숫자와 분기 기준은 가입 후 내 포지션 값으로 열립니다.</p>
+            </div>
             <p class="pos-teaser-head" id="posTeaserHead">이 3가지를 모르고 버티면, 숫자가 바뀌는 순간 확인할 기준이 없습니다.</p>
             <ol class="pos-teaser-list" id="posTeaserList"></ol>
-            <a class="btn btn-gold" id="posUnlockCta" href="signup.html?cta_id=position_unlock" data-cta="position_unlock">무료 가입하고 바로 열기 →</a>
+            <a class="btn btn-gold" id="posUnlockCta" href="signup.html?cta_id=position_unlock" data-cta="position_unlock">휴대폰 인증(10초)으로 핵심포인트 · 순서도 열기 →</a>
+            <p class="pos-unlock-note" id="posUnlockNote">번호 + 인증번호 6자리면 끝 — 이메일·비밀번호 없이 열립니다.</p>
             <button class="pos-login" id="posLoginBtn" type="button">이미 회원이면 로그인</button>
           </div>
         </div>

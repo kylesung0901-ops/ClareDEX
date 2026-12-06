@@ -1,8 +1,10 @@
-/* ClareDEX — 내 포지션 시장관점 진단 (5회차).
+/* ClareDEX — 내 포지션 시장관점 진단 (5회차 · v68).
  *
- * 차트 캡처 → 서버에서 값 추출(이미지는 즉시 파기) → 사용자 확인 폼 → 무료 결과.
- * 핵심포인트 본문은 서버가 로그인 세션에만 내려준다. 이 파일은 잠금 상태에서 더미 문구만
- * 흐리게 보여 주고, 가입/로그인으로 돌아오면(?diag=토큰) 서버에서 받아 블러를 걷는다.
+ * 차트 캡처 → 서버에서 값 추출(이미지는 즉시 파기) → 현물/선물 자동 분류 → 확인 폼 → 무료 결과.
+ * - 올린 캡처에 레버리지·청산가·롱/숏이 보이면 선물, 아니면 현물로 폼을 맞춘다.
+ * - 현재가는 /api/market/quote 의 실시간 시세로 채우고, 사용자가 고친 값은 덮지 않는다.
+ * - 핵심포인트·관점 확인 순서도 본문은 서버가 로그인 세션에만 내려준다. 이 파일은 잠금 상태에서
+ *   더미 문구만 흐리게 보여 주고, 가입/로그인으로 돌아오면(?diag=토큰) 서버에서 받아 블러를 걷는다.
  */
 (function () {
   "use strict";
@@ -15,9 +17,14 @@
   };
   var HEADLINE_KEY = "claredex_pos_headline";
   var HEADLINE_SEEN = "claredex_pos_headline_seen";
-  var state = { variant: "", token: "", result: null, prefill: {}, consented: false, pendingFile: null };
+  var state = {
+    variant: "", token: "", result: null, prefill: {}, consented: false, pendingFile: null,
+    market: "futures", currentTouched: false, currentAuto: false, quoteSeq: 0, quote: null,
+    quoteTimer: null, thumbUrl: ""
+  };
 
   function $(sel) { return document.querySelector(sel); }
+  function $$(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
   function track(name, title) {
     try {
       var T = window.ClareDEXTrack;
@@ -46,10 +53,25 @@
     var d = new Date(iso);
     if (isNaN(d.getTime())) return String(iso);
     try {
-      return new Intl.DateTimeFormat("ko-KR", {
+      var parts = new Intl.DateTimeFormat("ko-KR", {
         timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false
-      }).format(d) + " KST";
+      }).formatToParts(d);
+      var pick = function (type) {
+        for (var i = 0; i < parts.length; i += 1) { if (parts[i].type === type) return parts[i].value; }
+        return "";
+      };
+      return pick("month") + "/" + pick("day") + " " + pick("hour") + ":" + pick("minute") + " KST";
     } catch (e) { return String(iso); }
+  }
+  function fmtSize(bytes) {
+    var size = Number(bytes || 0);
+    if (size >= 1024 * 1024) return (size / (1024 * 1024)).toFixed(1) + "MB";
+    if (size >= 1024) return Math.round(size / 1024) + "KB";
+    return size + "B";
+  }
+  function rawValue(id) {
+    var el = $("#" + id);
+    return el ? String(el.value || "").trim() : "";
   }
 
   /* 헤드라인 A/B — 이 기기에서 한 번 고른 뒤 유지하고, 노출을 헤드라인 키로 남긴다. */
@@ -79,7 +101,8 @@
     var holder = $("#posCount");
     if (!holder) return;
     var span = holder.querySelector("[data-position-count]");
-    if (!span) { holder.hidden = true; return; }
+    var total = span ? Number(span.getAttribute("data-position-total") || 0) : 0;
+    if (!span || !(total >= 10)) { holder.hidden = true; return; }
     holder.hidden = false;
   }
 
@@ -90,14 +113,17 @@
     box.classList.toggle("is-error", !!bad);
   }
 
+  function submitBaseLabel() {
+    return state.market === "spot" ? "수익률·자리 확인" : "위험 숫자 확인";
+  }
+
   function busy(on, text) {
     var upload = $("#posStepUpload");
-    var form = $("#posForm");
     var submit = $("#posSubmit");
     if (text) msg(text);
     if (submit) {
       submit.disabled = !!on;
-      submit.textContent = on ? "계산 중…" : "위험 숫자 확인 →";
+      submit.innerHTML = on ? "계산 중…" : submitBaseLabel() + ' <span aria-hidden="true">→</span>';
     }
     if (upload) upload.classList.toggle("is-busy", !!on);
   }
@@ -106,6 +132,8 @@
     $("#posStepUpload").hidden = name !== "upload";
     $("#posForm").hidden = name !== "form";
     $("#posResult").hidden = name !== "result";
+    var bar = $("#posTypeBar");
+    if (bar) bar.hidden = name === "result";
   }
 
   function postJSON(url, payload) {
@@ -133,6 +161,11 @@
     });
   }
 
+  function consentChecked() {
+    var box = $("#posConsent");
+    return !!(box && box.checked);
+  }
+
   function ensureConsent() {
     var box = $("#posConsent");
     if (!box || !box.checked) {
@@ -142,6 +175,50 @@
     }
     state.consented = true;
     return true;
+  }
+
+  /* ------------------------------------------------------------ 업로드 완료 표시 */
+  function showUploadStatus(file) {
+    var box = $("#posUploadStatus");
+    var name = $("#posUploadFile");
+    var hint = $("#posUploadHint");
+    var thumb = $("#posUploadThumb");
+    if (!box) return;
+    if (name) name.textContent = (file.name || "차트 캡처") + " · " + fmtSize(file.size);
+    if (hint) {
+      hint.textContent = consentChecked()
+        ? "동의 확인됨 — 이 이미지로 바로 분석합니다"
+        : "아래 동의 체크박스를 누르면 바로 분석합니다";
+      hint.classList.toggle("is-wait", !consentChecked());
+    }
+    if (thumb && window.URL && URL.createObjectURL) {
+      try {
+        if (state.thumbUrl) URL.revokeObjectURL(state.thumbUrl);
+        state.thumbUrl = URL.createObjectURL(file);
+        thumb.src = state.thumbUrl;
+        thumb.hidden = false;
+      } catch (e) { thumb.hidden = true; }
+    }
+    box.hidden = false;
+    var main = $("#posDropMain");
+    if (main) main.textContent = "다른 이미지로 바꾸려면 누르세요";
+    var drop = $("#posDrop");
+    if (drop) drop.classList.add("has-file");
+  }
+
+  function clearUploadStatus() {
+    var box = $("#posUploadStatus");
+    if (box) box.hidden = true;
+    var thumb = $("#posUploadThumb");
+    if (thumb) { thumb.removeAttribute("src"); thumb.hidden = true; }
+    if (state.thumbUrl) {
+      try { URL.revokeObjectURL(state.thumbUrl); } catch (e) { /* noop */ }
+      state.thumbUrl = "";
+    }
+    var drop = $("#posDrop");
+    if (drop) drop.classList.remove("has-file");
+    var main = $("#posDropMain");
+    if (main) main.textContent = "눌러서 차트 캡처 올리기";
   }
 
   function handleFile(file) {
@@ -154,12 +231,12 @@
       msg("이미지는 8MB 이하만 올릴 수 있습니다.", true);
       return;
     }
-    /* 동의 전에 고른 이미지도 버리지 않는다 — 체크하는 순간 그 이미지로 바로 분석한다.
-       (모바일에서는 갤러리를 다시 여는 일이 번거롭다.) */
+    /* 고른 즉시 '업로드 완료'를 보여 준다 — 동의 전에도 파일을 버리지 않는다. */
+    state.pendingFile = file;
+    showUploadStatus(file);
     var box = $("#posConsent");
     if (box && !box.checked) {
-      state.pendingFile = file;
-      msg("고른 이미지는 그대로 두었습니다. 위 동의에 체크하면 바로 분석합니다.", true);
+      msg("이미지 업로드 완료 — 고른 이미지는 그대로 두었습니다. 아래 동의 체크박스를 누르면 바로 분석합니다.");
       box.focus();
       return;
     }
@@ -171,16 +248,26 @@
     if (!ensureConsent()) return;
     track("position_start", state.variant);
     busy(true, "이미지를 읽는 중… (원본은 분석 직후 삭제됩니다)");
+    var hint = $("#posUploadHint");
+    if (hint) hint.textContent = "이미지를 읽고 있어요 — 원본은 곧 삭제됩니다";
     readFile(file).then(function (dataUrl) {
       return postJSON("/api/position/analyze", {
         consent: true, image: dataUrl, variant: state.variant
       });
     }).then(function (data) {
       busy(false, "");
+      state.pendingFile = null;
       if (data.need_manual) {
-        fillForm(data.extraction || {});
+        var fields = data.extraction || {};
+        fillForm(fields);
         showForm(data.vision || {});
         track("position_upload", state.variant);
+        if (data.ready) {
+          /* 레버리지·청산가·롱숏까지 읽혔으면 확인 버튼 없이 그대로 계산한다. */
+          autoSubmit();
+        } else if (hint) {
+          hint.textContent = "이미지 업로드 완료 — 읽지 못한 값만 채우면 됩니다";
+        }
       }
     }).catch(function (err) {
       busy(false, "");
@@ -188,11 +275,168 @@
     });
   }
 
+  /* ------------------------------------------------------------ 현물 / 선물 */
+  function setMarket(market, opts) {
+    opts = opts || {};
+    state.market = market === "spot" ? "spot" : "futures";
+    var form = $("#posForm");
+    if (form) form.setAttribute("data-market", state.market);
+    $$(".pos-type-btn").forEach(function (btn) {
+      var on = btn.getAttribute("data-market") === state.market;
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    $$(".pos-field[data-market]").forEach(function (el) {
+      var show = el.getAttribute("data-market") === state.market;
+      el.hidden = !show;
+      el.classList.toggle("is-off", !show);
+      Array.prototype.forEach.call(el.querySelectorAll("input, select"), function (input) {
+        input.disabled = !show;
+      });
+    });
+    var entryLabel = $("#posEntryLabel");
+    if (entryLabel) entryLabel.textContent = state.market === "spot" ? "매수 평균가" : "진입가";
+    var help = $("#posFormHelp");
+    if (help) {
+      help.textContent = state.market === "spot"
+        ? "평균단가와 현재가면 수익률과 24시간 밴드 안 위치를 계산합니다. 수량·투자금은 선택입니다. 현물은 레버리지 1.00배이고 청산이 없습니다."
+        : "청산가를 비우면 레버리지로 참고값을 계산합니다(수수료·유지증거금 제외). 비어 있는 칸은 계산에서 빠집니다.";
+    }
+    var typeHint = $("#posTypeHint");
+    if (typeHint) {
+      typeHint.textContent = state.market === "spot"
+        ? "현물 — 평균단가·현재가만 받습니다. 청산 위험 없음 · 레버리지 1.00배"
+        : "선물 — 롱/숏·레버리지·청산가로 청산 거리를 계산합니다.";
+    }
+    var submit = $("#posSubmit");
+    if (submit && !submit.disabled) {
+      submit.innerHTML = submitBaseLabel() + ' <span aria-hidden="true">→</span>';
+    }
+    var symbol = $("#posSymbol");
+    if (symbol && rawValue("posSymbol") && !opts.silent) scheduleQuote(true);
+  }
+
+  function bindTypeToggle() {
+    $$(".pos-type-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var next = btn.getAttribute("data-market");
+        if (next === state.market) return;
+        setMarket(next);
+        track("position_market_type", next);
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------ 현재가 자동 입력 */
+  function quoteDigits(price) {
+    var v = Math.abs(Number(price) || 0);
+    if (v >= 100) return 0;
+    if (v >= 1) return 2;
+    if (v >= 0.01) return 4;
+    return 6;
+  }
+
+  function quoteValue(price, currency) {
+    var digits = currency === "KRW" ? 0 : quoteDigits(price);
+    return String(Number(Number(price).toFixed(digits)));
+  }
+
+  function quoteText(data) {
+    var currency = data.currency === "KRW" ? "원" : " USDT";
+    var digits = data.currency === "KRW" ? 0 : quoteDigits(data.price);
+    var head = (data.converted ? "환산 " : "") + (data.source || "시세");
+    return head + " " + num(data.price, digits) + currency + " · " + kst(data.as_of) + " 자동 입력";
+  }
+
+  function showQuoteNote(text, bad) {
+    var note = $("#posCurrentNote");
+    var badge = $("#posAutoBadge");
+    var refresh = $("#posCurrentRefresh");
+    if (note) {
+      note.textContent = text || "";
+      note.hidden = !text;
+      note.classList.toggle("is-error", !!bad);
+    }
+    if (badge) badge.hidden = !!bad;
+    if (refresh) refresh.hidden = !bad;
+  }
+
+  function symbolForQuote() {
+    return rawValue("posSymbol").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+  }
+
+  function fetchQuote(force) {
+    var symbol = symbolForQuote();
+    if (!symbol) { showQuoteNote("", false); return Promise.resolve(null); }
+    if (!force && state.currentTouched) return Promise.resolve(null);
+    var exchange = rawValue("posExchange") || "기타";
+    var seq = ++state.quoteSeq;
+    var url = "/api/market/quote?symbol=" + encodeURIComponent(symbol) +
+      "&exchange=" + encodeURIComponent(exchange) + "&market_type=" + state.market;
+    return fetch(url, { cache: "no-store" })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (seq !== state.quoteSeq) return null;
+        if (!data || data.ok === false || data.price == null) {
+          if (!rawValue("posCurrent")) {
+            showQuoteNote((data && data.message) || "시세를 확인하지 못했습니다. 직접 입력해 주세요.", true);
+          }
+          return null;
+        }
+        state.quote = data;
+        var field = $("#posCurrent");
+        if (field && (force || !state.currentTouched)) {
+          field.value = quoteValue(data.price, data.currency);
+          state.currentAuto = true;
+          state.currentTouched = false;
+        }
+        showQuoteNote(quoteText(data), false);
+        return data;
+      })
+      .catch(function () {
+        if (seq === state.quoteSeq && !rawValue("posCurrent")) {
+          showQuoteNote("시세를 확인하지 못했습니다. 직접 입력해 주세요.", true);
+        }
+        return null;
+      });
+  }
+
+  function scheduleQuote(force) {
+    if (state.quoteTimer) clearTimeout(state.quoteTimer);
+    state.quoteTimer = setTimeout(function () { fetchQuote(!!force); }, force ? 80 : 420);
+  }
+
+  function bindCurrentPrice() {
+    var field = $("#posCurrent");
+    if (field) field.addEventListener("input", function () {
+      state.currentTouched = true;
+      state.currentAuto = false;
+      showQuoteNote("직접 입력한 값을 씁니다 — 시세로 되돌리려면 아래 버튼", true);
+    });
+    var refresh = $("#posCurrentRefresh");
+    if (refresh) refresh.addEventListener("click", function () {
+      state.currentTouched = false;
+      fetchQuote(true);
+    });
+    var symbol = $("#posSymbol");
+    if (symbol) {
+      symbol.addEventListener("input", function () { scheduleQuote(true); });
+      symbol.addEventListener("change", function () { scheduleQuote(true); });
+    }
+    var exchange = $("#posExchange");
+    if (exchange) exchange.addEventListener("change", function () { scheduleQuote(true); });
+  }
+
+  /* ------------------------------------------------------------ 폼 */
   function fillForm(fields) {
     state.prefill = fields || {};
-    var map = { posExchange: "exchange", posSymbol: "symbol", posSide: "side",
+    if (fields && fields.market_type) setMarket(fields.market_type, { silent: true });
+    var map = {
+      posExchange: "exchange", posSymbol: "symbol", posSide: "side",
       posLeverage: "leverage", posEntry: "entry", posCurrent: "current",
-      posMargin: "margin", posPnl: "pnl", posLiq: "liq" };
+      posMargin: "margin", posPnl: "pnl", posLiq: "liq",
+      posSize: "size", posInvested: "invested"
+    };
     Object.keys(map).forEach(function (id) {
       var el = $("#" + id);
       if (!el) return;
@@ -200,17 +444,26 @@
       if (value === undefined || value === null) return;
       el.value = String(value);
     });
+    if (fields && fields.current != null) {
+      state.currentTouched = true;
+      state.currentAuto = false;
+      showQuoteNote("차트에서 읽은 값 — 실시간 시세로 바꿉니다", false);
+    }
     if (!fields.symbol) { var symbol = $("#posSymbol"); if (symbol) symbol.focus(); }
   }
 
-  function showForm(vision) {
+  function showForm(vision, manualMode) {
     setStep("form");
+    var heading = $("#posFormTitle");
+    if (heading) heading.textContent = manualMode
+      ? "포지션 값을 입력해 주세요"
+      : "읽은 값이 맞는지 확인해 주세요";
     var note = $("#posFormNote");
     if (note) {
       if (vision && vision.available && vision.error) {
         note.textContent = "자동 추출이 일부만 되었습니다. 값을 확인하고 고쳐 주세요. 이미지는 이미 삭제되었습니다.";
-      } else if (vision && vision.available === false) {
-        note.textContent = "자동 추출을 사용할 수 없어 직접 입력합니다. 이미지는 처리 후 즉시 삭제되었습니다.";
+      } else if (manualMode || (vision && vision.available === false)) {
+        note.textContent = "직접 입력합니다. 이미지는 처리 후 즉시 삭제되었습니다. 현재가는 시세가 자동으로 채웁니다.";
       } else {
         note.textContent = "읽은 값이 맞는지 확인해 주세요. 이미지는 처리 후 즉시 삭제되었습니다.";
       }
@@ -221,37 +474,56 @@
 
   function collectForm() {
     function value(id) {
-      var el = $("#" + id);
-      var raw = el ? String(el.value || "").trim().replace(/,/g, "") : "";
+      var raw = rawValue(id).replace(/,/g, "");
       return raw === "" ? null : raw;
     }
     return {
+      market_type: state.market,
       exchange: value("posExchange"), symbol: value("posSymbol"), side: value("posSide"),
       leverage: value("posLeverage"), entry: value("posEntry"), current: value("posCurrent"),
-      margin: value("posMargin"), pnl: value("posPnl"), liq: value("posLiq")
+      margin: value("posMargin"), pnl: value("posPnl"), liq: value("posLiq"),
+      size: value("posSize"), invested: value("posInvested")
     };
   }
 
-  function submitForm(e) {
-    if (e) e.preventDefault();
-    if (!state.consented && !ensureConsent()) return;
+  function submitManual(opts) {
+    opts = opts || {};
     var manual = collectForm();
+    var spot = state.market === "spot";
     if (!manual.symbol) { msg("종목을 입력해 주세요.", true); $("#posSymbol").focus(); return; }
     if (!manual.current) { msg("현재가를 입력해 주세요.", true); $("#posCurrent").focus(); return; }
-    if (!manual.leverage && !manual.margin) { msg("레버리지나 증거금 중 하나는 필요합니다.", true); $("#posLeverage").focus(); return; }
+    if (spot && !manual.entry) { msg("매수 평균가를 입력해 주세요.", true); $("#posEntry").focus(); return; }
+    if (!spot && !manual.leverage && !manual.margin) {
+      msg("레버리지나 증거금 중 하나는 필요합니다.", true); $("#posLeverage").focus(); return;
+    }
+    if (state.currentAuto) manual.auto_current = true;
     track("position_upload", state.variant);
-    busy(true, "시장 데이터와 견주는 중…");
+    busy(true, spot ? "평균단가와 지금 시세를 견주는 중…" : "시장 데이터와 견주는 중…");
     postJSON("/api/position/analyze", {
       consent: true, manual: manual, variant: state.variant
     }).then(function (data) {
       busy(false, "");
-      if (data.result) renderResult(data.result);
+      if (data.result) renderResult(data.result, { auto: !!opts.auto });
     }).catch(function (err) {
       busy(false, "");
       msg(err.message || "계산하지 못했습니다.", true);
     });
   }
 
+  function submitForm(e) {
+    if (e) e.preventDefault();
+    if (!state.consented && !ensureConsent()) return;
+    submitManual({});
+  }
+
+  function autoSubmit() {
+    /* 이미지에서 충분히 읽혔을 때 — 실시간 시세만 확인한 뒤 확인 버튼 없이 바로 계산한다. */
+    fetchQuote(true).catch(function () { return null; }).then(function () {
+      submitManual({ auto: true });
+    });
+  }
+
+  /* ------------------------------------------------------------ 결과 */
   function riskCell(label, value, note, tone) {
     return '<div class="pos-risk-cell' + (tone ? " is-" + tone : "") + '">' +
       '<span class="pos-risk-label">' + esc(label) + "</span>" +
@@ -260,7 +532,6 @@
   }
 
   function renderMarketMap(map) {
-    /* 무료 '내 포지션 기준 시장 지도' — 위험 숫자와 시장 표 사이에서 내 숫자로 연결한 3줄. */
     var box = $("#posMap");
     var list = $("#posMapLines");
     var foot = $("#posMapFoot");
@@ -284,7 +555,6 @@
   }
 
   function renderTeaser(locked) {
-    /* 잠금 위 예고 3줄 — 서버가 무료 숫자와 일정만으로 만든 문장. 본문은 오지 않는다. */
     var head = $("#posTeaserHead");
     var list = $("#posTeaserList");
     if (head && locked && locked.teaser_head) head.textContent = locked.teaser_head;
@@ -293,45 +563,88 @@
         return "<li>" + esc(line) + "</li>";
       }).join("");
     }
+    var unlock = $("#posUnlockCta");
+    if (unlock && locked && locked.cta) {
+      unlock.textContent = locked.cta + " →";
+    }
+    var note = $("#posUnlockNote");
+    if (note && locked && locked.cta_note) note.textContent = locked.cta_note;
   }
 
-  function renderResult(result) {
+  function renderResult(result, opts) {
+    opts = opts || {};
     state.result = result;
     state.token = result.diag_id || "";
     setStep("result");
     var position = result.position || {};
     var risk = result.risk || {};
+    var spot = (position.market_type || "futures") === "spot";
     var currency = position.currency === "USDT" ? " USDT" : "원";
     var sideLabel = position.side_label || (position.side === "short" ? "숏" : "롱");
+    var marketText = spot ? "현물" : "선물 " + sideLabel;
     var title = $("#posResultTitle");
-    if (title) title.textContent = (position.symbol || "") + " " + sideLabel + " 포지션 · 위험 숫자";
+    if (title) {
+      title.textContent = spot
+        ? (position.symbol || "") + " 현물 · 수익률과 지금 자리"
+        : (position.symbol || "") + " 선물 " + sideLabel + " · 위험 숫자";
+    }
     var kicker = $("#posResultKicker");
-    if (kicker) kicker.textContent = "시장관점 진단 · " + (position.exchange || "거래소 미입력");
+    if (kicker) kicker.textContent = (spot ? "현물 진단" : "선물 진단") + " · " + (position.exchange || "거래소 미입력");
     var meta = $("#posResultMeta");
     if (meta) {
       var bits = [];
       if (position.current != null) bits.push("현재가 " + num(position.current, 0) + currency + " (" + (position.current_source || "입력") + ")");
-      if (position.liq != null) bits.push("청산가 " + num(position.liq, 0) + currency + " (" + (position.liq_source || "입력") + ")");
+      if (spot && position.entry != null) bits.push("평균단가 " + num(position.entry, 0) + currency);
+      if (!spot && position.liq != null) bits.push("청산가 " + num(position.liq, 0) + currency + " (" + (position.liq_source || "입력") + ")");
       bits.push("기준 확인 " + kst(result.created_at));
       meta.textContent = bits.join(" · ");
+    }
+    var autoDone = $("#posAutoDone");
+    if (autoDone) {
+      if (opts.auto) {
+        autoDone.hidden = false;
+        autoDone.innerHTML = '<span class="pos-auto-tag">차트에서 바로</span> 올린 캡처에서 읽은 값으로 바로 계산했습니다.' +
+          ' <button class="pos-auto-edit" id="posEditValues" type="button">값 수정</button>';
+        var edit = $("#posEditValues");
+        if (edit) edit.addEventListener("click", function () { setStep("form"); });
+      } else {
+        autoDone.hidden = true;
+        autoDone.innerHTML = "";
+      }
     }
 
     var grid = $("#posRiskGrid");
     if (grid) {
-      var dist = risk.liq_distance_pct;
-      var move = position.side === "short" ? "상승" : "하락";
-      var cells = [
-        riskCell("청산가까지", dist == null ? "—" : Math.abs(dist).toFixed(2) + "%",
-          dist == null ? "청산가·진입가가 없어 계산하지 않았습니다" : move + " 시 청산가 도달", dist != null && Math.abs(dist) < 3 ? "warn" : ""),
-        riskCell("실효 레버리지", risk.effective_leverage == null ? "—" : risk.effective_leverage.toFixed(2) + "배",
-          risk.notional == null ? "" : "명목 " + num(risk.notional, 0) + currency),
-        riskCell("24시간 변동폭 대비", risk.liq_vs_range == null ? "—" : risk.liq_vs_range.toFixed(1) + "배",
-          risk.range_pct_24h == null ? "24시간 고가·저가 없음" : "24시간 변동폭 " + risk.range_pct_24h.toFixed(2) + "%"),
-        riskCell("미실현 손익률", risk.pnl_pct == null ? "—" : signed(risk.pnl_pct) + "%",
-          risk.pnl_source || "", risk.pnl_pct != null && risk.pnl_pct < 0 ? "down" : "")
-      ];
-      if (risk.liq_side_mismatch) {
-        cells.unshift(riskCell("확인 필요", "청산가 방향", "롱/숏과 청산가가 반대편입니다", "warn"));
+      var cells;
+      if (spot) {
+        var pnl = risk.pnl_pct;
+        var posPct = risk.range_position_pct;
+        var rng = risk.range_pct_24h;
+        cells = [
+          riskCell("평균단가 대비", pnl == null ? "—" : signed(pnl) + "%",
+            risk.evaluated_value == null ? (risk.pnl_source || "") : "평가금액 " + num(risk.evaluated_value, 0) + currency,
+            pnl != null && pnl < 0 ? "down" : ""),
+          riskCell("24시간 밴드 내", posPct == null ? "—" : Math.round(posPct) + "%",
+            rng == null ? "24시간 고가·저가 없음" : "오늘 변동폭 " + rng.toFixed(2) + "%"),
+          riskCell("실효 레버리지", "1.00배", "현물은 빌린 돈이 없습니다"),
+          riskCell("청산 위험", "없음", "현물은 강제청산이 없습니다")
+        ];
+      } else {
+        var dist = risk.liq_distance_pct;
+        var move = position.side === "short" ? "상승" : "하락";
+        cells = [
+          riskCell("청산가까지", dist == null ? "—" : Math.abs(dist).toFixed(2) + "%",
+            dist == null ? "청산가·진입가가 없어 계산하지 않았습니다" : move + " 시 청산가 도달", dist != null && Math.abs(dist) < 3 ? "warn" : ""),
+          riskCell("실효 레버리지", risk.effective_leverage == null ? "—" : risk.effective_leverage.toFixed(2) + "배",
+            risk.notional == null ? "" : "명목 " + num(risk.notional, 0) + currency),
+          riskCell("24시간 변동폭 대비", risk.liq_vs_range == null ? "—" : risk.liq_vs_range.toFixed(1) + "배",
+            risk.range_pct_24h == null ? "24시간 고가·저가 없음" : "24시간 변동폭 " + risk.range_pct_24h.toFixed(2) + "%"),
+          riskCell("미실현 손익률", risk.pnl_pct == null ? "—" : signed(risk.pnl_pct) + "%",
+            risk.pnl_source || "", risk.pnl_pct != null && risk.pnl_pct < 0 ? "down" : "")
+        ];
+        if (risk.liq_side_mismatch) {
+          cells.unshift(riskCell("확인 필요", "청산가 방향", "롱/숏과 청산가가 반대편입니다", "warn"));
+        }
       }
       grid.innerHTML = cells.join("");
     }
@@ -380,7 +693,7 @@
       alertCta.href = "signup.html?watch=" + encodeURIComponent(position.symbol) + "&cta_id=position_alert";
     }
     if (result.unlocked && result.checkpoints) {
-      renderCheckpoints(result.checkpoints, false);
+      renderCheckpoints(result.checkpoints, false, result.flowchart, spot);
     } else {
       renderTeaser(result.locked);
       var locked = $("#posLocked");
@@ -391,13 +704,14 @@
     track("position_result", state.variant);
   }
 
-  function renderCheckpoints(cps, animate) {
+  function renderCheckpoints(cps, animate, flowchart, spot) {
     var locked = $("#posLocked");
     var box = $("#posCheckpoints");
     if (!box) return;
     if (locked) locked.hidden = true;
     var parts = ['<div class="pos-cp-head"><span class="pos-lock-badge is-open">열림</span><h4>' +
-      esc(cps.title || "지금 이 포지션의 핵심포인트") + "</h4></div>"];
+      esc(cps.title || "지금 이 포지션의 핵심포인트") + "</h4>" +
+      (spot ? '<span class="pos-cp-market">현물</span>' : "") + "</div>"];
     (cps.scenarios || []).forEach(function (group) {
       parts.push('<section class="pos-cp-group"><h5>' + esc(group.label) + "</h5><ul>" +
         (group.lines || []).map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ul></section>");
@@ -413,6 +727,9 @@
       parts.push('<section class="pos-cp-group"><h5>다음 주요 일정 (KST)</h5><ul>' +
         cps.calendar.map(function (ev) { return "<li>" + esc(ev.line || "") + "</li>"; }).join("") + "</ul></section>");
     }
+    if (flowchart && (flowchart.steps || []).length) {
+      parts.push(renderFlowchart(flowchart));
+    }
     box.innerHTML = parts.join("");
     box.hidden = false;
     box.classList.toggle("is-revealed", !!animate);
@@ -421,15 +738,42 @@
     }
   }
 
+  function renderFlowchart(fc) {
+    var parts = ['<section class="pos-cp-flow"><div class="pos-flow-head">' +
+      '<span class="pos-flow-kicker">FLOWCHART</span>' +
+      "<h5>" + esc(fc.title || "관점 확인 순서도") + "</h5>" +
+      '<p class="pos-flow-sub">' + esc(fc.sub || "") + "</p></div><ol class=\"pos-flow-steps\">"];
+    (fc.steps || []).forEach(function (step) {
+      parts.push('<li class="pos-flow-step" data-step="' + esc(step.no) + '">' +
+        '<span class="pos-flow-no">' + esc(step.no) + "</span>" +
+        '<div class="pos-flow-body"><b>' + esc(step.label) + "</b>" +
+        "<p>" + esc(step.text) + "</p>");
+      if ((step.values || []).length) {
+        parts.push('<div class="pos-flow-values">' + step.values.map(function (v) {
+          return "<span>" + esc(v) + "</span>";
+        }).join("") + "</div>");
+      }
+      if ((step.branches || []).length) {
+        parts.push('<div class="pos-flow-branches">' + step.branches.map(function (b) {
+          return '<div class="pos-flow-branch is-' + esc(b.dir || "up") + '"><i>' + esc(b.label) + "</i><p>" + esc(b.text) + "</p></div>";
+        }).join("") + "</div>");
+      }
+      parts.push("</div></li>");
+    });
+    parts.push('</ol><p class="pos-flow-foot">' + esc(fc.foot || "") + "</p></section>");
+    return parts.join("");
+  }
+
   function unlockWithToken(token) {
     if (!token) return;
     fetch("/api/position/" + encodeURIComponent(token), { cache: "no-store" })
       .then(function (res) { return res.json(); })
       .then(function (data) {
         if (!data || data.ok === false) return;
-        renderResult(data);
+        renderResult(data, {});
         if (data.unlocked && data.checkpoints) {
-          renderCheckpoints(data.checkpoints, true);
+          renderCheckpoints(data.checkpoints, true, data.flowchart,
+            (data.position || {}).market_type === "spot");
           track("position_unlock", state.variant);
         } else if (!$("#posStepUpload").hidden) {
           setStep("result");
@@ -442,8 +786,13 @@
     state.result = null;
     state.prefill = {};
     state.pendingFile = null;
+    state.currentTouched = false;
+    state.currentAuto = false;
+    state.quote = null;
     setStep("upload");
     msg("");
+    clearUploadStatus();
+    showQuoteNote("", false);
     var form = $("#posForm");
     if (form) form.reset();
     var result = $("#posResult");
@@ -456,7 +805,7 @@
     if (!ensureConsent()) return;
     track("position_start", state.variant);
     setStep("form");
-    showForm({ available: false });
+    showForm({ available: false }, true);
     var symbol = $("#posSymbol");
     if (symbol) symbol.focus();
   }
@@ -465,7 +814,10 @@
     var drop = $("#posDrop");
     var file = $("#posFile");
     if (!drop || !file) return;
-    drop.addEventListener("click", function () { file.click(); });
+    drop.addEventListener("click", function (e) {
+      if (e.target && e.target.closest && e.target.closest("#posUploadStatus")) return;
+      file.click();
+    });
     drop.addEventListener("keydown", function (e) {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); }
     });
@@ -482,9 +834,15 @@
     });
     var consent = $("#posConsent");
     if (consent) consent.addEventListener("change", function () {
+      var hint = $("#posUploadHint");
+      if (hint && state.pendingFile) {
+        hint.textContent = consent.checked
+          ? "동의 확인됨 — 이 이미지로 바로 분석합니다"
+          : "아래 동의 체크박스를 누르면 바로 분석합니다";
+        hint.classList.toggle("is-wait", !consent.checked);
+      }
       if (!consent.checked || !state.pendingFile) return;
       var pending = state.pendingFile;
-      state.pendingFile = null;
       analyzeFile(pending);
     });
     var manual = $("#posManualOpen");
@@ -520,6 +878,8 @@
       link.click();
       link.remove();
     });
+    bindTypeToggle();
+    bindCurrentPrice();
     document.addEventListener("claredex:member-login", function () {
       if (state.token) unlockWithToken(state.token);
     });
@@ -531,6 +891,7 @@
     showCount();
     bind();
     reset();
+    setMarket("futures", { silent: true });
     var token = "";
     try { token = new URLSearchParams(location.search).get("diag") || ""; } catch (e) { token = ""; }
     if (token) unlockWithToken(token);

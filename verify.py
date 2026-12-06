@@ -4558,14 +4558,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261206v67' in index_html and 'app.js?v=20261206v67' in index_html
-          and 'track.js?v=20261206v67' in index_html
-          and 'push.js?v=20261206v67' in index_html
-          and 'style.css?v=20261206v67' in signup_html
-          and 'track.js?v=20261206v67' in signup_html
-          and 'push.js?v=20261206v67' in signup_html
-          and 'admin.css?v=20261206v67' in admin_html_cache
-          and 'app.js?v=20261206v67' in admin_html_cache,
+    check('style.css?v=20261207v68' in index_html and 'app.js?v=20261207v68' in index_html
+          and 'track.js?v=20261207v68' in index_html
+          and 'push.js?v=20261207v68' in index_html
+          and 'style.css?v=20261207v68' in signup_html
+          and 'track.js?v=20261207v68' in signup_html
+          and 'push.js?v=20261207v68' in signup_html
+          and 'admin.css?v=20261207v68' in admin_html_cache
+          and 'app.js?v=20261207v68' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v61 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -4924,6 +4924,7 @@ def position_checks(port: int) -> None:
         )
     user_id = None
     token = ""
+    spot_token = ""
     try:
         ready = False
         for _ in range(60):
@@ -4952,6 +4953,27 @@ def position_checks(port: int) -> None:
         check('id="posMap"' in html and 'id="posMapLines"' in html
               and 'id="posTeaserList"' in html and "상승·하락·횡보 시나리오별" not in html,
               "포지션 진단: 무료 지도 자리·FOMO 예고 3줄 자리(엔진 문구 제거)")
+        check('id="posUploadStatus"' in html and "이미지 업로드 완료" in html
+              and 'id="posUploadFile"' in html and "아래 동의 체크박스를 누르면 바로 분석합니다" in html
+              and 'id="posTypeSpot"' in html and 'id="posTypeFutures"' in html
+              and 'id="posCurrentNote"' in html and 'data-market="spot"' in html
+              and html.find('id="posTypeBar"') < html.find('id="posDrop"')
+              and html.find('id="posTypeBar"') < html.find('id="posManualOpen"'),
+              "포지션 진단: 사진·직접 입력보다 먼저 현물/선물 선택 · 업로드 완료 배지 · 현재가 자동 표시 자리")
+        check('id="posLockedBody"' in html and html.count('<div class="pos-blur-node') >= 4
+              and "관점 확인 순서도 — 4단계" in html
+              and "휴대폰 인증(10초)으로 핵심포인트 · 순서도 열기" in html
+              and "signup.html?cta_id=position_unlock" in html,
+              "포지션 진단: 긴 모자이크 + 순서도 미리보기 + 휴대폰 OTP 가입 CTA")
+        status, _, raw = http(base + "/api/position/today")
+        info = json.loads(raw)
+        total_now = int(info.get("total") or 0)
+        check(status == 200 and info.get("min") == db.POSITION_COUNT_MIN
+              and "명이 진단받음" not in html
+              and (("건 진단 완료" in html) == (total_now >= db.POSITION_COUNT_MIN))
+              and (total_now < db.POSITION_COUNT_MIN or f"누적 {total_now:,}건 진단 완료" in html),
+              "포지션 진단: 누적 배지 — 실제 누적 10건 이상일 때만 표시(임의·가짜 숫자 없음)",
+              f"누적 {total_now}건 · min {info.get('min')}")
         track_src = (config.PUBLIC_DIR / "assets" / "track.js").read_text(encoding="utf-8")
         server_src = Path(__file__).with_name("server.py").read_text(encoding="utf-8")
         check("(diag|next)=[^&]*" in track_src and "[redacted]" in track_src
@@ -4984,6 +5006,35 @@ def position_checks(port: int) -> None:
               and all(len(str(line.get("text") or "")) > 20 for line in map_lines),
               "포지션 진단: 무료 '내 포지션 기준 시장 지도' 3줄이 결과에 포함",
               f"{len(map_lines)}줄 · {str((map_lines[0] if map_lines else {}).get('text'))[:42]}")
+
+        # 현물 — 레버리지·청산가 없이 1.00배·청산 위험 없음으로 계산한다.
+        spot_fields = {"exchange": "업비트", "symbol": "BTC", "market_type": "spot",
+                       "entry": 68000000, "current": 64000000, "size": 0.1}
+        status, _, raw = http(base + "/api/position/analyze", "POST",
+                              {"consent": True, "variant": "pos_head_a", "manual": spot_fields})
+        spot_data = json.loads(raw)
+        spot = spot_data.get("result") or {}
+        spot_token = str(spot.get("diag_id") or "")
+        spot_risk = spot.get("risk") or {}
+        check(status == 200 and (spot.get("position") or {}).get("market_label") == "현물"
+              and spot_risk.get("effective_leverage") == 1.0 and spot_risk.get("liq_distance_pct") is None
+              and spot_risk.get("pnl_pct") is not None and "flowchart" not in spot,
+              "포지션 진단: 현물 선택 — 1.00배·청산 없음·평균단가 대비 수익률 계산, 비로그인 순서도 0바이트",
+              f"수익률 {spot_risk.get('pnl_pct')}%" if spot_risk.get("pnl_pct") is not None else "")
+        check("checkpoints" not in spot and "scenarios" not in spot,
+              "포지션 진단: 현물에서도 비가입자 응답에 핵심포인트 본문 없음")
+
+        # 현재가 자동 입력 — 거래소 시세(막히면 시장 캐시 환산)를 내려준다.
+        quote_exchange = urllib.parse.quote("바이낸스")
+        status, _, raw = http(base + "/api/market/quote?symbol=BTC&exchange="
+                              + quote_exchange + "&market_type=futures")
+        quote = json.loads(raw)
+        check(status == 200 and quote.get("ok") in (True, False)
+              and quote.get("symbol") == "BTC" and quote.get("currency") in ("USDT", "KRW")
+              and (quote.get("ok") is False or float(quote.get("price") or 0) > 0),
+              "포지션 진단: 현재가 자동 입력용 시세 API(거래소 응답 또는 환산값)",
+              (f"{quote.get('source')} {quote.get('price')} {quote.get('currency')}" if quote.get("ok") else
+               str(quote.get("message"))[:40]))
         locked = result.get("locked") or {}
         teaser_lines = locked.get("teaser") or []
         check(len(teaser_lines) == 3 and "모르고 버티면" in str(locked.get("teaser_head")),
@@ -5019,9 +5070,11 @@ def position_checks(port: int) -> None:
         status, _, raw = http(base + f"/api/position/{token}", cookie=cookie)
         opened = json.loads(raw)
         check(status == 200 and cookie and opened.get("unlocked") is True
-              and (opened.get("checkpoints") or {}).get("scenarios"),
-              "포지션 진단: 로그인 세션에서만 체크포인트 본문을 내려준다",
-              f"시나리오 {(opened.get('checkpoints') or {}).get('scenarios') and len(opened['checkpoints']['scenarios']) or 0}개")
+              and (opened.get("checkpoints") or {}).get("scenarios")
+              and len((opened.get("flowchart") or {}).get("steps") or []) == 4,
+              "포지션 진단: 로그인 세션에서만 체크포인트·관점 확인 순서도 4단계를 내려준다",
+              f"시나리오 {(opened.get('checkpoints') or {}).get('scenarios') and len(opened['checkpoints']['scenarios']) or 0}개"
+              f" · 순서도 {len((opened.get('flowchart') or {}).get('steps') or [])}단계")
         status, _, raw = http(base + f"/api/position/{token}/unlock", "POST", {}, cookie=cookie)
         check(status == 200 and json.loads(raw).get("unlocked") is True,
               "포지션 진단: 복귀 해제 API(unlock)가 로그인에서만 동작")
@@ -5051,9 +5104,13 @@ def position_checks(port: int) -> None:
             if token:
                 conn.execute("DELETE FROM position_diags WHERE token = ?", (token,))
                 conn.execute("DELETE FROM visitor_events WHERE stage LIKE 'position_%'")
+            if spot_token:
+                conn.execute("DELETE FROM position_diags WHERE token = ?", (spot_token,))
             conn.commit()
         try:
             (config.PUBLIC_DIR / "images" / "position" / f"{token}.png").unlink(missing_ok=True)
+            if spot_token:
+                (config.PUBLIC_DIR / "images" / "position" / f"{spot_token}.png").unlink(missing_ok=True)
         except Exception:  # noqa: BLE001
             pass
 
