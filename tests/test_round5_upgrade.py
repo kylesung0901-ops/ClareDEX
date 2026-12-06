@@ -100,7 +100,7 @@ class ComplianceAndPrivacyTest(unittest.TestCase):
                                               None, built["events"])
         text = json.dumps(cps, ensure_ascii=False)
         self.assertEqual(position_diag.banned_hits(text), [])
-        self.assertIn("확인해야 할 체크포인트", cps["title"])
+        self.assertIn("핵심포인트", cps["title"])
         self.assertTrue(cps["scenarios"])
 
     def test_disclaimer_is_not_flagged(self) -> None:
@@ -113,7 +113,59 @@ class ComplianceAndPrivacyTest(unittest.TestCase):
         self.assertNotIn("checkpoints", public)
         blob = json.dumps(public, ensure_ascii=False)
         self.assertNotIn("청산가 방향", blob)
+        self.assertNotIn("scenarios", public)
         self.assertIn("무료 가입하면 바로 열립니다", public["locked"]["cta"])
+        self.assertIn("핵심포인트", public["locked"]["title"])
+
+    def test_market_map_links_position_to_market_in_three_lines(self) -> None:
+        built = position_diag.build_result(FIELDS, MARKET)
+        mp = position_diag.build_market_map(FIELDS, built["risk"], built["snap"])
+        self.assertIsNotNone(mp)
+        self.assertEqual(mp["title"], "내 포지션 기준 시장 지도")
+        self.assertEqual([line["no"] for line in mp["lines"]], ["01", "02", "03"])
+        joined = " ".join(line["text"] for line in mp["lines"])
+        self.assertIn("10.00배", joined)
+        self.assertIn("10.16%", joined)
+        self.assertIn("72%", joined)
+        self.assertIn("+4.00%", joined)
+        self.assertEqual(position_diag.banned_hits(json.dumps(mp, ensure_ascii=False)), [])
+
+    def test_market_map_falls_back_when_market_is_empty(self) -> None:
+        bare = {"exchange": "바이낸스", "symbol": "ETH", "side": "short", "entry": 3000.0,
+                "current": 3100.0, "leverage": 10.0, "margin": 1000.0}
+        built = position_diag.build_result(bare, {"items": [], "values": {}})
+        mp = position_diag.build_market_map(bare, built["risk"], built["snap"])
+        self.assertIsNotNone(mp)
+        self.assertGreaterEqual(len(mp["lines"]), 2)
+        labels = [line["label"] for line in mp["lines"]]
+        self.assertEqual(len(labels), len(set(labels)), "같은 줄이 두 번 들어가지 않는다")
+        too_thin = {"symbol": "XRP", "side": "long", "current": 100.0}
+        thin = position_diag.build_result(too_thin, {"items": [], "values": {}})
+        self.assertIsNone(position_diag.build_market_map(too_thin, thin["risk"], thin["snap"]))
+
+    def test_checkpoint_teaser_uses_free_numbers_not_body(self) -> None:
+        built = position_diag.build_result(FIELDS, MARKET)
+        post_events = [{"title": "BTC, 전일 종가 대비 -7.09% 급락", "verified_at": VERIFIED}]
+        teaser = position_diag.build_checkpoint_teaser(FIELDS, built["risk"], built["snap"], post_events)
+        self.assertEqual(len(teaser["lines"]), 3)
+        self.assertIn("모르고 버티면", teaser["head"])
+        joined = " ".join(teaser["lines"])
+        self.assertIn("72", joined)
+        self.assertIn("+4.00%", joined)
+        self.assertNotIn("BTC, 전일 종가", joined, "같은 종목 글 제목을 일정으로 쓰지 않는다")
+        self.assertNotIn("청산 거리는", joined)
+        self.assertEqual(position_diag.banned_hits(joined + teaser["head"]), [])
+
+    def test_public_result_carries_map_and_teaser_without_body(self) -> None:
+        built = position_diag.build_result(FIELDS, MARKET)
+        public = position_diag.public_result("token_abcdefghijklmnop", FIELDS, built["risk"],
+                                             built["snap"], None, built["events"], VERIFIED, "manual")
+        self.assertIsNotNone(public["market_map"])
+        self.assertEqual(len(public["locked"]["teaser"]), 3)
+        blob = json.dumps(public, ensure_ascii=False)
+        self.assertNotIn("청산 거리는", blob)
+        self.assertNotIn("과거 사례이며 미래를 예측하지 않습니다", blob)
+        self.assertEqual(position_diag.banned_hits(blob), [])
 
     def test_clean_extraction_drops_identity_fields(self) -> None:
         fields, masked = position_diag.clean_extraction({

@@ -4558,14 +4558,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261206v65' in index_html and 'app.js?v=20261206v65' in index_html
-          and 'track.js?v=20261206v65' in index_html
-          and 'push.js?v=20261206v65' in index_html
-          and 'style.css?v=20261206v65' in signup_html
-          and 'track.js?v=20261206v65' in signup_html
-          and 'push.js?v=20261206v65' in signup_html
-          and 'admin.css?v=20261206v65' in admin_html_cache
-          and 'app.js?v=20261206v65' in admin_html_cache,
+    check('style.css?v=20261206v66' in index_html and 'app.js?v=20261206v66' in index_html
+          and 'track.js?v=20261206v66' in index_html
+          and 'push.js?v=20261206v66' in index_html
+          and 'style.css?v=20261206v66' in signup_html
+          and 'track.js?v=20261206v66' in signup_html
+          and 'push.js?v=20261206v66' in signup_html
+          and 'admin.css?v=20261206v66' in admin_html_cache
+          and 'app.js?v=20261206v66' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v61 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -4945,6 +4945,9 @@ def position_checks(port: int) -> None:
         check('accept="image/jpeg,image/png,image/webp"' in html and 'capture="environment"' in html
               and "8MB" in html and 'id="posConsent"' in html and "즉시 삭제" in html,
               "포지션 진단: 드래그·촬영 업로드 · 8MB · 동의 체크 · 즉시 파기 안내")
+        check('id="posMap"' in html and 'id="posMapLines"' in html
+              and 'id="posTeaserList"' in html and "상승·하락·횡보 시나리오별" not in html,
+              "포지션 진단: 무료 지도 자리·FOMO 예고 3줄 자리(엔진 문구 제거)")
         track_src = (config.PUBLIC_DIR / "assets" / "track.js").read_text(encoding="utf-8")
         server_src = Path(__file__).with_name("server.py").read_text(encoding="utf-8")
         check("(diag|next)=[^&]*" in track_src and "[redacted]" in track_src
@@ -4970,15 +4973,28 @@ def position_checks(port: int) -> None:
         public_blob = json.dumps(result, ensure_ascii=False)
         check("checkpoints" not in result and "scenarios" not in result
               and "청산가 방향" not in public_blob and "청산 거리는" not in public_blob,
-              "포지션 진단: 비가입자 응답에 체크포인트 본문 없음(더미 블러만)")
+              "포지션 진단: 비가입자 응답에 핵심포인트 본문 없음(더미 블러만)")
+        market_map = result.get("market_map") or {}
+        map_lines = market_map.get("lines") or []
+        check(len(map_lines) == 3 and market_map.get("title") == "내 포지션 기준 시장 지도"
+              and all(len(str(line.get("text") or "")) > 20 for line in map_lines),
+              "포지션 진단: 무료 '내 포지션 기준 시장 지도' 3줄이 결과에 포함",
+              f"{len(map_lines)}줄 · {str((map_lines[0] if map_lines else {}).get('text'))[:42]}")
+        locked = result.get("locked") or {}
+        teaser_lines = locked.get("teaser") or []
+        check(len(teaser_lines) == 3 and "모르고 버티면" in str(locked.get("teaser_head")),
+              "포지션 진단: 잠금 위 FOMO 예고 3줄(무료 숫자 인용)",
+              f"{len(teaser_lines)}줄 · {str(teaser_lines[0])[:42] if teaser_lines else ''}")
 
         status, _, raw = http(base + f"/api/position/{token}")
         again = json.loads(raw)
         check(status == 200 and again.get("unlocked") is False
-              and "checkpoints" not in again,
-              "포지션 진단: 비로그인 GET 에도 체크포인트 본문 없음")
-        check("체크포인트" in again.get("locked", {}).get("title", ""),
-              "포지션 진단: 잠금 제목만 내려보내고 내용은 가린다")
+              and "checkpoints" not in again
+              and bool((again.get("market_map") or {}).get("lines")),
+              "포지션 진단: 비로그인 GET 에도 본문 없고 무료 지도는 그대로")
+        check("핵심포인트" in again.get("locked", {}).get("title", "")
+              and "핵심포인트" in html,
+              "포지션 진단: 잠금 제목이 '핵심포인트'이고 내용은 가린다")
 
         status, headers, raw = http(base + f"/api/position/card/{token}.png")
         check(status == 200 and headers.get("Content-Type", "").startswith("image/png")

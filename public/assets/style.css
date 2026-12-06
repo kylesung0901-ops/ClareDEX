@@ -3569,8 +3569,32 @@ h1, h2, h3 { font-weight: 800; }
 .pos-risk-value { font-size: 22px; letter-spacing: -0.03em; color: var(--ink); line-height: 1.25; }
 .pos-risk-note { font-size: 10.5px; color: var(--faint); line-height: 1.45; }
 
-.pos-market { margin-top: 16px; }
-.pos-market-head {
+/* 내 포지션 기준 시장 지도 — 위험 숫자와 시장 표를 이어 주는 무료 3줄 */
+.pos-map {
+  margin-top: 13px; padding: 13px 15px 11px; border: 1px solid var(--gold-hairline);
+  border-radius: var(--radius); background: linear-gradient(180deg, #fffdf6, #faf5e8);
+}
+.pos-map-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.pos-map-badge {
+  padding: 3px 9px; border-radius: 999px; background: var(--gold-deep); color: #fff;
+  font-size: 11px; font-weight: 700; letter-spacing: -.01em;
+}
+.pos-map-note { font-size: 10px; color: var(--faint); }
+.pos-map-lines { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.pos-map-lines li { display: flex; gap: 9px; padding: 8px 0; border-top: 1px solid rgba(160, 120, 48, .16); }
+.pos-map-lines li:first-child { border-top: 0; }
+.pos-map-no {
+  flex: none; padding-top: 2px; font-family: var(--mono); font-size: 10px; font-weight: 700;
+  color: var(--gold-deep); letter-spacing: .02em;
+}
+.pos-map-text { font-size: 12.8px; line-height: 1.62; color: var(--ink-2); }
+.pos-map-text b {
+  display: block; margin-bottom: 1px; font-size: 10.8px; font-weight: 700;
+  color: var(--muted); letter-spacing: .01em;
+}
+.pos-map-foot { margin: 7px 0 0; font-size: 10px; color: var(--faint); line-height: 1.5; }
+
+.pos-market { margin-top: 16px; }.pos-market-head {
   display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
   margin: 0 0 8px; font-size: 12px; font-weight: 700; color: var(--ink-2);
 }
@@ -3608,6 +3632,11 @@ h1, h2, h3 { font-weight: 800; }
 }
 .pos-locked-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .pos-locked-head h4 { margin: 0; font-size: 15px; letter-spacing: -0.02em; }
+.pos-locked-head h4 em {
+  font-style: normal; color: var(--ruby-ink);
+  background: linear-gradient(transparent 62%, rgba(220, 38, 38, .16) 62%);
+  padding: 0 1px;
+}
 .pos-lock-badge {
   padding: 2px 8px; border-radius: 999px; background: var(--gold-deep); color: #fff;
   font-size: 9.5px; font-weight: 700; letter-spacing: .02em;
@@ -3625,6 +3654,25 @@ h1, h2, h3 { font-weight: 800; }
   text-align: center;
 }
 .pos-locked-cover p { margin: 0 auto 11px; max-width: 460px; font-size: 12.5px; line-height: 1.6; color: var(--body); }
+.pos-locked-cover .pos-teaser-head {
+  margin: 0 auto 10px; max-width: 470px; font-size: 13.5px; font-weight: 700;
+  line-height: 1.55; color: var(--ink); letter-spacing: -.02em;
+}
+.pos-teaser-list {
+  display: flex; flex-direction: column; gap: 6px; max-width: 470px; margin: 0 auto 13px;
+  padding: 0; list-style: none; text-align: left; counter-reset: posTeaser;
+}
+.pos-teaser-list li {
+  position: relative; padding: 7px 10px 7px 33px; border: 1px solid rgba(160, 120, 48, .24);
+  border-radius: 9px; background: rgba(255, 255, 255, .8);
+  font-size: 12px; line-height: 1.52; color: var(--ink-2);
+}
+.pos-teaser-list li::before {
+  counter-increment: posTeaser; content: counter(posTeaser);
+  position: absolute; left: 9px; top: 8px; width: 17px; height: 17px; border-radius: 50%;
+  background: var(--gold-deep); color: #fff; font-size: 10px; font-weight: 700;
+  line-height: 17px; text-align: center;
+}
 .pos-locked-cover .btn { display: inline-flex; }
 .pos-login {
   display: block; margin: 9px auto 0; border: 0; background: none; color: var(--muted);
@@ -3667,6 +3715,10 @@ h1, h2, h3 { font-weight: 800; }
   .pos-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pos-risk-grid { gap: 7px; }
   .pos-risk-value { font-size: 19px; }
+  .pos-map { padding: 12px 12px 10px; }
+  .pos-map-text { font-size: 12.2px; }
+  .pos-teaser-list li { font-size: 11.6px; padding: 7px 9px 7px 31px; }
+  .pos-locked-cover .pos-teaser-head { font-size: 12.8px; }
   .pos-market-value { font-size: 12px; }
   .pos-market-row { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
   .pos-actions .btn { flex: 1 1 100%; }
