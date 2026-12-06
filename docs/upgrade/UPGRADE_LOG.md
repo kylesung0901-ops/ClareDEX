@@ -488,3 +488,48 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#80](https://github.com/kylesung0901-ops/ClareDEX/pull/80) → `live-prod-snapshot` 머지 커밋 **`fe17283`** (2026-12-06 23:58 KST).
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 폰에서 업로드 박스를 누르면 **갤러리 · 파일 · 카메라** 선택창이 뜨고, 스크린샷을 고르면 동의 체크 후 바로 분석돼야 한다. 라이브 확인 값: `assets/position.js?v=20261206v67`.
+
+## 포지션 진단 현물/선물 · 자동시세 · 관점 확인 순서도 · 2026-12-07 00:45 KST — PR [#81](https://github.com/kylesung0901-ops/ClareDEX/pull/81)
+
+### 0. 배경 — 사용자가 보낸 모바일 캡처 3장과 지시
+2026-12-07 00:09, 갤럭시 캡처 3장(`attachments/2026-12-07/IMG_20261207_000934_927` · `000934_943` · `000935_228`)과 함께 즉시 구현 지시. 원문 요지: "이미지 업로드 했으면, 이미지 업로드 완료라고 표시를 해줘 … 현재가격은 시세를 알잖아 … 현물이면 레버리지를 물어볼필요가 없고 선물이면 레버리지만 물어보면 되지 현물 선물 로도 분류해서 클릭해서 결과값 나오게 해 줘 … 가입안한사람들은 핵심 포인트를 그 내용을 더 잘 만들어서 내용을 더 길게해서 모자이크 처리해주고 순서도 … 그것도 궁금하게 만들게 모자이크 처리 … 중요한것은 인증번호 받아서 핸드폰번호로 가입하게 만드는게 그게 가장 중요해 소구점=결핍 포인트".
+추가 지시: ① 올린 사진이 선물(레버리지·롱숏·청산가)이면 자동으로 선물로 분류해 그대로 동작 ② 현물/선물 토글은 사진 업로드·직접 입력보다 먼저 ③ 진단 카운터는 "실제 누적 합계, 10건 이상일 때만" (3안) — **가짜·랜덤 숫자 금지**.
+
+### 1. 변경 내용
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 업로드 완료 | `index.html` `#posUploadStatus` · `position.js` `showUploadStatus` · `style.css` | 파일 선택 즉시 드롭존 안에 `✓ 이미지 업로드 완료` · 파일명 · 용량 · 썸네일. 동의 전 `아래 동의 체크박스를 누르면 바로 분석합니다`(빨간 굵게), 체크 후 `동의 확인됨 — 이 이미지로 바로 분석합니다`. 드롭존 `다른 이미지로 바꾸려면 누르세요` |
+| 현물/선물 토글 | `index.html` `#posTypeBar` · `position.js` `setMarket` · `style.css` | `.pos-card` 맨 위, 업로드 박스·`직접 입력` 버튼보다 앞. `선물(레버리지)`/`현물` · 결과 화면에서는 숨김 |
+| 현물 입력 | `index.html` `data-market="spot"`(보유 수량·투자금) · `position.js` | 현물이면 포지션·레버리지·청산가·증거금·미실현 손익 숨김(disabled). `진입가`→`매수 평균가`, 현재가·수량·투자금만. 제출 버튼 `수익률·자리 확인` |
+| 현물 계산 | `position_diag.compute_risk` | `market_type=spot`: 실효 레버리지 **1.00배**, `liq=None`, 청산 거리 없음, 수익률=(현재가−평균단가)/평균단가, 명목=수량×평단 또는 투자금, 평가금액=수량×현재가, `range_position_pct`(24h 밴드 내 위치) |
+| 현물 문장 | `_build_spot_market_map` · `_build_spot_checkpoints` · `build_checkpoint_teaser`(현물 분기) | 청산 대신 ① 오늘 범위 안 자리 ② 평균단가 대비 ③ 김프·선물 수급(참고). 체크리스트 `평균단가 출처 · 수수료·거래세 · 밴드 위치 · 김프` |
+| 사진 자동 분류 | `VISION_PROMPT` · `clean_extraction` · `normalize_market_type` | 프롬프트에 `market_type`(spot/futures) + 판단 근거(레버리지>1·롱숏·Liq. Price·Futures/Perp/Cross/Isolated → futures). 현물이면 읽힌 레버리지·청산가·롱숏·증거금은 버림 |
+| 즉시 계산 | `position_diag.ready_for_analysis` · `missing_fields` · `server._handle_position_analyze` · `position.js autoSubmit` | symbol·current + (선물: leverage|margin / 현물: entry)면 `ready=true` → 실시간 시세 확인 후 확인 버튼 없이 바로 분석. 결과 위 `차트에서 바로 — 값 수정` |
+| 현재가 자동 | **`GET /api/market/quote`(신규)** · `position_diag.quote_price` · `position.js fetchQuote` | 업비트/빗썸=KRW, 바이낸스/OKX/바이비트=USDT. 거래소 API 실패 시 순차 대체(OKX·Bybit·Binance.US), 그래도 실패하면 `/api/market` 캐시 환산(`converted` 표시). 5초 캐시 · 사용자가 고친 값은 덮지 않음 · `시세로 채우기` |
+| 순서도 | **`position_diag.build_flowchart`(신규)** · `server`(member 한정) · `position.js renderFlowchart` | 01 현재 위치·변동폭 → 02 수급·비용 → 03 다음 일정·지표 → 04 상승·하락 분기(포지션 방향에 맞춰 청산 거리 증감 정확 표기). 현물/선물 맞춤, 실제 값 인용, 금지어 필터 통과 |
+| 모자이크 확장 | `index.html #posLockedBody` · `.pos-blur-flow` · `style.css` | 더미 12블록(최대 470px)으로 확장. 하단에 4단계 순서도 미리보기(라벨·회색 자리표시)를 가입 후 열릴 구조로 노출 |
+| CTA | `public_result.locked.cta` · `index.html` `#posUnlockCta` | `휴대폰 인증(10초)으로 핵심포인트 · 순서도 열기 →` + `번호 + 인증번호 6자리면 끝 — 이메일·비밀번호 없이` (PR #74 OTP 가입) |
+| 누적 카운터 | `db.position_total_count` · `bump_position_total` · `server.build_home_preload` · `_ssr_position_count` · `/api/position/today` · `position.js showCount` | `site_settings.position_diag_total` 실제 +1(7일 행 삭제와 무관). **10건 미만 배지 숨김**, 10건 이상 `누적 N건 진단 완료`. 난수·가짜 증가 0 |
+| 공유 카드 | `render_share_card` | 배지 `BTC · 현물` / `BTC · 선물 롱` 구분. 현물은 청산가 대신 평균단가 대비·24h 변동폭·밴드 내 위치 |
+| 자산 버전 | HTML 6개 · `verify.py` · 테스트 3개 | `?v=20261206v67` → **`?v=20261207v68`** |
+| 테스트 | **`tests/test_pr81_position_spot_flow.py`(신규 33)** · `test_round5_upgrade`(2) · `test_position_upload_input`(1) | 시장 분류·현물 계산·현물 문장·순서도 4단계/분기/금지어·비로그인 0바이트·시세 캐시/환산/실패·누적 10건 기준·UI 계약 |
+
+### 2. 보안·준법 (기존 경계 유지)
+- 비가입자 응답에 `checkpoints`·`flowchart` **키 자체 없음**(0바이트) — 테스트·verify에서 두 시장 모두 확인. 로그인 세션에만 본문.
+- 순서도·현물 문장 전체 `ensure_compliant` 통과: 매수·매도·손절·물타기·확실·보장 0건. 분기 문장은 "상승/하락 시 청산 거리가 늘어나는/줄어드는 방향"으로만 서술.
+- 시세 API는 종목·거래소만 받고 개인정보를 저장하지 않는다(5초 캐시 키: 종목|거래소|시장).
+- 누적 카운터는 실제 저장 성공 횟수만. 테스트에서 "10건 미만 → 배지 없음 / 10건 → 누적 10건 / 행 삭제 후에도 12건 유지" 확인.
+- 이미지 원본 즉시 파기 · 계좌/UID/잔고 미저장 유지. PR #74 OTP 필수 가입·PR #70 연락처 표시 유지.
+
+### 3. 측정값
+| 항목 | 결과 |
+|---|---|
+| 회귀 | `pytest` **813 passed**(+33) · `verify.py` **768/768** |
+| 업로드 배지(실렌더) | `✓ 이미지 업로드 완료` · `v68-chart-sample.png · 11KB` · `아래 동의 체크박스를 누르면 바로 분석합니다` · 썸네일 표시 |
+| 토글 위치 | `#posTypeBar` 하단 ≤ `#posDrop` 상단 (사진·직접 입력보다 먼저) |
+| 현물 폼 자동 현재가 | 업비트 BTC `64,010,000원 · 12/07 00:31 KST 자동 입력` · `자동` 배지 · 제목 `포지션 값을 입력해 주세요` |
+| 현물 결과 | `BTC 현물 · 수익률과 지금 자리` · 평균단가 대비 `-8.71%` · 밴드 내 `82%` · 실효 레버리지 `1.00배` · 청산 위험 `없음` |
+| 잠금 화면 | 본문 높이 **470px** · 순서도 미리보기 4단계(가시) · CTA 2줄로 줄바꿈, 가로 넘침 **0px** |
+| 로그인 해제 | 순서도 `4단계` · 분기 `2개` · `BTC 선물 롱 · 지금 숫자로 만든 4단계` / 현물 `BTC 현물 · …` |
+| 누적 배지 | 로컬 실제 누적 5건 → **배지 숨김**(10건 미만). 테스트로 10건 표시·행 삭제 후 유지 확인 |
+| 화면 | `downloads/claredex-position-diag/v68-pc-upload-complete.png` · `v68-mobile-upload-complete.png` · `v68-pc-spot-form-autoprice.png` · `v68-pc-spot-result.png` · `v68-mobile-futures-locked-flowchart.png` · `v68-mobile-futures-result.png` · `v68-mobile-unlocked-flowchart.png` · `v68-mobile-unlocked-spot-flowchart.png` · `v68-pc-unlocked-flowchart.png` |
