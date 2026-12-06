@@ -2175,6 +2175,8 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
                 shock_signals = shock_signals + fng_exit_signals(market_payload)
                 kept, skipped = filter_shock_signals(conn, shock_signals)
                 day = config.now_kst().date().isoformat()
+                applied: list[str] = []      # 새로 만든 글
+                upgraded: list[str] = []     # 단계가 올라 기존 글을 갱신한 것
                 for signal in kept:
                     rule = signal.get("rule") or {}
                     if rule.get("kind") == "price":
@@ -2210,6 +2212,7 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
                                 tags=post["tags"], source_url=post.get("source_url"),
                                 published_at=post.get("published_at"))
                             refresh_share_card(conn, int(existing["id"]))
+                            upgraded.append(f"{rule.get('id')}(±{old_stage}→±{stage})")
                             log(f"[급변 속보] #{existing['id']} 단계 갱신 ±{old_stage}% → ±{stage}%")
                             continue
                         signal["history"] = coin_history(symbol, stage, rise=observed > 0)
@@ -2220,13 +2223,16 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
                         except Exception as exc:  # noqa: BLE001
                             log(f"[공포탐욕] 구간 통계 실패: {exc}")
                     posts.append(content.market_shock_post(signal, verified_at))
+                    applied.append(str(rule.get("id") or ""))
+                done = ", ".join(filter(None, [", ".join(applied),
+                                               ("갱신 " + ", ".join(upgraded)) if upgraded else ""]))
                 source_status["shock"] = (
-                    "ok (" + ", ".join(s["rule"]["id"] for s in kept) + ")"
-                    if kept else (f"none ({skipped})" if skipped else "none")
+                    f"ok ({done})" if done else (f"none ({skipped})" if skipped else "none")
                 )
-                if kept:
+                if applied:
                     log("[급변 속보] " + ", ".join(
-                        f"{s['rule']['id']}={s['observed']:+.2f}" for s in kept))
+                        f"{s['rule']['id']}={s['observed']:+.2f}" for s in kept
+                        if s["rule"]["id"] in applied))
                 if skipped:
                     log(f"[급변 속보] 건너뜀 — {skipped}")
             except Exception as exc:  # noqa: BLE001

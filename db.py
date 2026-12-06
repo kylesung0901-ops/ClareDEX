@@ -4582,15 +4582,36 @@ def find_post_by_event(conn: sqlite3.Connection, event_id: str) -> dict[str, Any
     return row_to_post(row) if row else None
 
 
+SHOCK_MARKER_PREFIX = "claredex-shock-"
+# 급변 글 주소 뒤에 붙는 키는 규칙 id(btc_surge·btc_drop)로 만들어지고,
+# 갱신 확인 코드는 방향 이름(rise·drop)을 썼다. 그래서 '상승' 단계 글은 영영 찾지 못해
+# 새 글을 만들려다 같은 source_hash 로 중복 처리되고, 화면에는 옛 % 글이 남았다(4회차).
+SHOCK_UP_SUFFIXES = ("surge", "rise", "up")
+SHOCK_DOWN_SUFFIXES = ("drop", "fall", "down")
+
+
 def find_shock_post(conn: sqlite3.Connection, day: str, symbol: str,
                     direction: str) -> dict[str, Any] | None:
-    """같은 날·같은 자산·같은 방향의 급변 글 — 단계가 올라가면 새 글 대신 이 글을 갱신한다."""
-    marker = f"claredex-shock-{day}-{symbol.lower()}_{direction}"
-    row = conn.execute(
+    """같은 날·같은 자산·같은 방향의 급변 글 — 단계가 올라가면 새 글 대신 이 글을 갱신한다.
+
+    방향 표기(rise/surge, drop/fall)가 섞여도 같은 방향으로 본다.
+    """
+    base = f"{SHOCK_MARKER_PREFIX}{day}-{symbol.lower()}_"
+    rows = conn.execute(
         "SELECT * FROM posts WHERE category = 'coin' AND source_url LIKE ?"
-        " ORDER BY id DESC LIMIT 1", (f"%{marker}%",)
-    ).fetchone()
-    return row_to_post(row) if row else None
+        " ORDER BY id DESC LIMIT 20", (f"%{base}%",)
+    ).fetchall()
+    if not rows:
+        return None
+    want_up = str(direction or "").lower() in SHOCK_UP_SUFFIXES
+    for row in rows:
+        url = str(row["source_url"] or "")
+        suffix = url.split(base, 1)[1].lower() if base in url else ""
+        if want_up and suffix.startswith(SHOCK_UP_SUFFIXES):
+            return row_to_post(row)
+        if not want_up and suffix.startswith(SHOCK_DOWN_SUFFIXES):
+            return row_to_post(row)
+    return None
 
 
 def update_shock_post(conn: sqlite3.Connection, post_id: int, *, title: str, conclusion: str,
