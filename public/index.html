@@ -33,12 +33,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261206v64">
-<script src="assets/track.js?v=20261206v64" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261206v65">
+<script src="assets/track.js?v=20261206v65" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261206v64" defer></script>
+<script src="assets/push.js?v=20261206v65" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
-<script src="assets/app.js?v=20261206v64" defer></script>
+<script src="assets/app.js?v=20261206v65" defer></script>
+<script src="assets/position.js?v=20261206v65" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -110,11 +111,11 @@
 
   <!-- 히어로 — 왼쪽: 3초 가치 제안 + CTA 2개 / 오른쪽: 오늘 실제 알림 1개 (PR #51)
        고객지원·Pro 대기는 가입 안내(하단)로 내려 히어로의 버튼 더미를 걷어냈다.
-       제목은 3줄 고정(PR #69) — 줄마다 hero-line span, 어드민에서 줄바꿈(\n)으로 고친다. -->
+       제목은 2줄 고정(5회차) — 줄마다 hero-line span, 어드민에서 줄바꿈(\n)으로 고친다. -->
   <section class="hero" aria-labelledby="heroTitle">
     <div class="hero-copy">
       <span class="eyebrow">OFFICIAL BREAKING · KST</span>
-      <h1 id="heroTitle"><!--ssr:hero-main--><span class="hero-line">뉴스는 '공시했다'에서 끝납니다.</span><span class="hero-line">클레어덱스는 매출 대비 몇%, 희석 몇%,</span><span class="hero-line">과거엔 어땠는지까지.</span><!--/ssr:hero-main--></h1>
+      <h1 id="heroTitle"><!--ssr:hero-main--><span class="hero-line">남들이 기사로 읽을 때 이미 늦습니다.</span><span class="hero-line">원문 숫자와 내 종목 연결까지, 단 3초.</span><!--/ssr:hero-main--></h1>
       <p class="hero-sub"><!--ssr:hero-sub-->공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음.<!--/ssr:hero-sub--></p>
 
       <div class="hero-cta" id="heroCta" role="group" aria-label="시작하기">
@@ -153,6 +154,108 @@
       <a class="btn btn-gold btn-block aha-cta" id="ahaCta" href="signup.html?from=hero-aha&amp;cta_id=hero_aha" data-cta="hero_aha">내 폰으로 바로 받기 →</a>
       <p class="aha-fine">오늘 확인된 S등급이 있으면 실제 속보로, 없으면 [예시]로 보여 드립니다.</p>
     </section>
+  </section>
+
+  <!-- 5회차: 내 포지션 시장관점 진단 — 차트 캡처 한 장 → 시장 지표와 견준 위험 숫자. 가입 전에는 체크포인트 본문을 서버에서 보내지 않는다. -->
+  <section class="position" id="positionDiag" aria-labelledby="posTitle">
+    <div class="pos-head">
+      <p class="section-label">내 포지션 · 시장관점 진단</p>
+      <h2 class="pos-title" id="posTitle" data-pos-variant="pos_head_a">방금 그 급락, 내 포지션은 지금 어디에 서 있을까?</h2>
+      <p class="pos-sub">매수·매도 추천이 아닙니다. 지금 시장 상황과 내 포지션의 위험 숫자를 정확히 보여드립니다.</p>
+      <p class="pos-count" id="posCount" hidden><!--ssr:position-count--><!--/ssr:position-count--></p>
+    </div>
+
+    <div class="pos-card">
+      <div class="pos-step" id="posStepUpload">
+        <div class="pos-drop" id="posDrop" role="button" tabindex="0" aria-describedby="posDropHelp">
+          <input type="file" id="posFile" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+          <span class="pos-drop-badge">CHART CAPTURE</span>
+          <p class="pos-drop-main">차트 캡처를 끌어오거나 눌러서 올리기</p>
+          <p class="pos-drop-sub" id="posDropHelp">JPG · PNG · WEBP · 8MB 이하 · 휴대폰 촬영 가능</p>
+        </div>
+        <p class="pos-privacy">원본 이미지는 <b>분석 직후 즉시 삭제</b>합니다(보관 0초). 계좌번호·UID·잔고 총액·주문번호는 읽지 않고 저장하지 않습니다.</p>
+        <label class="pos-consent" for="posConsent">
+          <input type="checkbox" id="posConsent">
+          <span>이미지 처리와 즉시 파기 안내에 동의합니다. <b>(필수)</b></span>
+        </label>
+        <div class="pos-alt-row">
+          <button class="pos-alt" id="posManualOpen" type="button">이미지 없이 직접 입력 →</button>
+          <span class="pos-alt-note">거래소 화면의 숫자만 있으면 됩니다.</span>
+        </div>
+        <p class="pos-msg" id="posMsg" role="status"></p>
+      </div>
+
+      <form class="pos-form" id="posForm" hidden autocomplete="off">
+        <div class="pos-form-head">
+          <h3>읽은 값이 맞는지 확인해 주세요</h3>
+          <p id="posFormNote">자동으로 읽지 못한 값은 직접 입력해 주세요. 이미지는 이미 삭제되었습니다.</p>
+        </div>
+        <div class="pos-grid">
+          <label class="pos-field"><span>거래소</span>
+            <select id="posExchange">
+              <option value="업비트">업비트</option>
+              <option value="빗썸">빗썸</option>
+              <option value="바이낸스">바이낸스</option>
+              <option value="OKX">OKX</option>
+              <option value="바이비트">바이비트</option>
+              <option value="기타">기타</option>
+            </select>
+          </label>
+          <label class="pos-field"><span>종목</span><input id="posSymbol" maxlength="12" placeholder="BTC" inputmode="text"></label>
+          <label class="pos-field"><span>포지션</span>
+            <select id="posSide"><option value="long">롱</option><option value="short">숏</option></select>
+          </label>
+          <label class="pos-field"><span>레버리지 (배)</span><input id="posLeverage" type="number" inputmode="decimal" min="1" max="125" step="0.1" placeholder="10"></label>
+          <label class="pos-field"><span>진입가</span><input id="posEntry" type="number" inputmode="decimal" min="0" step="any" placeholder="64,000,000"></label>
+          <label class="pos-field"><span>현재가</span><input id="posCurrent" type="number" inputmode="decimal" min="0" step="any" placeholder="63,200,000"></label>
+          <label class="pos-field"><span>증거금</span><input id="posMargin" type="number" inputmode="decimal" min="0" step="any" placeholder="1,000,000"></label>
+          <label class="pos-field"><span>미실현 손익</span><input id="posPnl" type="number" inputmode="decimal" step="any" placeholder="-120,000"></label>
+          <label class="pos-field"><span>청산가</span><input id="posLiq" type="number" inputmode="decimal" min="0" step="any" placeholder="59,000,000"></label>
+        </div>
+        <p class="pos-form-help">청산가를 비우면 레버리지로 참고값을 계산합니다(수수료·유지증거금 제외). 비어 있는 칸은 계산에서 빠집니다.</p>
+        <button class="btn btn-gold btn-block" id="posSubmit" type="submit">위험 숫자 확인 <span aria-hidden="true">→</span></button>
+        <button class="pos-back" id="posBack" type="button">← 다시 올리기</button>
+      </form>
+
+      <div class="pos-result" id="posResult" hidden>
+        <div class="pos-result-head">
+          <p class="pos-result-kicker" id="posResultKicker">시장관점 진단</p>
+          <h3 id="posResultTitle">포지션 위험 숫자</h3>
+          <p class="pos-result-meta" id="posResultMeta"></p>
+        </div>
+        <div class="pos-risk-grid" id="posRiskGrid"></div>
+        <div class="pos-market" id="posMarket"></div>
+        <p class="pos-stat" id="posStat" hidden></p>
+
+        <div class="pos-locked" id="posLocked">
+          <div class="pos-locked-head">
+            <span class="pos-lock-badge">무료 가입 후 열림</span>
+            <h4>지금 이 포지션에서 확인해야 할 체크포인트</h4>
+          </div>
+          <div class="pos-locked-body" id="posLockedBody" aria-hidden="true">
+            <p><b>하락 시나리오</b> 현재가에서 청산가까지 거리와 최근 변동폭을 견준 값이 이 자리에 표시됩니다. 확인 지표와 가격 구간을 함께 적습니다.</p>
+            <p><b>과거 유사 국면</b> 같은 종목의 급변 뒤 24시간 통계가 표본과 함께 표시됩니다.</p>
+            <p><b>다음 주요 일정</b> FOMC·CPI처럼 확인해야 할 공식 일정이 시각과 함께 표시됩니다.</p>
+            <p><b>리스크 점검</b> 실효 레버리지·펀딩비 정산·증거금 비중을 숫자로 확인합니다.</p>
+          </div>
+          <div class="pos-locked-cover">
+            <p>상승·하락·횡보 시나리오별 확인 지표, 과거 유사 국면 통계, 레버리지·증거금 점검, 다음 주요 일정까지 한 번에.</p>
+            <a class="btn btn-gold" id="posUnlockCta" href="signup.html?cta_id=position_unlock" data-cta="position_unlock">무료 가입하고 바로 열기 →</a>
+            <button class="pos-login" id="posLoginBtn" type="button">이미 회원이면 로그인</button>
+          </div>
+        </div>
+
+        <div class="pos-checkpoints" id="posCheckpoints" hidden></div>
+
+        <div class="pos-actions">
+          <a class="btn btn-ghost" id="posAlertCta" href="signup.html?cta_id=position_alert" data-cta="position_alert">이 종목 급변 시 알림 받기</a>
+          <button class="btn btn-ghost" id="posShareBtn" type="button">결과 카드 이미지로 저장</button>
+          <button class="pos-again" id="posAgain" type="button">다른 포지션 진단</button>
+        </div>
+        <p class="pos-disclaimer" id="posDisclaimer">본 내용은 시장 정보와 일반적인 관점 제공이며 투자 권유나 개별 투자자문이 아닙니다. 투자 판단과 책임은 본인에게 있습니다.</p>
+        <p class="pos-privacy-note">원본 이미지는 분석 직후 삭제 · 진단 결과는 익명 토큰으로 7일 뒤 자동 삭제 · 계좌·UID·잔고 미저장</p>
+      </div>
+    </div>
   </section>
 
   <!-- 크립토 파생지표 센터 (PR #42) — 김프·공포탐욕·롱숏·펀딩비·미결제약정을 한눈에 -->
@@ -3854,6 +3957,7 @@
       at: new Date().toISOString()
     });
     renderMemberHeader();
+    try { document.dispatchEvent(new CustomEvent("claredex:member-login", { detail: { member: member || {} } })); } catch (e) { /* 구형 브라우저 */ }
     const context = loginContext;
     closeLogin();
     if (context && context.post) openDetail(context.post, context.trigger);

@@ -346,6 +346,22 @@ CREATE TABLE IF NOT EXISTS visitor_events (
 
 CREATE INDEX IF NOT EXISTS idx_visitor_events_date    ON visitor_events(date_kst);
 CREATE INDEX IF NOT EXISTS idx_visitor_events_session ON visitor_events(session_id, id);
+
+-- 5회차: 내 포지션 시장관점 진단. 익명 토큰 1건 = 1행.
+--   원본 이미지·계좌·UID·이름·번호는 담지 않는다. 7일이 지나면 지운다.
+CREATE TABLE IF NOT EXISTS position_diags (
+    token       TEXT PRIMARY KEY,
+    day_kst     TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    symbol      TEXT,
+    side        TEXT,
+    variant     TEXT,
+    source      TEXT NOT NULL DEFAULT 'manual',
+    member      INTEGER NOT NULL DEFAULT 0,
+    payload     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_position_diags_day ON position_diags(day_kst);
 -- 봇 차단 일별 카운터: "봇을 실제로 걸러내고 있다"를 운영자가 숫자로 확인한다.
 CREATE TABLE IF NOT EXISTS bot_hits_daily (
     date_kst        TEXT PRIMARY KEY,
@@ -901,6 +917,30 @@ def insert_post(conn: sqlite3.Connection, post: dict[str, Any]) -> tuple[int | N
             ).fetchone()
             if dup:
                 return None, False
+            # 5회차 B-20: 같은 사건이 접수문(카드 없음)과 카드문으로 두 번 저장되는 것을 막는다.
+            #   회사·공시 유형·접수일이 같고 한쪽만 카드가 있으면 같은 사건으로 본다.
+            company, kind = dart_filing_identity(post)
+            if company and kind:
+                for row in conn.execute(
+                        "SELECT id, title, card, affected_assets FROM posts"
+                        " WHERE source_name = '금감원 DART'"
+                        "   AND substr(COALESCE(published_at, ''), 1, 10) = ?", (day,)).fetchall():
+                    other_company, other_kind = _dart_row_identity(row["affected_assets"],
+                                                                   row["card"], row["title"])
+                    if (other_company, other_kind) != (company, kind):
+                        continue
+                    existing_has_card = bool(row["card"])
+                    new_has_card = bool(post.get("card"))
+                    if existing_has_card == new_has_card:
+                        continue
+                    if new_has_card:
+                        # 카드문이 나중에 오면 접수문은 숨기고 카드문을 남긴다(삭제 아님).
+                        conn.execute("UPDATE posts SET status = 'hidden' WHERE id = ?",
+                                     (int(row["id"]),))
+                        conn.commit()
+                        continue
+                    # 카드문이 이미 있으면 접수문은 저장하지 않는다.
+                    return None, False
     try:
         cur = conn.execute(
             """
@@ -954,6 +994,89 @@ def insert_post(conn: sqlite3.Connection, post: dict[str, Any]) -> tuple[int | N
     if cur.rowcount == 0:
         return None, False
     return int(cur.lastrowid), True
+
+
+def dart_filing_identity(post: dict[str, Any]) -> tuple[str, str]:
+    """DART 글 하나의 (회사, 공시 유형) — 제목·카드·영향자산에서만 판단한다."""
+    company = ""
+    for asset in post.get("affected_assets") or []:
+        if str(asset).strip():
+            company = str(asset).strip()
+            break
+    if not company:
+        company = str(post.get("title") or "").split(" ")[0].strip()
+    kind = ""
+    card = post.get("card") if isinstance(post.get("card"), dict) else {}
+    card_type = str(card.get("type") or "")
+    if card_type.startswith("dart-"):
+        kind = card_type.split("-", 1)[1]
+    if not kind:
+        try:
+            import content  # 순환 임포트 방지: 호출 시점에만
+
+            kind = content.dart_type_ext(str(post.get("title") or ""))
+        except Exception:  # noqa: BLE001
+            kind = ""
+    return company[:40], kind[:20]
+
+
+def _dart_row_identity(affected_json: Any, card_json: Any, title: str = "") -> tuple[str, str]:
+    try:
+        assets = json.loads(affected_json or "[]")
+    except Exception:  # noqa: BLE001
+        assets = []
+    company = str(assets[0]).strip()[:40] if assets else str(title or "").split(" ")[0].strip()[:40]
+    kind = ""
+    try:
+        card = json.loads(card_json or "{}") if isinstance(card_json, str) else (card_json or {})
+    except Exception:  # noqa: BLE001
+        card = {}
+    card_type = str((card or {}).get("type") or "")
+    if card_type.startswith("dart-"):
+        kind = card_type.split("-", 1)[1][:20]
+    if not kind:
+        try:
+            import content  # 순환 임포트 방지: 호출 시점에만
+
+            kind = content.dart_type_ext(str(title or ""))[:20]
+        except Exception:  # noqa: BLE001
+            kind = ""
+    return company, kind
+
+
+def dedupe_dart_posts(conn: sqlite3.Connection, days: int = 14, limit: int = 60) -> dict[str, Any]:
+    """5회차 B-20 — 같은 사건의 접수문(카드 없음)을 카드문 하나로 합친다.
+
+    지우지 않고 오래된 카드 없는 글을 `hidden` 으로만 바꾼다(되돌릴 수 있다).
+    회사·공시 유형·접수일이 같고 한쪽만 카드가 있는 경우만 대상이다.
+    """
+    since = (config.now_kst() - timedelta(days=max(1, int(days)))).isoformat()[:10]
+    rows = conn.execute(
+        "SELECT id, title, published_at, affected_assets, card, status FROM posts"
+        " WHERE source_name = '금감원 DART' AND COALESCE(status,'published') = 'published'"
+        "   AND substr(COALESCE(published_at, ''), 1, 10) >= ?"
+        " ORDER BY id DESC LIMIT ?", (since, max(1, min(int(limit), 500)))).fetchall()
+    groups: dict[tuple[str, str, str], list[Any]] = {}
+    for row in rows:
+        day = str(row["published_at"] or "")[:10]
+        company, kind = _dart_row_identity(row["affected_assets"], row["card"], row["title"])
+        if not (day and company and kind):
+            continue
+        groups.setdefault((day, company, kind), []).append(row)
+    hidden = 0
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        with_card = [row for row in members if row["card"]]
+        without = [row for row in members if not row["card"]]
+        if not with_card or not without:
+            continue
+        for row in without:
+            conn.execute("UPDATE posts SET status = 'hidden' WHERE id = ?", (int(row["id"]),))
+            hidden += 1
+    if hidden:
+        conn.commit()
+    return {"checked": len(rows), "hidden": hidden}
 
 
 def get_post(conn: sqlite3.Connection, post_id: int) -> dict[str, Any] | None:
@@ -2907,6 +3030,14 @@ MICRO_STAGE_RANK = {
     "watch_remove": 2,             # 내 종목 빼기(피드 탐색)
     "alert_rule_create": 4,        # 지표 알림 조건 저장(비상벨·일정 단계)
     "alert_rule_delete": 4,        # 지표 알림 조건 끄기(비상벨·일정 단계)
+    # 5회차 — 내 포지션 시장관점 진단 (진단 시작 → 업로드 → 결과 → 블러 클릭 → 가입 복귀 해제 → 공유 저장)
+    "position_headline_view": 1,      # 헤드라인 A/B 노출 (detail_title = 헤드라인 키)
+    "position_start": 1,              # 진단 영역에서 올리기·직접 입력을 시작
+    "position_upload": 1,             # 이미지 업로드 또는 직접 입력 제출
+    "position_result": 2,             # 무료 결과를 실제로 봄
+    "position_blur_click": 2,         # 잠긴 체크포인트를 눌러 가입으로 이동
+    "position_unlock": 2,             # 가입/로그인 복귀 후 블러 해제 (가입 퍼널 계단은 건드리지 않는다)
+    "position_share_save": 2,         # 공유 카드 저장·공유
     # PR #44 — 아침 브리핑 · 과거 반응 · 복기 · 텔레그램 연결
     "briefing_subscribe": 4,          # 아침 브리핑 알림 신청(알림 단계)
     "briefing_open": 2,               # 아침 브리핑을 실제로 엶
@@ -2952,6 +3083,13 @@ MICRO_STAGE_LABELS = {
     "alert_rule_create": "비상벨 조건 저장",
     "alert_rule_delete": "비상벨 조건 끄기",
     # P2-B(PR #44) — 브리핑·과거 반응·복기·텔레그램 연결
+    "position_headline_view": "진단 헤드라인 노출",
+    "position_start": "진단 시작",
+    "position_upload": "진단 업로드",
+    "position_result": "진단 결과 조회",
+    "position_blur_click": "체크포인트 잠금 클릭",
+    "position_unlock": "가입 복귀 블러 해제",
+    "position_share_save": "진단 카드 저장",
     "briefing_subscribe": "아침 브리핑 알림 신청",
     "briefing_open": "아침 브리핑 열기",
     "weekly_report_open": "주간 리포트 열기",
@@ -2962,6 +3100,13 @@ MICRO_STAGE_LABELS = {
     "alert_opt_out": "알림 끄기",
 }
 MICRO_STAGE_SHORT = {
+    "position_headline_view": "진단헤드라인",
+    "position_start": "진단시작",
+    "position_upload": "진단업로드",
+    "position_result": "진단결과",
+    "position_blur_click": "잠금클릭",
+    "position_unlock": "블러해제",
+    "position_share_save": "진단카드",
     "s_gate_hit": "게이트",
     "signup_phone_start": "번호입력",
     "signup_otp_sent": "인증발송",
@@ -3051,6 +3196,8 @@ CTA_LABELS = {
     "post_signup": "글 페이지 · 무료 가입",
     "briefing_signup": "브리핑 · 무료 가입",
     "briefing_watch_signup": "브리핑 관심자산 · 무료 가입",
+    "position_unlock": "포지션 진단 · 체크포인트 열기",
+    "position_alert": "포지션 진단 · 종목 급변 알림",
     "signup_alert_preset": "가입 화면 · 지표 알림 다시 설정",
     "signup_link": "가입 링크(이름 없음)",
     "krstock_notify": "국내주식 출시 알림",
@@ -5278,6 +5425,117 @@ def latest_compliance_scans(conn: sqlite3.Connection, limit: int = 20) -> list[d
         item["ok"] = bool(item.get("ok"))
         out.append(item)
     return out
+
+
+POSITION_STAGES = (
+    ("position_start", "진단 시작"),
+    ("position_upload", "업로드·입력"),
+    ("position_result", "결과 조회"),
+    ("position_blur_click", "잠금 클릭"),
+    ("position_unlock", "복귀·해제"),
+    ("position_share_save", "카드 저장"),
+)
+
+
+def purge_position_diags(conn: sqlite3.Connection, days: int = 7) -> int:
+    """보관 기간이 지난 진단과 그 공유 카드 파일을 함께 지운다(익명 토큰 행만)."""
+    cutoff = (config.now_kst() - timedelta(days=max(1, int(days)))).isoformat()
+    old = [str(row["token"]) for row in conn.execute(
+        "SELECT token FROM position_diags WHERE created_at < ?", (cutoff,)).fetchall()]
+    cur = conn.execute("DELETE FROM position_diags WHERE created_at < ?", (cutoff,))
+    conn.commit()
+    for token in old:
+        try:
+            (config.PUBLIC_DIR / "images" / "position" / f"{token}.png").unlink(missing_ok=True)
+        except OSError:
+            pass
+    return int(cur.rowcount or 0)
+
+
+def get_position_diag(conn: sqlite3.Connection, token: str) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM position_diags WHERE token = ?", (str(token or ""),)).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    try:
+        item["payload"] = json.loads(item.get("payload") or "{}")
+    except Exception:  # noqa: BLE001
+        item["payload"] = {}
+    return item
+
+
+def position_today_count(conn: sqlite3.Connection, day: str | None = None) -> int:
+    day = day or config.now_kst().date().isoformat()
+    found = conn.execute("SELECT COUNT(*) FROM position_diags WHERE day_kst = ?", (day,)).fetchone()
+    return int(found[0] or 0)
+
+
+def position_admin_stats(conn: sqlite3.Connection, days: int = 14,
+                         today: str | None = None) -> dict[str, Any]:
+    """어드민 '포지션 진단' 패널 — 오늘 건수, 퍼널(세션 기준), 헤드라인 A/B, 화면 이벤트."""
+    days = max(1, min(int(days or 14), 90))
+    today_d = date.fromisoformat(today) if today else config.now_kst().date()
+    start_day = (today_d - timedelta(days=days - 1)).isoformat()
+    today_s = today_d.isoformat()
+    total = int(conn.execute(
+        "SELECT COUNT(*) FROM position_diags WHERE day_kst BETWEEN ? AND ?",
+        (start_day, today_s)).fetchone()[0] or 0)
+    today_count = position_today_count(conn, today_s)
+    members = int(conn.execute(
+        "SELECT COUNT(*) FROM position_diags WHERE member = 1 AND day_kst BETWEEN ? AND ?",
+        (start_day, today_s)).fetchone()[0] or 0)
+
+    marks = ",".join("?" for _ in POSITION_STAGES)
+    counts: dict[str, int] = {}
+    sessions: dict[str, set[str]] = {}
+    for row in conn.execute(
+            f"""SELECT stage, session_id, COUNT(*) AS n FROM visitor_events
+                 WHERE date_kst BETWEEN ? AND ? AND stage IN ({marks})
+                 GROUP BY stage, session_id""",
+            (start_day, today_s, *[key for key, _ in POSITION_STAGES])).fetchall():
+        key = str(row["stage"])
+        counts[key] = counts.get(key, 0) + int(row["n"] or 0)
+        sessions.setdefault(key, set()).add(str(row["session_id"]))
+    funnel = []
+    base = max(1, len(sessions.get("position_start") or set()))
+    for index, (key, label) in enumerate(POSITION_STAGES):
+        reached = len(sessions.get(key) or set())
+        funnel.append({"stage": key, "label": label, "events": counts.get(key, 0),
+                       "sessions": reached,
+                       "of_start_pct": round(reached / base * 100, 1) if index or base else 0.0})
+
+    # 헤드라인 A/B — 노출·결과·가입 해제를 헤드라인 키로 나눈다.
+    variants: dict[str, dict[str, int]] = {}
+    for row in conn.execute(
+            """SELECT stage, detail_title, session_id FROM visitor_events
+                WHERE date_kst BETWEEN ? AND ?
+                  AND stage IN ('position_headline_view','position_result','position_unlock')""",
+            (start_day, today_s)).fetchall():
+        variant = str(row["detail_title"] or "").strip()[:24] or "—"
+        bucket = variants.setdefault(variant, {"views": 0, "results": 0, "unlocks": 0})
+        stage = str(row["stage"])
+        if stage == "position_headline_view":
+            bucket["views"] += 1
+        elif stage == "position_result":
+            bucket["results"] += 1
+        elif stage == "position_unlock":
+            bucket["unlocks"] += 1
+    headline = [{"variant": key, **value,
+                 "result_rate": round(value["results"] / value["views"] * 100, 1) if value["views"] else 0.0,
+                 "unlock_rate": round(value["unlocks"] / value["views"] * 100, 1) if value["views"] else 0.0}
+                for key, value in sorted(variants.items())]
+
+    recent = []
+    for row in conn.execute(
+            "SELECT created_at, symbol, side, variant, source, member FROM position_diags"
+            " WHERE day_kst BETWEEN ? AND ? ORDER BY created_at DESC LIMIT 12",
+            (start_day, today_s)).fetchall():
+        recent.append({"created_at": row["created_at"], "symbol": row["symbol"],
+                       "side": row["side"], "variant": row["variant"],
+                       "source": row["source"], "member": bool(row["member"])})
+    return {"days": days, "today": today_s, "today_count": today_count, "total": total,
+            "member_runs": members, "funnel": funnel, "headline": headline,
+            "events": counts, "recent": recent}
 
 
 if __name__ == "__main__":

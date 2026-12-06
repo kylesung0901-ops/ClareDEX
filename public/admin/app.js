@@ -488,6 +488,7 @@
     renderVisitorFacts(d);
     renderFunnel(d.funnel || []);
     renderCtaFunnel(d.cta_funnel || []);
+    renderPositionPanel(d.position || {});
     renderJourneys(d.journeys || []);
 
     const pvTotal = (d.daily || []).reduce((a, b) => a + (b.pageviews || 0), 0);
@@ -500,6 +501,43 @@
       stat("페이지뷰", `${num(s.pageviews_window)}건`, `방문자당 ${((s.pageviews_window || 0) / Math.max(1, s.visitors_window || 0)).toFixed(1)}회`),
       stat("가입 완료", `${num(s.signups_window)}명`, `전환 ${pct(s.signups_window / Math.max(1, s.visitors_window) * 100)}`)
     ].join("");
+  }
+
+  /* 5회차 — 내 포지션 시장관점 진단: 단계별 세션과 헤드라인 A/B */
+  function renderPositionPanel(p) {
+    const body = $("#positionFunnelRows");
+    const headBody = $("#positionHeadlineRows");
+    if (!body) return;
+    const meta = $("#positionMeta");
+    if (meta) {
+      meta.textContent = `오늘 ${num(p.today_count)}건 · 기간 ${num(p.total)}건 · 회원 진단 ${num(p.member_runs)}건 · 세션 기준`;
+    }
+    const rows = p.funnel || [];
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="4" class="loading">이 기간에 포지션 진단 기록이 없습니다.</td></tr>';
+    } else {
+      body.innerHTML = rows.map((r) => `<tr>
+        <td><b>${esc(r.label || r.stage)}</b></td>
+        <td>${num(r.sessions)}</td>
+        <td>${num(r.events)}</td>
+        <td>${r.sessions || r.events ? pct(r.of_start_pct) : "—"}</td>
+      </tr>`).join("");
+    }
+    const variants = p.headline || [];
+    if (!headBody) return;
+    if (!variants.length) {
+      headBody.innerHTML = '<tr><td colspan="6" class="loading">아직 헤드라인 노출 기록이 없습니다.</td></tr>';
+      return;
+    }
+    const LABEL = { pos_head_a: "A · 급락 질문", pos_head_b: "B · 캡처 한 장", pos_head_c: "C · -7% 청산가" };
+    headBody.innerHTML = variants.map((v) => `<tr>
+      <td><b>${esc(LABEL[v.variant] || v.variant)}</b><span class="meta" style="display:block">${esc(v.variant)}</span></td>
+      <td>${num(v.views)}</td>
+      <td>${num(v.results)}</td>
+      <td>${v.views ? pct(v.result_rate) : "—"}</td>
+      <td>${num(v.unlocks)}</td>
+      <td>${v.views ? pct(v.unlock_rate) : "—"}</td>
+    </tr>`).join("");
   }
 
   function renderCtaFunnel(rows) {

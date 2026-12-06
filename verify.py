@@ -120,7 +120,7 @@ def db_checks() -> None:
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for t in ("posts", "users", "naver_drafts", "auth_otp", "signup_verification", "phone_auth_state",
               "naver_publish", "alert_rules", "alert_logs", "visitor_sessions", "visitor_events",
-              "bot_hits_daily", "push_subscriptions", "leads"):
+              "bot_hits_daily", "push_subscriptions", "leads", "position_diags"):
         check(t in tables, f"테이블 존재: {t}")
 
     # 방문자 분석: 세션(사람 1방문) · 이벤트 원장 · 봇 차단 카운터
@@ -347,9 +347,9 @@ def server_checks(port: int) -> None:
         status, headers, raw = http(base + "/")
         html = raw.decode("utf-8", "replace")
         check(status == 200 and "text/html" in headers.get("Content-Type", ""), "GET / → 200 text/html", f"HTTP {status}")
-        # P2(G3 승인) — 히어로 B안: '공시했다'에서 끝나지 않고 매출 대비·희석·과거까지.
-        check("뉴스는 '공시했다'에서 끝납니다" in html and "무료 가입" in html,
-              "메인 히어로 카피(P2 B안: 매출 대비·희석·과거) + 가입 CTA 포함")
+        # 5회차 — 히어로 2줄 고정: '남들이 기사로 읽을 때 이미 늦습니다.' / '원문 숫자와 내 종목 연결까지, 단 3초.'
+        check("남들이 기사로 읽을 때 이미 늦습니다" in html and "단 3초" in html and "무료 가입" in html,
+              "메인 히어로 2줄 카피 + 가입 CTA 포함")
         check("공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음." in html,
               "히어로 서브카피: 원문·확인 시각·계산 근거·권유 없음")
 
@@ -2769,17 +2769,17 @@ def quality_editorial_checks(port: int) -> None:
               or bool(original.get("hero_main")),
               "편집기 검증 뒤 원래 문구로 복구")
 
-        # ── PR #69 히어로 3줄 고정 · 시인성
+        # ── 5회차 히어로 2줄 고정 · 시인성 (PR #69 의 줄 고정 장치)
         hero_block = restored_html.split('id="heroTitle"', 1)[-1].split("</h1>", 1)[0]
-        check(hero_block.count('class="hero-line"') == 3
+        check(hero_block.count('class="hero-line"') == 2
               and all(line in hero_block.replace("&#39;", "'") for line in server.hero_main_lines()),
-              "첫 HTML: 히어로 제목이 줄마다 <span class=hero-line> 3개(3줄 고정)",
+              "첫 HTML: 히어로 제목이 줄마다 <span class=hero-line> 2개(2줄 고정)",
               f"hero-line {hero_block.count('class=\"hero-line\"')}개")
         hero_css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
         check(".hero-copy { container-type: inline-size; }" in hero_css
               and "min(6.05cqw, 32px)" in hero_css
               and ".hero h1:has(.hero-line + .hero-line) > .hero-line { white-space: nowrap; }" in hero_css,
-              "히어로 3줄: 컬럼 폭(cqw) 기준 글자 크기 + 361px 이상에서 줄바꿈 금지")
+              "히어로 2줄: 컬럼 폭(cqw) 기준 글자 크기 + 360px 이상에서 줄바꿈 금지")
 
         # 어드민 편집기 — 3줄 개행이 그대로 저장되고 미리보기에도 줄로 나간다.
         status, _, raw = http(base + "/api/admin/editorial", "PATCH",
@@ -2790,7 +2790,7 @@ def quality_editorial_checks(port: int) -> None:
         check(status == 200 and saved_hero.get("main", "").count("\n") == 2
               and multiline_html.count('class="hero-line"') == 3
               and "첫 줄입니다." in multiline_html and "셋째 줄까지." in multiline_html,
-              "어드민 #editorial: 줄바꿈으로 저장하면 첫 HTML 에 3줄로 그대로 나간다",
+              "어드민 #editorial: 줄바꿈으로 저장하면 첫 HTML 에 입력한 줄 수 그대로 나간다",
               f"PATCH {status}")
         http(base + "/api/admin/editorial", "PATCH",
              {"hero": {"main": restore.get("hero_main", ""), "sub": restore.get("hero_sub", "")}},
@@ -4558,14 +4558,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261206v64' in index_html and 'app.js?v=20261206v64' in index_html
-          and 'track.js?v=20261206v64' in index_html
-          and 'push.js?v=20261206v64' in index_html
-          and 'style.css?v=20261206v64' in signup_html
-          and 'track.js?v=20261206v64' in signup_html
-          and 'push.js?v=20261206v64' in signup_html
-          and 'admin.css?v=20261206v64' in admin_html_cache
-          and 'app.js?v=20261206v64' in admin_html_cache,
+    check('style.css?v=20261206v65' in index_html and 'app.js?v=20261206v65' in index_html
+          and 'track.js?v=20261206v65' in index_html
+          and 'push.js?v=20261206v65' in index_html
+          and 'style.css?v=20261206v65' in signup_html
+          and 'track.js?v=20261206v65' in signup_html
+          and 'push.js?v=20261206v65' in signup_html
+          and 'admin.css?v=20261206v65' in admin_html_cache
+          and 'app.js?v=20261206v65' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v61 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -4909,6 +4909,130 @@ def free_port(preferred: int = 8765) -> int:
     raise RuntimeError("사용 가능한 포트를 찾지 못했습니다")
 
 
+def position_checks(port: int) -> None:
+    """5회차 — 내 포지션 시장관점 진단: 공개 결과에 체크포인트 본문이 없고, 로그인에서만 열린다."""
+    print("\n── 5회차 · 포지션 진단 ───────────────────────────────────")
+    import authflow
+    import position_diag
+
+    base = f"http://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--host", "127.0.0.1"],
+        cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "CLAREDEX_STATS_FETCH": "0",
+             "CLAREDEX_EVENT_REMINDERS": "0", "CLAREDEX_ALERT_OPS": "0"},
+        )
+    user_id = None
+    token = ""
+    try:
+        ready = False
+        for _ in range(60):
+            if proc.poll() is not None:
+                break
+            try:
+                if http(base + "/api/health", timeout=2)[0] == 200:
+                    ready = True
+                    break
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.25)
+        if not check(ready, "포지션 진단: 서버 기동"):
+            return
+        html = http(base + "/")[2].decode("utf-8", "replace")
+        check('id="positionDiag"' in html and "방금 그 급락, 내 포지션은 지금 어디에" in html
+              and "매수·매도 추천이 아닙니다" in html,
+              "포지션 진단: 헤드라인·보조 문구·진입 위치(파생지표 센터 위)")
+        check('accept="image/jpeg,image/png,image/webp"' in html and 'capture="environment"' in html
+              and "8MB" in html and 'id="posConsent"' in html and "즉시 삭제" in html,
+              "포지션 진단: 드래그·촬영 업로드 · 8MB · 동의 체크 · 즉시 파기 안내")
+
+        status, _, raw = http(base + "/api/position/analyze", "POST",
+                              {"manual": {"symbol": "BTC", "side": "long"}})
+        check(status == 400 and b"consent_required" in raw,
+              "포지션 진단: 동의 없이는 진단을 받지 않는다(400 consent_required)", f"HTTP {status}")
+
+        fields = {"exchange": "업비트", "symbol": "BTC", "side": "long", "entry": 68000000,
+                  "current": 64000000, "leverage": 10, "margin": 1000000,
+                  "pnl": -600000, "liq": 61200000}
+        status, _, raw = http(base + "/api/position/analyze", "POST",
+                              {"consent": True, "variant": "pos_head_a", "manual": fields})
+        data = json.loads(raw)
+        result = data.get("result") or {}
+        token = str(result.get("diag_id") or "")
+        check(status == 200 and token and result.get("risk", {}).get("liq_distance_pct") is not None,
+              "포지션 진단: 직접 입력 → 위험 숫자 계산(청산 거리·레버리지·손익률)",
+              f"청산 거리 {result.get('risk', {}).get('liq_distance_pct')}%")
+        public_blob = json.dumps(result, ensure_ascii=False)
+        check("checkpoints" not in result and "scenarios" not in result
+              and "청산가 방향" not in public_blob and "청산 거리는" not in public_blob,
+              "포지션 진단: 비가입자 응답에 체크포인트 본문 없음(더미 블러만)")
+
+        status, _, raw = http(base + f"/api/position/{token}")
+        again = json.loads(raw)
+        check(status == 200 and again.get("unlocked") is False
+              and "checkpoints" not in again,
+              "포지션 진단: 비로그인 GET 에도 체크포인트 본문 없음")
+        check("체크포인트" in again.get("locked", {}).get("title", ""),
+              "포지션 진단: 잠금 제목만 내려보내고 내용은 가린다")
+
+        status, headers, raw = http(base + f"/api/position/card/{token}.png")
+        check(status == 200 and headers.get("Content-Type", "").startswith("image/png")
+              and len(raw) > 5000,
+              "포지션 진단: 공유 카드 PNG 생성(마스킹된 숫자만)", f"{len(raw)} bytes")
+
+        # 회원 세션 — 로그인하면 그 진단의 체크포인트가 열린다.
+        phone = "0109876" + str(int(time.time()) % 10000).zfill(4)
+        phone = authflow.normalize_phone(phone) or phone
+        password = "verify-position-2026"
+        with db.session() as conn:
+            user = db.upsert_user(conn, None, name="검증", provider="phone", phone=phone,
+                                  phone_verified=True)
+            user_id = int(user["id"])
+            db.set_user_password(conn, phone, password)
+        status, headers, _ = http(base + "/api/login", "POST", {"phone": phone, "password": password})
+        cookie = (headers.get("Set-Cookie") or "").split(";", 1)[0]
+        status, _, raw = http(base + f"/api/position/{token}", cookie=cookie)
+        opened = json.loads(raw)
+        check(status == 200 and cookie and opened.get("unlocked") is True
+              and (opened.get("checkpoints") or {}).get("scenarios"),
+              "포지션 진단: 로그인 세션에서만 체크포인트 본문을 내려준다",
+              f"시나리오 {(opened.get('checkpoints') or {}).get('scenarios') and len(opened['checkpoints']['scenarios']) or 0}개")
+        status, _, raw = http(base + f"/api/position/{token}/unlock", "POST", {}, cookie=cookie)
+        check(status == 200 and json.loads(raw).get("unlocked") is True,
+              "포지션 진단: 복귀 해제 API(unlock)가 로그인에서만 동작")
+        status, _, _ = http(base + f"/api/position/{token}/unlock", "POST", {})
+        check(status == 401, "포지션 진단: 비로그인 unlock 은 401")
+
+        # 어드민 계측 — /api/admin/analytics 에 포지션 퍼널·헤드라인 A/B 가 포함된다.
+        status, headers, _ = http(base + "/api/admin/login", "POST", {"password": VERIFY_ADMIN_PASSWORD})
+        if status != 200:
+            status, headers, _ = http(base + "/api/admin/login", "POST", {"password": VERIFY_NEW_PASSWORD})
+        admin_cookie = (headers.get("Set-Cookie") or "").split(";", 1)[0]
+        status, _, raw = http(base + "/api/admin/analytics?days=14", cookie=admin_cookie)
+        analytics = json.loads(raw)
+        pos = analytics.get("position") or {}
+        check(status == 200 and "funnel" in pos and "headline" in pos,
+              "어드민: 포지션 진단 퍼널·헤드라인 A/B 계측",
+              f"오늘 {pos.get('today_count')}건 · 기간 {pos.get('total')}건")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001
+            proc.kill()
+        with db.session() as conn:
+            if user_id:
+                conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            if token:
+                conn.execute("DELETE FROM position_diags WHERE token = ?", (token,))
+                conn.execute("DELETE FROM visitor_events WHERE stage LIKE 'position_%'")
+            conn.commit()
+        try:
+            (config.PUBLIC_DIR / "images" / "position" / f"{token}.png").unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)
@@ -4931,6 +5055,7 @@ def main() -> int:
     naver_publish_checks()
     p1_card_checks()
     p2_checks(port)
+    position_checks(port)
     static_checks()
 
     passed = sum(1 for ok, _, _ in RESULTS if ok)
