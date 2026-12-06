@@ -1,7 +1,7 @@
 /* ClareDEX — 내 포지션 시장관점 진단 (5회차).
  *
  * 차트 캡처 → 서버에서 값 추출(이미지는 즉시 파기) → 사용자 확인 폼 → 무료 결과.
- * 체크포인트 본문은 서버가 로그인 세션에만 내려준다. 이 파일은 잠금 상태에서 더미 문구만
+ * 핵심포인트 본문은 서버가 로그인 세션에만 내려준다. 이 파일은 잠금 상태에서 더미 문구만
  * 흐리게 보여 주고, 가입/로그인으로 돌아오면(?diag=토큰) 서버에서 받아 블러를 걷는다.
  */
 (function () {
@@ -245,6 +245,42 @@
       (note ? '<span class="pos-risk-note">' + esc(note) + "</span>" : "") + "</div>";
   }
 
+  function renderMarketMap(map) {
+    /* 무료 '내 포지션 기준 시장 지도' — 위험 숫자와 시장 표 사이에서 내 숫자로 연결한 3줄. */
+    var box = $("#posMap");
+    var list = $("#posMapLines");
+    var foot = $("#posMapFoot");
+    if (!box || !list) return;
+    var lines = (map && map.lines) || [];
+    if (!lines.length) {
+      box.hidden = true;
+      list.innerHTML = "";
+      return;
+    }
+    list.innerHTML = lines.map(function (line, i) {
+      var no = line.no || ("0" + (i + 1)).slice(-2);
+      return '<li><span class="pos-map-no">' + esc(no) + "</span>" +
+        '<span class="pos-map-text"><b>' + esc(line.label || "") + "</b>" + esc(line.text || "") + "</span></li>";
+    }).join("");
+    if (foot) {
+      foot.textContent = map.foot || "";
+      foot.hidden = !map.foot;
+    }
+    box.hidden = false;
+  }
+
+  function renderTeaser(locked) {
+    /* 잠금 위 예고 3줄 — 서버가 무료 숫자와 일정만으로 만든 문장. 본문은 오지 않는다. */
+    var head = $("#posTeaserHead");
+    var list = $("#posTeaserList");
+    if (head && locked && locked.teaser_head) head.textContent = locked.teaser_head;
+    if (list) {
+      list.innerHTML = ((locked && locked.teaser) || []).map(function (line) {
+        return "<li>" + esc(line) + "</li>";
+      }).join("");
+    }
+  }
+
   function renderResult(result) {
     state.result = result;
     state.token = result.diag_id || "";
@@ -285,6 +321,8 @@
       }
       grid.innerHTML = cells.join("");
     }
+
+    renderMarketMap(result.market_map);
 
     var market = $("#posMarket");
     if (market) {
@@ -330,6 +368,7 @@
     if (result.unlocked && result.checkpoints) {
       renderCheckpoints(result.checkpoints, false);
     } else {
+      renderTeaser(result.locked);
       var locked = $("#posLocked");
       if (locked) locked.hidden = false;
       var cps = $("#posCheckpoints");
@@ -344,7 +383,7 @@
     if (!box) return;
     if (locked) locked.hidden = true;
     var parts = ['<div class="pos-cp-head"><span class="pos-lock-badge is-open">열림</span><h4>' +
-      esc(cps.title || "지금 이 포지션에서 확인해야 할 체크포인트") + "</h4></div>"];
+      esc(cps.title || "지금 이 포지션의 핵심포인트") + "</h4></div>"];
     (cps.scenarios || []).forEach(function (group) {
       parts.push('<section class="pos-cp-group"><h5>' + esc(group.label) + "</h5><ul>" +
         (group.lines || []).map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ul></section>");
