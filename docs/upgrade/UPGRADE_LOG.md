@@ -533,3 +533,8 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 로그인 해제 | 순서도 `4단계` · 분기 `2개` · `BTC 선물 롱 · 지금 숫자로 만든 4단계` / 현물 `BTC 현물 · …` |
 | 누적 배지 | 로컬 실제 누적 5건 → **배지 숨김**(10건 미만). 테스트로 10건 표시·행 삭제 후 유지 확인 |
 | 화면 | `downloads/claredex-position-diag/v68-pc-upload-complete.png` · `v68-mobile-upload-complete.png` · `v68-pc-spot-form-autoprice.png` · `v68-pc-spot-result.png` · `v68-mobile-futures-locked-flowchart.png` · `v68-mobile-futures-result.png` · `v68-mobile-unlocked-flowchart.png` · `v68-mobile-unlocked-spot-flowchart.png` · `v68-pc-unlocked-flowchart.png` |
+
+### 4. 머지·배포
+- PR [#81](https://github.com/kylesung0901-ops/ClareDEX/pull/81) → `live-prod-snapshot` 머지 커밋 **`7ba26af`** (2026-12-07 00:38 KST). Vercel 체크 2건은 배포 횟수 제한(`build-rate-limit`)으로 실패했고 코드 검증과 무관하다.
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: `assets/position.js?v=20261207v68` · 입력 영역 맨 위 `선물(레버리지)/현물` 토글 · 사진 선택 즉시 `이미지 업로드 완료` · 현물 선택 시 레버리지·청산가 숨김·현재가 자동 · 비가입자 잠금은 470px 모자이크 + 4단계 순서도 미리보기 + `휴대폰 인증(10초)…` CTA · 로그인 세션에서 순서도 4단계·분기 2개.
