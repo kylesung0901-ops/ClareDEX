@@ -3036,6 +3036,23 @@ CTA_LABELS = {
     "from": "가입 화면 직접 진입",
     "alert": "비상벨 링크",
     "watch": "관심종목 링크",
+    # 4회차 — 가입으로 가는 나머지 버튼들(헤더·아하·피처드·계획·시뮬레이터·상세·푸터·글·브리핑)
+    "header_signup": "헤더 · 무료 가입",
+    "footer_signup": "푸터 · 무료 가입",
+    "hero_schedule": "히어로 · 일정 알림 예약",
+    "featured_cta": "피처드 카드 · 가입",
+    "convert_bar": "전환 바 · 관심종목 알림",
+    "plans_cta": "요금 안내 · 가입",
+    "sim_cta": "시뮬레이터 · 알림 켜기",
+    "flow_cta": "상세 흐름 · 전체 보기",
+    "pulse_cta": "파생지표 · 비상벨 링크",
+    "login_foot_signup": "로그인 화면 · 무료 가입",
+    "feed_empty_signup": "빈 피드 · 알림 신청",
+    "post_signup": "글 페이지 · 무료 가입",
+    "briefing_signup": "브리핑 · 무료 가입",
+    "briefing_watch_signup": "브리핑 관심자산 · 무료 가입",
+    "signup_alert_preset": "가입 화면 · 지표 알림 다시 설정",
+    "signup_link": "가입 링크(이름 없음)",
     "krstock_notify": "국내주식 출시 알림",
     "inquiry_other": "기타 문의 클릭",
     "cta_other": "기타 CTA 클릭",
@@ -4640,24 +4657,48 @@ def card_gate_sample(conn: sqlite3.Connection, days: int = 7, limit: int = 400) 
     return out
 
 
+def _card_backfill_where(exclude_ids: tuple[int, ...] | list[int] = ()) -> tuple[str, list[Any]]:
+    """백필 대상 조건 — 공개된 최근 국내 공시 글 중 카드가 없고 원문 주소가 있는 글.
+
+    exclude_ids 는 최근에 이미 시도해서 건너뛴 글이다. 이 조건이 없으면 대기열 맨 앞의
+    '카드로 만들 수 없는 유형'이 매 실행마다 다시 잡혀 뒤쪽 글까지 영영 내려가지 못한다.
+    """
+    sql = (" WHERE COALESCE(status, 'published') = 'published'"
+           "   AND category = 'kr-stock'"
+           "   AND card IS NULL"
+           "   AND source_url LIKE '%rcpNo=%'"
+           "   AND COALESCE(published_at, verified_at) >= ?")
+    ids = [int(i) for i in (exclude_ids or ())][:500]
+    if ids:
+        sql += " AND id NOT IN (" + ",".join("?" for _ in ids) + ")"
+    return sql, ids
+
+
 def card_backfill_candidates(conn: sqlite3.Connection, days: int = 10,
-                             limit: int = 6) -> list[dict[str, Any]]:
+                             limit: int = 6,
+                             exclude_ids: tuple[int, ...] | list[int] = ()) -> list[dict[str, Any]]:
     """카드가 없는 최근 국내 공시 글 — DART 원문을 다시 읽어 카드를 채울 대상.
 
     공개 상태(published)만 고른다. 초안·숨김은 건드리지 않고, 이미 카드가 있으면 제외한다.
+    exclude_ids(최근에 건너뛴 글)를 빼고 최신순으로 limit 건을 고른다.
     """
     since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
+    where, ids = _card_backfill_where(exclude_ids)
     rows = conn.execute(
-        "SELECT * FROM posts"
-        " WHERE COALESCE(status, 'published') = 'published'"
-        "   AND category = 'kr-stock'"
-        "   AND card IS NULL"
-        "   AND source_url LIKE '%rcpNo=%'"
-        "   AND COALESCE(published_at, verified_at) >= ?"
+        "SELECT * FROM posts" + where +
         " ORDER BY COALESCE(published_at, verified_at) DESC LIMIT ?",
-        (since, max(1, min(int(limit), 50))),
+        (since, *ids, max(1, min(int(limit), 50))),
     ).fetchall()
     return [row_to_post(row) for row in rows]
+
+
+def card_backfill_pending(conn: sqlite3.Connection, days: int = 10,
+                          exclude_ids: tuple[int, ...] | list[int] = ()) -> int:
+    """아직 시도하지 않은 백필 대상 수 — 어드민 상태 줄에 '대기 n'으로 보여 준다."""
+    since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
+    where, ids = _card_backfill_where(exclude_ids)
+    row = conn.execute("SELECT COUNT(*) AS n FROM posts" + where, (since, *ids)).fetchone()
+    return int(row["n"] or 0) if row else 0
 
 
 def apply_card_backfill(conn: sqlite3.Connection, post_id: int, *, conclusion: str,
@@ -4754,6 +4795,88 @@ def vague_impact_count(conn: sqlite3.Connection) -> int:
         _vague_impact_params(),
     ).fetchone()
     return int(row["n"] or 0) if row else 0
+
+
+# 4회차 B-19: 원문 영어 문장이 3줄 요약·핵심 수치에 섞인 글.
+# 3어절 이상 영문이면서 한글이 한 자도 없는 줄은 '한국어 3초 요약'을 깨므로 걷어 낸다.
+HANGUL_RE = re.compile(r"[가-힣]")
+ENGLISH_LINE_RE = re.compile(r"[A-Za-z]{2,}[ ,][A-Za-z]{2,}[ ,][A-Za-z]{2,}")
+
+
+def is_english_fact_line(line: Any) -> bool:
+    """원문 영어 문장인가(한글 없이 영문 어절 3개 이상)."""
+    text = str(line or "").strip()
+    if not text or HANGUL_RE.search(text):
+        return False
+    return bool(ENGLISH_LINE_RE.search(text))
+
+
+def post_has_english_facts(post: dict[str, Any]) -> bool:
+    return any(is_english_fact_line(line) for line in (post.get("summary_lines") or []) + (post.get("key_numbers") or []))
+
+
+def english_fact_candidates(conn: sqlite3.Connection, limit: int = 40,
+                            days: int = 14) -> list[dict[str, Any]]:
+    """요약·핵심 수치에 원문 영어 문장이 남은 최근 글 — 재작성 대상(4회차)."""
+    since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
+    rows = conn.execute(
+        "SELECT * FROM posts"
+        " WHERE COALESCE(status, 'published') = 'published'"
+        "   AND COALESCE(published_at, verified_at) >= ?"
+        " ORDER BY COALESCE(published_at, verified_at) DESC, id DESC LIMIT 600",
+        (since,),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        post = row_to_post(row)
+        if post_has_english_facts(post):
+            out.append(post)
+        if len(out) >= max(1, min(int(limit), 200)):
+            break
+    return out
+
+
+def apply_summary_rewrite(conn: sqlite3.Connection, post_id: int, *,
+                          summary_lines: list[str], key_numbers: list[str],
+                          old_summary: list[str] | None = None,
+                          old_numbers: list[str] | None = None) -> bool:
+    """요약·핵심 수치를 다시 쓴다. 그 사이 다른 경로가 고친 글은 덮어쓰지 않는다."""
+    cur = conn.execute(
+        """UPDATE posts SET summary_lines = ?, key_numbers = ?
+           WHERE id = ? AND summary_lines = ? AND key_numbers = ?""",
+        (json.dumps(summary_lines or [], ensure_ascii=False),
+         json.dumps(key_numbers or [], ensure_ascii=False), int(post_id),
+         json.dumps(old_summary or [], ensure_ascii=False),
+         json.dumps(old_numbers or [], ensure_ascii=False)),
+    )
+    conn.commit()
+    return bool(cur.rowcount)
+
+
+def english_fact_count(conn: sqlite3.Connection, days: int = 14) -> int:
+    """남은 영어 원문 문장 글 수(어드민 상태 줄용)."""
+    since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
+    rows = conn.execute(
+        "SELECT summary_lines, key_numbers FROM posts"
+        " WHERE COALESCE(status, 'published') = 'published'"
+        "   AND COALESCE(published_at, verified_at) >= ?",
+        (since,),
+    ).fetchall()
+    total = 0
+    for row in rows:
+        lines: list[Any] = []
+        for key in ("summary_lines", "key_numbers"):
+            raw = row[key]
+            if isinstance(raw, str) and raw.strip():
+                try:
+                    parsed = json.loads(raw)
+                except Exception:  # noqa: BLE001
+                    parsed = []
+                if isinstance(parsed, list):
+                    lines.extend(parsed)
+        if any(is_english_fact_line(line) for line in lines):
+            total += 1
+    return total
 
 
 def upsert_metric_daily(conn: sqlite3.Connection, metric: str, date_kst: str, value: float,

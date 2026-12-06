@@ -221,3 +221,77 @@ B-18('오늘의 한 장' 시장 3줄)은 B-17과 자리가 겹치고 코스피·
 - PR [#73](https://github.com/kylesung0901-ops/ClareDEX/pull/73) → `live-prod-snapshot` 머지 커밋 `aaae206` (2026-12-06 00:16 KST).
 - 라이브 반영은 VPS 재빌드 뒤다. 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 직후 첫 10분 실행에서 `wording` 줄이 60건씩 줄고, 08시 슬롯에 `digest` 글이 1건 나온다.
+
+---
+
+## 4회차 · 2026-12-06 22:10 KST — PR (`feat/round4-queue-wording-tracking`)
+
+### 0. 이번 회차 범위
+- 시작 시점 라이브는 **`?v=20261205v63`** — 3회차 PR #73이 배포됐고, 그 위에 **PR #74(휴대폰 번호 + 솔라피 OTP 필수 가입)** 까지 반영된 상태다(어드민 실측으로 확인). 그래서 이번 회차 숫자는 1~3회차 효과가 모두 섞인 값이다(`METRICS.md` 4회차 행).
+- 브랜치 `feat/round4-queue-wording-tracking` → `live-prod-snapshot`.
+- 지킨 것: PR #74(가입 필수 휴대폰 OTP)와 PR #70(어드민 `#members`/`#leads`/CSV 전체 표시)은 건드리지 않았다. 삭제·대량 발송·결제·유료 기능 없음.
+
+### 1. 측정에서 드러난 것 (근거는 `METRICS.md` 4회차 원자료)
+| # | 발견 | 값 | 출처 |
+|---|---|---|---|
+| 1 | 카드 백필이 **대기열 맨 앞에서 막혀 있다** | 21:40 `cards: filled 0 / checked 5 · skip 5` … 00:14 이후 모든 실행이 같은 값 | 어드민 `#collector` |
+| 2 | 그런데 카드로 만들 수 있는 글이 121건 남아 있다 | 최근 200건 중 카드 없음 151건 = 지원 유형 121(수주 55·자사주 23·유증 21·관리 13·CB 9) + 비지원 30 | `/api/posts?limit=200` + `card.dart_type` |
+| 3 | 카드 보유율이 목표(≥30%)의 1/3 | 17/200 = **8.5%** (3회차 6.5%) | `/api/posts?limit=200` |
+| 4 | 3줄 요약에 **영어 원문 문장**이 그대로 | 5줄/4글(아마존 8-K·테슬라 8-K·SEC 보도자료 2건) | 최근 200건 직접 검사 |
+| 5 | 어드민 CTA 보드가 비어 있다 | 14일 클릭 **0** 인데 가입 화면 도달 13세션 | 어드민 `#visitors` `cta_funnel: []` |
+| 6 | CTA 계측이 **홈에만** 있다 | `post.html`·`briefing.html` 에 클릭 집계 코드 없음 · 브리핑은 `var T = window.ClareDEXTrack \|\| null` 로 defer 스크립트보다 먼저 잡아 **모든 브리핑 이벤트 0건** | 소스 · `analytics` 에 `briefing_open` 0 |
+| 7 | 가입 퍼널이 처음 움직였다 | 가입 화면 13 → 번호 입력 2 → OTP 1 → **완료 1**(신규 1명) — 3회차까지 0 | 어드민 `#visitors` 퍼널·`signup_steps` |
+| 8 | 3회차 문구 교체는 라이브에서 완전 적용 | `영향을 줄 수 있습니다` **0/200** · `확인할 것` 200/200 | `/api/posts?limit=200` |
+| 9 | 3회차 공시 요약·첫 화면 SSR도 반영 | 12-06 08:00 `12월 4일 국내 공시 요약 — 73건` 1건 · 첫 HTML `derivKimp +4.16%` | 라이브 글·홈 소스 |
+| 10 | 놓친 사건 경고 2건 | BTC +5.12%(21:23)·ETH +5.95%(12:32) "단계 글 없음" — 시세가 5% 위에 머문 구간에서 10분 실행이 그 전에 지나가 생긴 것 | 어드민 `#missed-events` |
+| 11 | 알림 24h 4건 전부 `no_subscription` | 운영자 계정 푸시 미구독 | 어드민 `#alerts-ops` |
+
+### 2. 이번 회차에 고른 것 (점수 = 영향×확실성÷난이도)
+1. **B-22 카드 백필 대기열 정체** — 12.5점. "깨진 것 먼저" 원칙. 카드 보유율은 가입해야 보이는 가치의 본체이고, 공유 카드의 3초 결론도 카드에서 나온다.
+2. **B-19 원문 영어 문장 제거** — 6.0점. 한국어 3초 요약 안에 읽을 수 없는 영어 문장이 섞여 있다.
+3. **B-23 CTA 클릭 계측 복구(홈·상세·브리핑)** — 6.0점. 퍼널 숫자는 매일 보는 화면인데 클릭 보드가 비어 있어 어느 버튼이 가입을 만드는지 알 수 없다.
+
+B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인한 결과 "직전 영업일 1일" 창이 일요일 접수 1건을 골라 `최소 8건 미만`으로 멈추는 구조라, 남은 데이터가 없을 때 글을 만드는 것이 오히려 중복·빈 요약이 된다. 주말 접수분을 잃지 않게 하려면 '마지막 요약 이후 접수분 누적' 창으로 바꾸는 별도 회차가 맞다(아래 7번).
+
+### 3. 변경 내용
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 카드 백필 대기열 | `collector.py` `backfill_cards` · `remember_skip` `_backfill_excluded_ids` | 건너뛴 글을 다시 시도 대상에 그대로 두어, 최신 5건이 지원 밖 유형이면 매 실행이 같은 5건만 보고 끝났다 → **건너뛴 글 id·사유·시각을 `data/card_backfill_state.json` 에 적고 유예 기간(지원 밖 30일·그 외 72h) 동안 대상에서 제외**. 상태 파일은 DB 옆에 두어 테스트 DB와 함께 격리된다 |
+| 백필 조회 | `db.py` `card_backfill_candidates`(exclude_ids) · `card_backfill_pending` | `WHERE ... AND id NOT IN (…)` 로 대기열을 건너뛴다. `대기 n`(남은 대상 수)를 따로 센다 |
+| 백필 상태 줄 | `collector.py` `run` · `server.py` `/api/admin/cards/backfill` · `public/admin/app.js` | `filled 0 / checked 5 · skip 5` → `filled 3 / checked 5 · skip 2 (unsupported_type 2) · fail 0 · 대기 96`. 어드민 '카드 채우기' 결과 문구에도 사유·대기 표시 |
+| 영어 원문 줄 | `content.py` `fact_sentences(require_korean)` · `english_figure_line` · `fact_or_figure` | 원문 영어 문장이 3줄 요약·핵심 수치에 들어갔다 → **한글이 없는 문장은 요약 줄에서 제외**, 영어만 있는 본문은 `원문 표기 수치 — $13,000,000,000 · 0.75%` 한 줄로. 발행 판단(원문 수치 유무)은 `require_korean=False` 로 예전 기준 유지 |
+| 저장된 글 재작성 | `collector.py` `rewrite_english_facts` · `db.py` `english_fact_candidates`·`apply_summary_rewrite`·`english_fact_count` | 배포 전 글 4건의 영어 줄을 수집기가 10분마다 40건씩 걷어 낸다. 결론·영향 자산만 남으면 원문 수치 한 줄을 결론 아래에 둔다. 이미 고친 글은 다시 건드리지 않음(멱등) |
+| CTA 클릭 계측 | `public/assets/track.js` `watchClicks`·`ctaIdFor` · `public/index.html` | 홈 인라인 핸들러만 존재 → **track.js 공통 함수**(`data-cta` → 없으면 링크의 `cta_id`/`from` → 없으면 요소 id)로 옮겨 홈·상세·브리핑에서 모두 집계. index 인라인 핸들러 제거(중복 방지) |
+| 브리핑 계측 | `public/briefing.html` | `var T = window.ClareDEXTrack \|\| null`(defer 스크립트보다 먼저 실행돼 **항상 null**) → `tracker()` 로 매번 찾고, 파싱 시점 이벤트는 `pendingTrack` 에 담아 DOMContentLoaded 에 flush |
+| 가입 링크 이름 | `index.html`·`post.html`·`briefing.html`·`signup.html` (17곳) | `data-cta` 없는 가입 링크 17개(헤더·아하·피처드·전환바·계획·시뮬레이터·상세·푸터·글·브리핑·가입완료)에 이름 부여 |
+| CTA 라벨 | `db.py` `CTA_LABELS` | `header_signup`·`footer_signup`·`featured_cta`·`convert_bar`·`post_signup`·`briefing_signup` 등 14개 한글 라벨 |
+| 자산 버전 | HTML 5개 · `verify.py` · 테스트 3개 | `?v=20261205v63` → `?v=20261206v64` |
+| 테스트·검증 | `tests/test_round4_upgrade.py`(신규 16) · `verify.py`(+11) | 대기열·유예 기간·후보 조회·영어 줄·멱등 재작성·가입 링크 이름·track.js/watchClicks·브리핑 defer |
+
+### 4. 수락 기준 측정값
+| 항목 | 수락 기준 | 측정 | 결과 |
+|---|---|---|---|
+| 카드 백필(B-22) | 막힌 대기열이 움직이고, 지원 유형 글에 카드가 채워진다 · 지어낸 값 0 | 라이브 최근 200건을 로컬 복제 DB 에 넣고 **실제 DART 원문**으로 25회 실행(limit 5). **1회차가 라이브 증상을 그대로 재현**(checked 5 · skip 5 = unsupported_type 4 · gate:numbers_empty 1), 2회차부터 진행 → **카드 17 → 105/200 (8.5% → 52.5%)**, 남은 대기 26. 카드 게이트 위반 저장 0건 | 통과 |
+| 백필 상태 | 유예 기간이 지나면 다시 대상 | 단위 테스트: 지원 밖 30일·그 외 72h, 2020년 기록은 즉시 대상 복귀. 상태 파일은 DB 옆 | 통과 |
+| 영어 원문(B-19) | 새 글·저장된 글 모두 요약 줄에 영어 문장 0 | 8-K·SEC 보도자료 실본문 표본: 요약·핵심 수치 영어 0줄, `원문 표기 수치` 1줄. 발행 판정은 `published` 유지(예전엔 영어 문장의 숫자로 통과). 저장 글 재작성 1회차 1건 → 2회차 0건(멱등) | 통과 |
+| CTA 계측(B-23) | 실제 클릭이 버튼 이름으로 기록 · 가입 링크 누락 0 | Chromium(로컬 정적 서버 + `/api/track` 목)에서 클릭: `header_signup`·`hero_signup`·`featured_cta`·`hero_aha`·`post_signup`·`briefing_signup` 모두 `cta_click`+`click_cta` 기록, 브리핑은 `briefing_open` 까지 기록. 가입 링크 17곳 중 `data-cta` 누락 0 | 통과 |
+| 회귀 | `pytest` 100% · `verify.py` 100% | **pytest 749 passed**(+22) · **verify.py 743/743**(+11) | 통과 |
+| 컴플라이언스 | 금지어 0건 · 3종 고지 · 비로그인 `/api/alerts` 401 | 라이브 홈·가입·브리핑·글 상세 스캔: 위반 0(원시 매칭 2건은 “매수·매도 권유**가 아닙니다**” 부정 문장과 HTML 주석) · 4쪽 고지 유지 · `/api/alerts?phone=…` **401** | 통과 |
+| 라이브 반영 | 배포 후 `filled > 0`, 대기 감소, `briefing_open` 생성 | **미완**(VPS 재빌드 필요). 배포하면 첫 10분 실행부터 5건씩, 25회(약 2시간)에 카드 105/200 수준 | 대기 |
+
+### 5. 되돌리는 방법
+- 코드: 이 PR 커밋 revert.
+- 카드 백필(데이터): 추가형이다. 채운 카드는 `UPDATE posts SET card=NULL, …` 로 되돌릴 수 있고, `data/card_backfill_state.json` 을 지우면 다음 실행이 전부 다시 시도한다. 원문·게이트 근거는 카드 안에 남는다.
+- 영어 줄 재작성(데이터): `summary_lines`·`key_numbers` 문자열 교체다. 되돌려도 영어 원문이 다시 보이므로 권장하지 않는다(원문 `source_url` 은 그대로).
+- CTA 계측·가입 링크 이름: 화면·스크립트 수준이라 revert 로 원복. DB 스키마 변경 없음.
+
+### 6. 승인 필요·보류
+- **ECOS 키(B-09)**: 여전히 `ecos: no-key`. 운영 `.env` 입력은 사용자 몫.
+- **알림 폴백(B-05)**: 24h 4건 전부 `no_subscription`. (A) 웹 푸시만 + 켜기 안내(무료, 추천) / (B) SMS 폴백(건당 비용) / (C) 텔레그램 봇(토큰 필요).
+- **Pro 유료화**: 이번에도 구현하지 않았다. 대기 신청 0명 · 회원 1명이라 순서는 여전히 ① 퍼널 ② 재방문 ③ 대기명단.
+- **개인정보**: `#members`/`#leads`/CSV 전체 표시(PR #70)·휴대폰 OTP 필수(PR #74) 유지. 보고서·로그·커밋·비로그인 API 에 연락처를 적지 않았다(카드 백필 상태 파일에는 글 id·사유만).
+
+### 7. 다음 회차 후보 (상위 3)
+1. **B-21 주말/월요일 요약 공백** — 지금은 `target_day` 가 '가장 최근 접수일' 하나를 골라, 일요일 접수 1건이면 `최소 8건 미만`으로 멈추고 토요일 접수분은 어느 요약에도 들어가지 않는다. '마지막 요약 이후 접수분 누적' 창 + 범위 제목(`12월 5~7일 국내 공시 요약`)으로 바꾼다.
+2. **B-20 같은 공시 두 글**(접수문 + 카드문) — `insert_post` DART 중복 조건을 카드 제목까지 확장. 최근 200건 3쌍.
+3. **B-18 '오늘의 한 장' 시장 3줄** — 코인·미국·국내를 하루 1장으로. 지수 사용 라이선스 확인이 선행.

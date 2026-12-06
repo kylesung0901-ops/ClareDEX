@@ -189,11 +189,53 @@ def _is_contact_junk(text: str) -> bool:
     return bool(CONTACT_JUNK_RE.search(text or "")) or bool(FILING_COVER_JUNK_RE.search(text or ""))
 
 
-def fact_sentences(text: str, limit: int = 2) -> list[str]:
+HANGUL_CHAR_RE = re.compile(r"[가-힣]")
+# 영어 원문에서 '표기 그대로' 뽑을 수치 — 통화·퍼센트만. 해석·단위 환산은 하지 않는다.
+FIGURE_CURRENCY_RE = re.compile(
+    r"(?:[A-Z]{2,3}\s?)?[$₩€£]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:billion|million|trillion))?", re.I)
+FIGURE_PERCENT_RE = re.compile(r"\d+(?:\.\d+)?\s?%")
+
+
+def english_figure_line(text: str, limit: int = 3) -> str:
+    """영어 원문만 있는 본문에서 눈에 보이는 수치만 한국어 머리말로 옮긴다.
+
+    번역·해석은 하지 않는다. 원문에 적힌 통화·퍼센트 표기를 그대로 나열해
+    "원문 표기 수치 — …" 한 줄로 만들고, 독자가 원문을 열어 확인하게 한다.
+    """
+    body = _clean(text)
+    if not body:
+        return ""
+    found: list[str] = []
+    for pattern in (FIGURE_CURRENCY_RE, FIGURE_PERCENT_RE):
+        for match in pattern.finditer(body):
+            token = re.sub(r"\s+", " ", match.group(0)).strip()
+            if token and token not in found:
+                found.append(token)
+            if len(found) >= limit:
+                break
+        if len(found) >= limit:
+            break
+    if not found:
+        return ""
+    return "원문 표기 수치 — " + " · ".join(found[:limit])
+
+
+def fact_or_figure(text: str, limit: int = 2) -> list[str]:
+    """한국어 사실 문장을 우선 쓰고, 원문이 영어뿐이면 '원문 표기 수치' 한 줄로 대신한다."""
+    lines = fact_sentences(text, limit)
+    if lines:
+        return lines
+    line = english_figure_line(text)
+    return [line] if line else []
+
+
+def fact_sentences(text: str, limit: int = 2, require_korean: bool = True) -> list[str]:
     """원문 본문에서 '수치가 들어 있는 실제 문장'만 골라 짧게 자른다.
 
     우선 통화·퍼센트·규모 단위가 붙은 수치를 찾고, 없으면 일반 숫자가 있는 문장을 쓴다.
     (공시 표지의 파일번호·연락처처럼 사건과 무관한 숫자는 걷어 낸다)
+    한글이 없는 영어 원문 문장은 넣지 않는다(4회차 B-19) — 3줄 요약은 한국어로 읽히도 된다.
+    영어 원문만 있는 문서는 english_figure_line() 으로 수치만 한국어 머리말에 옮긴다.
     """
     body = _clean(text)
     if not body:
@@ -204,6 +246,10 @@ def fact_sentences(text: str, limit: int = 2) -> list[str]:
     def _add(piece: str) -> bool:
         key = normalize_sentence(piece)
         if not piece or key in seen or len(key) < 35:
+            return False
+        # 원문 영어 문장은 요약 줄로 쓰지 않는다(한국어 사이트의 3초 요약).
+        # require_korean=False 는 '본문에 수치가 있는가'만 볼 때 쓴다(발행 판단은 예전 그대로).
+        if require_korean and not HANGUL_CHAR_RE.search(piece):
             return False
         # 같은 사실을 조금 다른 위치에서 잘라 낸 조각(수치가 두 개인 문장)은 한 번만 남긴다.
         for prev in seen:
@@ -900,17 +946,19 @@ def fed_post(item: dict, verified_at: str, source_text: str = "") -> dict:
             extra = f" ({month}월 {span}일 회의, {m.group(4)})"
 
     assets = list(FED_ASSETS.get(topic, FED_ASSETS["general-macro"]))
-    numbers = fact_sentences(source_text, 2)
+    numbers = fact_or_figure(source_text, 2)
+    # 표시 줄은 한국어만 쓰지만, '원문에 수치가 있었는가'로 하는 발행 판단은 예전 기준을 유지한다.
+    has_source_numbers = bool(fact_sentences(source_text, 1, require_korean=False))
     if not source_text.strip():
         conclusion = (f"미 연준이 「{_short(title, 110)}」 보도자료를 공개했습니다"
                       "(발표 시각과 본문은 원문에서 확인하지 못했습니다).")
         source_state = "unreadable"
     elif published:
         conclusion = f"미 연준이 {published_label} KST에 「{_short(title, 110)}」 보도자료를 공개했습니다."
-        source_state = "ok" if numbers else "no_numbers"
+        source_state = "ok" if (numbers or has_source_numbers) else "no_numbers"
     else:
         conclusion = f"미 연준이 「{_short(title, 110)}」 보도자료를 공개했습니다(발표 시각 미확인)."
-        source_state = "ok" if numbers else "no_numbers"
+        source_state = "ok" if (numbers or has_source_numbers) else "no_numbers"
 
     post = {
         "title": f"{gist}{extra}",
@@ -1084,7 +1132,9 @@ def sec_post(company: dict, filing: dict, verified_at: str, source_text: str = "
     sector_phrase = f"{sector} 업종" if sector != "미국주식" else "미국주식 종목"
     assets = [company["ticker"], sector, "나스닥"] if sector != "미국주식" else [company["ticker"], "미국주식", "나스닥"]
 
-    numbers = fact_sentences(source_text, 2)
+    numbers = fact_or_figure(source_text, 2)
+    # 표시 줄은 한국어만 쓰지만, '원문에 수치가 있었는가'로 하는 발행 판단은 예전 기준을 유지한다.
+    has_source_numbers = bool(fact_sentences(source_text, 1, require_korean=False))
     what = f"{form}({form_ko})" + (f" · 신고 항목 {', '.join(item_labels)}" if item_labels else "")
     conclusion = (f"{company_label(company)}{josa_iga(company_label(company))} {filing_date} 미 SEC에 "
                   f"{what}를 제출했습니다.")
@@ -1093,7 +1143,7 @@ def sec_post(company: dict, filing: dict, verified_at: str, source_text: str = "
     if not source_text.strip():
         source_state = "unreadable"
     else:
-        source_state = "ok" if numbers else "no_numbers"
+        source_state = "ok" if (numbers or has_source_numbers) else "no_numbers"
 
     post = {
         "title": f"{company_label(company)}, {form} {form_ko} 제출 ({filing_date})",
@@ -1577,7 +1627,9 @@ def rss_post(source_key: str, item: dict, verified_at: str, source_text: str = "
     published_iso = config.iso_kst(published) if published else None
     published_label = config.fmt_kst(published, "%Y-%m-%d %H:%M") if published else None
     assets = list(src.get("assets") or src["tags"])
-    numbers = fact_sentences(source_text, 2)
+    numbers = fact_or_figure(source_text, 2)
+    # 표시 줄은 한국어만 쓰지만, '원문에 수치가 있었는가'로 하는 발행 판단은 예전 기준을 유지한다.
+    has_source_numbers = bool(fact_sentences(source_text, 1, require_korean=False))
 
     if published:
         conclusion = f"{src['name']}{josa_iga(src['name'])} {published_label} KST에 「{_short(raw_title, 110)}」를 {src['verb']}."
@@ -1587,7 +1639,7 @@ def rss_post(source_key: str, item: dict, verified_at: str, source_text: str = "
     if not source_text.strip():
         source_state = "unreadable"
     else:
-        source_state = "ok" if numbers else "no_numbers"
+        source_state = "ok" if (numbers or has_source_numbers) else "no_numbers"
 
     post = {
         "title": rss_title(source_key, src, raw_title),

@@ -893,6 +893,55 @@ def server_checks(port: int) -> None:
               and 'id="derivFundingMeta">8시간 정산 · 불러오는 중' not in ssr_html,
               "3회차 첫 화면: 파생지표 3칸을 첫 HTML 에 실제 값으로")
 
+        # --- 4회차 B-22: 카드 백필 대기열이 '카드 불가 유형' 에서 막히지 않는다
+        state = {}
+        collector.remember_skip(state, 901, "unsupported_type")
+        collector.remember_skip(state, 902, "gate:numbers_empty")
+        excluded = collector._backfill_excluded_ids(state)
+        check(901 in excluded and 902 in excluded and len(excluded) == 2,
+              "4회차 카드 백필: 건너뛴 글을 상태에 적어 대기열을 비켜 간다", str(sorted(excluded)))
+        stale = {"901": {"reason": "unsupported_type", "at": "2020-01-01T00:00:00+09:00"},
+                 "902": {"reason": "gate:numbers_empty",
+                         "at": config.iso_kst(config.now_kst() - timedelta(hours=100))}}
+        check(collector._backfill_excluded_ids(stale) == [],
+              "4회차 카드 백필: 유예 기간이 지나면 다시 대기열로 돌아온다",
+              str(collector._backfill_excluded_ids(stale)))
+        check(Path(collector._backfill_state_path()).name == collector.CARD_BACKFILL_STATE_NAME
+              and Path(collector._backfill_state_path()).parent == Path(config.DB_PATH).parent,
+              "4회차 카드 백필: 상태 파일은 DB 옆(테스트는 임시 DB와 함께 격리)")
+
+        # --- 4회차 B-19: 원문 영어 문장을 3줄 요약·핵심 수치에 넣지 않는다
+        en_text = ("(the \u201cCompany\u201d) completed its previously announced private unregistered offering of "
+                   "$13,000,000,000 aggregate principal amount of its 0.75% convertible senior notes due 2030.")
+        ko_text = ("단일판매ㆍ공급계약체결 서한이 국가철도공단과 서해선 초지역 승강장안전문 제조설치 계약을 체결했습니다. "
+                   "확정 계약금액 4,502,799,898원, 최근 매출액 대비 17.55%입니다.")
+        en_lines = content.fact_sentences(en_text, 2)
+        figure = content.english_figure_line(en_text)
+        check(en_lines == [] and "원문 표기 수치" in figure and "$13,000,000,000" in figure,
+              "4회차 영어 원문: 요약 줄에서 빼고 '원문 표기 수치' 한 줄로", figure[:46])
+        check(len(content.fact_sentences(ko_text, 2)) >= 1,
+              "4회차 영어 원문: 한국어 사실 문장은 그대로 유지")
+
+        # --- 4회차 CTA 계측: 모든 가입 링크가 버튼 이름을 남긴다(홈·상세·브리핑)
+        import re as _re
+        untracked = []
+        for page in ("index.html", "post.html", "briefing.html", "signup.html"):
+            page_src = (config.PUBLIC_DIR / page).read_text(encoding="utf-8")
+            for tag in _re.findall(r"<a\b[^>]*signup\.html[^>]*>", page_src):
+                if "data-cta" not in tag:
+                    untracked.append(f"{page}: {tag[:60]}")
+        track_js = (config.PUBLIC_DIR / "assets" / "track.js").read_text(encoding="utf-8")
+        check(not untracked and "watchClicks" in track_js and "ctaIdFor" in track_js
+              and "watchClicks()" in track_js,
+              "4회차 CTA 계측: 가입 링크 전부에 버튼 이름 · track.js 공통 클릭 집계",
+              ", ".join(untracked[:2]) or "가입 링크 0건 누락")
+        brief_src = (config.PUBLIC_DIR / "briefing.html").read_text(encoding="utf-8")
+        check("function tracker()" in brief_src and "var T = window.ClareDEXTrack || null" not in brief_src,
+              "4회차 CTA 계측: 브리핑 추적기가 defer 로딩 뒤에도 살아 있다(defer 시점 null 고정 제거)")
+        check(all(db.CTA_LABELS.get(k) for k in ("header_signup", "post_signup", "briefing_signup",
+                                                  "featured_cta", "convert_bar", "footer_signup")),
+              "4회차 CTA 계측: 새 버튼 이름의 한글 라벨")
+
         ticker_pos = html.find('class="ticker"')
         hero_pos = html.find('class="hero"')
         featured_pos = html.find('id="featured"')
@@ -4478,14 +4527,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261205v63' in index_html and 'app.js?v=20261205v63' in index_html
-          and 'track.js?v=20261205v63' in index_html
-          and 'push.js?v=20261205v63' in index_html
-          and 'style.css?v=20261205v63' in signup_html
-          and 'track.js?v=20261205v63' in signup_html
-          and 'push.js?v=20261205v63' in signup_html
-          and 'admin.css?v=20261205v63' in admin_html_cache
-          and 'app.js?v=20261205v63' in admin_html_cache,
+    check('style.css?v=20261206v64' in index_html and 'app.js?v=20261206v64' in index_html
+          and 'track.js?v=20261206v64' in index_html
+          and 'push.js?v=20261206v64' in index_html
+          and 'style.css?v=20261206v64' in signup_html
+          and 'track.js?v=20261206v64' in signup_html
+          and 'push.js?v=20261206v64' in signup_html
+          and 'admin.css?v=20261206v64' in admin_html_cache
+          and 'app.js?v=20261206v64' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v61 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,

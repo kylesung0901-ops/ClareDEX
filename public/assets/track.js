@@ -204,6 +204,7 @@
   }
 
   function boot() {
+    watchClicks();  /* 4회차 — 모든 화면에서 CTA 클릭을 남긴다 */
     if (isSignupPage()) {
       stage("signup_view");
       stage("signup_page_view", { once: true });
@@ -272,8 +273,48 @@
     stage(name, { title: String(label || "").slice(0, 200), once: true });
   }
 
+  /* 4회차 — 화면 어디를 눌러도 '가입으로 가는 링크'와 data-cta 버튼은 어느 버튼인지 남긴다.
+     예전에는 홈의 data-cta 버튼만 집계되어, 상세·브리핑 페이지의 가입 링크를 누른 세션이
+     어드민 CTA 보드에서 사라졌다(14일 44세션 · 가입 화면 13세션 · CTA 클릭 0). */
+  function ctaIdFor(el) {
+    if (!el) return "";
+    var named = String((el.dataset && el.dataset.cta) || el.getAttribute && el.getAttribute("data-cta") || "").trim();
+    if (named) return named.slice(0, 60);
+    var href = String((el.getAttribute && el.getAttribute("href")) || "");
+    if (href.indexOf("signup.html") === -1) return "";
+    try {
+      var query = href.split("?")[1] || "";
+      var params = new URLSearchParams(query);
+      var fromUrl = params.get("cta_id") || params.get("from");
+      if (fromUrl) return String(fromUrl).trim().slice(0, 60);
+    } catch (e) { /* URLSearchParams 가 없는 브라우저 */ }
+    return String(el.id || "signup_link").trim().slice(0, 60);
+  }
+
+  function watchClicks(root) {
+    var doc = root || document;
+    if (!doc || doc.__claredexClicks) return;
+    doc.__claredexClicks = true;
+    doc.addEventListener("click", function (e) {
+      var el = e.target && e.target.closest ? e.target.closest("[data-cta], a[href]") : null;
+      var id = ctaIdFor(el);
+      if (!id) return;
+      cta("cta_click", id);
+      stage("click_cta", { title: id, once: true });
+    }, true);
+  }
+
+  /* 늦게 실행되는 인라인 스크립트(defer 뒤)도 안전하게 쓰도록 — 준비되면 한 번 실행한다. */
+  function ready(fn) {
+    try {
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", fn, { once: true });
+      else fn();
+    } catch (e) { /* noop */ }
+  }
+
   window.ClareDEXTrack = { stage: stage, gate: gate, cta: cta, postEvent: postEvent, feature: feature,
                            briefingEvent: briefingEvent, signupEvent: signupEvent,
+                           watchClicks: watchClicks, ctaIdFor: ctaIdFor, ready: ready,
                            signupEvents: SIGNUP_EVENTS.slice(),
                            postEvents: POST_EVENTS.slice(),
                            featureEvents: FEATURE_EVENTS.slice(),
