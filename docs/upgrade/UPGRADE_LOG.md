@@ -415,5 +415,6 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 
 ### 9. 머지
 - PR [#77](https://github.com/kylesung0901-ops/ClareDEX/pull/77) → `live-prod-snapshot` 머지 커밋 `6045de0` (2026-12-06 23:02 KST).
+- 후속 PR [#78](https://github.com/kylesung0901-ops/ClareDEX/pull/78) — 계측 경로·접근 로그에서 진단 토큰 제거, 머지 커밋 `9aba771` (23:12 KST).
 - 라이브 반영은 VPS 재빌드 뒤다. 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 직후: 첫 화면에 포지션 진단 섹션이 뜨고(오늘 0명이면 건수 숨김), 첫 진단부터 어드민 '방문자' 포지션 퍼널이 채워진다. 월요일 08:00 공시 요약은 새 누적 창(토·일)을 쓴다.
