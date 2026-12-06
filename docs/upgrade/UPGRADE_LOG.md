@@ -357,7 +357,7 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 블러 보안 | `server.py` `_position_result_json` · `public/assets/position.js` | 비가입자 응답에는 **`checkpoints` 키 자체가 없다**. 프론트는 정적 더미 문구만 `backdrop-filter: blur`로 가린다. 로그인 세션에서만 서버가 본문을 내려주고, `?diag=` 복귀 시 블러 해제 애니메이션 |
 | 공유 카드 | `position_diag.render_share_card` · `GET /api/position/card/<token>.png` | 1200×630 PNG. 심볼·방향·거래소·청산 거리·실효 레버리지·미실현 손익률만. 계좌·UID·잔고·진입가/현재가 절대값 없음. `utm_source=share&utm_medium=position_card` 링크 |
 | 저장·보관 | `db.py` `position_diags` · `store_diag` · `purge_position_diags` | 익명 토큰 1건/행. 이미지·이름·번호·IP 없음. **7일 뒤 행과 공유 카드 파일을 함께 자동 삭제** |
-| 계측 | `db.MICRO_STAGE_*` · `public/assets/track.js` · `/api/admin/analytics` · `public/admin/*` | `position_headline_view`(헤드라인 A/B) · `position_start` · `position_upload` · `position_result` · `position_blur_click` · `position_unlock` · `position_share_save`. 어드민 '방문자' 화면에 포지션 퍼널 + 헤드라인 A/B 표 |
+| 계측 | `db.MICRO_STAGE_*` · `public/assets/track.js` · `/api/admin/analytics` · `public/admin/*` | `position_headline_view`(헤드라인 A/B) · `position_start` · `position_upload` · `position_result` · `position_blur_click` · `position_unlock` · `position_share_save`. 어드민 '방문자' 화면에 포지션 퍼널 + 헤드라인 A/B 표. 계측 경로·접근 로그의 `diag` 토큰은 `[redacted]`로 지운다 |
 | 헤드라인 A/B | `index.html` · `position.js` | 3안(A 급락 질문 / B 캡처 한 장 / C -7% 청산가)을 기기별 무작위 고정, 노출·결과·해제를 헤드라인 키로 집계 |
 | 가입 복귀 | `position.js` · `signup.html` | 잠금 CTA = `signup.html?next=/?diag=<token>` · 가입 완료 버튼 문구 '보던 진단 결과로 돌아가기 →' · 로그인 모달에서도 즉시 해제 |
 | 오늘 건수 | `server.py` `build_home_preload` · SSR `position-count` | 실제 DB 오늘 건수. 0이면 숨김 |
@@ -378,7 +378,7 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 주말 요약(B-21) | 마지막 요약 이후 접수분이 빠지지 않고, 하루 창의 8건 기준은 유지 | 금요일 요약 뒤 토·일 3건 → 월요일 08:05 실행 시 창 `12-05~12-06` · 제목 `12월 5~6일 … 3건` · `dart-digest:2026-12-05_2026-12-06` 1건. 하루 창 1건은 기존처럼 `최소 8건 미만`으로 차단 | 통과 |
 | 같은 공시 두 글(B-20) | 카드문 하나만 남고 접수문은 사라진다(삭제 아님) | 접수문 먼저 → 카드문 저장 시 접수문 `hidden`·카드문 `published`. 기존 두 글 상태에서 정리 함수가 1건 숨김. 단위 테스트 | 통과 |
 | 컴플라이언스 | 금지어 0 · 고지 유지 · 1:1 자문 없음 | 생성 문장 전체 `position_diag.banned_hits` 0 · `p2.scan_text` 0 · 고정 고지 2곳(결과·카드) · '과거 사례이며 미래를 예측하지 않습니다' · 비로그인 `/api/alerts` 401 유지 | 통과 |
-| 회귀 | `pytest` 100% · `verify.py` 100% | **pytest 768 passed**(+16) · **verify.py 758/758**(+14) | 통과 |
+| 회귀 | `pytest` 100% · `verify.py` 100% | **pytest 768 passed**(+16) · **verify.py 759/759**(+15) | 통과 |
 | E2E | PC 1440 · 모바일 390 전체 흐름 + 스크린샷 | 업로드 → 확인 폼 → 무료 결과 → 블러 → 로그인 복귀 해제 → 공유 카드 저장. 스크린샷 22장 `downloads/claredex-position-diag/` · 모바일 가로 넘침 0px | 통과 |
 | 라이브 반영 | 배포 뒤 섹션·이벤트·주말 창 동작 | **미완**(VPS 재빌드 필요). 배포하면 첫 화면에 섹션이 뜨고, 진단 1건부터 `오늘 N명`·어드민 퍼널이 채워진다. 월요일 08:00 실행은 새 창 규칙을 쓴다 | 대기 |
 

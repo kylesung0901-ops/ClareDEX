@@ -128,7 +128,9 @@
     lastSent[key] = now;
     sentOnce[key] = true;
     var attr = attribution();
-    var path = location.pathname + location.search;
+    /* 5회차 — 포지션 진단 토큰·가입 복귀 주소는 계측 경로에 남기지 않는다(자유 결과 링크 보호). */
+    var path = (location.pathname + location.search)
+      .replace(/([?&])(diag|next)=[^&]*/g, "$1$2=[redacted]");
     var payload = {
       visitor_id: visitorId(),
       session_id: sessionId(),
