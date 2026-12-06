@@ -460,6 +460,6 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 화면 | PC 1440 `pc-map-and-keypoint.png` · 모바일 390 `mobile-map-and-keypoint.png` · 해제 `pc-unlocked.png`·`mobile-unlocked.png` · 가로 넘침 **0px** |
 
 ### 4. 머지·배포
-- PR [#79](https://github.com/kylesung0901-ops/ClareDEX/pull/79) → `live-prod-snapshot` 머지 커밋 `1d3723a` (2026-12-06 23:52 KST).
+- PR [#79](https://github.com/kylesung0901-ops/ClareDEX/pull/79) → `live-prod-snapshot` 머지 커밋 `1d3723a` (2026-12-06 23:36 KST).
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 첫 진단 결과에서 위험 숫자 아래 3줄 지도가 보이고, 잠금 제목이 `지금 이 포지션의 핵심포인트`, 블러 위 예고 3줄에 내 숫자가 찍혀 있어야 한다.
