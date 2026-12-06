@@ -4945,6 +4945,11 @@ def position_checks(port: int) -> None:
         check('accept="image/jpeg,image/png,image/webp"' in html and 'capture="environment"' in html
               and "8MB" in html and 'id="posConsent"' in html and "즉시 삭제" in html,
               "포지션 진단: 드래그·촬영 업로드 · 8MB · 동의 체크 · 즉시 파기 안내")
+        track_src = (config.PUBLIC_DIR / "assets" / "track.js").read_text(encoding="utf-8")
+        server_src = Path(__file__).with_name("server.py").read_text(encoding="utf-8")
+        check("(diag|next)=[^&]*" in track_src and "[redacted]" in track_src
+              and '"/api/position/[token]"' in server_src,
+              "포지션 진단: 계측 경로·접근 로그에서 토큰을 지운다")
 
         status, _, raw = http(base + "/api/position/analyze", "POST",
                               {"manual": {"symbol": "BTC", "side": "long"}})

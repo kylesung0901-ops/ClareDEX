@@ -3350,7 +3350,12 @@ class Handler(BaseHTTPRequestHandler):
             _admin_login_fails.pop(self._client_ip(), None)
 
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
-        print(f"[web] {self.address_string()} {fmt % args}")
+        # 5회차 — 진단 토큰은 접근 로그에도 남기지 않는다(토큰만으로 무료 결과 조회 가능).
+        text = fmt % args
+        text = re.sub(r"/api/position/(?:card/)?[A-Za-z0-9_-]{16,64}",
+                      "/api/position/[token]", text)
+        text = re.sub(r"([?&])(diag|next)=[^&\s\"]*", r"\1\2=[redacted]", text)
+        print(f"[web] {self.address_string()} {text}")
 
     def _read_json_body(self, max_bytes: int = 200_000) -> dict | None:
         length = int(self.headers.get("Content-Length") or 0)
