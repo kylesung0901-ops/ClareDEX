@@ -942,6 +942,37 @@ def server_checks(port: int) -> None:
                                                   "featured_cta", "convert_bar", "footer_signup")),
               "4회차 CTA 계측: 새 버튼 이름의 한글 라벨")
 
+        # --- 4회차: 같은 날 같은 방향 급변 글을 찾아 단계만 갱신한다(상승 키 이름 불일치 수정)
+        shock_db = VERIFY_TMP / "shock_upgrade.db"
+        old_db = config.DB_PATH
+        try:
+            config.DB_PATH = shock_db
+            with db.session() as conn:
+                db.init_db(conn)
+                url = ("https://api.upbit.com/v1/ticker?markets=KRW-BTC,KRW-ETH"
+                       "#claredex-shock-2026-12-06-btc_surge")
+                db.insert_post(conn, {
+                    "title": "BTC, 전일 종가 대비 +3.71% 급등 (61,560,000원)", "category": "coin",
+                    "source_name": "업비트", "source_grade": "거래소 공식", "source_url": url,
+                    "source_hash": content.sha256_url(url), "verified_at": "2026-12-06T12:30:00+09:00",
+                    "summary_lines": ["BTC +3.71%"], "market_impact": "확인할 것",
+                    "tags": ["BTC"], "published_at": "2026-12-06T12:30:00+09:00",
+                    "topic": "market-shock", "importance": "A", "status": "published",
+                    "conclusion": "BTC +3.71% — ±3% 상승 단계", "key_numbers": [],
+                    "affected_assets": ["BTC"], "created_at": "2026-12-06T12:30:00+09:00",
+                    "card": {"one_line": "BTC +3.71% — ±3% 상승 단계", "stage": 3,
+                             "direction": "rise", "affected": [{"symbol": "BTC/KRW"}]},
+                })
+                found = db.find_shock_post(conn, "2026-12-06", "BTC", "rise")
+                opposite = db.find_shock_post(conn, "2026-12-06", "BTC", "drop")
+            check(found is not None and opposite is None
+                  and int((found.get("card") or {}).get("stage") or 0) == 3
+                  and 3 < content.card_schema.coin_stage(8.37),
+                  "4회차 급변: 상승(rise)도 surge 키 글을 찾아 ±3% → ±7% 로 갱신한다",
+                  "찾음" if found else "못 찾음")
+        finally:
+            config.DB_PATH = old_db
+
         ticker_pos = html.find('class="ticker"')
         hero_pos = html.find('class="hero"')
         featured_pos = html.find('id="featured"')

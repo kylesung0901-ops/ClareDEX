@@ -271,3 +271,65 @@ class CardBackfillLiveShapeTest(_DbCase):
             row = db.get_post(conn, post_id)
         self.assertEqual(row["card_version"], card.CARD_VERSION if hasattr(card, "CARD_VERSION") else row["card_version"])
         self.assertTrue(any("매출액 대비" in str(n) for n in row["key_numbers"]))
+
+
+class ShockStageUpgradeTest(_DbCase):
+    """같은 날 같은 방향 급변 글은 단계가 올라가면 새 글 대신 그 글을 갱신한다.
+
+    라이브 증상(2026-12-06): BTC +8.37% 인데 화면의 급변 글은 12:30 의 +3.71% 그대로였다.
+    찾기 키는 규칙 id(`btc_surge`)로 만들어지는데 확인 코드는 방향 이름(`rise`)을 써서
+    상승 글을 영영 못 찾았고, 새 글은 같은 source_hash 로 중복 처리돼 버려졌다.
+    """
+
+    def _shock_post(self, direction_suffix: str, stage: int, day: str = "2026-12-06") -> int:
+        url = ("https://api.upbit.com/v1/ticker?markets=KRW-BTC,KRW-ETH"
+               f"#claredex-shock-{day}-btc_{direction_suffix}")
+        post = _dart_post(0, f"BTC, 전일 종가 대비 +3.71% 급등", f"2026120400{stage}")
+        post.update({
+            "category": "coin", "source_name": "업비트", "source_url": url,
+            "source_hash": content.sha256_url(url), "topic": "market-shock",
+            "title": f"BTC, 전일 종가 대비 +3.71% 급등 (61,560,000원)",
+            "published_at": f"{day}T12:30:00+09:00",
+            "card": {"one_line": f"BTC +3.71% — ±{stage}% 상승 단계", "stage": stage,
+                     "direction": "rise", "affected": [{"symbol": "BTC/KRW"}]},
+            "affected_assets": ["BTC"],
+        })
+        with db.session() as conn:
+            post_id, _ = db.insert_post(conn, post)
+        return post_id
+
+    def test_rise_uses_surge_key(self) -> None:
+        post_id = self._shock_post("surge", 3)
+        with db.session() as conn:
+            found = db.find_shock_post(conn, "2026-12-06", "BTC", "rise")
+            other = db.find_shock_post(conn, "2026-12-06", "BTC", "drop")
+            missing = db.find_shock_post(conn, "2026-12-05", "BTC", "rise")
+        self.assertIsNotNone(found, "상승(rise)은 surge 키 글을 찾아야 한다")
+        self.assertEqual(int(found["id"]), post_id)
+        self.assertIsNone(other, "반대 방향 글은 덮지 않는다")
+        self.assertIsNone(missing)
+
+    def test_drop_still_matches(self) -> None:
+        post_id = self._shock_post("drop", 7)
+        with db.session() as conn:
+            found = db.find_shock_post(conn, "2026-12-06", "BTC", "drop")
+        self.assertIsNotNone(found)
+        self.assertEqual(int(found["id"]), post_id)
+
+    def test_stage_upgrade_updates_same_post(self) -> None:
+        post_id = self._shock_post("surge", 3)
+        with db.session() as conn:
+            found = db.find_shock_post(conn, "2026-12-06", "BTC", "rise")
+            old_stage = int((found.get("card") or {}).get("stage") or 0)
+            new_stage = card.coin_stage(8.37)
+            self.assertGreater(new_stage, old_stage)
+            db.update_shock_post(conn, post_id, title="BTC, 전일 종가 대비 +8.37% 급등 (64,327,000원)",
+                                 conclusion="BTC +8.37% — ±7% 상승 단계",
+                                 summary_lines=["BTC +8.37%"], key_numbers=[],
+                                 market_impact="확인할 것", importance="S",
+                                 card={"one_line": "BTC +8.37% — ±7% 상승 단계", "stage": new_stage,
+                                       "direction": "rise"},
+                                 tags=["BTC"], published_at="2026-12-06T21:50:00+09:00")
+            row = db.get_post(conn, post_id)
+        self.assertIn("+8.37%", row["title"])
+        self.assertEqual(row["card"]["stage"], 7)

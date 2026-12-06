@@ -300,3 +300,20 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#75](https://github.com/kylesung0901-ops/ClareDEX/pull/75) → `live-prod-snapshot` 머지 커밋 `433b8c0` (2026-12-06 21:53 KST).
 - 라이브 반영은 VPS 재빌드 뒤다. 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 직후 첫 10분 실행부터 `cards: filled 5 · 대기 121` 처럼 대기열이 줄고, 약 2시간(10분마다 5건)이면 최근 10일 카드가 50%를 넘는다. `english` 줄과 CTA 보드 첫 클릭은 배포 뒤 생성된다.
+
+### 9. 4회차 추가 수정 — 상승 급변 단계가 갱신되지 않던 문제 (PR [#76](https://github.com/kylesung0901-ops/ClareDEX/pull/76))
+
+배포 전 실측을 정리하다 발견한, 지금 화면에 보이는 오류다.
+
+| 발견 | 값 | 출처 |
+|---|---|---|
+| BTC가 전일 종가 대비 **+8.37%** 인데 화면의 급변 글은 **12:30의 +3.71%(±3% 단계)** 그대로 | 최신 `BTC` 급변 글 제목 vs `/api/market` `btc_krw delta` | 라이브 `/api/posts` · `/api/market` |
+| 수집기는 21:50 실행에서 `shock ok(btc_surge, eth_surge, kimp_high)` 라고 적었지만 새 글·갱신 0 | `new_posts 0`, 급변 글 제목 불변 | 어드민 `#collector` |
+| 원인: 글 주소의 키는 **규칙 id**(`btc_surge`)인데, 갱신할 글을 찾는 코드는 **방향 이름**(`btc_rise`)으로 찾았다 | `db.find_shock_post` → 항상 `None` → 새 글 생성 → 같은 `source_hash` 로 중복 처리되어 버려짐 | 코드 · 로컬 복제 DB 재현 |
+| 그래서 '놓친 사건' 경고 2건도 사실은 맞는 경고였다(BTC ±5%·ETH ±5% 급변 글이 없음) | open 2 | 어드민 `#missed-events` |
+
+**변경**: `db.find_shock_post` 가 날짜·심볼 접두(`claredex-shock-{day}-{symbol}_`)로 후보를 찾고 방향을 `surge/rise/up` · `drop/fall/down` 으로 함께 판정한다. `collector.run` 의 급변 상태 줄도 실제로 **새 글/갱신**한 것만 `ok (…)` 에 적고, 아무것도 못 했으면 `none (사유)` 로 적는다(예전에는 건너뛴 신호까지 `ok` 로 보였다).
+
+**수락 기준**: 같은 날 같은 방향 글을 찾아 `±3% → ±7%` 로 갱신 · 반대 방향·다른 날은 덮지 않음 · 상태 줄이 실제 결과와 일치. 단위 테스트 3건(`test_round4_upgrade.py` `ShockStageUpgradeTest`) · `verify.py` 1건으로 고정. `pytest` **752 passed** · `verify.py` **744/744**.
+
+**배포 뒤 기대**: 다음 10분 실행에서 BTC 급변 글 제목이 `+8.37% (64,327,000원) — ±7% 상승 단계` 로 바뀌고, '놓친 사건' BTC 경고가 자동 해소된다(1회차 자동 해소 로직).
