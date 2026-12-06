@@ -114,8 +114,8 @@ class ComplianceAndPrivacyTest(unittest.TestCase):
         blob = json.dumps(public, ensure_ascii=False)
         self.assertNotIn("청산가 방향", blob)
         self.assertNotIn("scenarios", public)
-        self.assertIn("무료 가입하면 바로 열립니다", public["locked"]["cta"])
         self.assertIn("핵심포인트", public["locked"]["title"])
+        self.assertIn("휴대폰 인증(10초)", public["locked"]["cta"])
 
     def test_market_map_links_position_to_market_in_three_lines(self) -> None:
         built = position_diag.build_result(FIELDS, MARKET)
@@ -175,7 +175,7 @@ class ComplianceAndPrivacyTest(unittest.TestCase):
             "order_id": "ORD-2026-...", "name": "홍길동",
         })
         self.assertEqual(set(fields), {"symbol", "side", "entry", "current", "leverage",
-                                       "margin", "liq"})
+                                       "margin", "liq", "market_type"})
         for key in ("uid", "account", "balance", "order_id", "name"):
             self.assertNotIn(key, fields)
 

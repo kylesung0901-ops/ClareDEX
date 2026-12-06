@@ -23,6 +23,8 @@ import math
 import os
 import re
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -44,7 +46,10 @@ BANNED_WORDS = ("매수", "매도", "사라", "팔아라", "진입하세요", "�
                 "무조건", "호재", "악재", "물타기", "풀매수", "전량매도")
 
 SIDE_LABEL = {"long": "롱", "short": "숏"}
+MARKET_TYPES = ("spot", "futures")
+MARKET_LABEL = {"spot": "현물", "futures": "선물"}
 EXCHANGES = ("업비트", "빗썸", "바이낸스", "OKX", "바이비트", "기타")
+KRW_EXCHANGES = ("업비트", "빗썸")
 SYMBOL_ALIASES = {
     "비트코인": "BTC", "이더리움": "ETH", "리플": "XRP", "솔라나": "SOL", "도지": "DOGE",
     "BTCUSDT": "BTC", "BTCUSDT.P": "BTC", "ETHUSDT": "ETH", "KRW-BTC": "BTC", "KRW-ETH": "ETH",
@@ -54,7 +59,7 @@ SYMBOL_ALIASES = {
 NUM_LIMITS = {
     "entry": (1e-8, 1e15), "current": (1e-8, 1e15), "liq": (1e-8, 1e15),
     "leverage": (1.0, 125.0), "margin": (1e-6, 1e15), "pnl": (-1e15, 1e15),
-    "size": (0.0, 1e18),
+    "size": (0.0, 1e18), "invested": (1e-8, 1e15),
 }
 
 
@@ -133,6 +138,55 @@ def _num(value: Any, kind: str) -> float | None:
     return number
 
 
+def normalize_market_type(raw: Any, fields: dict | None = None) -> str:
+    """'spot' | 'futures'. 값이 없으면 추출된 숫자로 판단한다.
+
+    레버리지(>1)·청산가·롱/숏이 보이면 선물이다. 아무 신호도 없으면 화면 기본값과 같은 선물로 둔다.
+    """
+    value = str(raw or "").strip().lower()
+    if value in MARKET_TYPES:
+        return value
+    fields = fields or {}
+    leverage = fields.get("leverage")
+    if (leverage and float(leverage) > 1) or fields.get("liq") or fields.get("side"):
+        return "futures"
+    return "futures"
+
+
+def market_label(market_type: str | None, side: str | None = None) -> str:
+    """화면·카드에 쓰는 시장 구분 — '현물' 또는 '선물 롱/숏'."""
+    if str(market_type or "futures") == "spot":
+        return "현물"
+    return "선물 " + SIDE_LABEL.get(str(side or "long"), "롱")
+
+
+def ready_for_analysis(fields: dict) -> bool:
+    """이미지에서 읽은 값만으로 바로 진단할 수 있는가."""
+    if not fields.get("symbol") or not fields.get("current"):
+        return False
+    if (fields.get("market_type") or "futures") == "spot":
+        return bool(fields.get("entry"))
+    return bool(fields.get("leverage") or fields.get("margin") or (fields.get("entry") and fields.get("liq")))
+
+
+def missing_fields(fields: dict) -> list[str]:
+    """진단에 꼭 필요한 값 중 비어 있는 것 — 현물/선물에 따라 다르다."""
+    missing = []
+    if not fields.get("symbol"):
+        missing.append("symbol")
+    if not fields.get("current"):
+        missing.append("current")
+    if (fields.get("market_type") or "futures") == "spot":
+        if not fields.get("entry"):
+            missing.append("entry")
+        return missing
+    if not fields.get("side"):
+        missing.append("side")
+    if not fields.get("leverage") and not fields.get("margin"):
+        missing.append("leverage")
+    return missing
+
+
 def normalize_symbol(raw: Any) -> str:
     text = re.sub(r"[^A-Za-z0-9./-]", "", str(raw or "")).strip().upper()
     text = SYMBOL_ALIASES.get(text, text)
@@ -166,10 +220,16 @@ def clean_extraction(raw: dict | None) -> tuple[dict, int]:
             "sell": "short"}.get(side, "")
     if side:
         fields["side"] = side
-    for kind in ("entry", "current", "liq", "leverage", "margin", "pnl", "size"):
+    for kind in ("entry", "current", "liq", "leverage", "margin", "pnl", "size", "invested"):
         number = _num(raw.get(kind), kind)
         if number is not None:
             fields[kind] = number
+    market_type = normalize_market_type(raw.get("market_type"), fields)
+    if market_type == "spot":
+        # 현물에는 롱/숏·레버리지·청산가·증거금이 없다 — 읽혀도 계산에 쓰지 않는다.
+        for key in ("liq", "leverage", "margin", "side"):
+            fields.pop(key, None)
+    fields["market_type"] = market_type
     return fields, masked
 
 
@@ -185,12 +245,18 @@ def vision_provider() -> str:
 
 
 VISION_PROMPT = (
-    "You read a cryptocurrency futures position screenshot. Return ONLY a JSON object with these "
-    "keys: exchange, symbol, side (long or short), entry, current, leverage, margin, pnl, liq. "
+    "You read a cryptocurrency position screenshot. Return ONLY a JSON object with these "
+    "keys: market_type, exchange, symbol, side (long or short), entry, current, leverage, "
+    "margin, pnl, liq, size, invested. "
+    "market_type is 'futures' when the screen shows leverage (>1x), Long/Short, a liquidation "
+    "price (Liq. Price), or words like Futures, Perp, Cross, Isolated. It is 'spot' when it is a "
+    "spot holding screen (Spot, Spot wallet, no leverage and no liquidation price). "
     "Numbers must be raw numbers without commas or units. Use the exchange name if visible "
     "(업비트, 빗썸, 바이낸스, OKX, 바이비트). symbol is the base asset ticker (BTC, ETH, ...). "
-    "margin is the position margin in the quote currency; pnl is unrealized PnL in the quote "
-    "currency (negative if shown in red). liq is the liquidation price. "
+    "entry is the average entry price (for spot: average buy price). margin is the position "
+    "margin in the quote currency; pnl is unrealized PnL in the quote currency (negative if "
+    "shown in red). liq is the liquidation price (futures only). size is the held quantity; "
+    "invested is the invested amount (spot). "
     "Never include or transcribe account IDs, UIDs, e-mail, phone numbers, total account balance, "
     "order numbers, or names. If a field is not visible, omit it. Reply with JSON only."
 )
@@ -378,36 +444,60 @@ def market_snapshot(symbol: str, market: dict | None) -> dict:
 
 
 def compute_risk(fields: dict, snap: dict) -> dict:
-    """포지션 위험 숫자 — 입력값·시장값으로만 계산한다."""
+    """포지션 위험 숫자 — 입력값·시장값으로만 계산한다. 현물은 청산이 없고 레버리지가 1.00배다."""
     entry = fields.get("entry")
     current = fields.get("current") or snap.get("price")
     leverage = fields.get("leverage")
     margin = fields.get("margin")
-    side = fields.get("side") or "long"
-    direction = 1 if side == "long" else -1
-    risk: dict[str, Any] = {"side": side, "side_label": SIDE_LABEL.get(side, side),
-                            "current_source": "직접 입력" if fields.get("current") else "시장 데이터"}
+    market_type = str(fields.get("market_type") or "futures")
+    if market_type not in MARKET_TYPES:
+        market_type = "futures"
+    spot = market_type == "spot"
+    side = None if spot else (fields.get("side") or "long")
+    direction = 1 if (spot or side == "long") else -1
+    risk: dict[str, Any] = {"market_type": market_type,
+                            "market_label": market_label(market_type, side),
+                            "side": side,
+                            "side_label": "현물" if spot else SIDE_LABEL.get(str(side), str(side)),
+                            "current_source": ("실시간 시세(자동)" if fields.get("current_source") == "auto"
+                                               else ("직접 입력" if fields.get("current") else "시장 데이터"))}
     risk["current"] = current
     risk["entry"] = entry
     risk["leverage"] = leverage
     risk["margin"] = margin
     notional = None
-    if fields.get("size") and entry:
+    if spot:
+        if fields.get("size") and entry:
+            notional = float(fields["size"]) * float(entry)
+        elif fields.get("invested"):
+            notional = float(fields["invested"])
+        elif margin:
+            notional = float(margin)
+    elif fields.get("size") and entry:
         notional = fields["size"] * entry
     elif margin and leverage:
         notional = margin * leverage
     risk["notional"] = notional
     risk["qty"] = (notional / entry) if notional and entry else None
-    if notional and margin:
+    risk["invested"] = notional if spot else None
+    risk["evaluated_value"] = (risk["qty"] * current) if risk["qty"] and current else None
+    if spot:
+        # 현물은 빌린 돈이 없다 — 배수는 1.00배이고 청산선이 없다.
+        risk["effective_leverage"] = 1.0
+    elif notional and margin:
         risk["effective_leverage"] = notional / margin
     elif leverage:
         risk["effective_leverage"] = leverage
 
-    liq = fields.get("liq")
-    liq_source = "입력값"
-    if not liq and entry and leverage and leverage > 1:
-        liq = entry * (1 - direction / leverage)
-        liq_source = "계산값(수수료·유지증거금 제외)"
+    if spot:
+        liq = None
+        liq_source = None
+    else:
+        liq = fields.get("liq")
+        liq_source = "입력값"
+        if not liq and entry and leverage and leverage > 1:
+            liq = entry * (1 - direction / leverage)
+            liq_source = "계산값(수수료·유지증거금 제외)"
     risk["liq"] = liq
     risk["liq_source"] = liq_source if liq else None
     if liq and current:
@@ -418,7 +508,24 @@ def compute_risk(fields: dict, snap: dict) -> dict:
         risk["liq_distance_pct"] = None
         risk["liq_side_mismatch"] = False
 
+    high, low = snap.get("high"), snap.get("low")
+    if current and high and low and float(high) > float(low):
+        risk["range_position_pct"] = max(0.0, min(100.0, (float(current) - float(low)) / (float(high) - float(low)) * 100))
+    else:
+        risk["range_position_pct"] = None
+
     pnl_pct = None
+    if spot:
+        if entry and current:
+            pnl_pct = (current - entry) / entry * 100
+            risk["pnl_source"] = "평균단가 대비 가격 변동(수수료 제외)"
+        risk["pnl_pct"] = pnl_pct
+        risk["pnl_abs"] = (fields.get("pnl") if fields.get("pnl") is not None
+                           else ((risk["qty"] * (float(current) - float(entry)))
+                                 if risk.get("qty") and current and entry else None))
+        risk["range_pct_24h"] = snap.get("range_pct")
+        risk["liq_vs_range"] = None
+        return risk
     if fields.get("pnl") is not None and margin:
         pnl_pct = fields["pnl"] / margin * 100
         risk["pnl_source"] = "입력 손익 ÷ 증거금"
@@ -454,6 +561,8 @@ def build_market_map(fields: dict, risk: dict, snap: dict) -> dict | None:
     방향을 단정하거나 행동을 지시하지 않는다. 입력값·시장값으로만 문장을 만들고,
     없는 값은 그 줄을 다른 사실로 바꾸거나 숨긴다(0을 만들지 않는다).
     """
+    if (risk.get("market_type") or "futures") == "spot":
+        return _build_spot_market_map(fields, risk, snap)
     symbol = str(fields.get("symbol") or "")
     unit = "원" if _currency(symbol, str(fields.get("exchange") or "")) == "원" else " USDT"
     cur, entry = risk.get("current"), risk.get("entry")
@@ -554,6 +663,75 @@ def build_market_map(fields: dict, risk: dict, snap: dict) -> dict | None:
     return payload
 
 
+def _build_spot_market_map(fields: dict, risk: dict, snap: dict) -> dict | None:
+    """현물용 무료 3줄 — 청산선 대신 평균단가·24시간 밴드 안 위치·김프를 연결한다."""
+    symbol = str(fields.get("symbol") or "")
+    unit = "원" if _currency(symbol, str(fields.get("exchange") or "")) == "원" else " USDT"
+    cur, entry = risk.get("current"), risk.get("entry")
+    pnl = risk.get("pnl_pct")
+    notional, evaluated = risk.get("notional"), risk.get("evaluated_value")
+    qty = risk.get("qty")
+    rng, high, low = snap.get("range_pct"), snap.get("high"), snap.get("low")
+    pos_pct = risk.get("range_position_pct")
+    long_pct, kimchi, funding = snap.get("long_pct"), snap.get("kimchi_pct"), snap.get("funding_pct")
+    lines: list[dict] = []
+
+    if cur and high and low and float(high) > float(low):
+        to_low = (float(low) - float(cur)) / float(cur) * 100
+        to_high = (float(high) - float(cur)) / float(cur) * 100
+        text = (f"현재가 {_won(cur, unit)}은 오늘 범위({_won(low, unit)}~{_won(high, unit)})의 "
+                f"{pos_pct:.0f}% 지점 — 저점까지 {to_low:+.2f}%, 고점까지 {to_high:+.2f}% 남았습니다.")
+        lines.append({"label": "오늘 범위 안 내 자리", "text": text})
+
+    if entry and cur and pnl is not None:
+        text = (f"평균단가 {_won(entry, unit)} 대비 현재가 {_won(cur, unit)}는 {pnl:+.2f}% 자리입니다.")
+        if evaluated is not None:
+            text += f" 보유 평가금액 {_won(evaluated, unit)}"
+            if notional:
+                text += f" (투자금 {_won(notional, unit)})"
+            text += "."
+        elif qty:
+            text += f" 보유 수량 {_fmt_num(qty, 4)}."
+        lines.append({"label": "평균단가 대비 지금", "text": text})
+
+    facts = []
+    if kimchi is not None:
+        facts.append(f"김프 {kimchi:+.2f}%")
+    if long_pct is not None:
+        facts.append(f"선물 롱 계정 {long_pct:.0f}% : 숏 {100 - long_pct:.0f}%")
+    if funding is not None:
+        facts.append(f"BTC 펀딩비 {funding:+.4f}%")
+    if facts:
+        said = []
+        if kimchi is not None:
+            said.append("국내 가격이 해외보다 " + (f"{abs(kimchi):.2f}% 높은 구간입니다" if kimchi > 0
+                                              else f"{abs(kimchi):.2f}% 낮은 구간입니다") if abs(kimchi) >= 0.5
+                        else "국내외 가격 차이가 거의 없는 구간입니다")
+        if long_pct is not None:
+            said.append("선물 쪽은 롱이 몰린 구간입니다" if long_pct >= 65
+                        else ("선물 쪽은 숏이 몰린 구간입니다" if long_pct <= 35 else "선물 쪽 롱·숏이 비슷한 구간입니다"))
+        lines.append({"label": "김프 · 선물 수급(참고)", "text": " · ".join(facts) + " — " + " ".join(said)})
+    elif len(lines) < 2 and notional:
+        lines.append({"label": "내 보유 숫자", "text":
+                      f"투자금 {_won(notional, unit)} · 수량 {_fmt_num(qty, 4) if qty else '—'}. "
+                      "이 종목의 김프·선물 수급은 확인되지 않았습니다."})
+
+    if len(lines) < 2:
+        return None
+    foot = "입력값과 시장값만 연결했고, 방향을 단정하지 않습니다. 현물은 청산이 없습니다."
+    stamp = _snap_time(snap)
+    if stamp:
+        foot = f"시장 데이터 확인 {stamp} KST · " + foot
+    payload = {
+        "title": "내 포지션 기준 시장 지도",
+        "sub": f"{symbol} 현물 · 내 숫자로 본 3줄",
+        "lines": [dict(line, no=f"0{index + 1}") for index, line in enumerate(lines[:3])],
+        "foot": foot,
+    }
+    ensure_compliant("\n".join(line["text"] for line in payload["lines"]))
+    return payload
+
+
 def build_checkpoint_teaser(fields: dict, risk: dict, snap: dict,
                             events: list[dict] | None = None) -> dict:
     """잠금 위에 얹는 FOMO 예고 3줄 — 무료 결과에 이미 있는 숫자와 일정만 인용한다.
@@ -566,7 +744,38 @@ def build_checkpoint_teaser(fields: dict, risk: dict, snap: dict,
     lev = risk.get("effective_leverage") or risk.get("leverage")
     rng, dist, liq = snap.get("range_pct"), risk.get("liq_distance_pct"), risk.get("liq")
     long_pct, kimchi = snap.get("long_pct"), snap.get("kimchi_pct")
+    spot = (risk.get("market_type") or "futures") == "spot"
     lines: list[str] = []
+
+    if spot:
+        pnl, entry = risk.get("pnl_pct"), risk.get("entry")
+        if entry and pnl is not None:
+            lines.append(f"평균단가 {_won(entry, unit)} 대비 {pnl:+.2f}% 구간에서 "
+                         "확인할 지표 2개와 24시간 밴드 안 내 위치")
+        else:
+            lines.append("내 평균단가 대비 지금 자리와 확인할 지표 2개")
+        if kimchi is not None and long_pct is not None:
+            lines.append(f"김프 {kimchi:+.2f}% · 선물 롱 {long_pct:.0f} : 숏 {100 - long_pct:.0f} 구간에서 "
+                         "볼 수급 신호 2개")
+        elif kimchi is not None:
+            lines.append(f"김프 {kimchi:+.2f}% 구간에서 볼 수급 신호 2개와 "
+                         "보유 점검 3개")
+        elif long_pct is not None:
+            lines.append(f"선물 롱 {long_pct:.0f} : 숏 {100 - long_pct:.0f} 구간에서 볼 "
+                         "수급 신호 2개와 보유 점검 3개")
+        else:
+            lines.append("김프·거래소 수급 신호 2개와 보유 점검 3개")
+        first_spot = (_next_events(1) or [{}])[0]
+        next_spot = re.sub(r"\s*\([^()]*\)\s*$", "", str(first_spot.get("title") or "")).strip()
+        if next_spot:
+            when_spot = str(first_spot.get("when_kst") or "").strip()
+            lines.append(f"다음 {next_spot}" + (f"({when_spot} KST)" if when_spot else "") +
+                         " 전에 확인할 현물 점검 4개")
+        else:
+            lines.append("현물 점검 4개 — 평균단가 출처 · 수수료·거래세 · 김프 · 24시간 밴드")
+        head = "이 3가지를 모르고 버티면, 숫자가 바뀌는 순간 확인할 기준이 없습니다."
+        ensure_compliant(head + "\n" + "\n".join(lines))
+        return {"head": head, "lines": lines[:3]}
 
     if rng is not None and lev:
         line = f"오늘 변동폭 {rng:.2f}% 대비 내 {lev:.2f}배 포지션이 닿는 위험 가격 3개"
@@ -695,6 +904,8 @@ def _next_events(count: int = 3) -> list[dict]:
 def build_checkpoints(fields: dict, risk: dict, snap: dict, stat: dict | None,
                       events: list[dict]) -> dict:
     """가입자 전용 체크포인트 — 사실·계산값·일정만. 행동 지시 문장은 만들지 않는다."""
+    if (risk.get("market_type") or "futures") == "spot":
+        return _build_spot_checkpoints(fields, risk, snap, stat, events)
     cur = risk.get("current")
     liq = risk.get("liq")
     dist = risk.get("liq_distance_pct")
@@ -795,6 +1006,212 @@ def build_checkpoints(fields: dict, risk: dict, snap: dict, stat: dict | None,
     return payload
 
 
+def _build_spot_checkpoints(fields: dict, risk: dict, snap: dict, stat: dict | None,
+                            events: list[dict]) -> dict:
+    """현물 가입자 체크포인트 — 청산 대신 평균단가·밴드 안 위치·김프·보유 숫자를 본다."""
+    cur, entry = risk.get("current"), risk.get("entry")
+    pnl, pnl_abs = risk.get("pnl_pct"), risk.get("pnl_abs")
+    qty, notional, evaluated = risk.get("qty"), risk.get("notional"), risk.get("evaluated_value")
+    pos_pct, rng = risk.get("range_position_pct"), snap.get("range_pct")
+    high, low = snap.get("high"), snap.get("low")
+    kimchi, long_pct, funding = snap.get("kimchi_pct"), snap.get("long_pct"), snap.get("funding_pct")
+    scenarios = []
+
+    if entry and cur and pnl is not None:
+        lines = [f"평균단가 {_fmt_num(entry, 2)} 대비 현재가 {_fmt_num(cur, 2)}는 {pnl:+.2f}% 자리입니다"
+                 "(수수료·거래세 제외, 가격 변동만)."]
+        if high and low and pos_pct is not None:
+            lines.append(f"오늘 범위 {_fmt_num(low, 0)}~{_fmt_num(high, 0)} 안에서 {pos_pct:.0f}% 지점 — "
+                         f"저점까지 {(float(low) / float(cur) - 1) * 100:+.2f}%, "
+                         f"고점까지 {(float(high) / float(cur) - 1) * 100:+.2f}%.")
+        elif rng is not None:
+            lines.append(f"최근 24시간 변동폭은 {rng:.2f}%입니다.")
+        else:
+            lines.append("24시간 고가·저가가 확인되지 않아 밴드 안 위치는 계산하지 않았습니다.")
+        scenarios.append({"key": "avg", "label": "평균단가 대비 지금 자리", "lines": lines})
+
+    if snap.get("delta_pct") is not None:
+        scenarios.append({
+            "key": "market", "label": "지금 시장 방향",
+            "lines": [
+                f"{fields.get('symbol')}는 전일 종가 대비 {snap.get('delta_pct'):+.2f}% 구간입니다"
+                f"(확인 {config.fmt_kst(config.parse_kst(snap.get('source_as_of')), '%m/%d %H:%M')} KST).",
+                ("24시간 고가까지 " + f"{(snap.get('high') / cur - 1) * 100:+.2f}%"
+                 if snap.get("high") and cur else "24시간 고가가 확인되지 않았습니다."),
+            ],
+        })
+
+    flow_lines = []
+    if kimchi is not None:
+        flow_lines.append(f"김치프리미엄 {kimchi:+.2f}% — 국내 가격이 해외보다 "
+                          + (f"{abs(kimchi):.2f}% 높습니다." if kimchi > 0 else f"{abs(kimchi):.2f}% 낮습니다."))
+    if long_pct is not None:
+        flow_lines.append(f"선물 롱 계정 {long_pct:.0f}% : 숏 {100 - long_pct:.0f}% (현물 수급의 참고).")
+    if funding is not None:
+        flow_lines.append(f"BTC 펀딩비 {funding:+.4f}% — 선물 시장 비용이고 현물 가격은 아닙니다.")
+    if flow_lines:
+        scenarios.append({"key": "flow", "label": "김프·선물 수급(참고)", "lines": flow_lines})
+
+    own_lines = []
+    if qty:
+        own_lines.append(f"보유 수량 {_fmt_num(qty, 4)} · 투자금 {_fmt_num(notional, 0)} · "
+                         f"평가금액 {_fmt_num(evaluated, 0)}.")
+    elif notional:
+        own_lines.append(f"투자금 {_fmt_num(notional, 0)} 기준의 보유 금액입니다.")
+    if pnl_abs is not None:
+        own_lines.append(f"평가 손익 {_fmt_num(pnl_abs, 0)} ({risk.get('pnl_source')}).")
+    own_lines.append("현물은 레버리지 1.00배이고 강제청산이 없습니다.")
+    scenarios.append({"key": "position", "label": "보유 숫자 점검", "lines": own_lines})
+
+    checklist = [
+        "평균단가 출처: 직접 입력 — 거래소 평균단가 화면과 같은지 확인",
+        "표시 수익률은 가격 변동만 계산했습니다 — 수수료·거래세는 빠져 있습니다.",
+        (f"24시간 밴드 안 위치 {pos_pct:.0f}% — 저점 {_fmt_num(low, 0)} · 고점 {_fmt_num(high, 0)}"
+         if pos_pct is not None else "24시간 고가·저가: 확인 불가"),
+        (f"김프 {kimchi:+.2f}% — 국내·해외 가격 차이가 벌어졌는지 확인"
+         if kimchi is not None else "김프: 이 종목은 확인 불가"),
+    ]
+
+    stats = {"sample": None, "line": None}
+    if stat:
+        stats = {"sample": stat["sample"],
+                 "line": (f"최근 {stat['days']}일 {fields.get('symbol')} ±3% 이상 확인 글 "
+                          f"{stat['sample']}건 중 {stat['pct']:.0f}%"
+                          f"({stat['opposite_within_24h']}건)가 24시간 안에 반대 방향 급변으로 이어졌습니다. "
+                          "과거 사례이며 미래를 예측하지 않습니다.")}
+        ensure_compliant(stats["line"])
+
+    payload = {
+        "title": "지금 이 포지션의 핵심포인트",
+        "market_label": "현물",
+        "scenarios": scenarios,
+        "stats": stats,
+        "risk_checklist": checklist,
+        "calendar": [{**event, "line": f"{event.get('when_kst')} {event.get('title')} — {event.get('checkpoint')}"}
+                     for event in _next_events(3)],
+        "recent_events": events[:3],
+        "sources": [{"label": row.get("label"), "source": row.get("source"), "as_of": row.get("as_of")}
+                    for row in snap.get("rows") or []],
+    }
+    texts = []
+    for scenario in scenarios:
+        texts.extend(scenario.get("lines") or [])
+    texts.extend(checklist)
+    texts.append(stats.get("line") or "")
+    for event in payload["calendar"]:
+        texts.append(event.get("line") or "")
+    ensure_compliant("\n".join(texts))
+    return payload
+
+
+def build_flowchart(fields: dict, risk: dict, snap: dict,
+                    events: list[dict] | None = None) -> dict:
+    """가입자 전용 「관점 확인 순서도」 — 내 숫자로 만든 4단계.
+
+    지시가 아니라 확인 순서다. 실제 입력값·시장값만 문장에 넣고, 금지어 필터를 통과한 것만 내보낸다.
+    """
+    symbol = str(fields.get("symbol") or "")
+    unit = "원" if _currency(symbol, str(fields.get("exchange") or "")) == "원" else " USDT"
+    spot = (risk.get("market_type") or "futures") == "spot"
+    cur, entry = risk.get("current"), risk.get("entry")
+    pnl, dist, liq = risk.get("pnl_pct"), risk.get("liq_distance_pct"), risk.get("liq")
+    rng, high, low = snap.get("range_pct"), snap.get("high"), snap.get("low")
+    pos_pct = risk.get("range_position_pct")
+    long_pct, kimchi, funding = snap.get("long_pct"), snap.get("kimchi_pct"), snap.get("funding_pct")
+    lev = risk.get("effective_leverage")
+    steps = []
+
+    values = []
+    if cur is not None:
+        values.append(f"현재가 {_won(cur, unit)}")
+    if rng is not None:
+        values.append(f"24시간 변동폭 {rng:.2f}%")
+    if pos_pct is not None:
+        values.append(f"밴드 내 {pos_pct:.0f}% 지점")
+    if not spot and dist is not None:
+        values.append(f"청산가까지 {abs(dist):.2f}%")
+    if spot:
+        body = ("오늘 범위 안에서 내 평균단가가 어디에 있는지 먼저 봅니다. "
+                "범위의 끝(저점·고점)까지 남은 거리를 같은 단위로 놓고 봅니다.")
+    else:
+        body = ("오늘 변동폭과 내 청산선까지 거리를 같은 단위로 놓고 봅니다. "
+                "변동폭이 청산 거리보다 크면 하루 안에 닿을 수 있는 자리입니다.")
+    steps.append({"no": "01", "label": "현재 위치 · 변동폭", "text": body, "values": values[:4]})
+
+    flow_values = []
+    if funding is not None:
+        flow_values.append(f"펀딩비 {funding:+.4f}%")
+    if long_pct is not None:
+        flow_values.append(f"롱 {long_pct:.0f} : 숏 {100 - long_pct:.0f}")
+    if kimchi is not None:
+        flow_values.append(f"김프 {kimchi:+.2f}%")
+    if spot:
+        body = ("현물 가격은 국내·해외 차이(김프)와 선물 쪽 쏠림을 참고합니다. "
+                "선물 수급은 현물 가격이 아니라 참고 신호로만 봅니다.")
+    else:
+        body = ("펀딩비 부호와 롱·숏 쏠림을 내 포지션 방향과 함께 봅니다. "
+                "내가 내는 쪽인지 받는 쪽인지가 정산 금액을 가릅니다.")
+    steps.append({"no": "02", "label": "수급 · 비용", "text": body, "values": flow_values[:3]})
+
+    first = (_next_events(1) or [{}])[0]
+    next_title = re.sub(r"\s*\([^()]*\)\s*$", "", str(first.get("title") or "")).strip()
+    if next_title:
+        when = str(first.get("when_kst") or "").strip()
+        body = f"다음 공식 일정은 {next_title}" + (f"({when} KST)" if when else "") + "입니다. 그 전에 확인할 숫자를 정해 둡니다."
+        event_values = [f"{next_title}" + (f" {when}" if when else "")]
+        if first.get("checkpoint"):
+            event_values.append(str(first.get("checkpoint"))[:80])
+    else:
+        body = "확인된 다음 공식 일정이 없습니다. 새 일정이 잡히면 이 자리에 시각과 점검 항목이 붙습니다."
+        event_values = []
+    steps.append({"no": "03", "label": "다음 일정 · 확인 지표", "text": body, "values": event_values[:2]})
+
+    if spot:
+        up = (f"현재가가 오늘 고점 {_won(high, unit)} 위로 가면 평균단가 대비 수익률과 "
+              "김프가 같이 벌어지는지 확인합니다.") if high else "고점이 확인되지 않아 분기 기준을 만들지 않았습니다."
+        down = (f"현재가가 오늘 저점 {_won(low, unit)} 아래로 가면 평균단가 대비 손실률과 "
+                "김프·거래소 수급 변화를 확인합니다.") if low else "저점이 확인되지 않아 분기 기준을 만들지 않았습니다."
+    else:
+        side = risk.get("side")
+        if dist is not None and liq:
+            if side == "short":
+                up = (f"상승 시 청산 거리 {abs(dist):.2f}%가 줄어드는 방향 — 청산가 {_won(liq, unit)}와 "
+                      "펀딩비 정산 시각을 함께 봅니다.")
+                down = (f"하락 시 청산 거리 {abs(dist):.2f}%는 늘어나는 방향 — 청산가 {_won(liq, unit)}와 "
+                        "펀딩비 정산 금액을 함께 봅니다.")
+            else:
+                up = (f"상승 시 청산 거리 {abs(dist):.2f}%는 늘어나는 방향 — 청산가 {_won(liq, unit)}와 "
+                      "펀딩비 정산 시각을 함께 봅니다.")
+                down = (f"하락 시 청산 거리 {abs(dist):.2f}%가 줄어드는 방향 — 청산가 {_won(liq, unit)}와 "
+                        "유지증거금을 함께 봅니다.")
+        else:
+            up = "청산가가 없어 상승 분기를 계산하지 않았습니다."
+            down = "청산가가 없어 하락 분기를 계산하지 않았습니다."
+    steps.append({
+        "no": "04", "label": "상승 · 하락 분기",
+        "text": "같은 숫자도 방향에 따라 확인할 항목이 달라집니다.",
+        "values": ([f"실효 레버리지 {lev:.2f}배"] if (lev and not spot) else []),
+        "branches": [{"dir": "up", "label": "상승 시", "text": up},
+                     {"dir": "down", "label": "하락 시", "text": down}],
+    })
+
+    payload = {
+        "title": "관점 확인 순서도",
+        "sub": f"{symbol} {market_label(risk.get('market_type'), risk.get('side'))} · 지금 숫자로 만든 4단계",
+        "market_type": risk.get("market_type") or "futures",
+        "steps": steps,
+        "foot": "입력값과 시장값만 연결한 확인 순서입니다. 방향을 단정하거나 행동을 지시하지 않습니다.",
+    }
+    texts = [payload["sub"], payload["foot"]]
+    for step in steps:
+        texts.append(step["text"])
+        texts.extend(step.get("values") or [])
+        for branch in step.get("branches") or []:
+            texts.append(branch["text"])
+    ensure_compliant("\n".join(texts))
+    return payload
+
+
 def public_result(token: str, fields: dict, risk: dict, snap: dict, stat: dict | None,
                   events: list[dict], created_at: str, source: str) -> dict:
     """비가입자 응답 — 핵심포인트 본문은 담지 않는다.
@@ -815,6 +1232,8 @@ def public_result(token: str, fields: dict, risk: dict, snap: dict, stat: dict |
         "source": source,
         "position": {
             "exchange": fields.get("exchange"), "symbol": fields.get("symbol"),
+            "market_type": risk.get("market_type") or "futures",
+            "market_label": risk.get("market_label") or market_label(risk.get("market_type"), risk.get("side")),
             "side": risk.get("side"), "side_label": risk.get("side_label"),
             "entry": risk.get("entry"), "current": risk.get("current"),
             "current_source": risk.get("current_source"),
@@ -826,10 +1245,14 @@ def public_result(token: str, fields: dict, risk: dict, snap: dict, stat: dict |
             "liq_distance_pct": risk.get("liq_distance_pct"),
             "effective_leverage": risk.get("effective_leverage"),
             "notional": risk.get("notional"),
+            "invested": risk.get("invested"),
+            "evaluated_value": risk.get("evaluated_value"),
             "qty": risk.get("qty"),
             "pnl_pct": risk.get("pnl_pct"),
+            "pnl_abs": risk.get("pnl_abs"),
             "pnl_source": risk.get("pnl_source"),
             "range_pct_24h": snap.get("range_pct"),
+            "range_position_pct": risk.get("range_position_pct"),
             "liq_vs_range": risk.get("liq_vs_range"),
             "liq_side_mismatch": risk.get("liq_side_mismatch"),
         },
@@ -839,10 +1262,12 @@ def public_result(token: str, fields: dict, risk: dict, snap: dict, stat: dict |
         "stat_teaser": teaser,
         "locked": {
             "title": "지금 이 포지션의 핵심포인트",
+            "flowchart_title": "관점 확인 순서도",
             "teaser_head": preview["head"],
             "teaser": preview["lines"],
             "sub": "아래 3가지는 가입하면 내 숫자 그대로 열립니다.",
-            "cta": "무료 가입하면 바로 열립니다",
+            "cta": "휴대폰 인증(10초)으로 핵심포인트 · 순서도 열기",
+            "cta_note": "번호 + 인증번호 6자리면 끝 — 이메일·비밀번호 없이 열립니다.",
         },
         "privacy": PRIVACY_NOTE,
         "disclaimer": DISCLAIMER,
@@ -876,15 +1301,18 @@ def store_diag(conn, token: str, fields: dict, result: dict, variant: str, sourc
     import db
 
     day = config.now_kst().date().isoformat()
+    market_type = str(fields.get("market_type") or "futures")
+    side = fields.get("side") or ("spot" if market_type == "spot" else None)
     conn.execute(
         "INSERT OR REPLACE INTO position_diags"
         " (token, day_kst, created_at, symbol, side, variant, source, member, payload)"
         " VALUES (?,?,?,?,?,?,?,?,?)",
-        (token, day, config.iso_kst(), fields.get("symbol"), fields.get("side"),
+        (token, day, config.iso_kst(), fields.get("symbol"), side,
          variant[:24] if variant else None, source, 1 if member else 0,
          json.dumps({"fields": fields, "risk": result["risk"]}, ensure_ascii=False)),
     )
     conn.commit()
+    db.bump_position_total(conn)
     db.purge_position_diags(conn, RETENTION_DAYS)
     return token
 
@@ -919,9 +1347,10 @@ def render_share_card(result: dict, out: Path) -> Path:
     draw.text((64, 118), "내 포지션 시장관점 진단", font=f_title, fill=thumbnail.INK)
 
     symbol = str(position.get("symbol") or "—")
-    side = str(position.get("side_label") or "—")
+    market_type = str(position.get("market_type") or "futures")
+    market = str(position.get("market_label") or market_label(market_type, position.get("side")))
     exchange = str(position.get("exchange") or "")
-    badge = f"{symbol} · {side}" + (f" · {exchange}" if exchange else "")
+    badge = f"{symbol} · {market}" + (f" · {exchange}" if exchange else "")
     width = draw.textlength(badge, font=f_badge)
     draw.rounded_rectangle([64, 190, 64 + width + 56, 238], radius=24, fill=thumbnail.GOLD)
     draw.text((92, 200), badge, font=f_badge, fill=thumbnail.CREAM)
@@ -929,11 +1358,20 @@ def render_share_card(result: dict, out: Path) -> Path:
     dist = risk.get("liq_distance_pct")
     eff = risk.get("effective_leverage")
     pnl = risk.get("pnl_pct")
-    rows = [
-        ("청산가까지", f"{abs(dist):.2f}%" if dist is not None else "—"),
-        ("실효 레버리지", f"{eff:.2f}배" if eff else "—"),
-        ("미실현 손익률", f"{pnl:+.2f}%" if pnl is not None else "—"),
-    ]
+    if market_type == "spot":
+        rng = risk.get("range_pct_24h")
+        pos_pct = risk.get("range_position_pct")
+        rows = [
+            ("평균단가 대비", f"{pnl:+.2f}%" if pnl is not None else "—"),
+            ("24시간 변동폭", f"{rng:.2f}%" if rng is not None else "—"),
+            ("24시간 밴드 내", f"{pos_pct:.0f}%" if pos_pct is not None else "—"),
+        ]
+    else:
+        rows = [
+            ("청산가까지", f"{abs(dist):.2f}%" if dist is not None else "—"),
+            ("실효 레버리지", f"{eff:.2f}배" if eff else "—"),
+            ("미실현 손익률", f"{pnl:+.2f}%" if pnl is not None else "—"),
+        ]
     x = 64
     for label, value in rows:
         draw.text((x, 286), label, font=f_label, fill=thumbnail.MUTED)
@@ -943,7 +1381,7 @@ def render_share_card(result: dict, out: Path) -> Path:
     draw.line([(64, 412), (thumbnail.W - 64, 412)], fill=thumbnail.LINE, width=2)
     draw.text((64, 432), "차트 캡처는 분석 직후 삭제 · 계좌·UID·잔고는 저장하지 않습니다",
               font=f_body, fill=thumbnail.INK_SOFT)
-    draw.text((64, 470), "매수·매도 추천이 아닙니다. 시장 정보와 계산값만 보여드립니다.",
+    draw.text((64, 470), ("매수·매도 추천이 아닙니다. 시장 정보와 계산값만 보여드립니다."),
               font=f_small, fill=thumbnail.MUTED)
     draw.text((64, 566), "claredex.com/?utm_source=share&utm_medium=position_card&utm_campaign=position_diag",
               font=f_small, fill=thumbnail.GOLD)
@@ -960,3 +1398,157 @@ def _clip_text(draw, text: str, font, max_width: int) -> str:
     while text and draw.textlength(text + "…", font=font) > max_width:
         text = text[:-1]
     return text + "…"
+
+
+# ------------------------------------------------------------------ 실시간 시세(현재가 자동 채움)
+# 확인 폼을 열거나 종목·거래소를 바꿀 때 현재가 칸을 채운다. 5초 캐시로 외부 API 를 두드리는 횟수를 줄이고,
+# 거래소 API 가 막히면(해외 IP 403·451 등) 시장 캐시의 값으로 **환산**하고 환산임을 표시한다.
+QUOTE_TTL = 5.0
+_QUOTE_CACHE: dict[str, tuple[float, dict]] = {}
+_QUOTE_LOCK = threading.Lock()
+
+
+def _quote_http(url: str, timeout: float = 4.5) -> Any:
+    import urllib.request
+
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "Mozilla/5.0 (compatible; ClareDEX/1.0; +https://www.claredex.com)"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 — 고정 https 주소
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _quote_upbit(symbol: str) -> dict:
+    data = _quote_http(f"https://api.upbit.com/v1/ticker?markets=KRW-{symbol}")
+    row = data[0]  # type: ignore[index]
+    return {"price": float(row["trade_price"]), "currency": "KRW", "source": "업비트",
+            "source_url": f"https://api.upbit.com/v1/ticker?markets=KRW-{symbol}"}
+
+
+def _quote_bithumb(symbol: str) -> dict:
+    data = _quote_http(f"https://api.bithumb.com/public/ticker/{symbol}_KRW")
+    row = data["data"]  # type: ignore[index]
+    return {"price": float(row["closing_price"]), "currency": "KRW", "source": "빗썸",
+            "source_url": f"https://api.bithumb.com/public/ticker/{symbol}_KRW"}
+
+
+def _quote_binance(symbol: str) -> dict:
+    data = _quote_http(f"https://api.binance.com/api/v3/ticker/price?symbol={symbol}USDT")
+    return {"price": float(data["price"]), "currency": "USDT", "source": "Binance",  # type: ignore[index]
+            "source_url": f"https://api.binance.com/api/v3/ticker/price?symbol={symbol}USDT"}
+
+
+def _quote_binance_us(symbol: str) -> dict:
+    data = _quote_http(f"https://api.binance.us/api/v3/ticker/price?symbol={symbol}USDT")
+    return {"price": float(data["price"]), "currency": "USDT", "source": "Binance.US",  # type: ignore[index]
+            "source_url": f"https://api.binance.us/api/v3/ticker/price?symbol={symbol}USDT"}
+
+
+def _quote_okx(symbol: str) -> dict:
+    data = _quote_http(f"https://www.okx.com/api/v5/market/ticker?instId={symbol}-USDT")
+    row = (data.get("data") or [{}])[0]  # type: ignore[union-attr]
+    return {"price": float(row["last"]), "currency": "USDT", "source": "OKX",
+            "source_url": f"https://www.okx.com/api/v5/market/ticker?instId={symbol}-USDT"}
+
+
+def _quote_bybit(symbol: str) -> dict:
+    data = _quote_http(f"https://api.bybit.com/v5/market/tickers?category=spot&symbol={symbol}USDT")
+    row = ((data.get("result") or {}).get("list") or [{}])[0]  # type: ignore[union-attr]
+    return {"price": float(row["lastPrice"]), "currency": "USDT", "source": "Bybit",
+            "source_url": f"https://api.bybit.com/v5/market/tickers?category=spot&symbol={symbol}USDT"}
+
+
+def _quote_sources(exchange: str) -> list:
+    if exchange == "업비트":
+        return [_quote_upbit]
+    if exchange == "빗썸":
+        return [_quote_bithumb]
+    if exchange == "바이낸스":
+        return [_quote_binance, _quote_binance_us, _quote_okx, _quote_bybit]
+    if exchange == "OKX":
+        return [_quote_okx, _quote_binance, _quote_bybit]
+    if exchange == "바이비트":
+        return [_quote_bybit, _quote_okx, _quote_binance]
+    return [_quote_okx, _quote_binance, _quote_bybit]
+
+
+def _market_value(market: dict | None, key: str) -> float | None:
+    row = _market_row(market, key)
+    value = row.get("value")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    values = (market or {}).get("values") or {}
+    cached = values.get(key)
+    return float(cached) if isinstance(cached, (int, float)) else None
+
+
+def _quote_from_market(symbol: str, market: dict | None, prefer: str = "KRW") -> dict | None:
+    """거래소 API 가 안 될 때 시장 캐시로 만드는 대체값 — 환산임을 숨기지 않는다."""
+    key = {"BTC": "btc_krw", "ETH": "eth_krw"}.get(symbol)
+    krw = _market_value(market, key) if key else None
+    usd = _market_value(market, "btc_usd") if symbol == "BTC" else None
+    fx = _market_value(market, "usdkrw")
+    if prefer == "USDT":
+        if usd:
+            return {"price": usd, "currency": "USDT", "source": "BTC/USD 캐시", "source_url": "",
+                    "converted": False}
+        if krw and fx:
+            return {"price": krw / fx, "currency": "USDT", "source": "업비트 원화가 ÷ USD/KRW",
+                    "source_url": "", "converted": True}
+    if krw:
+        return {"price": krw, "currency": "KRW", "source": "업비트 캐시", "source_url": "",
+                "converted": False}
+    if usd:
+        return {"price": usd, "currency": "USDT", "source": "BTC/USD 캐시", "source_url": "",
+                "converted": False}
+    if krw and fx:
+        return {"price": krw / fx, "currency": "USDT", "source": "업비트 원화가 ÷ USD/KRW",
+                "source_url": "", "converted": True}
+    return None
+
+
+def quote_price(symbol: str, exchange: str, market_type: str = "futures",
+                market: dict | None = None) -> dict:
+    """현재가 한 개 — 거래소 API 우선, 실패하면 시장 캐시 환산. 실패하면 ok=False(값을 만들지 않는다)."""
+    symbol = normalize_symbol(symbol)
+    exchange = exchange if exchange in EXCHANGES else "기타"
+    market_type = market_type if market_type in MARKET_TYPES else "futures"
+    base = {"ok": False, "symbol": symbol, "exchange": exchange, "market_type": market_type,
+            "currency": "KRW" if exchange in KRW_EXCHANGES else "USDT"}
+    if not symbol:
+        return {**base, "code": "symbol_required", "message": "종목을 먼저 입력해 주세요."}
+    cache_key = f"{symbol}|{exchange}|{market_type}"
+    now = time.time()
+    with _QUOTE_LOCK:
+        hit = _QUOTE_CACHE.get(cache_key)
+        if hit and now - hit[0] < QUOTE_TTL:
+            return hit[1]
+    errors = []
+    for source in _quote_sources(exchange):
+        try:
+            quote = source(symbol)
+            if quote.get("price") and float(quote["price"]) > 0:
+                payload = {**base, "ok": True, "price": float(quote["price"]),
+                           "currency": quote.get("currency") or base["currency"],
+                           "source": quote.get("source") or exchange,
+                           "source_url": quote.get("source_url") or "",
+                           "converted": False, "as_of": config.iso_kst(),
+                           "note": f"{source.__name__.replace('_quote_', '')} 실시간 시세"}
+                with _QUOTE_LOCK:
+                    _QUOTE_CACHE[cache_key] = (now, payload)
+                return payload
+        except Exception as exc:  # noqa: BLE001 — 다음 소스로 넘어간다
+            errors.append(f"{source.__name__}:{type(exc).__name__}")
+    fallback = _quote_from_market(symbol, market, "KRW" if exchange in KRW_EXCHANGES else "USDT")
+    if fallback:
+        payload = {**base, "ok": True, "price": fallback["price"],
+                   "currency": fallback.get("currency") or base["currency"],
+                   "source": fallback.get("source") or "시장 캐시",
+                   "source_url": fallback.get("source_url") or "",
+                   "converted": bool(fallback.get("converted")), "as_of": config.iso_kst(),
+                   "note": "거래소 응답이 없어 시장 캐시에서 환산한 값입니다."}
+        with _QUOTE_LOCK:
+            _QUOTE_CACHE[cache_key] = (now, payload)
+        return payload
+    return {**base, "code": "quote_unavailable",
+            "message": "시세를 확인하지 못했습니다. 현재가를 직접 입력해 주세요.",
+            "reason": ", ".join(errors[-3:])}

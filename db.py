@@ -5470,6 +5470,43 @@ def position_today_count(conn: sqlite3.Connection, day: str | None = None) -> in
     return int(found[0] or 0)
 
 
+# 누적 진단 카운터 — position_diags 는 7일 뒤 자동 삭제되므로, 삭제와 무관한 실제 실행 합계를
+# site_settings 에 1건씩 쌓아 둔다. 만들어 내는 숫자는 없다(실제 저장 성공 횟수만).
+POSITION_TOTAL_KEY = "position_diag_total"
+POSITION_COUNT_MIN = 10
+
+
+def position_total_count(conn: sqlite3.Connection) -> int:
+    """누적 진단 건수. 카운터가 없으면(기존 DB) 지금 남아 있는 실제 행 수로 시작한다."""
+    row = conn.execute("SELECT value FROM site_settings WHERE key = ?", (POSITION_TOTAL_KEY,)).fetchone()
+    if row is not None:
+        try:
+            return max(0, int(str(row["value"]).strip()))
+        except (TypeError, ValueError):
+            pass
+    total = int(conn.execute("SELECT COUNT(*) FROM position_diags").fetchone()[0] or 0)
+    conn.execute(
+        "INSERT OR REPLACE INTO site_settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)",
+        (POSITION_TOTAL_KEY, str(total), config.iso_kst(), "system"))
+    conn.commit()
+    return total
+
+
+def bump_position_total(conn: sqlite3.Connection) -> int:
+    """진단 1건 저장 직후 누적 카운터 +1. 저장이 성공한 건만 센다."""
+    row = conn.execute("SELECT value FROM site_settings WHERE key = ?", (POSITION_TOTAL_KEY,)).fetchone()
+    if row is None:
+        return position_total_count(conn)
+    try:
+        value = max(0, int(str(row["value"]).strip())) + 1
+    except (TypeError, ValueError):
+        value = position_total_count(conn) + 1
+    conn.execute("UPDATE site_settings SET value = ?, updated_at = ?, updated_by = 'system'"
+                 " WHERE key = ?", (str(value), config.iso_kst(), POSITION_TOTAL_KEY))
+    conn.commit()
+    return value
+
+
 def position_admin_stats(conn: sqlite3.Connection, days: int = 14,
                          today: str | None = None) -> dict[str, Any]:
     """어드민 '포지션 진단' 패널 — 오늘 건수, 퍼널(세션 기준), 헤드라인 A/B, 화면 이벤트."""
