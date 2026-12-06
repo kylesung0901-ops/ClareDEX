@@ -412,3 +412,8 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 테스트·검증 | `test_pr69_hero_3lines.py`(2줄 계약) · `test_quality_editorial_leads.py` · `test_p2_gating_personalization_admin.py` · `verify.py`(2줄·360px) |
 
 **측정 (Chromium 실렌더)**: 360px → 각 줄 `getClientRects().length=1`, h1 높이 47.22px(=2×23.61px), 가로 넘침 0 / 390px → 1줄씩, 51.66px(=2×25.83px), 넘침 0 / 1440px → 1줄씩, 77.81px(=2×38.90px), 넘침 0. 스크린샷 `downloads/claredex-position-diag/hero-360.png`·`hero-390.png`·`hero-1440.png`, 측정 JSON `hero-lines.json`.
+
+### 9. 머지
+- PR [#77](https://github.com/kylesung0901-ops/ClareDEX/pull/77) → `live-prod-snapshot` 머지 커밋 `6045de0` (2026-12-06 23:02 KST).
+- 라이브 반영은 VPS 재빌드 뒤다. 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 직후: 첫 화면에 포지션 진단 섹션이 뜨고(오늘 0명이면 건수 숨김), 첫 진단부터 어드민 '방문자' 포지션 퍼널이 채워진다. 월요일 08:00 공시 요약은 새 누적 창(토·일)을 쓴다.
