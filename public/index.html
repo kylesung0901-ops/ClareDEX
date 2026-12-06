@@ -33,13 +33,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261206v66">
-<script src="assets/track.js?v=20261206v66" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261206v67">
+<script src="assets/track.js?v=20261206v67" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261206v66" defer></script>
+<script src="assets/push.js?v=20261206v67" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
-<script src="assets/app.js?v=20261206v66" defer></script>
-<script src="assets/position.js?v=20261206v66" defer></script>
+<script src="assets/app.js?v=20261206v67" defer></script>
+<script src="assets/position.js?v=20261206v67" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -168,10 +168,10 @@
     <div class="pos-card">
       <div class="pos-step" id="posStepUpload">
         <div class="pos-drop" id="posDrop" role="button" tabindex="0" aria-describedby="posDropHelp">
-          <input type="file" id="posFile" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+          <input type="file" id="posFile" accept="image/jpeg,image/png,image/webp,image/*" hidden>
           <span class="pos-drop-badge">CHART CAPTURE</span>
-          <p class="pos-drop-main">차트 캡처를 끌어오거나 눌러서 올리기</p>
-          <p class="pos-drop-sub" id="posDropHelp">JPG · PNG · WEBP · 8MB 이하 · 휴대폰 촬영 가능</p>
+          <p class="pos-drop-main">눌러서 차트 캡처 올리기</p>
+          <p class="pos-drop-sub" id="posDropHelp"><span>갤러리 · 파일 · 카메라에서 고르기</span><span>PC는 끌어다 놓기 · JPG·PNG·WEBP 8MB 이하</span></p>
         </div>
         <p class="pos-privacy">원본 이미지는 <b>분석 직후 즉시 삭제</b>합니다(보관 0초). 계좌번호·UID·잔고 총액·주문번호는 읽지 않고 저장하지 않습니다.</p>
         <label class="pos-consent" for="posConsent">

@@ -4558,14 +4558,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261206v66' in index_html and 'app.js?v=20261206v66' in index_html
-          and 'track.js?v=20261206v66' in index_html
-          and 'push.js?v=20261206v66' in index_html
-          and 'style.css?v=20261206v66' in signup_html
-          and 'track.js?v=20261206v66' in signup_html
-          and 'push.js?v=20261206v66' in signup_html
-          and 'admin.css?v=20261206v66' in admin_html_cache
-          and 'app.js?v=20261206v66' in admin_html_cache,
+    check('style.css?v=20261206v67' in index_html and 'app.js?v=20261206v67' in index_html
+          and 'track.js?v=20261206v67' in index_html
+          and 'push.js?v=20261206v67' in index_html
+          and 'style.css?v=20261206v67' in signup_html
+          and 'track.js?v=20261206v67' in signup_html
+          and 'push.js?v=20261206v67' in signup_html
+          and 'admin.css?v=20261206v67' in admin_html_cache
+          and 'app.js?v=20261206v67' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v61 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -4942,9 +4942,13 @@ def position_checks(port: int) -> None:
         check('id="positionDiag"' in html and "방금 그 급락, 내 포지션은 지금 어디에" in html
               and "매수·매도 추천이 아닙니다" in html,
               "포지션 진단: 헤드라인·보조 문구·진입 위치(파생지표 센터 위)")
-        check('accept="image/jpeg,image/png,image/webp"' in html and 'capture="environment"' in html
+        import re as _re
+        _pos_input = _re.search(r'<input[^>]*id="posFile"[^>]*>', html or "")
+        check(_pos_input is not None
+              and 'accept="image/jpeg,image/png,image/webp,image/*"' in _pos_input.group(0)
+              and "capture" not in _pos_input.group(0)
               and "8MB" in html and 'id="posConsent"' in html and "즉시 삭제" in html,
-              "포지션 진단: 드래그·촬영 업로드 · 8MB · 동의 체크 · 즉시 파기 안내")
+              "포지션 진단: 메인 업로드 input에 capture 없음(모바일 갤러리·파일·카메라 선택) · 8MB · 동의 체크 · 즉시 파기 안내")
         check('id="posMap"' in html and 'id="posMapLines"' in html
               and 'id="posTeaserList"' in html and "상승·하락·횡보 시나리오별" not in html,
               "포지션 진단: 무료 지도 자리·FOMO 예고 3줄 자리(엔진 문구 제거)")
