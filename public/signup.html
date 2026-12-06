@@ -62,10 +62,10 @@
   <div class="col">
 
     <div class="auth-head">
-      <span class="eyebrow">VALUE FIRST · 번호 없이 시작 · FREE</span>
+      <span class="eyebrow">VALUE FIRST · 3탭 가입 · FREE</span>
       <h1>가입 전에 먼저 보세요<br>내 종목 3초 브리핑</h1>
       <span class="hero-rule" aria-hidden="true"></span>
-      <p class="lead">관심자산을 고르고 이메일(또는 이 기기)만 남기면 바로 가입됩니다. <b>휴대폰 번호는 SMS 비상벨을 켤 때만</b> 받으므로, 지금은 건너뛰어도 됩니다.</p>
+      <p class="lead">관심자산 1탭 → 휴대폰 번호 → 인증번호 6자리, 딱 세 번이면 끝납니다. 이메일·성함·비밀번호는 모두 선택이라 비워 두어도 비상벨은 그대로 켜집니다.</p>
       <p class="auth-login-link">이미 가입하셨나요? <a href="/?login=1">휴대폰 번호로 로그인 →</a></p>
       <p class="req-note" id="requestNote" hidden></p>
     </div>
@@ -102,12 +102,11 @@
       <div id="step2" class="alarm-block">
         <div class="alarm-card">
           <div class="vf-step-head">
-            <span class="vf-badge alarm">STEP 2 · 번호 없이 가입</span>
-            <span class="vf-step-note">관심종목 저장 · 이메일/텔레그램</span>
+            <span class="vf-badge alarm">STEP 2 · 3탭이면 끝</span>
+            <span class="vf-step-note">번호 + 인증번호 6자리</span>
           </div>
           <h2 class="alarm-title">잠든 사이 내 종목 S등급 기습 공시,<br>3초 결론으로 깨워드립니다</h2>
           <p class="alarm-sub">커뮤니티·뉴스가 돌기 전, 내가 정한 기준선만 조용히 짚어드립니다.</p>
-          <p class="alarm-sub" style="margin-top:6px"><b>휴대폰 번호는 선택입니다.</b> 관심종목과 이메일(또는 이 기기)만으로 가입이 끝나고, SMS 비상벨을 켤 때만 번호 인증을 받습니다.</p>
 
           <form id="bellForm" novalidate>
             <!-- 내 폰 잠금화면에 도착할 푸시 예시 — STEP 1 관심자산 + 지표 조건 알림에 따라 실시간으로 바뀐다 -->
@@ -128,22 +127,16 @@
               </div>
             </div>
 
-            <!-- P0-1: 휴대폰 번호는 SMS 비상벨을 켤 때만 — 기본은 접어 둔다(가입 첫 화면에서 필수가 아님) -->
-            <details class="opt-box" id="phoneOptBox">
-              <summary>
-                <span class="opt-box-title">휴대폰 번호 · SMS 비상벨 <em>선택</em></span>
-                <span class="opt-box-note">지금 건너뛰어도 가입됩니다 · 나중에 켜기 가능</span>
-              </summary>
-              <div class="opt-box-body">
+            <!-- 2026-12-06: 휴대폰 번호 + 인증번호는 가입에 꼭 필요한 단계 — 접지 않고 처음부터 펼쳐 둔다 -->
             <div class="field">
-              <label for="phone">내 알림 계정 연동 <span class="field-sub">(1인 1계정 본인 확인)</span></label>
+              <label for="phone">내 알림 계정 연동 <span class="field-sub">(1인 1계정 본인 확인)</span> <span class="opt-tag">필수</span></label>
               <div class="verify-row">
-                <input id="phone" name="phone" type="tel" inputmode="tel" placeholder="010-1234-5678 (선택)" autocomplete="tel">
+                <input id="phone" name="phone" type="tel" inputmode="tel" placeholder="010-1234-5678" autocomplete="tel" required>
                 <button class="btn-code" type="button" id="sendSmsBtn" data-default-label="번호 확인">번호 확인</button>
               </div>
               <div class="err" id="phoneErr"></div>
               <div class="hint-inline">브라우저·기기를 바꿔도 내 관심종목과 푸시 알림 설정이 사라지지 않게 번호로 1회 연동합니다. (광고·스팸 발송 없음)</div>
-              <div class="hint-inline">숫자만 입력해도 됩니다. 인증번호는 5분간 유효합니다.</div>
+              <div class="hint-inline">가입하려면 아래 인증번호 6자리 확인까지 마쳐야 합니다. 숫자만 입력해도 되고, 인증번호는 5분간 유효합니다.</div>
             </div>
 
             <div class="field" id="smsCodeWrap" hidden>
@@ -155,14 +148,12 @@
               <div class="err" id="smsCodeErr"></div>
               <div class="otp-box" id="smsDelivery" hidden></div>
             </div>
-              </div>
-            </details>
 
             <!-- 선택 입력(이메일·성함·비밀번호)은 접어 둔다 — 3탭 가입을 막지 않는다 -->
             <details class="opt-box" id="optionalBox">
               <summary>
                 <span class="opt-box-title">이메일 · 성함 · 비밀번호 <em>선택</em></span>
-                <span class="opt-box-note">지금 건너뛰어도 가입됩니다 · 나중에 설정 가능</span>
+                <span class="opt-box-note">비워 두어도 가입됩니다 · 나중에 설정 가능</span>
               </summary>
               <div class="opt-box-body">
                 <!-- 이메일·성함/닉네임 (이메일은 인증번호 없이 형식만 확인) -->
@@ -1072,10 +1063,10 @@
 
   /* ------------------------------------------------------- 제출 준비 상태 */
   function updateSubmitState() {
-    /* P0-1: 휴대폰 인증은 가입 조건이 아니다 — 관심종목·이메일만으로 바로 가입한다. */
+    /* 2026-12-06: 휴대폰 인증번호 확인은 가입 조건이다 — 인증 전에는 가입 버튼이 꺼져 있다. */
     const btn = $("#signupBtn");
-    btn.disabled = false;
-    btn.textContent = flow.phoneVerified ? "가입 완료 · 비상벨 켜기 →" : "가입 완료 · 비상벨 켜기";
+    btn.disabled = !flow.phoneVerified;
+    btn.textContent = flow.phoneVerified ? "가입 완료 · 비상벨 켜기 →" : "휴대폰 인증 후 가입 완료";
   }
   updateSubmitState();
 
@@ -1280,15 +1271,17 @@
     const email = emailValue();
     const name = nameValue();
     setMsg("#phoneErr", ""); setMsg("#emailErr", ""); setMsg("#nameErr", "");
-    /* P0-1: 번호는 선택. 적었다면 형식만 확인하고, 인증은 SMS 알림을 켤 때 한다.
-       적지 않았으면 이메일(또는 이 기기) 기준으로 가입한다. */
-    const phoneDigits = digits(phone);
-    if (phone && !/^01[016789]\d{7,8}$/.test(phoneDigits)) {
-      setMsg("#phoneErr", "휴대폰 번호를 정확히 입력하거나 비워 두세요. 예) 010-1234-5678");
-      if ($("#phoneOptBox")) $("#phoneOptBox").open = true;
+    /* 2026-12-06: 휴대폰 번호 + 인증번호(솔라피 SMS OTP) 확인 없이는 가입되지 않는다. */
+    if (!flow.phoneVerified) {
+      setMsg("#phoneErr", "휴대폰 인증을 먼저 완료해 주세요. 번호를 적고 [번호 확인] → 인증번호 6자리를 입력하세요.");
       $("#phone").focus(); return;
     }
-    if (phone && flow.phoneVerified && digits(phone) !== flow.phone) {
+    const phoneDigits = digits(phone);
+    if (!/^01[016789]\d{7,8}$/.test(phoneDigits)) {
+      setMsg("#phoneErr", "휴대폰 번호를 정확히 입력해 주세요. 예) 010-1234-5678");
+      $("#phone").focus(); return;
+    }
+    if (phoneDigits !== flow.phone) {
       flow.phoneVerified = false;
       setMsg("#phoneErr", "번호가 바뀌었습니다. 새 번호로 인증번호를 받아 주세요.");
       updateSubmitState();
@@ -1311,12 +1304,12 @@
       $("#password").focus(); return;
     }
     const payload = {
-      phone: phone || undefined,
+      phone: phone,
       name: name || undefined,
       email: email || undefined,
       watchlist: Array.from(selected),
       marketing_agreed: $("#marketing").checked,
-      provider: email ? "email" : (phone ? "phone" : "web"),
+      provider: email ? "email" : "phone",
       password: password || undefined
     };
     if (alertRule) {
@@ -1352,8 +1345,7 @@
         return;
       }
       const d = err.data || {};
-      if (d.code === "phone_verification_required") {
-        if ($("#phoneOptBox")) $("#phoneOptBox").open = true;
+      if (d.code === "phone_required") {
         setMsg("#phoneErr", err.message);
         $("#phone").focus();
       } else if (d.code === "email_in_use") {
@@ -1465,10 +1457,10 @@
       ? "정적 미리보기라 서버 전송 없이 이 브라우저에만 저장되었습니다."
       : [
           payload.name ? `${payload.name} 님` : "",
-          payload.phone ? `${payload.phone} ${flow.phoneVerified ? "휴대폰 인증 완료" : "번호 저장 · 인증은 SMS 알림 켤 때"}` : "휴대폰 번호 없이 가입",
+          payload.phone ? `${payload.phone} 휴대폰 인증 완료` : "",
           payload.email ? `${payload.email} 함께 등록(무인증)` : "이메일 없이 가입",
           $("#marketing").checked ? "마케팅 활용 동의" : ""
-        ].filter(Boolean).join(" · ") || "이 기기에서 가입되었습니다 · SMS 알림은 번호 인증 후 켜집니다";
+        ].filter(Boolean).join(" · ");
     window.scrollTo({ top: 0, behavior: "smooth" });
     toast(flow.previewMode ? "정적 미리보기라 이 브라우저에만 저장했습니다." : "비상벨이 켜졌습니다!");
   }
