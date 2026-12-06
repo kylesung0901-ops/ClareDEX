@@ -532,6 +532,7 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 잠금 화면 | 본문 높이 **470px** · 순서도 미리보기 4단계(가시) · CTA 2줄로 줄바꿈, 가로 넘침 **0px** |
 | 로그인 해제 | 순서도 `4단계` · 분기 `2개` · `BTC 선물 롱 · 지금 숫자로 만든 4단계` / 현물 `BTC 현물 · …` |
 | 누적 배지 | 로컬 실제 누적 5건 → **배지 숨김**(10건 미만). 테스트로 10건 표시·행 삭제 후 유지 확인 |
+| 선물 자동 분류 E2E | 추출 응답(레버리지 10·롱·청산가 61,200,000원·진입 68,000,000원) 주입 → 토글 `선물` 자동 선택 · 폼 값 채움 · **확인 버튼 없이** `BTC 선물 롱 · 위험 숫자` 결과 · `차트에서 바로` 안내 · 현재가는 실시간 46,763 USDT로 갱신 |
 | 화면 | `downloads/claredex-position-diag/v68-pc-upload-complete.png` · `v68-mobile-upload-complete.png` · `v68-pc-spot-form-autoprice.png` · `v68-pc-spot-result.png` · `v68-mobile-futures-locked-flowchart.png` · `v68-mobile-futures-result.png` · `v68-mobile-unlocked-flowchart.png` · `v68-mobile-unlocked-spot-flowchart.png` · `v68-pc-unlocked-flowchart.png` |
 
 ### 4. 머지·배포
