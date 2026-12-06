@@ -187,7 +187,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | POST | `/api/admin/totp/activate` | `{code}` 6자리 확인 → 2FA 켜기(틀리면 400 + 감사 로그) |
 | POST | `/api/admin/totp/cancel` | 발급만 한 시크릿 폐기(활성화 전 취소) |
 | POST | `/api/admin/totp/disable` | `{password, code}` → 2FA 끄기(시크릿 삭제). 비밀번호/코드 틀리면 400 |
-| POST | `/api/signup` | `{phone, watchlist, password?, email?, name?, marketing_agreed?, provider?, alert_rule?}` → **휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 성함/닉네임 선택**. users 저장(name·password_hash 포함) + 관심자산 즉시 저장 + **30일 세션 쿠키** (201). `alert_rule`(`{metric, operator, threshold, label?}`)을 보내면 지표 알림 조건도 함께 저장. 휴대폰 미인증 403 `verification_required` · 잘못된 이메일 형식 400 · 잘못된 alert_rule 400 `invalid_alert_rule` · 이미 다른 회원이 쓰는 이메일/휴대폰 409 `email_in_use` |
+| POST | `/api/signup` | `{phone, watchlist, password?, email?, name?, marketing_agreed?, provider?, alert_rule?}` → **휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 성함/닉네임 선택**. users 저장(name·password_hash 포함) + 관심자산 즉시 저장 + **30일 세션 쿠키** (201). `alert_rule`(`{metric, operator, threshold, label?}`)을 보내면 지표 알림 조건도 함께 저장. 휴대폰 번호 없음 400 `phone_required` · 번호는 있으나 인증 전 403 `verification_required` · 잘못된 이메일 형식 400 · 잘못된 alert_rule 400 `invalid_alert_rule` · 이미 다른 회원이 쓰는 이메일/휴대폰 409 `email_in_use` |
 | GET | `/api/alerts?phone=` | 내 지표 알림 조건 조회(활성 규칙 + 최근 이력). 가입되지 않은 번호 404 `not_member` |
 | POST | `/api/alerts` | `{phone, alert_rule:{metric, operator, threshold, label?}}` → 조건 저장·교체(활성 1개) · `{phone, active:false}` → 끄기 |
 | POST | `/api/watchlist` | `{email\|phone, watchlist}` → 관심자산 갱신 (이메일 없는 휴대폰 단독 회원은 `phone`) |

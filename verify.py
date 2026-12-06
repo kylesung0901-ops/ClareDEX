@@ -966,6 +966,23 @@ def server_checks(port: int) -> None:
               and "잠든 사이 내 종목" in signup_html,
               "STEP 2 서브카피: 잠든 사이 · 커뮤니티·뉴스가 돌기 전 기준선")
 
+        # --- 2026-12-06: 휴대폰 번호·인증번호는 접히지 않은 필수 단계 (번호 없이 시작 우회 제거)
+        m_phone = re.search(r'<input[^>]*id="phone"[^>]*>', signup_html)
+        check(m_phone is not None and "required" in m_phone.group(0)
+              and "(선택)" not in m_phone.group(0)
+              and "phoneOptBox" not in signup_html
+              and "지금 건너뛰어도 가입됩니다" not in signup_html
+              and "번호 없이 시작" not in signup_html and "번호 없이 가입" not in signup_html
+              and "휴대폰 번호는 선택입니다" not in signup_html
+              and "가입하려면 아래 인증번호 6자리 확인까지 마쳐야 합니다" in signup_html,
+              "가입 화면: 휴대폰 번호 입력·[번호 확인]이 접힘 없이 펼쳐진 필수 입력 (우회 문구 없음)")
+        check("btn.disabled = !flow.phoneVerified" in signup_html
+              and "휴대폰 인증을 먼저 완료해 주세요" in signup_html
+              and "phone: phone," in signup_html
+              and 'provider: email ? "email" : "phone"' in signup_html
+              and 'id="verifySmsBtn"' in signup_html,
+              "가입 화면: 인증번호 확인 전 가입 버튼 꺼짐 · 서버 제출에 번호 필수 전송")
+
         # --- 내 폰 잠금화면에 도착할 푸시 미리보기 (관심자산 + 지표 조건 실시간 반영)
         form_at = signup_html.find('id="bellForm"')
         preview_at = signup_html.find('id="smsPreview"')
@@ -1771,25 +1788,33 @@ def server_checks(port: int) -> None:
         status, _, raw = http(base + "/api/signup", "POST",
                               {"email": email, "name": "검증", "phone": phone})
         nosms = json.loads(raw)
-        check(status == 201 and nosms.get("ok")
-              and not (nosms.get("user") or {}).get("phone_verified")
-              and nosms.get("phone_optional") is True,
-              "P0-1 휴대폰 인증 없이 POST /api/signup → 201 (번호는 유예 · SMS 알림 켤 때 인증)",
-              f"HTTP {status}")
-        # 번호도 이메일도 없는 '이 기기' 가입 — 첫 화면에서 전화번호가 필수가 아님을 확인한다.
+        check(status == 403 and nosms.get("code") == "verification_required"
+              and not nosms.get("phone_verified"),
+              "2026-12-06 가입: 휴대폰 인증번호 확인 전 POST /api/signup → 403 verification_required",
+              f"HTTP {status} · {nosms.get('code')}")
+        # 번호·이메일 없이(이 기기) 가서는 안 된다 — 연락처 없는 'web' 회원이 쌓이던 경로를 닫았다.
+        ghost_name = f"기기가입{stamp}"
         status, headers, raw = http(base + "/api/signup", "POST",
-                                    {"name": "기기가입", "watchlist": ["BTC"], "provider": "web"})
+                                    {"name": ghost_name, "watchlist": ["BTC"], "provider": "web"})
         device_signup = json.loads(raw)
-        device_cookie = (headers.get("Set-Cookie") or "").split(";")[0]
-        check(status == 201 and device_signup.get("ok")
-              and (device_signup.get("user") or {}).get("phone") is None
-              and (device_signup.get("user") or {}).get("watchlist") == ["BTC"]
-              and device_cookie.startswith("claredex_member_session="),
-              "P0-1 번호·이메일 없이 관심종목만으로 가입 → 201 · 세션 쿠키 발급",
-              f"HTTP {status}")
         with db.session() as conn:
-            conn.execute("DELETE FROM users WHERE name = '기가입' AND COALESCE(phone, '') = ''")
+            ghost = conn.execute("SELECT id FROM users WHERE name = ?", (ghost_name,)).fetchone()
+            conn.execute("DELETE FROM users WHERE name = ?", (ghost_name,))
             conn.commit()
+        check(status == 400 and device_signup.get("code") == "phone_required"
+              and ghost is None and not (headers.get("Set-Cookie") or ""),
+              "2026-12-06 가입: 번호·이메일 없이(번호 없는 web) POST /api/signup → 400 phone_required · 회원·세션 생성 없음",
+              f"HTTP {status} · {device_signup.get('code')}")
+        # 이메일만 있는 가입도 거절된다(번호가 필수).
+        email_only_addr = f"nonphone-{stamp}@claredex.test"
+        status, _, raw = http(base + "/api/signup", "POST", {"email": email_only_addr, "name": "이메일만"})
+        email_only = json.loads(raw)
+        with db.session() as conn:
+            conn.execute("DELETE FROM users WHERE email = ?", (email_only_addr,))
+            conn.commit()
+        check(status == 400 and email_only.get("code") == "phone_required",
+              "2026-12-06 가입: 이메일만 있고 휴대폰 번호가 없는 POST /api/signup → 400 phone_required",
+              f"HTTP {status} · {email_only.get('code')}")
 
         status, _, raw = http(base + "/api/signup", "POST",
                               {"email": "not-an-email", "name": "검증", "phone": phone})

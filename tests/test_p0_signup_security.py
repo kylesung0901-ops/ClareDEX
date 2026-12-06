@@ -1,6 +1,10 @@
-"""P0(2026-12-05) — 가입 전화 단계 이탈·추적·알림 API 보안·마스킹·세션 취소 회귀 테스트.
+"""P0(2026-12-05) — 가입 보안·추적·알림 API 보안·마스킹·세션 취소 회귀 테스트.
 
-- POST /api/signup: 휴대폰 번호 없이(관심종목+이메일/이 기기) 201 · 번호 미인증도 201
+- POST /api/signup: 휴대폰 번호 + 솔라피 SMS 인증번호 확인이 **필수** (2026-12-06 복구)
+  · 번호 없음 → 400 phone_required · 번호만 있고 인증 전 → 403 verification_required
+  · 인증을 마친 번호 + 관심종목 → 201 · 세션 쿠키
+- signup.html: 번호 입력·[번호 확인]·인증번호 6자리가 접힘 없이 펼쳐진 필수 입력,
+  '번호 없이 시작'·'건너뛰어도 가입' 우회 문구·동작 없음
 - GET/POST /api/alerts: 세션 전용(비로그인 401 · not_member 미노출 · phone 쿼리 무시)
 - /api/admin/users·CSV: 운영자 세션에는 전화번호 전체 · 마케팅 동의/일시 · 세션 토큰 미포함
   (PR #70 — 동의받은 연락처를 어드민이 바로 보고 CSV 로 내려받아 쓴다. 비로그인은 401 그대로.)
@@ -14,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -127,33 +132,75 @@ class SignupWithoutPhoneHttpTest(unittest.TestCase):
         status, headers, raw = _request(self.base + "/api/signup", "POST", body)
         return status, _json(raw), (headers.get("Set-Cookie") or "").split(";")[0]
 
-    # ---------------------------------------------------------------- P0-1
-    def test_signup_without_phone_succeeds(self) -> None:
+    # ------------------------------------- 2026-12-06: 휴대폰 인증번호 필수 복구
+    def test_signup_without_phone_is_rejected(self) -> None:
         stamp = int(time.time() * 1000)
         email = f"p0-{stamp}@claredex.test"
         status, data, cookie = self._signup({
             "email": email, "name": "번호없이가입",
             "watchlist": ["BTC", "NVDA"], "provider": "email",
         })
-        self.assertEqual(status, 201, data)
-        self.assertTrue(data.get("ok"))
-        self.assertTrue(cookie.startswith("claredex_member_session="), cookie)
-        user = data.get("user") or {}
-        self.assertIsNone(user.get("phone"))
-        self.assertEqual(user.get("watchlist"), ["BTC", "NVDA"])
-        self.assertTrue(data.get("phone_optional"))
+        self.assertEqual(status, 400, data)
+        self.assertEqual(data.get("code"), "phone_required")
+        self.assertIn("휴대폰", data.get("error", ""))
+        self.assertEqual(cookie, "")
+        with db.session() as conn:
+            self.assertIsNone(db.get_user(conn, email), "번호 없는 회원이 만들어지면 안 된다")
+            conn.execute("DELETE FROM users WHERE email = ?", (email,))
+            conn.commit()
 
-    def test_signup_with_unverified_phone_is_allowed(self) -> None:
+    def test_signup_without_phone_and_email_is_rejected(self) -> None:
+        """이 기기(web) 기준 무인증 가입도 막는다."""
+        name = f"기기가입{int(time.time() * 1000)}"
+        status, data, cookie = self._signup({"name": name, "watchlist": ["BTC"], "provider": "web"})
+        self.assertEqual(status, 400, data)
+        self.assertEqual(data.get("code"), "phone_required")
+        self.assertEqual(cookie, "")
+        with db.session() as conn:
+            row = conn.execute("SELECT id FROM users WHERE name = ?", (name,)).fetchone()
+            self.assertIsNone(row, "번호 없는 web 회원이 만들어지면 안 된다")
+            conn.execute("DELETE FROM users WHERE name = ?", (name,))
+            conn.commit()
+
+    def test_signup_with_unverified_phone_is_rejected(self) -> None:
         phone = "010-7777-1042"
         with db.session() as conn:
             conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
             conn.execute("DELETE FROM auth_otp WHERE target = ?", (phone,))
             conn.execute("DELETE FROM phone_auth_state WHERE phone = ?", (phone,))
             conn.commit()
-        status, data, _ = self._signup({"phone": phone, "name": "미인증번호", "watchlist": ["ETH"]})
+        status, data, cookie = self._signup({"phone": phone, "name": "미인증번호", "watchlist": ["ETH"]})
+        self.assertEqual(status, 403, data)
+        self.assertEqual(data.get("code"), "verification_required")
+        self.assertIn("본인인증", data.get("error", ""))
+        self.assertEqual(cookie, "")
+        with db.session() as conn:
+            self.assertIsNone(db.get_user_by_phone(conn, phone), "인증 전 번호로 회원이 만들어지면 안 된다")
+
+    def test_signup_with_verified_phone_succeeds(self) -> None:
+        phone = "010-7777-1043"
+        with db.session() as conn:
+            conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
+            conn.execute("DELETE FROM auth_otp WHERE target = ?", (phone,))
+            conn.execute("DELETE FROM phone_auth_state WHERE phone = ?", (phone,))
+            conn.commit()
+        status, _, raw = _request(self.base + "/api/auth/send-sms-otp", "POST", {"phone": phone})
+        self.assertEqual(status, 200, raw)
+        code = _json(raw).get("preview_code")
+        if not code:
+            self.skipTest("실제 문자 발송 모드 — 인증번호를 알 수 없어 건너뜁니다")
+        status, _, raw = _request(self.base + "/api/auth/verify-sms-otp", "POST",
+                                  {"phone": phone, "code": code})
+        self.assertEqual(status, 200, raw)
+        status, data, cookie = self._signup({"phone": phone, "name": "인증회원", "watchlist": ["ETH"]})
         self.assertEqual(status, 201, data)
-        self.assertFalse((data.get("user") or {}).get("phone_verified"))
-        self.assertTrue(data.get("sms_alert_pending"))
+        self.assertTrue(cookie.startswith("claredex_member_session="), cookie)
+        user = data.get("user") or {}
+        self.assertEqual(user.get("phone"), phone)
+        self.assertTrue(user.get("phone_verified"))
+        self.assertTrue(data.get("phone_verified"))
+        self.assertNotIn("phone_optional", data)
+        self.assertNotIn("sms_alert_pending", data)
 
     # ---------------------------------------------------------------- P0-6
     def test_alerts_api_is_session_only_and_hides_membership(self) -> None:
@@ -439,6 +486,43 @@ class CtaSimilarityUnitTest(unittest.TestCase):
         self.assertIn("유사투자자문업자", config.LEGAL_NOTICES[0])
         self.assertIn("개별 투자 상담", config.LEGAL_NOTICES[1])
         self.assertIn("원금 손실", config.LEGAL_NOTICES[2])
+
+
+class SignupPagePhoneOtpContractTest(unittest.TestCase):
+    """2026-12-06 — 가입 화면: 휴대폰 번호·인증번호는 접히지 않은 필수 단계."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
+
+    def test_phone_field_is_required_and_visible(self) -> None:
+        self.assertIn('id="phone"', self.html)
+        m = re.search(r'<input[^>]*id="phone"[^>]*>', self.html)
+        self.assertIsNotNone(m)
+        self.assertIn("required", m.group(0))
+        self.assertNotIn("(선택)", m.group(0))
+        # 접힌 아코디언(phoneOptBox details) 안에 있으면 안 된다
+        self.assertNotIn('id="phoneOptBox"', self.html)
+
+    def test_otp_flow_visible_from_start(self) -> None:
+        self.assertIn("가입하려면 아래 인증번호 6자리 확인까지 마쳐야 합니다", self.html)
+        self.assertIn('id="sendSmsBtn"', self.html)
+        self.assertIn('id="verifySmsBtn"', self.html)
+        self.assertIn("인증번호 6자리", self.html)
+
+    def test_no_bypass_copy_or_flow(self) -> None:
+        for bad in ("지금 건너뛰어도 가입됩니다", "번호 없이 시작", "번호 없이 가입",
+                    "휴대폰 번호는 선택입니다", "인증은 SMS 알림 켤 때"):
+            self.assertNotIn(bad, self.html, bad)
+        self.assertIn("btn.disabled = !flow.phoneVerified", self.html)
+        self.assertIn("휴대폰 인증을 먼저 완료해 주세요", self.html)
+        self.assertIn('provider: email ? "email" : "phone"', self.html)
+
+    def test_kept_features(self) -> None:
+        # PR #72 복귀(next) · 마케팅 동의 · 관심종목 · 푸시 · 3종 고지 유지
+        for keep in ("NEXT_URL", "returnToPost", 'id="marketing"', 'id="watchGrid"',
+                     "pushEnableBtn", "유사투자자문업자", "개별 투자 상담", "원금 손실"):
+            self.assertIn(keep, self.html, keep)
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ public/ 정적 파일 + JSON API.
   GET  /api/push/public-key  웹 푸시 VAPID 공개키 (Service Worker + PushManager)
   POST /api/push/subscribe   {endpoint, keys:{p256dh, auth}}  이 기기 푸시 구독 저장 · 로그인 번호 연결
   POST /api/push/test        {endpoint?}  이 기기로 테스트 푸시 1건 즉시 발송
-  POST /api/signup           {phone?, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (P0-1: 휴대폰은 선택 · 관심종목+이메일/기기로 201 · 번호 OTP 는 SMS 알림 켤 때)
+  POST /api/signup           {phone, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
   POST /api/leads            {kind:'pro_waitlist'|'inquiry', phone?, contact?, interest?, ...}  Pro 대기 · 1:1 문의 저장 (공개 · IP당 10분 5건)
   POST /api/watchlist        {email|phone, watchlist}
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
@@ -4885,9 +4885,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/signup":
-            # P0-1(2026-12-05): 휴대폰 번호는 이제 **필수가 아니다**.
-            #   관심종목 저장 + 이메일(또는 이 기기)만으로 먼저 가입하고,
-            #   휴대폰 OTP 는 SMS 알림을 켤 때만 추가로 받는다(가입 첫 화면 100% 이탈 해결).
+            # 휴대폰 1단계 가입(2026-12-06 복구): 휴대폰 번호와 인증번호(OTP) 확인이 **필수**다.
+            #   번호 없는 'web' 무인증 가입을 막아 어드민 회원 관리에 연락처 없는 회원이 쌓이지 않게 한다.
+            # email·name 은 여전히 선택이다(휴대폰 OTP 하나로 가입 완료).
             # 이메일은 인증번호(OTP)를 요구하지 않고 형식만 확인해 저장한다(무인증 주소).
             email = str(body.get("email", "") or "").strip().lower() or None
             raw_name = body.get("name")
@@ -4923,9 +4923,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "code": "name_too_long",
                                  "error": "성함 또는 닉네임은 40자 이내로 입력해 주세요."}, 400)
                 return
-            if phone is None and not email:
-                # 번호도 이메일도 없으면 이 기기(쿠키) 기준의 가입이다 — provider 를 web 으로 둔다.
-                provider = "web"
+            if not phone:
+                # 2026-12-06: 휴대폰 번호는 다시 필수다. 번호 없이(web·이메일만) 만드는 계정은 받지 않는다.
+                self._send_json({"ok": False, "code": "phone_required",
+                                 "error": "휴대폰 번호를 정확히 입력해 주세요. 예) 010-1234-5678"},
+                                400)
+                return
             if provider not in PROVIDERS:
                 self._send_json({"ok": False, "error": f"지원하지 않는 provider 입니다: {provider}"}, 400)
                 return
@@ -4941,32 +4944,39 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             with db.session() as conn:
-                # 휴대폰 인증은 번호 기준 기록을 본다(1단계 퍼널). 번호가 없으면 인증 없이 진행한다.
-                pstate = (authflow.phone_state(conn, phone) if phone
-                          else {"phone_verified": False})
+                # 휴대폰 인증은 번호 기준 기록을 본다(1단계 퍼널).
+                pstate = authflow.phone_state(conn, phone)
                 # 이메일은 인증을 요구하지 않지만, 예전 '이메일 + 휴대폰' 인증 흐름의
                 # 기록이 남아 있으면 그 기록도 휴대폰 인증 근거로 호환한다.
                 estate = (authflow.verification_state(conn, email) if email
                           else {"email_verified": False, "phone_verified": False, "phone": None})
                 email_user = db.get_user(conn, email) if email else None
-                phone_user = db.get_user_by_phone(conn, phone) if phone else None
-                device_user = self._member_user(conn) if (not phone and not email) else None
+                phone_user = db.get_user_by_phone(conn, phone)
             email_ok = bool(estate["email_verified"])
-            phone_ok = bool(phone) and (bool(pstate["phone_verified"]) or bool(
+            phone_ok = bool(pstate["phone_verified"]) or bool(
                 estate["phone_verified"] and estate.get("phone") == phone
-            ))
-            # P0-1: 휴대폰 인증은 가입 조건이 아니다. 번호를 적었지만 아직 인증하지 않았으면
-            #   phone_verified=0 으로 저장하고, SMS 알림을 켤 때 인증을 받는다(유예).
+            )
+            # 2026-12-06: 휴대폰 인증번호(솔라피 SMS OTP) 확인을 마쳐야만 가입을 만든다.
+            # 인증 없이 이메일 보유 여부를 묻지 못하게 인증을 먼저 확인한다.
+            if not phone_ok:
+                self._send_json({
+                    "ok": False,
+                    "code": "verification_required",
+                    "error": "휴대폰 본인인증을 먼저 마쳐 주세요.",
+                    "email_verified": bool(email_ok),
+                    "phone_verified": False,
+                }, 403)
+                return
             # 이메일은 OTP 없이 받는다. 이미 다른 회원이 쓰는 이메일·휴대폰이면
             # 남의 계정을 덮어쓰지 않고 409 로 돌려준다.
-            if email and phone and email_user and phone_user and int(email_user["id"]) != int(phone_user["id"]):
+            if email and email_user and phone_user and int(email_user["id"]) != int(phone_user["id"]):
                 self._send_json({
                     "ok": False,
                     "code": "email_in_use",
                     "error": "이 이메일과 휴대폰 번호가 서로 다른 회원으로 등록되어 있습니다. 다른 이메일을 입력하거나 이메일을 비워 주세요.",
                 }, 409)
                 return
-            if email and phone and email_user:
+            if email and email_user:
                 owner_phone = (email_user.get("phone") or "").strip()
                 if owner_phone and authflow.normalize_phone(owner_phone) != phone:
                     self._send_json({
@@ -4975,7 +4985,7 @@ class Handler(BaseHTTPRequestHandler):
                         "error": "이미 다른 휴대폰 번호로 가입된 이메일입니다. 다른 이메일을 입력하거나 이메일을 비워 주세요.",
                     }, 409)
                     return
-            if email and phone and phone_user:
+            if email and phone_user:
                 owner_email = (phone_user.get("email") or "").strip().lower()
                 if owner_email and owner_email != email:
                     self._send_json({
@@ -4985,31 +4995,24 @@ class Handler(BaseHTTPRequestHandler):
                     }, 409)
                     return
             with db.session() as conn:
-                existing = ((db.get_user(conn, email) if email else None)
-                            or (db.get_user_by_phone(conn, phone) if phone else None)
-                            or device_user)
+                existing = (db.get_user(conn, email) if email else None) or db.get_user_by_phone(conn, phone)
                 # 이미 가입한 회원을 다시 진행할 때 빈 목록으로 기존 관심자산을 지우지 않는다.
                 effective = watchlist if (watchlist or not existing) else None
-                # 기존에 인증된 번호를 미인증으로 내리지 않는다(번호를 새로 적었을 때만 상태를 바꾼다).
-                had_verified = bool(existing and existing.get("phone_verified"))
-                phone_verified_arg = True if phone_ok else (None if had_verified else (False if phone else None))
                 user = db.upsert_user(
                     conn, email=email, name=name, provider=provider, watchlist=effective,
-                    phone=phone, email_verified=(True if email_ok else None),
-                    phone_verified=phone_verified_arg,
+                    phone=phone, email_verified=(True if email_ok else None), phone_verified=True,
                     marketing_agreed=marketing_agreed,
                 )
-                saved_alert = None
-                if alert_rule and phone:
+                if alert_rule:
                     saved_alert = db.upsert_user_alert_rule(
                         conn, phone=phone, user_id=int(user["id"]),
                         metric=alert_rule["metric"], operator=alert_rule["operator"],
                         threshold=alert_rule["threshold"], label=alert_rule["label"],
                         cooldown_minutes=alert_rule["cooldown_minutes"],
                     )
-                elif phone:
+                else:
                     saved_alert = db.get_active_alert_rule(conn, phone)
-                if password and phone:
+                if password:
                     db.set_user_password(conn, phone, password)
                     user = db.get_user_by_phone(conn, phone) or user
             # 신규 가입 알림 — 운영자 텔레그램(설정된 경우에만, 응답을 기다리지 않음)
@@ -5025,11 +5028,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "user": user, "member": _member_json(user, saved_alert),
                              "session": {"days": MEMBER_SESSION_DAYS},
                              "alert_rule": _alert_rule_json(saved_alert),
-                             # P0-1: 번호 없이 가입했거나 번호를 아직 인증하지 않은 경우,
-                             #   SMS 알림은 번호 인증 뒤에 켜진다는 사실을 숨기지 않는다.
-                             "phone_optional": True,
+                             # 휴대폰 인증번호 확인을 마친 회원만 가입되므로 항상 True 다(화면 호환용).
                              "phone_verified": bool(user.get("phone_verified")),
-                             "sms_alert_pending": bool(not user.get("phone_verified")),
                              "next": "/?reserved=1"}, 201,
                             cookies=[self._member_cookie(token)])
             return
