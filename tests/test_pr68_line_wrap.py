@@ -3,7 +3,7 @@
 - 전역 조판: 어절 안에서 끊지 않는다(`word-break: keep-all`) + 넘칠 때만 끊는다
   (`overflow-wrap: break-word`), 제목은 줄 길이를 고르게(`text-wrap: balance`),
   문단은 마지막 줄에 한 단어만 남기지 않는다(`text-wrap: pretty`).
-- 히어로 카피: `몇 %` 처럼 숫자와 단위가 줄 사이로 찢어지지 않는다.
+- 히어로 카피: 5회차 2줄 고정 계약(각 줄이 한 줄로 떨어진다)을 유지한다.
 - 좁은 지표 칸: 값(`71.4%`, `-0.0019%`)과 라벨(`공포탐욕`)이 한 덩어리로 남는다.
 - 단계 배지(`STEP 2 · 3탭이면 끝`)는 두 줄로 쪼개지 않는다.
 - 에셋 캐시 쿼리는 v59 — CSS 를 바꿨으니 브라우저가 새 파일을 받는다.
@@ -16,7 +16,7 @@ import unittest
 import config
 import server
 
-V = "20261206v64"
+V = "20261206v65"
 
 
 def _css() -> str:
@@ -49,7 +49,7 @@ class GlobalTypographyTest(unittest.TestCase):
 
 
 class HeroCopyTest(unittest.TestCase):
-    """히어로 — 사용자가 지적한 `몇 / %,` 분리."""
+    """히어로 — 5회차 2줄 고정 계약."""
 
     def setUp(self) -> None:
         raw = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
@@ -57,16 +57,14 @@ class HeroCopyTest(unittest.TestCase):
         end = raw.index("<!--/ssr:hero-main-->", start)
         self.hero = raw[start:end]
 
-    def test_hero_has_no_space_before_percent(self) -> None:
-        self.assertNotIn("몇 %", self.hero)
-        self.assertNotIn("% ,", self.hero)
-
-    def test_hero_percent_is_attached(self) -> None:
-        self.assertIn("매출 대비 몇%, 희석 몇%", self.hero)
+    def test_hero_has_two_lines(self) -> None:
+        self.assertEqual(self.hero.count('class="hero-line"'), 2)
+        self.assertIn("남들이 기사로 읽을 때 이미 늦습니다.", self.hero)
+        self.assertIn("원문 숫자와 내 종목 연결까지, 단 3초.", self.hero)
 
     def test_server_default_matches_markup(self) -> None:
-        self.assertIn("매출 대비 몇%, 희석 몇%", server.HERO_DEFAULT_MAIN)
-        self.assertNotIn("몇 %", server.HERO_DEFAULT_MAIN)
+        self.assertIn("남들이 기사로 읽을 때 이미 늦습니다.", server.HERO_DEFAULT_MAIN)
+        self.assertIn("원문 숫자와 내 종목 연결까지, 단 3초.", server.HERO_DEFAULT_MAIN)
 
 
 class NarrowTileTest(unittest.TestCase):

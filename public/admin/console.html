@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261206v64">
+<link rel="stylesheet" href="admin.css?v=20261206v65">
 </head>
 <body>
 
@@ -308,6 +308,30 @@
           <p class="hint" style="padding:0 16px 14px">어느 버튼이 실제 가입·인증까지 이어졌는지 봅니다. 같은 세션 안에서만 잇고, 초기 14일에 데이터가 없으면 비어 있습니다.</p>
         </div>
 
+        <div class="panel table-panel">
+          <div class="panel-head" style="padding:16px 16px 0;margin-bottom:8px">
+            <h3>포지션 진단 퍼널</h3>
+            <span class="meta" id="positionMeta">진단 시작 → 업로드 → 결과 → 잠금 클릭 → 가입 복귀 해제 → 카드 저장 · 세션 기준</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data">
+              <thead>
+                <tr><th>단계</th><th>세션</th><th>이벤트</th><th>진단 시작 대비</th></tr>
+              </thead>
+              <tbody id="positionFunnelRows"><tr><td colspan="4" class="loading">포지션 진단 지표를 계산하는 중…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="table-scroll" style="margin-top:10px">
+            <table class="data">
+              <thead>
+                <tr><th>헤드라인 A/B</th><th>노출</th><th>결과 조회</th><th>결과 전환</th><th>가입 복귀 해제</th><th>해제 전환</th></tr>
+              </thead>
+              <tbody id="positionHeadlineRows"><tr><td colspan="6" class="loading">헤드라인 노출을 기다리는 중…</td></tr></tbody>
+            </table>
+          </div>
+          <p class="hint" style="padding:0 16px 14px">진단 1건은 익명 토큰으로만 저장하고 7일 뒤 지웁니다. 계좌·UID·잔고·이미지는 저장하지 않습니다.</p>
+        </div>
+
         <div class="panel">
           <div class="panel-head">
             <h3>화면 도달 퍼널</h3>
@@ -551,7 +575,7 @@
           <div class="panel">
             <div class="panel-head"><h3>히어로 카피</h3><span class="meta" id="heroCustomMeta">기본 문구</span></div>
             <label class="field-label" for="heroMainInput">메인 카피 <small>줄마다 줄바꿈 = 첫 화면 3줄 · 한 줄 24자 이내</small></label>
-            <textarea class="input area" id="heroMainInput" rows="3" maxlength="120" placeholder="뉴스는 '공시했다'에서 끝납니다.&#10;클레어덱스는 매출 대비 몇%, 희석 몇%,&#10;과거엔 어땠는지까지."></textarea>
+            <textarea class="input area" id="heroMainInput" rows="3" maxlength="120" placeholder="남들이 기사로 읽을 때 이미 늦습니다.&#10;원문 숫자와 내 종목 연결까지, 단 3초."></textarea>
             <label class="field-label" for="heroSubInput">서브 카피 <small>누구에게 무엇을 주는지</small></label>
             <textarea class="input area" id="heroSubInput" rows="3" maxlength="200"></textarea>
             <div class="editor-actions">
@@ -918,6 +942,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261206v64"></script>
+<script src="app.js?v=20261206v65"></script>
 </body>
 </html>

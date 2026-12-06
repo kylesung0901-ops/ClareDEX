@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import config
 import content
@@ -25,6 +25,8 @@ SLOT_START_HOUR = 6
 SLOT_END_HOUR = 12
 LOOKBACK_DAYS = 4
 MIN_FILINGS = 8
+MIN_WINDOW_FILINGS = 1     # 여러 날을 묶은 창(주말·연휴)은 1건부터 — 월요일 아침 공백을 만들지 않는다
+MAX_WINDOW_DAYS = 7
 
 TYPE_ORDER = ("supply", "rights", "cb", "buyback", "manage", "risk", "bonus", "earnings",
               "control", "other")
@@ -115,13 +117,54 @@ def target_day(conn) -> str | None:
     return str(row["day"])
 
 
-def summarize(conn, day: str) -> dict:
-    """접수일 하루치 국내주식 공시를 유형별로 묶는다(건수·회사명·금액·접수 시각 범위)."""
+def _digest_end_day(conn) -> str | None:
+    """마지막으로 발행한 공시 요약이 다룬 마지막 접수일 — 없으면 None."""
+    row = conn.execute(
+        "SELECT dedupe_key FROM posts WHERE topic = 'daily-digest'"
+        " ORDER BY id DESC LIMIT 1").fetchone()
+    if not row or not row["dedupe_key"]:
+        return None
+    key = str(row["dedupe_key"]).split(":", 1)[-1]
+    tail = key.split("_")[-1]
+    if len(tail) == 10 and tail[4] == "-":
+        return tail
+    return None
+
+
+def window(conn, now: datetime | None = None) -> tuple[str, str] | None:
+    """요약이 다룰 접수일 범위 (시작, 끝).
+
+    끝은 어제(KST) — 월요일 08:00 이면 일요일까지 들어온다.
+    시작은 마지막 요약이 다룬 날의 다음 날 — 주말·연휴 접수분이 어느 요약에도
+    빠지지 않고 다음 요약에 누적된다. 마지막 요약이 없으면 하루(끝)만 본다.
+    """
+    now = now or config.now_kst()
+    end = (now.date() - timedelta(days=1))
+    last_end = _digest_end_day(conn)
+    if last_end:
+        start = date.fromisoformat(last_end) + timedelta(days=1)
+    else:
+        start = end
+    earliest = end - timedelta(days=MAX_WINDOW_DAYS - 1)
+    if start < earliest:
+        start = earliest
+    if start > end:
+        return None
+    return start.isoformat(), end.isoformat()
+
+
+def summarize(conn, day: str, end_day: str | None = None) -> dict:
+    """접수일(또는 시작~끝 범위)의 국내주식 공시를 유형별로 묶는다.
+
+    기존 호출 `summarize(conn, 'YYYY-MM-DD')` 는 하루짜리 창으로 동작한다.
+    """
+    start = day
+    end = end_day or day
     posts = db.list_posts(conn, limit=500)
     rows = [p for p in posts
             if str(p.get("category") or "") == "kr-stock"
             and str(p.get("topic") or "") != "daily-digest"
-            and str(p.get("published_at") or p.get("verified_at") or "")[:10] == day]
+            and start <= str(p.get("published_at") or p.get("verified_at") or "")[:10] <= end]
     groups: dict[str, dict] = {}
     for post in rows:
         kind = _post_kind(post)
@@ -143,7 +186,15 @@ def summarize(conn, day: str) -> dict:
             group = groups[kind]
             group["meaning"] = TYPE_MEANINGS.get(kind, TYPE_MEANINGS["other"])
             ordered.append(group)
-    return {"day": day, "total": len(rows), "groups": ordered}
+    return {"day": end, "start": start, "end": end, "days": _window_days(start, end),
+            "total": len(rows), "groups": ordered}
+
+
+def _window_days(start: str, end: str) -> int:
+    try:
+        return (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+    except ValueError:
+        return 1
 
 
 def _day_label(day: str) -> str:
@@ -152,6 +203,20 @@ def _day_label(day: str) -> str:
     except ValueError:
         return day
     return f"{when.month}월 {when.day}일"
+
+
+def _range_label(start: str, end: str) -> str:
+    """`12월 5~7일` / 같은 달이 아니면 `12월 30일~1월 2일`."""
+    if start == end:
+        return _day_label(end)
+    try:
+        a = datetime.strptime(start, "%Y-%m-%d")
+        b = datetime.strptime(end, "%Y-%m-%d")
+    except ValueError:
+        return f"{start}~{end}"
+    if a.year == b.year and a.month == b.month:
+        return f"{a.month}월 {a.day}~{b.day}일"
+    return f"{a.month}월 {a.day}일~{b.month}월 {b.day}일"
 
 
 def _company_text(group: dict) -> str:
@@ -163,14 +228,17 @@ def _company_text(group: dict) -> str:
 
 def build_post(summary: dict, verified_at: str) -> dict:
     """요약 → 글 1건. 수치는 요약에 있는 값만 쓰고, 해석·전망 문장은 넣지 않는다."""
-    day = summary["day"]
+    start = summary.get("start") or summary["day"]
+    end = summary.get("end") or summary["day"]
+    day = end
     total = summary["total"]
     groups = summary["groups"]
-    day_label = _day_label(day)
+    day_label = _range_label(start, end)
+    span_text = f"{day_label} " if start == end else f"{day_label} "
     top = [g for g in groups if g["kind"] != "other"][:3] or groups[:3]
     top_text = " · ".join(f"{TYPE_SHORT.get(g['kind'], g['label'])} {g['count']}" for g in top)
     one_line = f"{day_label} 국내 공시 {total}건 — {top_text}"
-    what = (f"금융감독원 전자공시(DART)에 {day_label} 접수된 국내주식 공시 {total}건을 유형별로 세었습니다. "
+    what = (f"금융감독원 전자공시(DART)에 {span_text}접수된 국내주식 공시 {total}건을 유형별로 세었습니다. "
             f"건수·회사명·금액은 접수 목록과 원문 표에 적힌 값입니다.")
     type_line = "유형: " + " · ".join(f"{g['label']} {g['count']}" for g in groups)
 
@@ -190,9 +258,9 @@ def build_post(summary: dict, verified_at: str) -> dict:
             context.append(text)
     windows = [g for g in groups if g.get("minute_start")]
     if windows:
-        start = min(g["minute_start"] for g in windows)
-        end = max(g["minute_end"] or g["minute_start"] for g in windows)
-        context.append(f"접수 시각 {day_label} {start}~{end} KST (게시된 접수 시각 기준).")
+        first_minute = min(g["minute_start"] for g in windows)
+        last_minute = max(g["minute_end"] or g["minute_start"] for g in windows)
+        context.append(f"접수 시각 {day_label} {first_minute}~{last_minute} KST (게시된 접수 시각 기준).")
 
     card = {
         "one_line": one_line,
@@ -205,7 +273,7 @@ def build_post(summary: dict, verified_at: str) -> dict:
         "next_checkpoints": [{"when_kst": None,
                               "what": "다음 영업일 접수분 — 같은 유형 건수와 비교"}],
         "source": {"name": "금감원 DART", "url": "https://dart.fss.or.kr/", "grade": "1차 공식",
-                   "published_at": f"{day}T00:00:00+09:00", "verified_at": verified_at,
+                   "published_at": f"{start}T00:00:00+09:00", "verified_at": verified_at,
                    "latency_min": None},
         "confidence": "확정",
         "confidence_reason": "DART 접수 목록과 원문 표에서 센 건수입니다.",
@@ -229,7 +297,7 @@ def build_post(summary: dict, verified_at: str) -> dict:
         "source_name": "금감원 DART",
         "source_grade": config.SOURCE_GRADES["primary"],
         "source_url": "https://dart.fss.or.kr/",
-        "source_hash": hashlib.sha256(f"claredex-digest-{day}".encode()).hexdigest(),
+        "source_hash": hashlib.sha256(f"claredex-digest-{_window_key(start, end)}".encode()).hexdigest(),
         "verified_at": verified_at,
         "summary_lines": [one_line, type_line, "영향 자산: 국내주식 · 코스피 · 코스닥"],
         "market_impact": ("DART 접수 목록 기준. 확인할 것 — 유형별 원문 표의 계약금액·발행 조건·"
@@ -245,15 +313,21 @@ def build_post(summary: dict, verified_at: str) -> dict:
         "card": card,
         "card_version": content.card_schema.CARD_VERSION,
         "card_flags": [],
-        "dedupe_key": f"dart-digest:{day}",
+        "dedupe_key": f"dart-digest:{_window_key(start, end)}",
         "source_state": "ok",
     }
     return post
 
 
-def existing(conn, day: str) -> dict | None:
-    """그 접수일 요약 글이 이미 있는지 — 있으면 다시 만들지 않는다."""
-    digest_hash = hashlib.sha256(f"claredex-digest-{day}".encode()).hexdigest()
+def _window_key(start: str, end: str) -> str:
+    """하루짜리는 예전 키 그대로 — 이미 발행한 요약을 다시 만들지 않는다."""
+    return start if start == end else f"{start}_{end}"
+
+
+def existing(conn, day: str, end_day: str | None = None) -> dict | None:
+    """그 접수일(또는 범위) 요약 글이 이미 있는지 — 있으면 다시 만들지 않는다."""
+    digest_hash = hashlib.sha256(
+        f"claredex-digest-{_window_key(day, end_day or day)}".encode()).hexdigest()
     row = conn.execute("SELECT id FROM posts WHERE source_hash = ? LIMIT 1", (digest_hash,)).fetchone()
     if not row:
         return None
@@ -274,20 +348,26 @@ def publish_due(conn, now: datetime | None = None, store=None) -> dict:
     if not result["slot"]:
         result["reason"] = f"slot wait ({SLOT_START_HOUR:02d}~{SLOT_END_HOUR - 1:02d}시)"
         return result
-    day = target_day(conn)
-    result["day"] = day
-    if not day:
-        result["reason"] = "대상 접수일 없음"
+    span = window(conn, now)
+    if not span:
+        last = conn.execute("SELECT id FROM posts WHERE topic = 'daily-digest'"
+                            " ORDER BY id DESC LIMIT 1").fetchone()
+        result["post_id"] = int(last["id"]) if last else None
+        result["reason"] = "이미 발행됨" if last else "새 접수일 없음"
         return result
-    found = existing(conn, day)
+    start, end = span
+    result["day"] = end
+    result["window"] = {"start": start, "end": end}
+    found = existing(conn, start, end)
     if found:
         result["post_id"] = int(found["id"])
         result["reason"] = "이미 발행됨"
         return result
-    summary = summarize(conn, day)
+    summary = summarize(conn, start, end)
     result["total"] = summary["total"]
-    if summary["total"] < MIN_FILINGS:
-        result["reason"] = f"접수 {summary['total']}건 — 최소 {MIN_FILINGS}건 미만"
+    minimum = MIN_FILINGS if start == end else MIN_WINDOW_FILINGS
+    if summary["total"] < minimum:
+        result["reason"] = f"접수 {summary['total']}건 — 최소 {minimum}건 미만"
         return result
     post = build_post(summary, config.iso_kst(now))
     violations = content.card_schema.gate(post.get("card"), post)
@@ -309,10 +389,12 @@ def publish_due(conn, now: datetime | None = None, store=None) -> dict:
 
 
 def status(conn, now: datetime | None = None) -> dict:
-    """어드민·검증용 상태 — 오늘 만들었는지, 대상일 건수, 슬롯 여부."""
+    """어드민·검증용 상태 — 오늘 만들었는지, 누적 창과 건수, 슬롯 여부."""
     now = now or config.now_kst()
-    day = target_day(conn)
-    found = existing(conn, day) if day else None
-    return {"slot": due(now), "target_day": day, "min_filings": MIN_FILINGS,
-            "total": summarize(conn, day)["total"] if day else 0,
+    span = window(conn, now)
+    start, end = span if span else (None, None)
+    found = existing(conn, start, end) if span else None
+    return {"slot": due(now), "target_day": end, "window": {"start": start, "end": end},
+            "min_filings": MIN_FILINGS if start == end else MIN_WINDOW_FILINGS,
+            "total": summarize(conn, start, end)["total"] if span else 0,
             "post_id": int(found["id"]) if found else None}

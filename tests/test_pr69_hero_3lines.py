@@ -1,14 +1,12 @@
-"""PR #69 — 히어로 제목 3줄 고정 · 시인성.
+"""PR #69 → 5회차 — 히어로 제목 2줄 고정 · 시인성.
 
-사용자가 첫 화면 제목이 모바일·데스크톱 모두 정확히 세 줄로 떨어지고, 가장 긴
-2번째 줄(`클레어덱스는 매출 대비 몇%, 희석 몇%,`)이 390px 화면에서도 한 줄에
-들어가도록 글자 크기를 맞춰 달라고 했다.
+5회차에 사용자가 첫 화면 제목을 두 줄로 교체하도록 선택했다.
+`남들이 기사로 읽을 때 이미 늦습니다.` / `원문 숫자와 내 종목 연결까지, 단 3초.`
 
-- 기본 문구는 `\n` 두 개로 나뉜 3줄이고, 서버는 줄마다 `<span class="hero-line">`.
+- 기본 문구는 `\n` 하나로 나뉜 2줄이고, 서버는 줄마다 `<span class="hero-line">`.
 - 글자 크기는 히어로 글 컬럼 폭(cqw)에 맞춰 정해진다(모바일 ≈21px / 데스크톱 2단 ≈32px).
-- 361px 이상에서는 줄마다 줄바꿈을 막아 정확히 3줄, 그 아래는 넘치지 않게 자연 접힘.
+- 360px 이상에서는 줄마다 줄바꿈을 막아 정확히 2줄, 그 아래는 넘치지 않게 자연 접힘.
 - 어드민 편집기의 줄바꿈(\\n)이 첫 HTML 과 미리보기(`<br>`)에 그대로 반영된다.
-- 에셋 캐시 쿼리는 v59.
 """
 from __future__ import annotations
 
@@ -32,18 +30,17 @@ def _template_hero() -> str:
 
 
 class HeroDefaultLinesTest(unittest.TestCase):
-    """기본 문구 · 줄 나누기 — 3줄이 데이터의 기준이다."""
+    """기본 문구 · 줄 나누기 — 2줄이 데이터의 기준이다."""
 
-    def test_default_has_three_lines(self) -> None:
+    def test_default_has_two_lines(self) -> None:
         self.assertEqual(server.hero_main_lines(), [
-            "뉴스는 '공시했다'에서 끝납니다.",
-            "클레어덱스는 매출 대비 몇%, 희석 몇%,",
-            "과거엔 어땠는지까지.",
+            "남들이 기사로 읽을 때 이미 늦습니다.",
+            "원문 숫자와 내 종목 연결까지, 단 3초.",
         ])
 
-    def test_default_constant_uses_newlines(self) -> None:
-        self.assertEqual(server.HERO_DEFAULT_MAIN.count("\n"), 2)
-        self.assertIn("매출 대비 몇%, 희석 몇%", server.HERO_DEFAULT_MAIN)
+    def test_default_constant_uses_newline(self) -> None:
+        self.assertEqual(server.HERO_DEFAULT_MAIN.count("\n"), 1)
+        self.assertIn("이미 늦습니다", server.HERO_DEFAULT_MAIN)
 
     def test_longest_line_fits_the_mobile_column(self) -> None:
         """가장 긴 줄은 24자 이내 — 390px(여백 40px)에서 한 줄에 들어가는 상한."""
@@ -59,9 +56,9 @@ class HeroDefaultLinesTest(unittest.TestCase):
 class HeroMarkupTest(unittest.TestCase):
     """정적 마크업 · 서버 렌더 — 줄마다 hero-line 하나."""
 
-    def test_template_has_three_line_spans(self) -> None:
+    def test_template_has_two_line_spans(self) -> None:
         block = _template_hero()
-        self.assertEqual(block.count('class="hero-line"'), 3)
+        self.assertEqual(block.count('class="hero-line"'), 2)
         for line in server.hero_main_lines():
             self.assertIn(line, block)
 
@@ -71,17 +68,17 @@ class HeroMarkupTest(unittest.TestCase):
         self.assertIn("a &lt; b", html)
         self.assertNotIn("\n", html)
 
-    def test_ssr_default_renders_three_spans(self) -> None:
+    def test_ssr_default_renders_two_spans(self) -> None:
         html = server._ssr_hero_main()
-        self.assertEqual(html.count('class="hero-line"'), 3)
-        self.assertIn("&#39;공시했다&#39;", html)
+        self.assertEqual(html.count('class="hero-line"'), 2)
+        self.assertIn("남들이 기사로 읽을 때", html)
 
     def test_render_home_html_swaps_the_block(self) -> None:
         source = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         html = server.render_home_html(source, server.build_home_preload())
         self.assertNotIn("<!--ssr:hero-main-->", html)
         hero = html.split('id="heroTitle"', 1)[-1].split("</h1>", 1)[0]
-        self.assertEqual(hero.count('class="hero-line"'), 3)
+        self.assertEqual(hero.count('class="hero-line"'), 2)
 
 
 class HeroCssTest(unittest.TestCase):
@@ -104,8 +101,8 @@ class HeroCssTest(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertIn("display: block", m.group(1))
 
-    def test_nowrap_only_above_tiny_phones(self) -> None:
-        self.assertIn("@media (min-width: 361px)", self.css)
+    def test_nowrap_down_to_360(self) -> None:
+        self.assertIn("@media (min-width: 360px)", self.css)
         self.assertIn(".hero h1:has(.hero-line + .hero-line) > .hero-line { white-space: nowrap; }",
                       self.css)
 
@@ -141,7 +138,7 @@ class EditorialEditorTest(unittest.TestCase):
 class AssetVersionTest(unittest.TestCase):
     def test_v59(self) -> None:
         index = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertIn("style.css?v=20261206v64", index)
+        self.assertIn("style.css?v=20261206v65", index)
 
 
 if __name__ == "__main__":

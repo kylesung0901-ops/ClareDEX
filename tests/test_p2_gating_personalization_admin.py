@@ -541,7 +541,7 @@ class StaticMarkupTest(unittest.TestCase):
         for needle in ("detailCard", "renderDetailCard", "unlock_numbers",
                        "click_watch_star", "아침 8시 브리핑", "내 종목 캘린더"):
             self.assertIn(needle, index)
-        self.assertIn("뉴스는 '공시했다'에서 끝납니다", index)
+        self.assertIn("남들이 기사로 읽을 때 이미 늦습니다", index)
         post = (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8")
         self.assertIn("{{WATCH_BLOCK}}", post)
         self.assertIn("click_watch_star", post)

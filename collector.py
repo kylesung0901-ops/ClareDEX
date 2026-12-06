@@ -2296,6 +2296,15 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         source_status["wording"] = f"fail: {exc}"
         log(f"[문구 교체] 실패: {exc}")
 
+    # 같은 공시 두 글(5회차 B-20) — 접수문(카드 없음)이 카드문과 겹치면 접수문을 숨긴다(삭제 아님).
+    try:
+        dedupe = db.dedupe_dart_posts(conn)
+        if dedupe["hidden"]:
+            source_status["dedupe"] = f"hidden {dedupe['hidden']} / checked {dedupe['checked']}"
+    except Exception as exc:  # noqa: BLE001 — 중복 정리가 수집을 막지 않는다
+        source_status["dedupe"] = f"fail: {exc}"
+        log(f"[공시 중복] 실패: {exc}")
+
     # 원문 영어 줄 제거(4회차 B-19) — SEC·보도자료 글의 요약에 섞인 영어 문장을 걷어 낸다.
     try:
         english = rewrite_english_facts(conn)

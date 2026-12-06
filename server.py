@@ -34,6 +34,13 @@ public/ 정적 파일 + JSON API.
   GET  /api/alerts           (세션 전용) 내 지표 알림 조건 · 전화번호는 마스킹 · 비로그인 401
   POST /api/alerts           (세션 전용) {alert_rule:{...}} | {active:false} — phone 파라미터 무시
 
+내 포지션 시장관점 진단 (5회차)
+  POST /api/position/analyze {consent:true, image?|manual?, variant?}  차트 캡처 추출(확인 폼) 또는 확인값으로 결과
+  GET  /api/position/today   오늘 진단 건수 (0이면 화면에서 숨김)
+  GET  /api/position/<token> 무료 결과 — 로그인 세션에만 checkpoints 본문 포함
+  POST /api/position/<token>/unlock  로그인 세션에서 체크포인트 해제
+  GET  /api/position/card/<token>.png  마스킹된 공유 카드
+
 운영자 API (모두 세션 쿠키 필요 · 미로그인 401)
   GET  /api/admin/session            현재 운영자 세션 상태
   GET  /api/admin/overview           KPI · 14일 가입 추이 · 분포 · 최근 가입/글 · 수집기 상태
@@ -101,6 +108,7 @@ import collector  # noqa: E402
 import content  # noqa: E402
 import db  # noqa: E402
 import p2  # noqa: E402
+import position_diag  # noqa: E402  (5회차 내 포지션 시장관점 진단)
 import push_service  # noqa: E402
 import sns_studio  # noqa: E402
 import telegram_alerts  # noqa: E402
@@ -139,6 +147,7 @@ ENGAGEMENT_RATE_LIMITS: dict[str, tuple[int, float]] = {
     "push_subscribe": (20, 60.0),  # 60초에 푸시 구독 20회 (한 기기 재연결을 넉넉히 덮는다)
     "push_test": (5, 60.0),        # 60초에 테스트 푸시 5회 — 같은 기기를 반복해서 찌르지 않게
     "leads": (5, 600.0),           # 10분에 리드 5건 — Pro 대기·문의 폼 도배를 막는다
+    "position": (6, 600.0),        # 10분에 포지션 진단 6건 — 비전 호출 비용·도배를 막는다
 }
 ENGAGEMENT_RATE_MESSAGE = "잠시 후 다시 시도해 주세요."
 _engagement_rate_lock = threading.Lock()
@@ -1190,11 +1199,10 @@ def _preload_posts(tier: str = p2.GUEST) -> list[dict]:
 
 # ---------------------------------------------------------------- 운영 문구 편집기 (PR #37)
 # 히어로 카피·오늘의 한 장을 코드 수정 없이 /admin/ 에서 바꾼다.
-HERO_DEFAULT_MAIN = ("뉴스는 '공시했다'에서 끝납니다.\n"
-                     "클레어덱스는 매출 대비 몇%, 희석 몇%,\n"
-                     "과거엔 어땠는지까지.")
+HERO_DEFAULT_MAIN = ("남들이 기사로 읽을 때 이미 늦습니다.\n"
+                     "원문 숫자와 내 종목 연결까지, 단 3초.")
 HERO_DEFAULT_SUB = "공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음."
-HERO_LINE_MAX_CHARS = 24  # 390px 모바일에서 한 줄에 들어가는 최대 글자 수(기본 문구 2번째 줄이 23자)
+HERO_LINE_MAX_CHARS = 24  # 360px 모바일에서 한 줄에 들어가는 최대 글자 수(기본 문구 2번째 줄이 23자)
 EDITORIAL_FIELDS = {
     "hero_main": ("히어로 메인 카피", 120),
     "hero_sub": ("히어로 서브 카피", 200),
@@ -1207,10 +1215,10 @@ EDITORIAL_FIELDS = {
 
 
 def hero_main_lines(text: object = None) -> list[str]:
-    """히어로 메인 카피 → 줄 목록 (PR #69).
+    """히어로 메인 카피 → 줄 목록 (PR #69 · 5회차 2줄 계약).
 
-    줄바꿈(\n)으로 나눈 3줄을 그대로 쓴다 — 첫 화면에서 줄마다 한 줄로 떨어진다.
-    빈 줄은 버리고, 값이 비어 있으면 기본 문구 3줄을 돌려준다.
+    줄바꿈(\n)으로 나눈 줄을 그대로 쓴다 — 첫 화면에서 줄마다 한 줄로 떨어진다.
+    빈 줄은 버리고, 값이 비어 있으면 기본 문구 2줄을 돌려준다.
     """
     raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
     lines = [" ".join(line.split()) for line in raw.split("\n")]
@@ -1221,7 +1229,7 @@ def hero_main_lines(text: object = None) -> list[str]:
 
 
 def _ssr_hero_main(text: object = None) -> str:
-    """히어로 제목 — 줄마다 <span class="hero-line">으로 묶어 3줄 고정(PR #69)."""
+    """히어로 제목 — 줄마다 <span class="hero-line">으로 묶어 줄 수 그대로(기본 2줄)."""
     return "".join(f'<span class="hero-line">{_ssr_esc(line)}</span>'
                    for line in hero_main_lines(text))
 
@@ -1234,7 +1242,7 @@ def _hero_line_warning(text: object, warning: str | None = None) -> str | None:
         return warning
     return (warning + " " if warning else "") + (
         f"히어로 메인 카피 {long_at[0]}번째 줄이 {HERO_LINE_MAX_CHARS}자를 넘습니다 — "
-        f"모바일 390px에서 3줄을 유지하려면 줄마다 {HERO_LINE_MAX_CHARS}자 이내로 줄여 주세요.")
+        f"모바일 360px에서 두 줄을 유지하려면 줄마다 {HERO_LINE_MAX_CHARS}자 이내로 줄여 주세요.")
 
 
 def _editorial_settings() -> dict:
@@ -1305,6 +1313,7 @@ def build_home_preload(tier: str = p2.GUEST) -> dict:
         stats = db.confirmation_stats(conn)
         kr_stats = db.kr_filing_stats(conn)
         latency = db.latency_ledger(conn)
+        position_today = db.position_today_count(conn)
     try:
         ticker = get_market_payload()
     except Exception as exc:  # noqa: BLE001 — 시세가 없어도 첫 화면은 뜬다
@@ -1326,6 +1335,7 @@ def build_home_preload(tier: str = p2.GUEST) -> dict:
         "latency": latency,
         "ticker": ticker,
         "calendar": calendar,
+        "position": {"today": position_today},
         "editorial": _editorial_preload(),
     }
 
@@ -1975,6 +1985,10 @@ def render_home_html(source: str, preload: dict) -> str:
         "latency": _ssr_latency(preload.get("latency") or {}),
         "calendar-next": cal["next"],
         "calendar-list": cal["events"],
+        "position-count": (
+            f'<span data-position-count="{int((preload.get("position") or {}).get("today") or 0)}">'
+            f'오늘 {(preload.get("position") or {}).get("today")}명이 진단받음</span>'
+            if int((preload.get("position") or {}).get("today") or 0) else ""),
         "preload": ("<script>window.__CLAREDEX_PRELOAD__ = "
                     + _js_json(preload) + ";</script>"),
     }
@@ -2740,6 +2754,157 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 — 카운터 기록이 페이지 응답을 막지 않는다
             pass
 
+    # ------------------------------------------------ 5회차: 내 포지션 시장관점 진단
+    def _position_market(self) -> dict:
+        try:
+            return get_market_payload()
+        except Exception:  # noqa: BLE001 — 시세가 없어도 입력값으로 계산한다
+            return {"items": [], "values": {}}
+
+    def _position_result_json(self, row: dict, member: bool, conn=None) -> dict:
+        """저장된 진단 1건 → 응답. 체크포인트는 로그인 세션에만 붙는다(비가입자 응답에 본문 없음)."""
+        payload = row.get("payload") or {}
+        fields = payload.get("fields") or {}
+        if conn is None:
+            with db.session() as own_conn:
+                result = position_diag.build_result(fields, self._position_market(), own_conn)
+        else:
+            result = position_diag.build_result(fields, self._position_market(), conn)
+        public = position_diag.public_result(
+            str(row.get("token")), fields, result["risk"], result["snap"], result["stat"],
+            result["events"], str(row.get("created_at") or ""), str(row.get("source") or "manual"))
+        public["unlocked"] = bool(member)
+        if member:
+            public["checkpoints"] = position_diag.build_checkpoints(
+                fields, result["risk"], result["snap"], result["stat"], result["events"])
+        return public
+
+    def _handle_position_analyze(self, body: dict) -> None:
+        """POST /api/position/analyze — 1단계: 이미지에서 추출(확인 폼) / 2단계: 확인값으로 결과."""
+        limited, retry_after = engagement_rate_status("position", self._client_ip())
+        if limited:
+            self._send_json({"ok": False, "code": "rate_limited",
+                             "error": "잠시 후 다시 시도해 주세요.", "retry_after": retry_after},
+                            429, headers={"Retry-After": str(retry_after)})
+            return
+        if body.get("consent") is not True:
+            self._send_json({"ok": False, "code": "consent_required",
+                             "error": "이미지 처리·즉시 파기 안내에 동의해야 진단할 수 있습니다."}, 400)
+            return
+        variant = str(body.get("variant") or "")[:24]
+        manual = body.get("manual") if isinstance(body.get("manual"), dict) else None
+        image_b64 = body.get("image")
+        vision_info: dict = {"provider": position_diag.vision_provider(), "available": False}
+
+        if image_b64 and not manual:
+            raw = str(image_b64)
+            if raw.startswith("data:"):
+                raw = raw.split(",", 1)[-1]
+            try:
+                image_bytes = base64.b64decode(raw, validate=True)
+            except Exception:  # noqa: BLE001
+                self._send_json({"ok": False, "code": "invalid_image",
+                                 "error": "이미지를 읽지 못했습니다. JPG·PNG·WEBP 파일을 올려 주세요."}, 400)
+                return
+            if len(image_bytes) > position_diag.MAX_IMAGE_BYTES:
+                self._send_json({"ok": False, "code": "image_too_large",
+                                 "error": "이미지는 8MB 이하만 올릴 수 있습니다."}, 400)
+                return
+            mime = position_diag.sniff_mime(image_bytes)
+            if mime not in position_diag.ALLOWED_MIMES:
+                self._send_json({"ok": False, "code": "unsupported_type",
+                                 "error": "JPG·PNG·WEBP 이미지만 올려 주세요."}, 400)
+                return
+            try:
+                prepared, prepared_mime = position_diag.privacy_prepare_image(image_bytes, mime)
+            except Exception:  # noqa: BLE001 — 다시 그리지 못하면 분석하지 않는다
+                self._send_json({"ok": False, "code": "invalid_image",
+                                 "error": "이미지를 읽지 못했습니다. 다른 캡처로 다시 시도해 주세요."}, 400)
+                return
+            image_bytes = b""  # 원본은 여기서 즉시 버린다(디스크 저장 없음)
+            vision = position_diag.extract_with_vision(prepared, prepared_mime)
+            prepared = b""      # 개인정보 메타데이터를 지운 사본도 호출 뒤 버린다
+            vision_info = {"provider": vision.get("provider"), "available": bool(vision.get("available")),
+                           "error": vision.get("error") or "", "privacy_prepared": True}
+            fields, masked = position_diag.clean_extraction(vision.get("fields") or {})
+            self._send_json({
+                "ok": True, "need_manual": True, "image_deleted": True, "pii_masked": masked,
+                "extraction": fields, "vision": vision_info,
+                "message": ("이미지는 처리 후 즉시 삭제했습니다. 아래 값이 맞는지 확인하고 고쳐 주세요."
+                            if fields else
+                            "이미지는 처리 후 즉시 삭제했습니다. 자동으로 읽지 못한 값은 직접 입력해 주세요."),
+            }, 200)
+            return
+
+        if not manual:
+            self._send_json({"ok": False, "code": "no_input",
+                             "error": "이미지를 올리거나 값을 직접 입력해 주세요."}, 400)
+            return
+        fields, masked = position_diag.clean_extraction(manual)
+        missing = []
+        if not fields.get("symbol"):
+            missing.append("symbol")
+        if not fields.get("side"):
+            missing.append("side")
+        if not fields.get("current"):
+            missing.append("current")
+        if not fields.get("leverage") and not fields.get("margin"):
+            missing.append("leverage")
+        if missing:
+            self._send_json({"ok": False, "code": "missing_fields", "missing": missing,
+                             "error": "종목·롱/숏·현재가·레버리지를 확인해 주세요."}, 400)
+            return
+        with db.session() as conn:
+            member = self._member_user(conn)
+            built = position_diag.build_result(fields, self._position_market(), conn)
+            token = position_diag.new_token()
+            source = "vision" if vision_info.get("provider") else "manual"
+            position_diag.store_diag(conn, token, fields, built, variant, source, bool(member))
+        engagement_rate_record("position", self._client_ip())
+        public = position_diag.public_result(
+            token, fields, built["risk"], built["snap"], built["stat"], built["events"],
+            config.iso_kst(), source)
+        public["pii_masked"] = masked
+        public["unlocked"] = bool(member)
+        if member:
+            public["checkpoints"] = position_diag.build_checkpoints(
+                fields, built["risk"], built["snap"], built["stat"], built["events"])
+        self._send_json({"ok": True, "need_manual": False, "result": public}, 200)
+
+    def _handle_position_unlock(self, token: str) -> None:
+        """POST /api/position/<token>/unlock — 로그인 세션에서만 체크포인트를 내려준다."""
+        with db.session() as conn:
+            user = self._member_user(conn)
+            if not user:
+                self._send_json({"ok": False, "code": "login_required",
+                                 "error": "로그인이 필요합니다."}, 401)
+                return
+            row = db.get_position_diag(conn, token)
+            if not row:
+                self._send_json({"ok": False, "code": "not_found",
+                                 "error": "진단을 찾지 못했습니다. 다시 진단해 주세요."}, 404)
+                return
+            public = self._position_result_json(row, True, conn)
+        self._send_json(public, 200)
+
+    def _send_position_card(self, token: str) -> None:
+        """공유 카드 PNG — 계좌·UID·잔고 없이 심볼·방향·위험 숫자만."""
+        with db.session() as conn:
+            row = db.get_position_diag(conn, token)
+            if not row:
+                self._send_json({"ok": False, "error": "not found"}, 404)
+                return
+            path = config.PUBLIC_DIR / "images" / "position" / f"{token}.png"
+            if not path.is_file():
+                try:
+                    result = self._position_result_json(row, False, conn)
+                    position_diag.render_share_card(result, path)
+                except Exception as exc:  # noqa: BLE001 — 카드 실패가 결과 화면을 막지 않는다
+                    print(f"[position] 카드 렌더 실패: {exc}")
+                    self._send_json({"ok": False, "error": "카드를 만들지 못했습니다."}, 500)
+                    return
+        self._send_file(path, no_store=True)
+
     def _handle_track(self, body: dict) -> None:
         """POST /api/track — 사람 방문의 화면 이벤트 1건.
 
@@ -3187,9 +3352,9 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
         print(f"[web] {self.address_string()} {fmt % args}")
 
-    def _read_json_body(self) -> dict | None:
+    def _read_json_body(self, max_bytes: int = 200_000) -> dict | None:
         length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > 200_000:
+        if length <= 0 or length > max_bytes:
             return None
         raw = self.rfile.read(length)
         try:
@@ -3586,6 +3751,27 @@ class Handler(BaseHTTPRequestHandler):
             # 가입 화면이 김프·공포탐욕·롱비율 현재 수치와 지표 프리셋을 그릴 때 쓴다.
             self._send_json(get_market_payload(), 200)
             return
+        if route == "/api/position/today":
+            # 5회차 — 오늘 진단 건수(0이면 화면에서 숨긴다). 익명 집계만 내려준다.
+            with db.session() as conn:
+                count = db.position_today_count(conn)
+            self._send_json({"ok": True, "today": count}, 200)
+            return
+        position_card = re.fullmatch(r"/api/position/card/([A-Za-z0-9_-]{16,64})\.png", route)
+        if position_card:
+            self._send_position_card(position_card.group(1))
+            return
+        position_get = re.fullmatch(r"/api/position/([A-Za-z0-9_-]{16,64})", route)
+        if position_get:
+            with db.session() as conn:
+                user = self._member_user(conn)
+                row = db.get_position_diag(conn, position_get.group(1))
+            if not row:
+                self._send_json({"ok": False, "code": "not_found",
+                                 "error": "진단을 찾지 못했습니다. 다시 진단해 주세요."}, 404)
+                return
+            self._send_json(self._position_result_json(row, bool(user)), 200)
+            return
         if route == "/api/alerts":
             # P0-6: 세션 전용. 쿼리 phone 파라미터는 받지 않는다(번호만으로 가입 여부를 알 수 없게).
             #   쿠키가 없으면 가입 여부와 무관하게 같은 401 한 가지만 돌려준다.
@@ -3810,6 +3996,7 @@ class Handler(BaseHTTPRequestHandler):
                 days = 14
             with db.session() as conn:
                 payload = db.visitor_analytics(conn, days=days)
+                payload["position"] = db.position_admin_stats(conn, days=days)
             self._send_json({"ok": True, **payload})
             return
         if route == "/api/admin/leads":
@@ -4311,6 +4498,21 @@ class Handler(BaseHTTPRequestHandler):
         if route.startswith("/api/admin") and self._cross_origin():
             self._read_json_body()
             self._send_json({"ok": False, "error": "cross-origin 요청은 허용하지 않습니다."}, 403)
+            return
+
+        # ---------------------------------------------------- 포지션 진단 (이미지 본문 허용)
+        if route == "/api/position/analyze":
+            body = self._read_json_body(position_diag.MAX_BODY_BYTES)
+            if body is None:
+                self._send_json({"ok": False, "code": "invalid_body",
+                                 "error": "요청 본문이 너무 크거나 형식이 올바르지 않습니다."}, 400)
+                return
+            self._handle_position_analyze(body)
+            return
+        position_unlock = re.fullmatch(r"/api/position/([A-Za-z0-9_-]{16,64})/unlock", route)
+        if position_unlock:
+            self._read_json_body()
+            self._handle_position_unlock(position_unlock.group(1))
             return
 
         body = self._read_json_body()

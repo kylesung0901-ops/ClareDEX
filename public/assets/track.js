@@ -265,6 +265,15 @@
     stage(name, { title: String(label || "").slice(0, 160), once: true });
   }
 
+  /* 5회차 — 포지션 진단: 시작 · 업로드 · 결과 · 잠금 클릭 · 복귀 해제 · 카드 저장 · 헤드라인 A/B 노출 */
+  var POSITION_EVENTS = ["position_headline_view", "position_start", "position_upload",
+                         "position_result", "position_blur_click", "position_unlock",
+                         "position_share_save"];
+  function positionEvent(name, label) {
+    if (POSITION_EVENTS.indexOf(name) === -1) return;
+    stage(name, { title: String(label || "").slice(0, 200) });
+  }
+
   var BRIEFING_EVENTS = ["briefing_subscribe", "briefing_open", "weekly_report_open",
                          "event_reaction_stats_view", "recap_open", "telegram_connect_start",
                          "telegram_connect_complete", "alert_opt_out"];
@@ -314,10 +323,12 @@
 
   window.ClareDEXTrack = { stage: stage, gate: gate, cta: cta, postEvent: postEvent, feature: feature,
                            briefingEvent: briefingEvent, signupEvent: signupEvent,
+                           positionEvent: positionEvent,
                            watchClicks: watchClicks, ctaIdFor: ctaIdFor, ready: ready,
                            signupEvents: SIGNUP_EVENTS.slice(),
                            postEvents: POST_EVENTS.slice(),
                            featureEvents: FEATURE_EVENTS.slice(),
+                           positionEvents: POSITION_EVENTS.slice(),
                            briefingEvents: BRIEFING_EVENTS.slice(),
                            attribution: attribution,
                            ctaEvents: CTA_EVENTS.slice(),
