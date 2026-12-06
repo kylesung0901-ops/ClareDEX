@@ -2269,8 +2269,10 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     try:
         backfill = backfill_cards(conn)
         if backfill["checked"]:
+            reasons = " · ".join(f"{k} {v}" for k, v in sorted(backfill["reasons"].items()))
             source_status["cards"] = (f"filled {backfill['filled']} / checked {backfill['checked']}"
-                                      f" · skip {backfill['skipped']} · fail {backfill['failed']}")
+                                      f" · skip {backfill['skipped']}" + (f" ({reasons})" if reasons else "")
+                                      + f" · fail {backfill['failed']} · 대기 {backfill['queue']}")
     except Exception as exc:  # noqa: BLE001 — 백필 실패가 수집·발행을 막지 않는다
         source_status["cards"] = f"fail: {exc}"
         log(f"[카드 백필] 실패: {exc}")
@@ -2287,6 +2289,18 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
     except Exception as exc:  # noqa: BLE001 — 문구 교체 실패가 수집·발행을 막지 않는다
         source_status["wording"] = f"fail: {exc}"
         log(f"[문구 교체] 실패: {exc}")
+
+    # 원문 영어 줄 제거(4회차 B-19) — SEC·보도자료 글의 요약에 섞인 영어 문장을 걷어 낸다.
+    try:
+        english = rewrite_english_facts(conn)
+        if english["checked"]:
+            source_status["english"] = (f"rewritten {english['rewritten']} / checked {english['checked']}"
+                                        f" · left {english['left']}")
+        elif english["left"]:
+            source_status["english"] = f"left {english['left']} · wait"
+    except Exception as exc:  # noqa: BLE001 — 영어 줄 정리 실패가 수집을 막지 않는다
+        source_status["english"] = f"fail: {exc}"
+        log(f"[영문 요약] 실패: {exc}")
 
     # 공유 카드(OG) 신선도 — 백필·단계 갱신으로 제목·결론·수치가 바뀐 글만 다시 그린다.
     # 배포 직후에는 기존 카드가 모두 옛 디자인이므로 10분마다 12장씩 새 카드로 바뀐다.
@@ -2449,24 +2463,37 @@ def rewrite_vague_impact(conn, limit: int = 60) -> dict:
     return result
 
 
-def backfill_cards(conn, limit: int = 5, days: int = 10) -> dict:
+def backfill_cards(conn, limit: int = 5, days: int = 10, state_path=None) -> dict:
     """카드가 없는 최근 국내 공시 글에 정보 카드를 채운다(1회차 카드 백필).
 
     P1 카드 v1 은 발행 시점에만 카드를 붙였다. 그래서 배포 전에 쌓인 국내 공시 글은
     결론이 접수 안내 문장 그대로 남아 있다. DART 원문을 다시 읽어 숫자·맥락 카드를 만들고,
     품질 게이트를 통과한 카드만 저장한다(게이트 실패·원문 못 읽음은 건드리지 않는다).
-    한 번에 limit 건만 처리해 수집 주기를 막지 않고, 다음 실행이 이어서 채운다.
+
+    4회차: 건너뛴 글을 상태 파일에 적어 **대기열이 앞에서 막히지 않게** 한다. 예전에는
+    카드로 만들 수 없는 유형(회사분할·소송·전환청구권 행사 등)이 최신 5건을 차지하면
+    매 실행마다 그 5건만 다시 보고 끝나, 뒤에 쌓인 수주·유상증자·자사주 글까지 내려가지
+    못했다(라이브 `filled 0 / checked 5 · skip 5` 고정).
     """
     import card as card_schema  # 순환 임포트 방지(카드 모듈은 표 파싱만 한다)
 
-    result: dict = {"checked": 0, "filled": 0, "skipped": 0, "failed": 0, "reasons": {}}
+    result: dict = {"checked": 0, "filled": 0, "skipped": 0, "failed": 0, "reasons": {},
+                    "excluded": 0, "queue": 0}
 
-    def skip(reason: str) -> None:
+    def skip(reason: str, post_id=None) -> None:
         result["skipped"] += 1
         result["reasons"][reason] = int(result["reasons"].get(reason, 0)) + 1
+        if post_id is not None:
+            remember_skip(state, post_id, reason)
+
+    path = _backfill_state_path(state_path)
+    state = _load_backfill_state(path)
+    excluded = _backfill_excluded_ids(state)
+    result["excluded"] = len(excluded)
 
     try:
-        candidates = db.card_backfill_candidates(conn, days=days, limit=limit)
+        candidates = db.card_backfill_candidates(conn, days=days, limit=limit,
+                                                 exclude_ids=excluded)
     except Exception as exc:  # noqa: BLE001 — 백필 실패가 수집을 막지 않는다
         result["failed"] += 1
         log(f"[카드 백필] 대상 조회 실패: {exc}")
@@ -2478,18 +2505,18 @@ def backfill_cards(conn, limit: int = 5, days: int = 10) -> dict:
             url = str(post.get("source_url") or "")
             match = re.search(r"rcpNo=(\d+)", url)
             if not match:
-                skip("no_rcept_no")
+                skip("no_rcept_no", post.get("id"))
                 continue
             tags = [str(t).strip() for t in (post.get("tags") or []) if str(t).strip()]
             title = str(post.get("title") or "").strip()
             corp = tags[0] if tags else title.split(" ")[0]
             report = title[len(corp):].strip() if title.startswith(corp) else title
             if not report or card_schema.dart_type(report) is None:
-                skip("unsupported_type")
+                skip("unsupported_type", post.get("id"))
                 continue
             body = dart_report_text(match.group(1))
             if not body.strip():
-                skip("no_body")
+                skip("no_body", post.get("id"))
                 continue
             published = str(post.get("published_at") or post.get("verified_at") or "")
             rcept_dt = published[:10].replace("-", "") or match.group(1)[:8]
@@ -2499,7 +2526,7 @@ def backfill_cards(conn, limit: int = 5, days: int = 10) -> dict:
                 body, str(post.get("verified_at") or config.iso_kst()))
             violations = card_schema.gate(card_obj, post)
             if violations:
-                skip("gate:" + str(violations[0].get("code")))
+                skip("gate:" + str(violations[0].get("code")), post.get("id"))
                 continue
             updated = content.with_card(dict(post), card_obj, level)
             wrote = db.apply_card_backfill(
@@ -2512,14 +2539,144 @@ def backfill_cards(conn, limit: int = 5, days: int = 10) -> dict:
                 affected_assets=list(updated.get("affected_assets") or []),
                 card=card_obj)
             if not wrote:
-                skip("already_carded")
+                skip("already_carded", post.get("id"))
                 continue
             result["filled"] += 1
+            state.pop(str(post.get("id")), None)
             log(f"[카드 백필] #{post['id']} {corp} — {card_obj.get('one_line')}")
         except Exception as exc:  # noqa: BLE001 — 한 건 실패가 나머지를 막지 않는다
             result["failed"] += 1
+            remember_skip(state, post.get("id"), "error")
             log(f"[카드 백필] #{post.get('id')} 실패: {exc}")
         time.sleep(0.3)  # 원문 서버에 부담을 주지 않는다
+    _save_backfill_state(path, state)
+    try:
+        result["queue"] = db.card_backfill_pending(conn, days=days,
+                                                   exclude_ids=_backfill_excluded_ids(state))
+    except Exception:  # noqa: BLE001
+        result["queue"] = -1
+    return result
+
+
+# ---------------------------------------------------------------- 카드 백필 대기열 상태
+# 건너뛴 글을 적어 두지 않으면, 카드로 만들 수 없는 최신 글이 대기열 맨 앞을 영원히 막는다.
+CARD_BACKFILL_STATE_NAME = "card_backfill_state.json"
+CARD_BACKFILL_RETRY_HOURS = 72          # 게이트·본문 실패는 사흘 뒤 다시
+CARD_BACKFILL_UNSUPPORTED_HOURS = 24 * 30   # 카드 지원 유형이 아닌 공시는 한 달
+CARD_BACKFILL_STATE_KEEP_HOURS = 24 * 60    # 상태 파일은 두 달만 남긴다
+
+
+def _backfill_state_path(path: Path | str | None = None) -> Path:
+    if path is not None:
+        return Path(path)
+    raw = (os.environ.get("CLAREDEX_CARD_BACKFILL_STATE") or "").strip()
+    if raw:
+        return Path(raw)
+    # DB 옆에 둔다 — 테스트가 임시 DB 로 갈아 끼우면 상태 파일도 같이 격리된다.
+    return Path(config.DB_PATH).with_name(CARD_BACKFILL_STATE_NAME)
+
+
+def _load_backfill_state(path: Path | str) -> dict:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            return {str(k): v for k, v in data.items() if isinstance(v, dict)}
+    except FileNotFoundError:
+        return {}
+    except Exception as exc:  # noqa: BLE001 — 상태 파일이 깨져도 백필은 계속
+        log(f"[카드 백필] 상태 파일 읽기 실패: {exc}")
+    return {}
+
+
+def _save_backfill_state(path: Path | str, state: dict) -> None:
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(path) + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, ensure_ascii=False, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except Exception as exc:  # noqa: BLE001 — 상태 저장 실패가 수집을 막지 않는다
+        log(f"[카드 백필] 상태 파일 쓰기 실패: {exc}")
+
+
+def remember_skip(state: dict, post_id, reason: str, when=None) -> None:
+    """건너뛴 글과 사유·시각을 상태에 적는다."""
+    if post_id in (None, ""):
+        return
+    when = when or config.now_kst()
+    state[str(post_id)] = {"reason": str(reason or "unknown"), "at": config.iso_kst(when)}
+    # 오래된 기록은 버려 파일이 무한히 자라지 않게 한다.
+    cutoff = when - timedelta(hours=CARD_BACKFILL_STATE_KEEP_HOURS)
+    for key in [k for k, v in state.items() if str((v or {}).get("at") or "") < config.iso_kst(cutoff)]:
+        state.pop(key, None)
+
+
+def _backfill_excluded_ids(state: dict, now=None) -> list[int]:
+    """지금은 다시 시도하지 않을 글 id — 사유별 유예 기간이 지나면 대기열로 돌아온다."""
+    now = now or config.now_kst()
+    out: list[int] = []
+    for key, entry in state.items():
+        try:
+            post_id = int(key)
+        except (TypeError, ValueError):
+            continue
+        reason = str((entry or {}).get("reason") or "")
+        hours = (CARD_BACKFILL_UNSUPPORTED_HOURS if reason == "unsupported_type"
+                 else CARD_BACKFILL_RETRY_HOURS)
+        try:
+            at = datetime.fromisoformat(str((entry or {}).get("at") or ""))
+        except ValueError:
+            continue
+        if (now - at).total_seconds() < hours * 3600:
+            out.append(post_id)
+    return out
+
+
+def rewrite_english_facts(conn, limit: int = 40, days: int = 14) -> dict:
+    """3줄 요약·핵심 수치에 섞인 영어 원문 문장을 걷어 낸다(4회차 B-19).
+
+    새 글은 fact_or_figure() 가 한국어 사실 문장만 쓰지만, 이미 저장된 글에는 원문 영어 문장이
+    남아 있다(예: 아마존 8-K `(the “Company”) completed …`). 한글이 없는 줄을 빼고,
+    남은 줄이 결론뿐이면 원문 표기 수치 한 줄을 앞에 붙인다(없는 수치를 만들지 않는다).
+    """
+    result: dict = {"checked": 0, "rewritten": 0, "skipped": 0, "left": 0}
+    try:
+        candidates = db.english_fact_candidates(conn, limit=limit, days=days)
+    except Exception as exc:  # noqa: BLE001 — 재작성 실패가 수집을 막지 않는다
+        log(f"[영문 요약] 대상 조회 실패: {exc}")
+        return result
+    for post in candidates:
+        result["checked"] += 1
+        old_summary = [str(x) for x in (post.get("summary_lines") or [])]
+        old_numbers = [str(x) for x in (post.get("key_numbers") or [])]
+        summary = [line for line in old_summary if not db.is_english_fact_line(line)]
+        numbers = [line for line in old_numbers if not db.is_english_fact_line(line)]
+        if not summary:
+            result["skipped"] += 1
+            continue
+        figure = content.english_figure_line(" ".join(
+            [str(x) for x in old_summary + old_numbers if db.is_english_fact_line(x)]))
+        # 결론·영향 자산 줄만 남았다면 원문 수치 한 줄을 결론 아래에 둔다(빈 요약 방지).
+        fact_lines = [line for line in summary if not line.startswith("영향 자산")]
+        if figure and len(fact_lines) < 2:
+            summary = [summary[0], figure] + summary[1:]
+        if not numbers and figure:
+            numbers = [figure]
+        if summary == old_summary and numbers == old_numbers:
+            result["skipped"] += 1
+            continue
+        if db.apply_summary_rewrite(conn, int(post["id"]), summary_lines=summary,
+                                    key_numbers=numbers, old_summary=old_summary,
+                                    old_numbers=old_numbers):
+            result["rewritten"] += 1
+            log(f"[영문 요약] #{post['id']} 원문 영어 줄 제거")
+        else:
+            result["skipped"] += 1
+    try:
+        result["left"] = db.english_fact_count(conn, days=days)
+    except Exception:  # noqa: BLE001
+        result["left"] = -1
     return result
 
 

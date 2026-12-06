@@ -33,12 +33,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261205v63">
-<script src="assets/track.js?v=20261205v63" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261206v64">
+<script src="assets/track.js?v=20261206v64" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261205v63" defer></script>
+<script src="assets/push.js?v=20261206v64" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
-<script src="assets/app.js?v=20261205v63" defer></script>
+<script src="assets/app.js?v=20261206v64" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -95,7 +95,7 @@
         <span class="prefs-btn-icon" aria-hidden="true">🔔</span><span class="prefs-btn-text">내 알림 설정</span>
       </button>
       <button class="link-quiet link-button" id="logoutBtn" type="button" hidden>로그아웃</button>
-      <a class="btn btn-gold btn-sm" href="signup.html" id="headerSignup">무료 가입</a>
+      <a class="btn btn-gold btn-sm" href="signup.html" id="headerSignup" data-cta="header_signup">무료 가입</a>
     </div>
   </div>
 </header>
@@ -150,7 +150,7 @@
         <button class="aha-tap" type="button" data-aha="fng" aria-pressed="false">공포탐욕 10</button>
       </div>
 
-      <a class="btn btn-gold btn-block aha-cta" id="ahaCta" href="signup.html?from=hero-aha&amp;cta_id=hero_aha">내 폰으로 바로 받기 →</a>
+      <a class="btn btn-gold btn-block aha-cta" id="ahaCta" href="signup.html?from=hero-aha&amp;cta_id=hero_aha" data-cta="hero_aha">내 폰으로 바로 받기 →</a>
       <p class="aha-fine">오늘 확인된 S등급이 있으면 실제 속보로, 없으면 [예시]로 보여 드립니다.</p>
     </section>
   </section>
@@ -197,7 +197,7 @@
       <p class="ratio-note" id="ratioNote">롱/숏 계정 비율 · 불러오는 중</p>
     </div>
 
-    <a class="pulse-cta" href="signup.html?alert=fng_low">이 선 넘으면 푸시로 <span aria-hidden="true">→</span></a>
+    <a class="pulse-cta" href="signup.html?alert=fng_low" data-cta="pulse_cta">이 선 넘으면 푸시로 <span aria-hidden="true">→</span></a>
   </div>
 
   <div class="deriv-grid">
@@ -228,7 +228,7 @@
     <p class="featured-label" id="featuredMeta">오늘의 한 장 · 확인 중</p>
     <h2 id="featuredTitle">지금 가장 먼저 확인된 공식 원문을 불러오고 있습니다.</h2>
     <p class="featured-body" id="featuredBody">발표가 확인되는 즉시 3줄 요약과 확인 포인트 한 줄로 정리해 드립니다.</p>
-    <a class="btn btn-gold" id="featuredCta" href="signup.html?from=featured">내 종목 야간 S등급 비상벨 켜기 →</a><!--/ssr:featured-->
+    <a class="btn btn-gold" id="featuredCta" href="signup.html?from=featured" data-cta="featured_cta">내 종목 야간 S등급 비상벨 켜기 →</a><!--/ssr:featured-->
   </section>
 
   <!-- 주요 속보 캐러셀 -->
@@ -278,7 +278,7 @@
       <p class="fav-hint" id="favHint">☆를 눌러 담으면 ‘내 종목만’으로 모아 봅니다</p>
     </div>
 
-    <a class="convert-bar" id="convertBar" href="signup.html" hidden>
+    <a class="convert-bar" id="convertBar" href="signup.html" data-cta="convert_bar" hidden>
       <span class="convert-main" id="convertText">고른 자산 S등급 급변 시 푸시로 바로 받기 →</span>
       <span class="convert-count" id="convertCount"></span>
     </a>
@@ -389,7 +389,7 @@
           <li>S등급 긴급 속보 알림</li>
           <li>이번 주 공식 일정 캘린더</li>
         </ul>
-        <a class="btn btn-gold" href="signup.html?from=plans">30초 만에 무료 비상벨 켜기 →</a>
+        <a class="btn btn-gold" href="signup.html?from=plans" data-cta="plans_cta">30초 만에 무료 비상벨 켜기 →</a>
       </div>
       <div class="plan-col pro">
         <span class="plan-tag">PRO · 출시 준비 중</span>
@@ -456,7 +456,7 @@
         </div>
       </div>
 
-      <a class="sim-cta" id="simCta" href="signup.html?from=sim&alert=kimp_high">내 종목으로 이 알림 켜기 <span aria-hidden="true">→</span></a>
+      <a class="sim-cta" id="simCta" href="signup.html?from=sim&alert=kimp_high" data-cta="sim_cta">내 종목으로 이 알림 켜기 <span aria-hidden="true">→</span></a>
     </div>
   </section>
 </main>
@@ -476,7 +476,7 @@
       <a href="https://www.bls.gov/" target="_blank" rel="noopener">BLS</a>
       <a href="https://dart.fss.or.kr/" target="_blank" rel="noopener">DART</a>
       <a href="https://t.me/Clare_PerpDEX" target="_blank" rel="noopener">텔레그램</a>
-      <a href="signup.html">무료 가입</a>
+      <a href="signup.html" data-cta="footer_signup">무료 가입</a>
     </p>
     <p class="compliance">
       클레어덱스는 유사투자자문업자로 정식 금융투자업자가 아닙니다(신고 완료 후 신고번호 표기). 개별 투자 상담과 자금 운용을 하지 않습니다.
@@ -514,7 +514,7 @@
         </div>
         <div class="flow-lock" id="flowLock" hidden>
           <p class="flow-lock-text"><b>S등급 긴급 속보</b>의 전체 순서도와 결론은<br>무료 회원에게 열립니다.</p>
-          <a class="flow-cta" id="flowCta" href="signup.html?from=detail-s">무료 가입하고 전체 보기 →</a>
+          <a class="flow-cta" id="flowCta" href="signup.html?from=detail-s" data-cta="flow_cta">무료 가입하고 전체 보기 →</a>
           <p class="flow-lock-login">이미 가입하셨나요? <button type="button" id="flowLogin" class="link-button">로그인</button></p>
           <p class="flow-lock-sub">휴대폰 인증 한 단계 · 30초</p>
         </div>
@@ -557,7 +557,7 @@
     <!-- 상세 하단 고정: 문의는 고객지원(투자 상담 불가)으로, 받아보고 싶으면 바로 가입으로 -->
     <div class="detail-cta-row" id="detailCtaRow">
       <a class="detail-cta-inquiry" id="detailInquiry" href="https://t.me/claredex_kr" target="_blank" rel="noopener" data-cta="detail_inquiry">고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)</a>
-      <a class="detail-cta-signup" id="detailSignup" href="signup.html?cta_id=detail_signup">내 종목 푸시 받기</a>
+      <a class="detail-cta-signup" id="detailSignup" href="signup.html?cta_id=detail_signup" data-cta="detail_signup">내 종목 푸시 받기</a>
     </div>
   </div>
 </div>
@@ -585,7 +585,7 @@
         <p class="login-msg" id="loginMsg" role="status"></p>
         <p class="login-note" id="loginNote" hidden></p>
       </form>
-      <p class="login-foot">아직 회원이 아니신가요? <a href="signup.html">30초 무료 가입 →</a></p>
+      <p class="login-foot">아직 회원이 아니신가요? <a href="signup.html" data-cta="login_foot_signup">30초 무료 가입 →</a></p>
     </div>
 
     <!-- 비밀번호 재설정: 인증번호 확인 1회 -->
@@ -828,17 +828,8 @@
   const trackFeature = (name, label) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.feature) window.ClareDEXTrack.feature(name, label || ""); } catch (e) { /* noop */ } };
   /* PR #41 글 단위 이벤트(글 페이지·공유·속도 증빙) — 이름은 track.js 가 고정한다. */
   const trackPost = (name, title) => { try { if (window.ClareDEXTrack && window.ClareDEXTrack.postEvent) window.ClareDEXTrack.postEvent(name, title || ""); } catch (e) { /* noop */ } };
-  /* P0-2: data-cta 가 붙은 버튼 클릭을 어드민 CTA 보드에 남긴다.
-     예전에는 속성만 있고 클릭을 받는 코드가 없어 보드가 비어 있었다. 캡처 단계에서 받아
-     링크 이동을 막지 않는다(버튼이 곧 이동하는 경우에도 이벤트는 먼저 남는다). */
-  document.addEventListener("click", (e) => {
-    const el = e.target && e.target.closest ? e.target.closest("[data-cta]") : null;
-    if (!el) return;
-    const id = String((el.dataset && el.dataset.cta) || "").trim();
-    if (!id) return;
-    try { if (window.ClareDEXTrack) window.ClareDEXTrack.cta("cta_click", id); } catch (err) { /* noop */ }
-    try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage("click_cta", { title: id, once: true }); } catch (err) { /* noop */ }
-  }, true);
+  /* P0-2/4회차: data-cta 가 붙은 버튼과 가입으로 가는 링크의 클릭을 어드민 CTA 보드에 남긴다.
+     집계 코드는 track.js(ClareDEXTrack.watchClicks) 로 옮겼다 — 상세·브리핑 페이지도 같은 기준으로 센다. */
 
   const state = { category: "all", importance: null, topic: null, posts: [], featured: null, watch: null, query: "", favOnly: false, kr: null, feedExpanded: false, feedKey: "" };
   /* 최신 속보는 기본 5건만 — 나머지는 '이전 속보 더 보기'로 접어 둔다 (PR #51) */
@@ -1590,7 +1581,7 @@
         return;
       }
       if (state.watch) {
-        feed.innerHTML = `<div class="feed-empty">아직 확인된 ${esc(state.watch)} 공식 원문이 없습니다.<br>발표가 확인되는 즉시 휴대폰으로 받아보세요. <a href="signup.html?watch=${encodeURIComponent(state.watch)}">알림 신청 →</a></div>`;
+        feed.innerHTML = `<div class="feed-empty">아직 확인된 ${esc(state.watch)} 공식 원문이 없습니다.<br>발표가 확인되는 즉시 휴대폰으로 받아보세요. <a href="signup.html?watch=${encodeURIComponent(state.watch)}" data-cta="feed_empty_signup">알림 신청 →</a></div>`;
         return;
       }
       if (state.favOnly && !favKeys.length) {

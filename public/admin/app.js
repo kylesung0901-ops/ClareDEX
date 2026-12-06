@@ -842,7 +842,13 @@
         const { data } = await api("admin/cards/backfill", postJSON({ limit: 10 }));
         if (msg) {
           const cov = data.coverage || {};
+          const why = Object.entries(data.reasons || {})
+            .sort((a, b) => b[1] - a[1])
+            .map(([k, v]) => `${k} ${v}`)
+            .join(" · ");
           msg.textContent = `채움 ${num(data.filled)}건 / 확인 ${num(data.checked)}건 · 건너뜀 ${num(data.skipped)}건`
+            + (why ? ` (${why})` : "")
+            + (typeof data.queue === "number" && data.queue >= 0 ? ` · 대기 ${num(data.queue)}건` : "")
             + (cov.pct === null || cov.pct === undefined ? "" : ` · 최근 10일 카드 ${cov.pct}%`);
         }
         await loadPosts();

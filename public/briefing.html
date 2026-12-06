@@ -23,8 +23,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261205v63">
-<script src="assets/track.js?v=20261205v63" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261206v64">
+<script src="assets/track.js?v=20261206v64" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
 </head>
 <body class="briefing-page">
@@ -42,7 +42,7 @@
     </nav>
     <div class="header-actions">
       <a class="link-quiet" id="homeLink" href="./">속보 보러가기</a>
-      <a class="btn btn-gold btn-sm" href="signup.html">무료 가입</a>
+      <a class="btn btn-gold btn-sm" href="signup.html" data-cta="briefing_signup">무료 가입</a>
     </div>
   </div>
 </header>
@@ -303,10 +303,26 @@
 <script>
 (function () {
   "use strict";
-  var T = window.ClareDEXTrack || null;
-  function track(name, label, once) {
-    try { if (T) T.stage(name, { title: label || "", once: once !== false }); } catch (e) {}
+  var T = null;
+  /* 4회차: track.js 는 defer 로 실린다 — 스크립트를 읽는 시점에는 아직 없으므로
+     값을 붙잡아 두지 말고 보낼 때마다 찾는다(예전에는 T 가 늘 null 이라 브리핑 계측이 0건이었다).
+     화면을 읽는 시점에 보내는 이벤트는 담아 두었다가 DOMContentLoaded 에 다시 보낸다. */
+  var pendingTrack = [];
+  function tracker() { try { return window.ClareDEXTrack || null; } catch (e) { return null; } }
+  function sendTrack(name, label, once) {
+    var t = tracker();
+    if (!t) { pendingTrack.push([name, label, once]); return; }
+    t.stage(name, { title: label || "", once: once !== false });
   }
+  function track(name, label, once) {
+    try { sendTrack(name, label, once); } catch (e) {}
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    var queued = pendingTrack.slice();
+    pendingTrack.length = 0;
+    queued.forEach(function (item) { try { sendTrack(item[0], item[1], item[2]); } catch (e) {} });
+    try { if (window.ClareDEXTrack && window.ClareDEXTrack.watchClicks) window.ClareDEXTrack.watchClicks(); } catch (e) {}
+  }, { once: true });
   function $(sel) { return document.querySelector(sel); }
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -440,7 +456,7 @@
     if (!watch.member) {
       $("#watchSub").textContent = "로그인하면 내 종목만 따로 정리해 보여 드립니다.";
       var login = el("li", "brief-empty");
-      login.innerHTML = '로그인하면 내 관심자산 요약이 여기에 표시됩니다. <a href="./?login=1">로그인</a> · <a href="signup.html">무료 가입</a>';
+      login.innerHTML = '로그인하면 내 관심자산 요약이 여기에 표시됩니다. <a href="./?login=1">로그인</a> · <a href="signup.html" data-cta="briefing_watch_signup">무료 가입</a>';
       wl.appendChild(login);
     } else if (!(watch.assets || []).length) {
       wl.appendChild(el("li", "brief-empty", "저장된 관심자산이 없습니다. 가입 화면에서 종목을 고르면 여기에 정리됩니다."));
