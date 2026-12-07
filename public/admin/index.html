@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261207v72">
+<link rel="stylesheet" href="admin.css?v=20261207v73">
 </head>
 <body>
 
@@ -52,7 +52,7 @@
     </form>
 
     <p class="login-foot">
-      세션은 12시간 유지됩니다. 비밀번호는 서버에 PBKDF2 해시로 저장되며, 로그인 후 <b>보안 · 설정</b>에서 변경할 수 있습니다.
+      세션은 30일간 유지됩니다(사용할 때마다 30일로 연장 · 재배포해도 그대로). 비밀번호는 서버에 PBKDF2 해시로 저장되며, 로그인 후 <b>보안 · 설정</b>에서 변경할 수 있습니다.
       2단계 인증을 켜면 인증 앱의 6자리 코드도 함께 확인합니다.
     </p>
   </div>
@@ -80,10 +80,11 @@
     document.title = "정적 프리뷰 · 관리자 콘솔 · 클레어덱스";
   }
 
-  function fail(message) {
+  function fail(message, keepInput) {
     err.textContent = message || "비밀번호가 올바르지 않습니다.";
     btn.disabled = false;
     btn.textContent = pendingPassword ? "코드 확인 →" : "로그인 →";
+    if (keepInput) { (pendingPassword ? codeInput : input).focus(); return; }
     if (pendingPassword) {
       codeInput.value = "";
       codeInput.focus();
@@ -147,7 +148,15 @@
         credentials: "same-origin"
       });
       const ctype = res.headers.get("content-type") || "";
-      if (!ctype.includes("json")) { showStatic(); return; }
+      /* 502/503(재배포·재기동 중)은 로그인 실패가 아니다 — 안내만 하고 비밀번호는 그대로 둔다. */
+      if (!ctype.includes("json")) {
+        if (res.status >= 500) {
+          fail("서버가 잠시 재기동 중입니다. 10초 뒤 다시 눌러 주세요. (입력한 정보는 그대로입니다)", true);
+          return;
+        }
+        showStatic();
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (res.status === 200 && data.ok) {
         /* 세션 쿠키가 붙었으니 /admin/ 을 다시 받는다 — 이번엔 콘솔 본문이 내려온다. */
@@ -160,7 +169,8 @@
       }
       fail(data.error);
     } catch (e) {
-      showStatic();
+      /* 네트워크 끊김 — 비밀번호 입력값은 유지하고 재시도만 안내한다. */
+      fail("서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.", true);
     }
   });
 

@@ -1059,3 +1059,32 @@ table.data td.num { font-size: 12px; color: #475569; }
 .review-edits { margin-top: 8px; font-size: 12px; color: #5d6470; }
 .review-edits summary { cursor: pointer; }
 .review-edits ul { margin: 6px 0 0; padding-left: 18px; }
+
+/* ---------------------------------------------------------------- 연결 배너 (v73)
+   재배포·컨테이너 재기동(502/503)·순간 네트워크 끊김에 로그인 화면으로 보내지 않고
+   "다시 연결하는 중" 만 알린다. 세션(30일)은 브라우저에 그대로 남아 있다. */
+.conn-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid rgba(214, 176, 92, .38);
+  border-radius: 10px;
+  background: rgba(214, 176, 92, .10);
+  color: #f3e7c9;
+  font-size: 13px;
+}
+.conn-banner[hidden] { display: none; }
+.conn-banner #connText { flex: 1 1 auto; }
+.conn-banner .btn { flex: 0 0 auto; }
+.conn-spin {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  border: 2px solid rgba(243, 231, 201, .35);
+  border-top-color: #f3e7c9;
+  border-radius: 50%;
+  animation: connSpin .9s linear infinite;
+}
+@keyframes connSpin { to { transform: rotate(360deg); } }

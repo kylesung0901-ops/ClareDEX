@@ -5,6 +5,41 @@
 
 ---
 
+## 어드민 로그인 30일 유지 — 세션을 SQLite 로 (재배포해도 안 풀림) · 2026-12-07 KST — v73
+
+### 0. 배경 — PC에서 로그인해도 배포할 때마다 다시 로그인
+사용자 지시: "클레어덱스 어드민 PC 에서 로그인한번하면 계속 유지되게 해 줘. 왜 계속 재로그인을 해야돼."
+
+원인은 세 가지가 겹친 것이었다.
+
+| # | 원인 | 위치 |
+|---|---|---|
+| 1 | 어드민 세션을 프로세스 메모리 `dict` 에만 저장 → `docker compose up -d --build` 로 컨테이너가 새로 만들어질 때마다 전부 만료 | `server.py` `_admin_sessions` |
+| 2 | 세션 TTL 이 12시간(`43200`)이고 쿠키도 세션 쿠키가 아니라 `Max-Age=43200` 이라 하루만 지나도 다시 로그인. sliding renewal 없음 | `ADMIN_SESSION_TTL = 12 * 3600` |
+| 3 | 콘솔 스크립트가 **401 이 아닌 오류**(재기동 중 502/503 HTML·네트워크 끊김·JSON 아님)도 '세션 만료'로 처리해 로그인 화면으로 넘겼다 | `public/admin/app.js` `api()` → `showLogin()` |
+
+### 1. 서버 — DB 영속 세션 + 30일 + sliding renewal
+- `db.py`: `admin_sessions` 테이블 추가(`token_hash` PK · ip · ua · created_at · last_seen · last_seen_ts · renewed_at · expires_at). `data/claredex.db` 는 이미 `./data:/app/data` 볼륨이라 컨테이너 재생성에도 남는다.
+- 토큰 원문은 저장하지 않는다 — `sha256(token)` 지문만. 세션 목록의 `id`(10자)도 지문 앞자리다.
+- `ADMIN_SESSION_TTL = 30일(2592000초)` · 쿠키 `Max-Age=2592000` · `HttpOnly` · `SameSite=Lax` · HTTPS(`X-Forwarded-Proto: https`)에서만 `Secure`.
+- **sliding renewal**: 세션을 쓰면(1시간에 한 번) 만료를 `now + 30일` 로 다시 밀고 쿠키도 같은 값으로 재전송한다. `_is_admin()` 이 연장 여부를 판단해 `Set-Cookie` 를 `/admin/` HTML·JSON 응답에 함께 붙인다. `last_seen` 쓰기는 60초 간격.
+- 로그아웃 `POST /api/admin/logout` → DB 행 즉시 삭제 + `Max-Age=0` 쿠키(그대로). 비밀번호 변경 시 다른 세션 폐기도 DB 기준. 만료 행은 검증·로그인·목록 조회 때 정리한다.
+- TOTP 2FA·로그인 잠금(10회/5분)·새 IP 알림·감사 로그는 그대로.
+- `/api/admin/session`·로그인 응답에 `persistent: true` 추가(만료 `expires_in` = 2592000).
+
+### 2. 화면 — 401 일 때만 로그인 화면
+- `public/admin/app.js`: `TransientError` 도입. 502/503/504·네트워크 끊김·JSON 아님은 '일시 장애'로 보고 **재연결 배너**(`#connBanner`)만 띄운 채 세션 확인을 자동 재시도한다(부팅 시 최대 5초 간격). 로그인 화면으로 보내는 건 **401 뿐**.
+- `public/admin/index.html`: 재기동 중 502 에는 "서버가 잠시 재기동 중입니다" 안내만 하고 입력한 비밀번호를 지우지 않는다(기존에는 정적 프리뷰 문구가 뜨고 입력이 날아갔다). 푸터 문구 12시간 → 30일.
+- `public/admin/console.html` + `admin.css`: 연결 배너 마크업·스타일. 보안 패널 세션 행은 `30일 · sliding renewal`.
+
+### 3. 버전·검증
+- 에셋 버전 `?v=20261207v73`(index·signup·briefing·post·admin, `verify.py` 버전 계약 포함).
+- `pytest`: **881건 통과** — 신규 `tests/test_admin_session_persist_v73.py` 11건(30일 쿠키 · **서버 프로세스 재시작 후 세션 유지** · `db.init_db()` 재적용 후 유지 · sliding renewal · 만료 세션 401+정리 · 로그아웃 즉시 삭제 · 세션 목록/취소 · 화면 계약).
+- `verify.py`: **790/790 통과** — 신규 2건(`Max-Age=2592000`·`expires_in 30일`, `admin_sessions` 행 존재).
+- 실측(로컬 서버 재시작 시뮬레이션): 로그인 → `Set-Cookie: ... Max-Age=2592000` → 프로세스 종료·재기동 → `/api/admin/session` `authenticated:true` · `/api/admin/overview` 200 · `/admin/` 콘솔 본문 → 로그아웃 → DB 행 0.
+
+---
+
 ## 가입 비밀번호 필수 · 로그인 전용화 (솔라피 문자 비용 0원) · 2026-12-07 KST — PR [#87](https://github.com/kylesung0901-ops/ClareDEX/pull/87)
 
 ### 0. 배경 — 로그인마다 인증번호를 다시 받아 문자 비용이 계속 나갔다

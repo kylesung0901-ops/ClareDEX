@@ -258,7 +258,7 @@ class AdminTotpHttpTest(unittest.TestCase):
         self.assertTrue(data.get("authenticated"))
         self.assertTrue(cookie.startswith("claredex_admin="), cookie)
         self.assertNotIn("totp_required", data)
-        self.assertEqual(data.get("expires_in"), 12 * 3600)
+        self.assertEqual(data.get("expires_in"), 30 * 24 * 3600)  # v73: 어드민 세션 30일
         # 켜지 않은 상태에서는 2FA 관련 필드가 응답에 끼어들지 않는다(기존 클라이언트 100% 호환)
         self.assertNotIn("two_factor", data)
         status, _, raw = _request(self.base + "/api/admin/security", cookie=cookie)

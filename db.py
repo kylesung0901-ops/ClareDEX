@@ -477,6 +477,22 @@ CREATE TABLE IF NOT EXISTS compliance_scans (
 );
 
 CREATE INDEX IF NOT EXISTS idx_compliance_scans_at ON compliance_scans(scanned_at DESC);
+
+-- 운영자(어드민) 세션 — 메모리가 아니라 data/ 볼륨의 SQLite 에 둔다(v73).
+-- 컨테이너를 재빌드(재배포)해도 PC 브라우저의 운영자 로그인이 풀리지 않는다.
+-- 토큰 원문은 저장하지 않고 sha256 지문만 남긴다(DB 가 새도 세션을 훔칠 수 없다).
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    token_hash   TEXT PRIMARY KEY,
+    ip           TEXT NOT NULL DEFAULT '',
+    ua           TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL,
+    last_seen    TEXT,
+    last_seen_ts REAL NOT NULL DEFAULT 0,
+    renewed_at   REAL NOT NULL DEFAULT 0,
+    expires_at   REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
 """
 
 

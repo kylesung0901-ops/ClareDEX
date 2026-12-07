@@ -1348,9 +1348,23 @@ def server_checks(port: int) -> None:
               "POST /api/admin/login → 200 + 세션 발급", f"HTTP {status}")
         check("HttpOnly" in set_cookie and "SameSite=Lax" in set_cookie,
               "세션 쿠키 HttpOnly · SameSite=Lax", set_cookie.split(";", 1)[0])
+        check("Max-Age=2592000" in set_cookie and login.get("expires_in") == 2592000,
+              "어드민 세션 30일 — 쿠키 Max-Age=2592000 · expires_in 30일",
+              next((p.strip() for p in set_cookie.split(";") if "Max-Age" in p), set_cookie[:60]))
         admin_cookie = set_cookie.split(";", 1)[0]
         check(admin_cookie.startswith(server.ADMIN_COOKIE + "=") and len(admin_cookie) > 30,
               f"세션 쿠키 이름: {server.ADMIN_COOKIE}")
+
+        # v73: 세션은 data/ 볼륨의 SQLite(admin_sessions)에 지문으로 저장 — 재빌드해도 풀리지 않는다.
+        try:
+            with db.session() as conn:
+                stored = conn.execute(
+                    "SELECT COUNT(*) AS n FROM admin_sessions WHERE expires_at > ?",
+                    (time.time(),)).fetchone()
+            check(bool(stored) and stored["n"] >= 1,
+                  "어드민 세션 DB 영속화 (admin_sessions 행 존재)", f"{stored['n'] if stored else 0}건")
+        except Exception as exc:  # noqa: BLE001
+            check(False, "어드민 세션 DB 영속화 (admin_sessions 행 존재)", str(exc)[:80])
 
         status, _, raw = http(base + "/api/admin/session", cookie=admin_cookie)
         params = json.loads(raw)
@@ -4605,15 +4619,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261207v72' in index_html and 'app.js?v=20261207v72' in index_html
-          and 'track.js?v=20261207v72' in index_html
-          and 'push.js?v=20261207v72' in index_html
-          and 'style.css?v=20261207v72' in signup_html
-          and 'track.js?v=20261207v72' in signup_html
-          and 'push.js?v=20261207v72' in signup_html
-          and 'admin.css?v=20261207v72' in admin_html_cache
-          and 'app.js?v=20261207v72' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v70 (push.js 포함)")
+    check('style.css?v=20261207v73' in index_html and 'app.js?v=20261207v73' in index_html
+          and 'track.js?v=20261207v73' in index_html
+          and 'push.js?v=20261207v73' in index_html
+          and 'style.css?v=20261207v73' in signup_html
+          and 'track.js?v=20261207v73' in signup_html
+          and 'push.js?v=20261207v73' in signup_html
+          and 'admin.css?v=20261207v73' in admin_html_cache
+          and 'app.js?v=20261207v73' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v73 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
