@@ -62,7 +62,7 @@
 - JS 오류 0 · CTA 가로 넘침 0 · 회원 글 카드 `같은 유형의 과거 사례 3건`.
 
 ### 6. 머지·배포
-- PR [#85](https://github.com/kylesung0901-ops/ClareDEX/pull/85) → `live-prod-snapshot` 머지 커밋 **`ed316b5`** (2026-12-07 12:5x KST, Vercel 3체크 통과). 머지 직후 라이브는 아직 v69 — VPS 재빌드는 사용자가 실행한다.
+- PR [#85](https://github.com/kylesung0901-ops/ClareDEX/pull/85) → `live-prod-snapshot` 머지 커밋 **`ed316b5`** (2026-12-07 12:5x KST, Vercel 3체크 통과). 머지 직후 라이브 `/`·`/signup.html` 은 아직 `?v=20261207v68` — **PR #83(v69)도 아직 VPS에 반영되지 않았다**(2026-12-07 13:0x 실측). 재빌드 1회로 v69+v70이 함께 올라간다.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: 라이브 `/` 에셋 `?v=20261207v70` · 비회원 파생지표 아래 `잠금 보상 · 휴대폰 인증 10초` 카드 ·
   비회원 `/p/<id>` 3초 결론 바로 아래 잠금 카드 · 로그인 세션에서 같은 자리에 표본·중앙값·1일/3일 사례.
