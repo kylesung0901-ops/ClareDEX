@@ -70,7 +70,9 @@ public/ 정적 파일 + JSON API.
     PBKDF2-HMAC-SHA256 + salt 로 저장됩니다. 파일이 있으면 그것이 최우선이고, 없을 때만
     환경변수 ADMIN_PASSWORD (또는 .env), 그것도 없을 때만 개발용 기본값을 씁니다.
   · /api/admin/change-password 는 해시 파일을 원자적으로 교체하므로 컨테이너를 재시작해도 유지됩니다.
-  · 세션은 메모리에만 두는 무작위 토큰 + HttpOnly·SameSite=Lax 쿠키입니다(서버 재시작 시 모두 만료).
+  · 세션은 무작위 토큰 + HttpOnly·SameSite=Lax 쿠키이고, DB(data/claredex.db · 마운트 볼륨)의
+    admin_sessions 테이블에 sha256 지문으로 저장합니다. 30일 유효하며, 사용할 때마다(1시간 간격)
+    만료가 30일 뒤로 늘어나는 sliding renewal 이 걸립니다. 컨테이너 재빌드·재시작에도 유지됩니다.
   · 상태를 바꾸는 요청은 같은 출처(Origin)에서 온 것만 받습니다.
 """
 from __future__ import annotations
@@ -132,14 +134,17 @@ TICKER_SAVE_EVERY = 20.0
 
 # ---------------------------------------------------------------- 운영자 인증
 ADMIN_COOKIE = "claredex_admin"
-ADMIN_SESSION_TTL = 12 * 3600  # 12시간
+ADMIN_SESSION_TTL = 30 * 24 * 3600  # 30일 (쿠키 Max-Age 도 같은 값)
+# sliding renewal: 세션을 쓰면 만료를 30일 뒤로 다시 민다. 1시간에 한 번만 쓴다(쿠키 재전송 최소화).
+ADMIN_SESSION_RENEW_INTERVAL = 3600.0
+# last_seen 갱신도 매 요청마다 쓰지 않고 이 간격으로만 (관리자 콘솔 폴링이 DB 를 두드리지 않게).
+ADMIN_SESSION_TOUCH_INTERVAL = 60.0
 DEV_ADMIN_PASSWORD = "claredex-admin-2026"  # .env.example · README 에 문서화된 개발용 기본값
 ADMIN_LOGIN_MAX_FAILS = 10  # 같은 IP 기준
 ADMIN_LOGIN_WINDOW = 300.0  # 4xx 실패 누적 구간(초)
 
 _admin_lock = threading.Lock()
-# P0-6: 세션마다 IP·기기·발급/마지막 사용 시각을 남긴다(token → record).
-_admin_sessions: dict[str, dict] = {}
+# P0-6: 세션마다 IP·기기·발급/마지막 사용 시각을 남긴다 — 이제 DB(admin_sessions)에 남긴다.
 _admin_known_ips: set[str] = set()  # 새 IP 로그인 알림 판단용(최근 성공 로그인 IP)
 _admin_login_fails: dict[str, list[float]] = {}  # client ip → 실패 시각 목록
 
@@ -537,44 +542,112 @@ def start_collect(trigger: str = "admin") -> tuple[bool, str]:
     return True, "수집을 시작했습니다."
 
 
+def _admin_token_hash(token: str) -> str:
+    """쿠키 토큰은 DB 에 원문으로 남기지 않는다 — sha256 지문만 저장한다."""
+    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+
+
+def _admin_session_iso(stamp: float | None) -> str | None:
+    if not stamp:
+        return None
+    return config.iso_kst(datetime.fromtimestamp(float(stamp), tz=config.KST))
+
+
 def create_admin_session(ip: str = "", user_agent: str = "") -> str:
+    """새 어드민 세션 — data/ 볼륨의 SQLite(admin_sessions)에 저장한다.
+
+    메모리에 두지 않으므로 `docker compose up -d --build` 로 컨테이너를 새로 만들어도
+    브라우저의 쿠키가 그대로 살아 있다.
+    """
     token = secrets.token_urlsafe(32)
     now = time.time()
-    with _admin_lock:
-        for key, record in list(_admin_sessions.items()):
-            if float(record.get("expires") or 0) <= now:
-                _admin_sessions.pop(key, None)
-        _admin_sessions[token] = {
-            "expires": now + ADMIN_SESSION_TTL,
-            "created_at": config.iso_kst(),
-            "last_seen": config.iso_kst(),
-            "ip": str(ip or ""),
-            "ua": str(user_agent or "")[:200],
-        }
+    with _admin_lock, db.session() as conn:
+        conn.execute("DELETE FROM admin_sessions WHERE expires_at <= ?", (now,))
+        conn.execute(
+            "INSERT INTO admin_sessions (token_hash, ip, ua, created_at, last_seen,"
+            " last_seen_ts, renewed_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (_admin_token_hash(token), str(ip or "")[:64], str(user_agent or "")[:200],
+             config.iso_kst(), config.iso_kst(), now, now, now + ADMIN_SESSION_TTL),
+        )
+        conn.commit()
     return token
 
 
-def admin_session_list(current_token: str = "") -> list[dict]:
-    """활성 세션 목록 — 토큰 원문은 내보내지 않고 짧은 지문(id)만 준다."""
+def admin_session_check(token: str) -> dict:
+    """토큰 검증 + sliding renewal.
+
+    반환 {"ok": bool, "renewed": bool}. renewed 면 호출한 쪽이 쿠키를 다시 내려보내야 한다
+    (브라우저 쿠키 Max-Age 도 함께 30일로 밀린다).
+    """
+    if not token:
+        return {"ok": False, "renewed": False}
+    digest = _admin_token_hash(token)
     now = time.time()
+    with _admin_lock, db.session() as conn:
+        row = conn.execute(
+            "SELECT expires_at, last_seen_ts, renewed_at FROM admin_sessions WHERE token_hash = ?",
+            (digest,),
+        ).fetchone()
+        if row is None:
+            return {"ok": False, "renewed": False}
+        if float(row["expires_at"] or 0) <= now:
+            conn.execute("DELETE FROM admin_sessions WHERE token_hash = ?", (digest,))
+            conn.commit()
+            return {"ok": False, "renewed": False}
+        renewed = (now - float(row["renewed_at"] or 0)) >= ADMIN_SESSION_RENEW_INTERVAL
+        if renewed:
+            conn.execute(
+                "UPDATE admin_sessions SET expires_at = ?, renewed_at = ?, last_seen = ?,"
+                " last_seen_ts = ? WHERE token_hash = ?",
+                (now + ADMIN_SESSION_TTL, now, config.iso_kst(), now, digest),
+            )
+            conn.commit()
+        elif (now - float(row["last_seen_ts"] or 0)) >= ADMIN_SESSION_TOUCH_INTERVAL:
+            conn.execute(
+                "UPDATE admin_sessions SET last_seen = ?, last_seen_ts = ? WHERE token_hash = ?",
+                (config.iso_kst(), now, digest),
+            )
+            conn.commit()
+    return {"ok": True, "renewed": renewed}
+
+
+def admin_session_valid(token: str) -> bool:
+    return admin_session_check(token)["ok"]
+
+
+def admin_session_list(current_token: str = "") -> list[dict]:
+    """활성 세션 목록 — 토큰 원문(과 지문 전체)은 내보내지 않고 짧은 지문(id)만 준다."""
+    now = time.time()
+    current = _admin_token_hash(current_token) if current_token else ""
     out: list[dict] = []
-    with _admin_lock:
-        for token, record in list(_admin_sessions.items()):
-            if float(record.get("expires") or 0) <= now:
-                _admin_sessions.pop(token, None)
-                continue
-            out.append({
-                "id": hashlib.sha256(token.encode("utf-8")).hexdigest()[:10],
-                "ip": record.get("ip") or "",
-                "device": record.get("ua") or "",
-                "created_at": record.get("created_at"),
-                "last_seen": record.get("last_seen"),
-                "expires_at": config.iso_kst(datetime.fromtimestamp(
-                    float(record.get("expires") or 0), tz=config.KST)),
-                "current": bool(current_token) and hmac.compare_digest(token, current_token),
-            })
+    with _admin_lock, db.session() as conn:
+        conn.execute("DELETE FROM admin_sessions WHERE expires_at <= ?", (now,))
+        conn.commit()
+        rows = conn.execute(
+            "SELECT token_hash, ip, ua, created_at, last_seen, expires_at FROM admin_sessions"
+            " ORDER BY renewed_at DESC"
+        ).fetchall()
+    for row in rows:
+        digest = str(row["token_hash"] or "")
+        out.append({
+            "id": digest[:10],
+            "ip": row["ip"] or "",
+            "device": row["ua"] or "",
+            "created_at": row["created_at"],
+            "last_seen": row["last_seen"],
+            "expires_at": _admin_session_iso(row["expires_at"]),
+            "current": bool(current) and hmac.compare_digest(digest, current),
+        })
     out.sort(key=lambda r: (not r["current"], str(r.get("last_seen") or "")), reverse=False)
     return out
+
+
+def admin_session_count() -> int:
+    now = time.time()
+    with db.session() as conn:
+        row = conn.execute("SELECT COUNT(*) AS n FROM admin_sessions WHERE expires_at > ?",
+                           (now,)).fetchone()
+    return int(row["n"] if row else 0)
 
 
 def revoke_admin_session(session_id: str) -> bool:
@@ -582,43 +655,38 @@ def revoke_admin_session(session_id: str) -> bool:
     target = str(session_id or "").strip()
     if len(target) < 6:
         return False
-    with _admin_lock:
-        for token in list(_admin_sessions):
-            if hashlib.sha256(token.encode("utf-8")).hexdigest()[:10] == target:
-                _admin_sessions.pop(token, None)
-                return True
-    return False
+    with _admin_lock, db.session() as conn:
+        if len(target) >= 64:
+            sql, params = "SELECT token_hash FROM admin_sessions WHERE token_hash = ?", (target,)
+        else:
+            sql, params = ("SELECT token_hash FROM admin_sessions WHERE substr(token_hash, 1, 10) = ?",
+                           (target,))
+        row = conn.execute(sql, params).fetchone()
+        if row is None:
+            return False
+        conn.execute("DELETE FROM admin_sessions WHERE token_hash = ?", (row["token_hash"],))
+        conn.commit()
+    return True
 
 
 def drop_admin_session(token: str) -> None:
     if not token:
         return
-    with _admin_lock:
-        _admin_sessions.pop(token, None)
+    with _admin_lock, db.session() as conn:
+        conn.execute("DELETE FROM admin_sessions WHERE token_hash = ?", (_admin_token_hash(token),))
+        conn.commit()
 
 
 def drop_other_admin_sessions(keep_token: str) -> int:
     """비밀번호 변경 시 현재 세션만 남기고 나머지를 폐기한다."""
-    with _admin_lock:
-        drop = [t for t in _admin_sessions if t != keep_token]
-        for token in drop:
-            _admin_sessions.pop(token, None)
-        return len(drop)
-
-
-def admin_session_valid(token: str) -> bool:
-    if not token:
-        return False
-    now = time.time()
-    with _admin_lock:
-        record = _admin_sessions.get(token)
-        if record is None:
-            return False
-        if float(record.get("expires") or 0) <= now:
-            _admin_sessions.pop(token, None)
-            return False
-        record["last_seen"] = config.iso_kst()
-        return True
+    keep = _admin_token_hash(keep_token) if keep_token else ""
+    with _admin_lock, db.session() as conn:
+        if keep:
+            cur = conn.execute("DELETE FROM admin_sessions WHERE token_hash != ?", (keep,))
+        else:
+            cur = conn.execute("DELETE FROM admin_sessions")
+        conn.commit()
+        return int(cur.rowcount or 0)
 
 
 def _load_cache_file() -> dict | None:
@@ -2894,7 +2962,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Encoding", "gzip")
         for name, value in (headers or {}).items():
             self.send_header(name, value)
-        for cookie in cookies or []:
+        issued = list(cookies or [])
+        refresh = self._admin_refresh_header()
+        if refresh and not any(c.startswith(ADMIN_COOKIE + "=") for c in issued):
+            issued.append(refresh)
+        for cookie in issued:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         if self.command != "HEAD":
@@ -3343,6 +3415,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
         else:
             self.send_header("Cache-Control", "public, max-age=600")
+        refresh = self._admin_refresh_header()
+        if refresh:
+            self.send_header("Set-Cookie", refresh)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(payload)
@@ -3442,8 +3517,17 @@ class Handler(BaseHTTPRequestHandler):
                 return value.strip()
         return ""
 
+    def _admin_refresh_header(self) -> str | None:
+        """이번 요청에서 세션이 연장됐으면 내려보낼 Set-Cookie 값."""
+        return getattr(self, "_admin_cookie_refresh", None)
+
     def _is_admin(self) -> bool:
-        return admin_session_valid(self._cookie_token())
+        """어드민 세션 확인 — 30일 sliding renewal 이 걸리면 쿠키를 다시 내려보낸다."""
+        token = self._cookie_token()
+        result = admin_session_check(token)
+        if result["ok"] and result["renewed"]:
+            self._admin_cookie_refresh = self._admin_cookie(token)
+        return result["ok"]
 
     def _require_admin(self) -> bool:
         if self._is_admin():
@@ -4234,7 +4318,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route == "/api/admin/session":
             authenticated = self._is_admin()
-            payload = {"ok": True, "authenticated": authenticated, "expires_in": ADMIN_SESSION_TTL}
+            payload = {"ok": True, "authenticated": authenticated, "expires_in": ADMIN_SESSION_TTL,
+                       "persistent": True}
             if authenticated:
                 info = admin_auth_info()
                 payload["password_source"] = info["storage"]
@@ -4510,7 +4595,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "auth": info,
                 "session_ttl": ADMIN_SESSION_TTL,
-                "session_count": len(_admin_sessions),
+                "session_count": admin_session_count(),
                 # P0-6: 활성 세션 목록(IP·기기·발급/마지막 사용 시각) — 토큰 원문은 내보내지 않는다.
                 "sessions": admin_session_list(self._cookie_token()),
                 "new_ip_login": [a for a in read_audit(50) if a.get("action") == "login_new_ip"][:5],
@@ -4888,7 +4973,7 @@ class Handler(BaseHTTPRequestHandler):
                 audit("login_new_ip", f"새 IP 로그인 · {ip}", ip)
                 notify_admin_new_ip(ip, ua)
             payload = {"ok": True, "authenticated": True, "expires_in": ADMIN_SESSION_TTL,
-                       "new_ip": is_new_ip}
+                       "persistent": True, "new_ip": is_new_ip}
             if two_factor:
                 payload["two_factor"] = True
             self._send_json(payload, 200, cookies=[self._admin_cookie(token)])

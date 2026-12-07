@@ -94,24 +94,61 @@
     return fmtDay(iso);
   }
 
+  /* StaticMode: 정적 프리뷰(서버 없이 배포된 페이지) — 세션과 무관한 화면이다.
+     TransientError: 재배포·컨테이너 재기동 중의 502/503·네트워크 끊김 — 로그아웃이 아니다.
+     AuthError: 서버가 401 을 준 진짜 세션 만료 — 이때만 로그인 화면으로 보낸다. */
   class StaticMode extends Error {}
   class AuthError extends Error {}
+  class TransientError extends Error { constructor(kind) { super(kind || "transient"); this.kind = kind || "transient"; } }
+
+  const isSoft = (e) => e instanceof AuthError || e instanceof StaticMode || e instanceof TransientError;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /* 연결이 잠깐 끊긴 동안의 안내 배너 — 세션은 그대로 두고 화면만 알린다. */
+  let connDown = false;
+  function connBanner(show, text) {
+    const el = $("#connBanner");
+    if (!el) return;
+    if (text) $("#connText").textContent = text;
+    el.hidden = !show;
+    connDown = !!show;
+  }
+  function noteOffline() {
+    if (!connDown) connBanner(true, "서버에 다시 연결하는 중입니다. 로그인은 유지됩니다.");
+  }
+  function noteOnline() {
+    if (connDown) connBanner(false);
+  }
 
   async function api(path, options) {
     let res;
     try {
       res = await fetch(API(path), Object.assign({ cache: "no-store", credentials: "same-origin" }, options || {}));
     } catch (e) {
-      throw new StaticMode("network");
+      noteOffline();
+      throw new TransientError("network");
     }
     const ctype = res.headers.get("content-type") || "";
-    if (!ctype.includes("json")) throw new StaticMode("not-json");
+    if (!ctype.includes("json")) {
+      /* 502/503/504(프록시·컨테이너 재기동) 및 0 은 일시 장애로 본다. 200 HTML 만 정적 프리뷰. */
+      if (res.status >= 500 || res.status === 408) {
+        noteOffline();
+        throw new TransientError("http-" + res.status);
+      }
+      throw new StaticMode("not-json");
+    }
     let data = {};
-    try { data = (await res.json()) || {}; } catch (e) { throw new StaticMode("bad-json"); }
+    try { data = (await res.json()) || {}; } catch (e) { throw new TransientError("bad-json"); }
     if (res.status === 401 && path !== "admin/login") {
+      noteOnline();
       showLogin(data.error || "세션이 만료되었습니다. 다시 로그인해 주세요.");
       throw new AuthError(data.error || "unauthorized");
     }
+    if (res.status >= 500) {
+      noteOffline();
+      throw new TransientError("http-" + res.status);
+    }
+    noteOnline();
     return { status: res.status, data };
   }
 
@@ -276,7 +313,7 @@
     try {
       ({ data } = await api("admin/overview"));
     } catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       grid.innerHTML = '<div class="empty-state">현황을 불러오지 못했습니다. 새로고침해 주세요.</div>';
       return;
     }
@@ -440,7 +477,7 @@
     try {
       ({ data } = await api(`admin/analytics?days=${state.analyticsDays}`));
     } catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       kpis.innerHTML = '<div class="empty-state">방문자 데이터를 불러오지 못했습니다. 새로고침해 주세요.</div>';
       return;
     }
@@ -807,7 +844,7 @@
     let data;
     try { ({ data } = await api("admin/users?" + qs)); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       $("#userRows").innerHTML = `<tr><td colspan="9" class="empty-state">회원 목록을 불러오지 못했습니다.</td></tr>`;
       return;
     }
@@ -960,7 +997,7 @@
       a.remove();
       toast("회원 CSV를 내보냈습니다(전체 연락처 · 마케팅 동의/일시 포함 · 세션 토큰 제외).", "ok");
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) toast("CSV 내보내기에 실패했습니다.", "err");
+      if (!(isSoft(e))) toast("CSV 내보내기에 실패했습니다.", "err");
     } finally {
       btn.disabled = false;
       btn.textContent = "CSV 내보내기";
@@ -992,7 +1029,7 @@
     let data;
     try { ({ data } = await api("admin/posts?" + qs)); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       $("#postRows").innerHTML = '<tr><td colspan="6" class="empty-state">글 목록을 불러오지 못했습니다.</td></tr>';
       return;
     }
@@ -1078,7 +1115,7 @@
       await loadPosts();
       if (state.overview) loadOverview();
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) toast("상태 변경에 실패했습니다.", "err");
+      if (!(isSoft(e))) toast("상태 변경에 실패했습니다.", "err");
     }
   }
 
@@ -1136,7 +1173,7 @@
         </div>`;
       }).join("");
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) box.innerHTML = '<p class="hint">큐를 불러오지 못했습니다.</p>';
+      if (!(isSoft(e))) box.innerHTML = '<p class="hint">큐를 불러오지 못했습니다.</p>';
     }
   }
 
@@ -1223,7 +1260,7 @@
     try {
       const { data } = await api("admin/missed-events");
       renderMissedEvents(data);
-    } catch (e) { if (!(e instanceof AuthError || e instanceof StaticMode)) box.innerHTML = '<li class="hint">불러오지 못했습니다.</li>'; }
+    } catch (e) { if (!(isSoft(e))) box.innerHTML = '<li class="hint">불러오지 못했습니다.</li>'; }
   }
 
   const missedListEl = $("#missedEventsList");
@@ -1273,7 +1310,7 @@
     try {
       const { data } = await api("admin/compliance");
       renderCompliance(data);
-    } catch (e) { if (!(e instanceof AuthError || e instanceof StaticMode)) box.innerHTML = '<p class="hint">불러오지 못했습니다.</p>'; }
+    } catch (e) { if (!(isSoft(e))) box.innerHTML = '<p class="hint">불러오지 못했습니다.</p>'; }
   }
 
   const runComplianceEl = $("#runCompliance");
@@ -1308,7 +1345,7 @@
         if (state.overview) loadOverview();
       } catch (e) {
         closeModal();
-        if (!(e instanceof AuthError || e instanceof StaticMode)) toast("삭제에 실패했습니다.", "err");
+        if (!(isSoft(e))) toast("삭제에 실패했습니다.", "err");
       }
     });
   }
@@ -1357,7 +1394,7 @@
           <button class="btn btn-sm btn-danger" type="button" data-dup-hide="${g.hide_ids.join(",")}">오래된 것 ${num(g.hide_ids.length)}건 숨기기</button>
         </div>`).join("");
     } catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       panel.hidden = true;
     }
   }
@@ -1380,7 +1417,7 @@
           if (status === 200 && data.ok) done += 1;
           else failed += 1;
         } catch (e) {
-          if (e instanceof AuthError || e instanceof StaticMode) { failed += 1; break; }
+          if (isSoft(e)) { failed += 1; break; }
           failed += 1;
         }
       }
@@ -1403,7 +1440,7 @@
     let data;
     try { ({ data } = await api("admin/comments?" + qs)); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       $("#commentRows").innerHTML = '<tr><td colspan="4" class="empty-state">댓글을 불러오지 못했습니다.</td></tr>';
       return;
     }
@@ -1468,7 +1505,7 @@
         if (state.overview) loadOverview();
       } catch (e) {
         closeModal();
-        if (!(e instanceof AuthError || e instanceof StaticMode)) toast("삭제에 실패했습니다.", "err");
+        if (!(isSoft(e))) toast("삭제에 실패했습니다.", "err");
       }
     });
   }
@@ -1506,7 +1543,7 @@
     let data;
     try { ({ data } = await api("admin/alerts-ops?hours=24")); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       toast("알림 발송 운영을 불러오지 못했습니다.", "err");
       return;
     }
@@ -1570,7 +1607,7 @@
     let data;
     try { ({ data } = await api("admin/collector")); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       toast("수집기 상태를 불러오지 못했습니다.", "err");
       return;
     }
@@ -1759,7 +1796,7 @@
       }
       toast(data.error || "수집을 시작하지 못했습니다.", "err");
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) toast("수집 요청에 실패했습니다.", "err");
+      if (!(isSoft(e))) toast("수집 요청에 실패했습니다.", "err");
     }
     restoreCollectButton();
   });
@@ -1781,7 +1818,7 @@
     let data;
     try { ({ data } = await api("admin/quality?days=7")); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       if (badges) badges.innerHTML = '<span class="badge bad">품질 점검을 불러오지 못했습니다</span>';
       return;
     }
@@ -1875,7 +1912,7 @@
     let data;
     try { ({ data } = await api("admin/leads?" + qs.toString())); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       box.innerHTML = '<tr><td colspan="8" class="loading" style="color:var(--signal)">리드를 불러오지 못했습니다.</td></tr>';
       return;
     }
@@ -1931,7 +1968,7 @@
             toast(data.error || "저장하지 못했습니다.", "bad");
           }
         } catch (e) {
-          if (!(e instanceof AuthError || e instanceof StaticMode)) toast("저장하지 못했습니다.", "bad");
+          if (!(isSoft(e))) toast("저장하지 못했습니다.", "bad");
         } finally { btn.disabled = false; }
       });
     });
@@ -1961,7 +1998,7 @@
     let data;
     try { ({ data } = await api("admin/editorial")); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       toast("편집기 데이터를 불러오지 못했습니다.", "bad");
       return;
     }
@@ -2038,7 +2075,7 @@
         : "오늘의 한 장을 저장했습니다. 첫 HTML 부터 이 카드가 나갑니다.");
       if (data.warning) toast(data.warning, "warn");
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) toast("저장하지 못했습니다.", "bad");
+      if (!(isSoft(e))) toast("저장하지 못했습니다.", "bad");
     }
   }
 
@@ -2090,7 +2127,7 @@
     let data;
     try { ({ data } = await api("naver-drafts")); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       box.innerHTML = '<div class="loading" style="color:var(--signal)">초안을 불러오지 못했습니다.</div>';
       return;
     }
@@ -2226,7 +2263,7 @@
     let data;
     try { ({ data } = await api("admin/security")); }
     catch (e) {
-      if (e instanceof AuthError || e instanceof StaticMode) return;
+      if (isSoft(e)) return;
       toast("보안 정보를 불러오지 못했습니다.", "err");
       return;
     }
@@ -2244,7 +2281,7 @@
       ["비밀번호", storage],
       ["마지막 변경", auth.updated_at ? fmtDate(auth.updated_at) : "변경 기록 없음"],
       ["해시 방식", `${auth.algorithm || "pbkdf2_sha256"} · ${num(auth.iterations)}회`],
-      ["세션", "12시간 · HttpOnly · SameSite=Lax"],
+      ["세션", `${ttlLabel(data.session_ttl || 2592000)} · sliding renewal · HttpOnly · SameSite=Lax`],
       ["활성 세션", `${num(data.session_count)}개`],
       ["로그인 잠금", `${data.policy.login_max_fails}회 실패 / ${Math.round(data.policy.login_window / 60)}분`],
       ["2단계 인증", data.two_factor && data.two_factor.enabled ? "켜짐 · 인증 앱 6자리" : "꺼짐"],
@@ -2302,7 +2339,7 @@
           await loadSecurity();
         } catch (e) {
           btn.disabled = false;
-          if (!(e instanceof AuthError || e instanceof StaticMode)) toast("세션을 취소하지 못했습니다.", "err");
+          if (!(isSoft(e))) toast("세션을 취소하지 못했습니다.", "err");
         }
       });
     });
@@ -2357,7 +2394,7 @@
         toast(restart ? "새 키를 발급했습니다. 앱에 다시 등록해 주세요." : "키를 발급했습니다. 인증 앱에 등록해 주세요.", "ok");
       }
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) toast("2FA 설정을 시작하지 못했습니다.", "err");
+      if (!(isSoft(e))) toast("2FA 설정을 시작하지 못했습니다.", "err");
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -2391,7 +2428,7 @@
       toast("2단계 인증을 켰습니다. 다음 로그인부터 6자리 코드가 필요합니다.", "ok");
       await loadSecurity();
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) err.textContent = "활성화하지 못했습니다.";
+      if (!(isSoft(e))) err.textContent = "활성화하지 못했습니다.";
     } finally {
       btn.disabled = false;
     }
@@ -2403,7 +2440,7 @@
       toast("2FA 설정을 취소했습니다. (꺼진 상태 그대로)", "ok");
       await loadSecurity();
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) toast("취소하지 못했습니다.", "err");
+      if (!(isSoft(e))) toast("취소하지 못했습니다.", "err");
     }
   });
 
@@ -2424,7 +2461,7 @@
       toast("2단계 인증을 껐습니다.", "ok");
       await loadSecurity();
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) err.textContent = "2FA 를 끄지 못했습니다.";
+      if (!(isSoft(e))) err.textContent = "2FA 를 끄지 못했습니다.";
     } finally {
       btn.disabled = false;
     }
@@ -2458,7 +2495,7 @@
       }
       err.textContent = data.error || "비밀번호를 변경하지 못했습니다.";
     } catch (e) {
-      if (!(e instanceof AuthError || e instanceof StaticMode)) err.textContent = "변경 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.";
+      if (!(isSoft(e))) err.textContent = "변경 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.";
     } finally {
       btn.disabled = false;
       btn.textContent = "비밀번호 변경";
@@ -2519,12 +2556,18 @@
   });
 
   /* ============================================================= 시작 */
+  function ttlLabel(seconds) {
+    const sec = Number(seconds) || 0;
+    if (sec >= 86400) return `${Math.round(sec / 86400)}일`;
+    return `${Math.round(sec / 3600)}시간`;
+  }
+
   async function enterApp() {
     appView.hidden = false;
     try {
       const { data } = await api("admin/session");
       const sourceLabel = data.password_source === "file" ? "해시 파일" : data.password_source === "env" ? "환경변수 초기값" : "기본값";
-      $("#sideAuth").textContent = `비밀번호 ${sourceLabel} · 세션 ${Math.round((data.expires_in || 43200) / 3600)}시간`;
+      $("#sideAuth").textContent = `비밀번호 ${sourceLabel} · 세션 ${ttlLabel(data.expires_in || 2592000)} (30일 sliding)`;
     } catch (e) { /* 세션 표시는 부가 정보 */ }
 
     const name = location.hash.replace(/^#/, "");
@@ -2537,11 +2580,34 @@
     }
   }
 
+  const retryBtn = $("#connRetry");
+  let retryRequested = false;
+  if (retryBtn) retryBtn.addEventListener("click", () => { retryRequested = true; });
+
   (async function init() {
-    try {
-      const { data } = await api("admin/session");
-      if (data.authenticated) { await enterApp(); return; }
-    } catch (e) { /* 세션 확인 실패도 게이트로 */ }
-    gotoGate();
+    /* 재배포·컨테이너 재기동(502/503)·네트워크 끊김으로는 로그인 화면에 가지 않는다.
+       서버가 다시 뜨면 같은 쿠키(30일)로 그대로 들어간다. 게이트로 보내는 건 401 뿐. */
+    let attempt = 0;
+    for (;;) {
+      try {
+        const { data } = await api("admin/session");
+        if (data.authenticated) { await enterApp(); return; }
+        gotoGate();
+        return;
+      } catch (e) {
+        if (e instanceof TransientError) {
+          attempt += 1;
+          connBanner(true, attempt > 1
+            ? `서버에 다시 연결하는 중입니다 (${attempt}번째 시도). 로그인은 유지됩니다.`
+            : "서버에 다시 연결하는 중입니다. 로그인은 유지됩니다.");
+          await sleep(retryRequested ? 200 : Math.min(1500 * attempt, 5000));
+          retryRequested = false;
+          continue;
+        }
+        /* 401(진짜 만료) · 정적 프리뷰 → 게이트 */
+        gotoGate();
+        return;
+      }
+    }
   })();
 })();
