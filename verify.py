@@ -1055,14 +1055,30 @@ def server_checks(port: int) -> None:
               and "지금 건너뛰어도 가입됩니다" not in signup_html
               and "번호 없이 시작" not in signup_html and "번호 없이 가입" not in signup_html
               and "휴대폰 번호는 선택입니다" not in signup_html
-              and "가입하려면 아래 인증번호 6자리 확인까지 마쳐야 합니다" in signup_html,
+              and "가입하려면 인증번호 6자리 확인과 로그인 비밀번호 설정까지 마쳐야 합니다" in signup_html,
               "가입 화면: 휴대폰 번호 입력·[인증번호 받기]가 접힘 없이 펼쳐진 필수 입력 (우회 문구 없음)")
-        check("btn.disabled = !flow.phoneVerified" in signup_html
+        check("btn.disabled = !ready" in signup_html
               and "휴대폰 인증을 먼저 완료해 주세요" in signup_html
               and "phone: phone," in signup_html
               and 'provider: email ? "email" : "phone"' in signup_html
               and 'id="verifySmsBtn"' in signup_html,
               "가입 화면: 인증번호 확인 전 가입 버튼 꺼짐 · 서버 제출에 번호 필수 전송")
+        # --- 2026-12-07 v72: 가입 비밀번호 필수 — 인증 직후 펼치고, 비밀번호 없이는 가입이 끝나지 않는다
+        phone_pos = signup_html.find('id="phone"')
+        pw_pos = signup_html.find('id="pwWrap"')
+        setup_pos = signup_html.find('id="stepSetup"')
+        check(0 < phone_pos < pw_pos < setup_pos
+              and '<label for="password">로그인 비밀번호 <span class="req-tag">필수</span></label>' in signup_html
+              and "function showPasswordStep" in signup_html
+              and "password: password\n" in signup_html,
+              "v72 가입: 인증번호 확인 직후 로그인 비밀번호(필수) 입력단계 · 번호+비밀번호 제출")
+        check("나중에 설정 · 선택" not in signup_html
+              and "비워 두면 인증번호로 로그인" not in signup_html
+              and "비밀번호는 선택" not in signup_html,
+              "v72 가입: '비밀번호 나중에 설정 · 선택' 제거(필수로 전환)")
+        check('id="loginPassword"' in html and "인증번호로 로그인" not in html
+              and 'id="resetPane"' in html and "purpose: \"reset\"" in html,
+              "v72 로그인: 번호+비밀번호 전용(OTP 로그인 문구 없음) · 비밀번호 재설정만 문자 허용")
 
         # --- 내 폰 잠금화면에 도착할 푸시 미리보기 (관심자산 + 지표 조건 실시간 반영)
         form_at = signup_html.find('id="bellForm"')
@@ -1874,6 +1890,18 @@ def server_checks(port: int) -> None:
               and not nosms.get("phone_verified"),
               "2026-12-06 가입: 휴대폰 인증번호 확인 전 POST /api/signup → 403 verification_required",
               f"HTTP {status} · {nosms.get('code')}")
+        # v72 — 일반 로그인 목적의 문자 인증번호는 발송 전에 막는다(솔라피 비용 0원).
+        status, _, raw = http(base + "/api/auth/send-sms-otp", "POST", {"phone": phone, "purpose": "login"})
+        login_otp = json.loads(raw)
+        with db.session() as conn:
+            login_otp_row = conn.execute("SELECT id FROM auth_otp WHERE target = ?", (phone,)).fetchone()
+        check(status == 400 and login_otp.get("code") == "password_login_required"
+              and login_otp_row is None and "비밀번호" in login_otp.get("error", ""),
+              "v72 로그인: purpose=login 문자 인증번호 요청 → 400 password_login_required · 문자 미발송(OTP 행 없음)",
+              f"HTTP {status} · {login_otp.get('code')}")
+        status, _, raw = http(base + "/api/auth/send-otp", "POST", {"phone": phone, "purpose": "login"})
+        check(status == 400 and json.loads(raw).get("code") == "password_login_required",
+              "v72 로그인: /api/auth/send-otp 별칭도 같은 차단", f"HTTP {status}")
         # 번호·이메일 없이(이 기기) 가서는 안 된다 — 연락처 없는 'web' 회원이 쌓이던 경로를 닫았다.
         ghost_name = f"기기가입{stamp}"
         status, headers, raw = http(base + "/api/signup", "POST",
@@ -1952,13 +1980,27 @@ def server_checks(port: int) -> None:
         else:
             check(True, "실제 문자 발송 모드 — 인증번호 검증은 코드 미노출로 건너뜀")
 
+        # v72 — 인증은 마췄지만 비밀번호가 없으면 가입을 만들지 않는다.
+        status, _, raw = http(base + "/api/signup", "POST",
+                              {"email": email, "name": "비번없이", "phone": phone, "watchlist": ["BTC"]})
+        no_pw = json.loads(raw)
+        with db.session() as conn:
+            no_pw_user = db.get_user_by_phone(conn, phone)
+        check(status == 400 and no_pw.get("code") == "password_required" and no_pw_user is None,
+              "v72 가입: 비밀번호 없는 POST /api/signup → 400 password_required · 회원 생성 없음",
+              f"HTTP {status} · {no_pw.get('code')}")
+
         status, headers, raw = http(base + "/api/signup", "POST",
                                     {"email": email, "name": "코인덕후", "phone": phone,
-                                     "provider": "email", "watchlist": ["BTC", "ETH"], "marketing_agreed": True})
+                                     "provider": "email", "watchlist": ["BTC", "ETH"],
+                                     "password": "verify-signup-pass", "marketing_agreed": True})
         member_cookie = (headers.get("Set-Cookie") or "").split(";")[0]
         signup = json.loads(raw)
         check(status == 201 and signup.get("ok") and signup["user"]["email"] == email,
-              "이메일 인증 없이 이메일+성함+휴대폰 OTP POST /api/signup → 201", f"HTTP {status}")
+              "이메일 인증 없이 이메일+성함+휴대폰 OTP+비밀번호 POST /api/signup → 201", f"HTTP {status}")
+        status, _, raw = http(base + "/api/login", "POST", {"phone": phone, "password": "verify-signup-pass"})
+        check(status == 200 and json.loads(raw).get("ok"),
+              "v72 가입 직후 같은 비밀번호로 문자 없이 로그인 → 200", f"HTTP {status}")
         user = signup.get("user") or {}
         check(user.get("name") == "코인덕후",
               "성함/닉네임이 users.name 에 저장", str(user.get("name")))
@@ -2091,7 +2133,8 @@ def server_checks(port: int) -> None:
             check(True, "실제 문자 발송 모드 — 충돌 검증용 번호 인증은 코드 미노출로 건너뜀")
 
         status, _, raw = http(base + "/api/signup", "POST",
-                              {"email": email, "name": "중복", "phone": other_phone})
+                              {"email": email, "name": "중복", "phone": other_phone,
+                               "password": "verify-other-pass"})
         conflict = json.loads(raw)
         check(status == 409 and conflict.get("code") == "email_in_use" and "이메일" in conflict.get("error", ""),
               "다른 휴대폰 회원이 쓰는 이메일 → 409 email_in_use", f"HTTP {status}")
@@ -2143,7 +2186,8 @@ def server_checks(port: int) -> None:
 
         solo_watch = ["BTC", "삼성전자", "SK하이닉스", "TSLA", "연준·금리"]
         status, _, raw = http(base + "/api/signup", "POST",
-                              {"phone": solo_phone, "name": "휴대폰족", "watchlist": solo_watch})
+                              {"phone": solo_phone, "name": "휴대폰족", "watchlist": solo_watch,
+                               "password": "verify-solo-pass"})
         solo = json.loads(raw)
         check(status == 201 and solo.get("ok"),
               "이메일 없이(성함만) POST /api/signup → 201", f"HTTP {status}")
@@ -4442,14 +4486,15 @@ def static_checks() -> None:
     check("alert_or_schedule" in index_html and "상단 비상벨 체험" in index_html,
           "1탭 체험이 퍼널 '비상벨·일정' 단계로 기록")
     check('id="optionalBox"' in signup_html and "<details" in signup_html
-          and "이메일 · 성함 · 비밀번호" in signup_html and "나중에 설정 · 선택" in signup_html
-          and 'id="alertPanelBox"' in signup_html,
-          "가입 화면: 이메일·성함·비밀번호·지표 알림은 가입 뒤 2단계 설정에서 선택 접힘으로 유지")
+          and "이메일 · 성함" in signup_html and 'id="alertPanelBox"' in signup_html
+          and "이메일 · 성함 · 비밀번호" not in signup_html,
+          "가입 화면: 이메일·성함·지표 알림은 가입 뒤 2단계 설정에서 선택 접힘 (비밀번호는 1단계 필수)")
     check('stage("signup_phone_start"' in signup_html and 'stage("signup_otp_sent"' in signup_html,
           "가입 화면 계측: 번호 입력 시작 · 인증번호 발송 단계 전송")
-    check("password && password.length < 4" in signup_html and "password: password || undefined" in signup_html
-          and "비워 두면 인증번호로 로그인" in signup_html,
-          "가입 화면: 비밀번호는 선택(비우면 인증번호 로그인) · 빈 값은 전송하지 않음")
+    check("if (password.length < PASSWORD_MIN)" in signup_html
+          and "password: password\n    };" in signup_html
+          and "password: password || undefined" in signup_html,
+          "v72 가입 화면: 비밀번호는 필수(4자 이상 검증 후 전송) · 2단계 설정 저장은 기존 비밀번호 유지")
     utm_path = config.BASE_DIR / "utm.py"
     utm_src = utm_path.read_text(encoding="utf-8") if utm_path.exists() else ""
     check(utm_path.exists() and "def tag_url" in utm_src and "def site_link" in utm_src
@@ -4560,14 +4605,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261207v71' in index_html and 'app.js?v=20261207v71' in index_html
-          and 'track.js?v=20261207v71' in index_html
-          and 'push.js?v=20261207v71' in index_html
-          and 'style.css?v=20261207v71' in signup_html
-          and 'track.js?v=20261207v71' in signup_html
-          and 'push.js?v=20261207v71' in signup_html
-          and 'admin.css?v=20261207v71' in admin_html_cache
-          and 'app.js?v=20261207v71' in admin_html_cache,
+    check('style.css?v=20261207v72' in index_html and 'app.js?v=20261207v72' in index_html
+          and 'track.js?v=20261207v72' in index_html
+          and 'push.js?v=20261207v72' in index_html
+          and 'style.css?v=20261207v72' in signup_html
+          and 'track.js?v=20261207v72' in signup_html
+          and 'push.js?v=20261207v72' in signup_html
+          and 'admin.css?v=20261207v72' in admin_html_cache
+          and 'app.js?v=20261207v72' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v70 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,

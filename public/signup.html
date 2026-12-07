@@ -33,9 +33,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261207v71">
-<script src="assets/track.js?v=20261207v71" defer></script>
-<script src="assets/push.js?v=20261207v71" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261207v72">
+<script src="assets/track.js?v=20261207v72" defer></script>
+<script src="assets/push.js?v=20261207v72" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
 </head>
 <body class="sg-page">
@@ -90,7 +90,7 @@
                 <div class="err" id="phoneErr"></div>
               </div>
 
-              <p class="fast-note">가입하려면 아래 인증번호 6자리 확인까지 마쳐야 합니다 · 인증번호는 5분간 유효합니다.</p>
+              <p class="fast-note">가입하려면 인증번호 6자리 확인과 로그인 비밀번호 설정까지 마쳐야 합니다 · 인증번호는 5분간 유효합니다.</p>
 
               <div class="field field-code" id="smsCodeWrap" hidden>
                 <label for="smsCode">인증번호 6자리</label>
@@ -100,6 +100,17 @@
                 </div>
                 <div class="err" id="smsCodeErr"></div>
                 <div class="otp-box" id="smsDelivery" hidden></div>
+              </div>
+
+              <!-- 인증번호 확인 직후 · 로그인 비밀번호(필수) — 이후 로그인은 인증번호 없이 번호 + 비밀번호 -->
+              <div class="field field-pw" id="pwWrap" hidden>
+                <label for="password">로그인 비밀번호 <span class="req-tag">필수</span></label>
+                <div class="verify-row">
+                  <input id="password" name="password" type="password" placeholder="4자 이상" autocomplete="new-password" maxlength="72" required>
+                  <button class="btn-code" type="button" id="pwToggle" aria-pressed="false">보기</button>
+                </div>
+                <div class="err" id="passwordErr"></div>
+                <p class="safe-line">다음부터는 인증번호 없이 이 번호와 비밀번호로 로그인합니다 · 잊으면 한 번만 확인 후 재설정</p>
               </div>
 
               <div class="consent consent-line">
@@ -125,7 +136,7 @@
               <a class="btn btn-gold btn-block setup-return" id="returnToPost" href="/" hidden>보던 속보로 돌아가기 →</a>
 
               <div class="ebook-card" id="ebookCard">
-                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261207v71" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
+                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261207v72" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
                 <div>
                   <b>🎁 「실전 매매 바로 적용 매매법」 전자책 받기</b>
                   <span id="ebookState">가입이 끝났습니다. 준비된 전자책을 바로 열어 보세요.</span>
@@ -232,7 +243,7 @@
 
                 <details class="opt-box" id="optionalBox">
                   <summary>
-                    <span class="opt-box-title">이메일 · 성함 · 비밀번호 <em>선택</em></span>
+                    <span class="opt-box-title">이메일 · 성함 <em>선택</em></span>
                     <span class="opt-box-note">비워 두어도 됩니다 · 나중에 설정 가능</span>
                   </summary>
                   <div class="opt-box-body">
@@ -248,16 +259,6 @@
                       <input id="name" name="name" type="text" placeholder="홍길동 / 코인덕후" autocomplete="nickname" maxlength="40">
                       <div class="err" id="nameErr"></div>
                       <div class="hint-inline">알림 인사말과 회원 관리에 쓰입니다. 실명이 아니어도 됩니다.</div>
-                    </div>
-
-                    <div class="field">
-                      <label for="password">비밀번호 <span class="opt-tag">나중에 설정 · 선택</span></label>
-                      <div class="verify-row">
-                        <input id="password" name="password" type="password" placeholder="비워 두면 인증번호로 로그인" autocomplete="new-password" maxlength="72">
-                        <button class="btn-code" type="button" id="pwToggle" aria-pressed="false">보기</button>
-                      </div>
-                      <div class="err" id="passwordErr"></div>
-                      <div class="hint-inline">비워 두면 이 기기에서 30일 유지되고, 다른 기기에서는 인증번호로 로그인합니다. 나중에 설정할 수 있습니다.</div>
                     </div>
                   </div>
                 </details>
@@ -403,7 +404,7 @@
   <section class="sg-section sg-ebook" id="ebook">
     <div class="sg-wrap sg-ebook-inner">
       <div class="sg-ebook-art">
-        <img src="assets/ebook-cover.png?v=20261207v71" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
+        <img src="assets/ebook-cover.png?v=20261207v72" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
       </div>
       <div class="sg-ebook-copy">
         <p class="sg-eyebrow">FREE E-BOOK · 회원 전용</p>
@@ -649,12 +650,12 @@
     if (POSITION_CONTEXT) {
       if (eyebrow) eyebrow.textContent = "POSITION · 10초 인증 · FREE";
       if (title) title.textContent = "방금 진단한 포지션 핵심포인트 · 순서도, 10초 인증으로 바로 열기";
-      if (lead) lead.textContent = "휴대폰 번호와 인증번호 6자리만 확인하면 보던 진단 화면으로 바로 돌아갑니다. 이메일·비밀번호는 없습니다.";
+      if (lead) lead.textContent = "휴대폰 번호와 인증번호 6자리만 확인하면 보던 진단 화면으로 바로 돌아갑니다. 이메일은 없고, 다시 올 때 쓸 비밀번호만 정합니다.";
       document.title = "포지션 핵심포인트 · 순서도 10초 인증으로 열기 · 클레어덱스";
     } else if (DERIV_CONTEXT) {
       if (eyebrow) eyebrow.textContent = "DERIVATIVES · 10초 인증 · FREE";
       if (title) title.textContent = "지금 구간과 같은 과거 사례 · 그 뒤 7일 변동, 10초 인증으로 바로 열기";
-      if (lead) lead.textContent = "휴대폰 번호와 인증번호 6자리만 확인하면 보던 파생지표 화면으로 돌아가 과거 사례가 바로 열립니다. 이메일·비밀번호는 없습니다.";
+      if (lead) lead.textContent = "휴대폰 번호와 인증번호 6자리만 확인하면 보던 파생지표 화면으로 돌아가 과거 사례가 바로 열립니다. 이메일은 없고, 다시 올 때 쓸 비밀번호만 정합니다.";
       document.title = "파생지표 과거 사례 10초 인증으로 열기 · 클레어덱스";
     } else if (POST_CONTEXT) {
       if (eyebrow) eyebrow.textContent = "POST · 10초 인증 · FREE";
@@ -784,6 +785,8 @@
   if (REQUEST) selected.add(REQUEST.asset);
 
   const flow = { phone: "", phoneVerified: false, previewMode: false, signedUp: false, signingUp: false };
+  /* db.PASSWORD_MIN 과 같은 값 — 가입 비밀번호는 필수이고 이 길이 이상이어야 한다(v72). */
+  const PASSWORD_MIN = 4;
   /* 이메일은 인증번호 없이 형식만 확인한다 (서버 EMAIL_RE 와 같은 규칙) */
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
   const emailValue = () => ($("#email").value || "").trim().toLowerCase();
@@ -1199,7 +1202,7 @@
     const btn = $("#sendSmsBtn");
     btn.disabled = true; btn.textContent = "발송 중…";
     try {
-      const data = await apiCall("/api/auth/send-sms-otp", { phone: phone });
+      const data = await apiCall("/api/auth/send-sms-otp", { phone: phone, purpose: "signup" });
       $("#smsCodeWrap").hidden = false;
       showDelivery("#smsDelivery", data);
       setMsg("#phoneErr", data.message || "인증번호를 보냈습니다.", true);
@@ -1226,16 +1229,31 @@
       flow.phone = digits(phone); flow.phoneVerified = true;
       stopCooldown("#sendSmsBtn", "인증 완료");
       $("#phoneErr").innerHTML = '<span class="verified-pill">✓ 휴대폰 인증 완료</span>';
-      setMsg("#smsCodeErr", "휴대폰 인증이 완료되었습니다. 가입을 마무리합니다…", true);
+      /* 인증번호 칸은 접고, 바로 아래 로그인 비밀번호(필수) 단계를 펼친다 — 비밀번호를 정해야 가입이 끝난다. */
+      $("#smsCodeWrap").hidden = true;
+      setMsg("#passwordErr", "");
+      showPasswordStep();
       updateSubmitState();
-      /* 2026-12-07 v69: 인증번호 확인이 끝나면 그대로 가입을 완료한다 — 별도 버튼을 한 번 더 누르게 하지 않는다. */
-      await doSignup();
     } catch (err) {
       setMsg("#smsCodeErr", err.message);
     } finally {
       btn.disabled = false; btn.textContent = "확인";
     }
   });
+
+  /* 인증번호 확인 직후 펼치는 비밀번호 단계 — 다음부터는 인증번호 없이 번호 + 비밀번호로 로그인한다. */
+  function showPasswordStep() {
+    const wrap = $("#pwWrap");
+    if (wrap) wrap.hidden = false;
+    updateSubmitState();
+    /* 비밀번호 + 동의 한 줄 + [가입 완료]가 한 화면에 들어오도록 버튼을 기준으로 맞춘다. */
+    const btn = $("#signupBtn");
+    const target = (btn && !btn.hidden) ? btn : wrap;
+    if (target) {
+      try { target.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { /* 구형 브라우저 */ }
+    }
+    setTimeout(() => { try { $("#password").focus({ preventScroll: true }); } catch (e) { /* noop */ } }, 80);
+  }
 
   /* ------------------------------- 이메일·성함 (인증번호 없음 · 형식만 확인) */
   $("#email").addEventListener("input", () => {
@@ -1272,6 +1290,7 @@
     flow.phoneVerified = false;
     $("#phoneErr").textContent = "";
     $("#smsCodeWrap").hidden = true;
+    if ($("#pwWrap")) $("#pwWrap").hidden = true;
     const btn = $("#sendSmsBtn");
     btn.disabled = false;
     btn.textContent = btn.dataset.defaultLabel || "번호 확인";
@@ -1280,13 +1299,23 @@
 
   /* ------------------------------------------------------- 제출 준비 상태 */
   function updateSubmitState() {
-    /* 2026-12-06: 휴대폰 인증번호 확인은 가입 조건이다 — 인증 전에는 가입 버튼이 꺼져 있다. */
+    /* 2026-12-07 v72: 휴대폰 인증 + 로그인 비밀번호 둘 다 있어야 가입 완료 버튼이 열린다. */
     const btn = $("#signupBtn");
     if (!btn) return;
-    btn.disabled = !flow.phoneVerified;
-    btn.textContent = flow.phoneVerified ? "가입 완료 · 비상벨 켜기 →" : "휴대폰 인증 후 가입 완료";
+    const ready = flow.phoneVerified && passwordValue().length >= PASSWORD_MIN;
+    btn.hidden = !flow.phoneVerified;
+    btn.disabled = !ready;
+    btn.textContent = !flow.phoneVerified ? "휴대폰 인증 후 가입 완료"
+      : (passwordValue().length >= PASSWORD_MIN ? "가입 완료 · 비상벨 켜기 →" : "비밀번호를 정하면 가입 완료");
   }
   updateSubmitState();
+
+  /* 비밀번호를 고치면 가입 버튼 상태와 오류 문구를 바로 맞춘다 */
+  const passwordInput = $("#password");
+  if (passwordInput) passwordInput.addEventListener("input", () => {
+    setMsg("#passwordErr", "");
+    updateSubmitState();
+  });
 
   /* ---------------------------------------------- 이 기기 웹 푸시 (PR #35) */
   const pushApi = () => window.ClareDEXPush || null;
@@ -1517,10 +1546,10 @@
       $("#name").focus(); return;
     }
     const password = passwordValue();
-    /* 비밀번호는 선택이다 — 비워 두면 인증번호로 로그인한다. 적었다면 4자 이상만 확인. */
-    if (password && password.length < 4) {
-      if ($("#optionalBox")) $("#optionalBox").open = true;
-      setMsg("#passwordErr", "비밀번호를 적으셨다면 4자 이상으로 정해 주세요. 비워 두면 인증번호로 로그인합니다.");
+    /* 2026-12-07 v72: 비밀번호는 필수다 — 다음 로그인은 인증번호 없이 번호 + 비밀번호뿐이다. */
+    if (password.length < PASSWORD_MIN) {
+      showPasswordStep();
+      setMsg("#passwordErr", `로그인에 쓸 비밀번호를 ${PASSWORD_MIN}자 이상으로 정해 주세요.`);
       $("#password").focus(); return;
     }
     const payload = {
@@ -1530,7 +1559,7 @@
       watchlist: Array.from(selected),
       marketing_agreed: $("#marketing").checked,
       provider: email ? "email" : "phone",
-      password: password || undefined
+      password: password
     };
     if (alertRule) {
       payload.alert_rule = {
@@ -1572,6 +1601,10 @@
       } else if (d.code === "email_in_use") {
         setMsg("#emailErr", err.message);
         if ($("#optionalBox")) $("#optionalBox").open = true;
+      } else if (d.code === "password_required") {
+        showPasswordStep();
+        setMsg("#passwordErr", err.message);
+        $("#password").focus();
       } else if (d.code === "verification_required") {
         flow.phoneVerified = !!d.phone_verified;
         setMsg("#phoneErr", d.phone_verified ? "" : err.message);
@@ -1617,9 +1650,9 @@
       setMsg("#nameErr", "성함 또는 닉네임은 40자 이내로 입력해 주세요.");
       $("#name").focus(); return;
     }
-    if (password && password.length < 4) {
+    if (password && password.length < PASSWORD_MIN) {
       if ($("#optionalBox")) $("#optionalBox").open = true;
-      setMsg("#passwordErr", "비밀번호를 적으셨다면 4자 이상으로 정해 주세요. 비워 두면 인증번호로 로그인합니다.");
+      setMsg("#passwordErr", `비밀번호를 바꾸시려면 ${PASSWORD_MIN}자 이상으로 정해 주세요.`);
       $("#password").focus(); return;
     }
     const payload = {
