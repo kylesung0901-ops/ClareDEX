@@ -39,7 +39,7 @@ class StoryLandingMarkupTest(unittest.TestCase):
         setup_at = self.html.find('id="stepSetup"')
         self.assertTrue(0 < phone_at < code_at < setup_at, "번호 → 인증번호 → 2단계 설정 순서")
         for needle in ('id="sendSmsBtn"', 'id="verifySmsBtn"', 'id="marketing"', 'id="requestNote"',
-                       "가입하려면 아래 인증번호 6자리 확인까지 마쳐야 합니다"):
+                       "가입하려면 인증번호 6자리 확인과 로그인 비밀번호 설정까지 마쳐야 합니다"):
             self.assertIn(needle, self.html, needle)
 
     def test_phone_mockup_is_marked_as_example(self) -> None:
@@ -101,9 +101,10 @@ class StoryLandingMarkupTest(unittest.TestCase):
             self.assertIn(line, self.html, line[:20])
         self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
 
-    def test_assets_bumped_to_v71(self) -> None:
-        self.assertIn("style.css?v=20261207v71", self.html)
-        self.assertIn("track.js?v=20261207v71", self.html)
+    def test_assets_bumped_to_v72(self) -> None:
+        self.assertIn("style.css?v=20261207v72", self.html)
+        self.assertIn("track.js?v=20261207v72", self.html)
+        self.assertNotIn("20261207v71", self.html)
         self.assertNotIn("20261207v70", self.html)
 
     def test_display_copy_has_no_banned_words(self) -> None:
@@ -131,7 +132,7 @@ class EbookLeadMagnetTest(unittest.TestCase):
         self.assertGreater(cover.stat().st_size, 50_000, "표지 이미지가 너무 작습니다(저해상도 의심)")
         head = cover.read_bytes()[:8]
         self.assertEqual(head, b"\x89PNG\r\n\x1a\n")
-        self.assertIn('ebook-cover.png?v=20261207v71', self.html)
+        self.assertIn('ebook-cover.png?v=20261207v72', self.html)
 
     def test_ebook_story_section(self) -> None:
         self.assertIn('id="ebook"', self.html)

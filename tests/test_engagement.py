@@ -426,10 +426,15 @@ class EngagementApiTest(unittest.TestCase):
         status, data = _http(self.base + "/api/login", "POST", {"phone": phone, "password": "   "})
         self.assertEqual(status, 400)
 
-    def test_signup_without_password_still_completes(self) -> None:
-        """비밀번호는 선택(PR #34) — 비워도 휴대폰 인증만으로 가입되고 30일 세션이 발급된다."""
+    def test_signup_without_password_is_rejected(self) -> None:
+        """2026-12-07 v72 — 비밀번호는 필수: 비우면 가입이 만들어지지 않는다(로그인은 번호+비밀번호)."""
         phone = "010-5555-0002"
-        status, sms = _http(self.base + "/api/auth/send-sms-otp", "POST", {"phone": phone})
+        with db.session() as conn:
+            conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
+            conn.execute("DELETE FROM phone_auth_state WHERE phone = ?", (phone,))
+            conn.execute("DELETE FROM auth_otp WHERE target = ?", (phone,))
+            conn.commit()
+        status, sms = _http(self.base + "/api/auth/send-sms-otp", "POST", {"phone": phone, "purpose": "signup"})
         self.assertEqual(status, 200)
         code = sms.get("preview_code")
         if not code:
@@ -437,13 +442,11 @@ class EngagementApiTest(unittest.TestCase):
         _http(self.base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
         status, data = _http(self.base + "/api/signup", "POST",
                              {"phone": phone, "name": "비번없는회원", "password": "", "watchlist": ["BTC"]})
-        self.assertEqual(status, 201, data)
-        self.assertEqual(data["session"]["days"], 30)
-        self.assertEqual(data["member"]["assets"], ["BTC"])
-        # 비밀번호를 정하지 않았으므로 번호+비밀번호 로그인은 거절되고, 문자 인증으로만 들어간다
+        self.assertEqual(status, 400, data)
+        self.assertEqual(data.get("code"), "password_required")
+        # 비어 있는 비밀번호로는 로그인도 되지 않는다(회원도 만들어지지 않았다).
         status, data = _http(self.base + "/api/login", "POST", {"phone": phone, "password": "anything"})
-        self.assertEqual(status, 409)
-        self.assertEqual(data.get("code"), "password_not_set")
+        self.assertEqual(status, 404, data)
 
     def test_comment_and_nested_reply(self) -> None:
         url = f"{self.base}/api/posts/{self.post_id}/comments"

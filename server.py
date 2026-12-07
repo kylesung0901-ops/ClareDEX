@@ -20,12 +20,12 @@ public/ 정적 파일 + JSON API.
   GET  /api/auth/channels    본인인증 발송 채널 상태 (SMTP/Resend/SMS 설정 여부·샌드박스 여부)
   POST /api/auth/send-email-otp   {email}            이메일 인증번호 발송 (가입은 이 API 없이 진행)
   POST /api/auth/verify-email-otp {email, code}      이메일 인증번호 확인
-  POST /api/auth/send-sms-otp     {phone, email?}    휴대폰 인증번호 발송 (이메일 없이도 가능)
+  POST /api/auth/send-sms-otp     {phone, purpose:'signup'|'reset'}  휴대폰 인증번호 발송 (purpose=login 은 차단 · 비밀번호 로그인 안내)
   POST /api/auth/verify-sms-otp   {phone, code, email?}  휴대폰 인증번호 확인
   GET  /api/push/public-key  웹 푸시 VAPID 공개키 (Service Worker + PushManager)
   POST /api/push/subscribe   {endpoint, keys:{p256dh, auth}}  이 기기 푸시 구독 저장 · 로그인 번호 연결
   POST /api/push/test        {endpoint?}  이 기기로 테스트 푸시 1건 즉시 발송
-  POST /api/signup           {phone, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (휴대폰 인증 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
+  POST /api/signup           {phone, password, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (휴대폰 인증 + 비밀번호 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
   POST /api/leads            {kind:'pro_waitlist'|'inquiry', phone?, contact?, interest?, ...}  Pro 대기 · 1:1 문의 저장 (공개 · IP당 10분 5건)
   POST /api/watchlist        {email|phone, watchlist}
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
@@ -117,6 +117,9 @@ import telegram_alerts  # noqa: E402
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 PROVIDERS = {"email", "phone", "web", "kakao", "google", "naver"}
+# 문자(SMS) 인증번호를 보낼 수 있는 목적 — 가입과 비밀번호 재설정뿐이다(v72).
+#   일반 로그인은 번호 + 비밀번호라 문자를 쓰지 않는다(솔라피 비용 0원).
+OTP_PURPOSES = {"signup", "reset"}
 # 실시간 시세 캐시 — 화면이 3초 주기로 부르므로 2.5초만 묶는다(PR #51).
 # 오래된 20초 캐시는 화면 숫자가 멈춰 보이게 했다.
 TICKER_TTL = 2.5
@@ -3558,16 +3561,36 @@ class Handler(BaseHTTPRequestHandler):
         return data if isinstance(data, dict) else None
 
     def _handle_auth_otp(self, route: str, body: dict) -> None:
-        """이메일·휴대폰 인증번호 발송/확인. 발송 채널이 없으면 숨기지 않고 그대로 알린다."""
+        """이메일·휴대폰 인증번호 발송/확인. 발송 채널이 없으면 숨기지 않고 그대로 알린다.
+
+        2026-12-07 v72 — 문자(SMS) 인증번호는 **가입(signup)** 과 **비밀번호 재설정(reset)** 에서만
+        보낸다. 일반 로그인은 번호 + 비밀번호라 문자를 보내지 않으므로, purpose="login" 요청은
+        솔라피 발송 전에 막고 비밀번호 로그인을 안내한다(문자 비용 0원).
+        """
         email = authflow.normalize_email(body.get("email"))
         phone = body.get("phone")
         code = body.get("code")
+        if route in ("/api/auth/send-sms-otp", "/api/auth/send-otp"):
+            purpose = str(body.get("purpose") or "signup").strip().lower()
+            if purpose not in OTP_PURPOSES:
+                if purpose == "login":
+                    self._send_json({
+                        "ok": False, "code": "password_login_required",
+                        "error": "로그인은 가입할 때 정한 휴대폰 번호 + 비밀번호로 합니다. 인증번호는 가입과 비밀번호 재설정에만 보냅니다.",
+                        "login_url": "/?login=1", "reset_url": "/?reset=1",
+                    }, 400)
+                    return
+                self._send_json({"ok": False, "code": "invalid_purpose",
+                                 "error": "인증번호는 가입(signup)과 비밀번호 재설정(reset)에만 보낼 수 있습니다."}, 400)
+                return
         if route == "/api/auth/send-email-otp":
             result = authflow.issue(authflow.CHANNEL_EMAIL, email)
         elif route == "/api/auth/verify-email-otp":
             result = authflow.verify(authflow.CHANNEL_EMAIL, email, code)
-        elif route == "/api/auth/send-sms-otp":
+        elif route in ("/api/auth/send-sms-otp", "/api/auth/send-otp"):
             result = authflow.issue(authflow.CHANNEL_SMS, phone, email=email)
+            if result.get("ok"):
+                result["purpose"] = str(body.get("purpose") or "signup").strip().lower()
         else:
             result = authflow.verify(authflow.CHANNEL_SMS, phone, code, email=email)
 
@@ -5313,7 +5336,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if route in ("/api/auth/send-email-otp", "/api/auth/verify-email-otp",
-                     "/api/auth/send-sms-otp", "/api/auth/verify-sms-otp"):
+                     "/api/auth/send-sms-otp", "/api/auth/send-otp", "/api/auth/verify-sms-otp"):
             self._handle_auth_otp(route, body)
             return
 
@@ -5351,7 +5374,8 @@ class Handler(BaseHTTPRequestHandler):
             # 동의 여부를 보내지 않은 요청(관심자산만 수정 등)은 기존 동의 이력을 지우지 않는다.
             raw_marketing = body.get("marketing_agreed")
             marketing_agreed = None if raw_marketing is None else bool(raw_marketing)
-            # 재방문 로그인용 비밀번호(선택이지만, 보내면 4자 이상 · 해시로만 저장)
+            # 재방문 로그인용 비밀번호 — 2026-12-07 v72부터 **필수**다(로그인은 번호 + 비밀번호 전용).
+            #   비밀번호는 해시로만 저장하고, 이미 비밀번호가 있는 회원의 설정 저장 요청은 다시 받지 않는다.
             raw_password = body.get("password")
             password = str(raw_password).strip() if raw_password is not None else ""
             if password and not (db.PASSWORD_MIN <= len(password) <= db.PASSWORD_MAX):
@@ -5408,6 +5432,17 @@ class Handler(BaseHTTPRequestHandler):
                     "email_verified": bool(email_ok),
                     "phone_verified": False,
                 }, 403)
+                return
+            # 2026-12-07 v72: 비밀번호 없는 회원을 만들지 않는다 — 이후 로그인은 번호 + 비밀번호뿐이다.
+            #   단, 이미 비밀번호를 정한 회원의 2단계 설정 저장(관심자산·알림)은 비밀번호를 다시 받지 않는다.
+            if not password and not db.user_has_password(phone_user):
+                self._send_json({
+                    "ok": False,
+                    "code": "password_required",
+                    "error": (f"로그인에 쓸 비밀번호를 {db.PASSWORD_MIN}자 이상으로 정해 주세요. "
+                              "앞으로는 인증번호 없이 번호와 비밀번호로 로그인합니다."),
+                    "password_min": db.PASSWORD_MIN,
+                }, 400)
                 return
             # 이메일은 OTP 없이 받는다. 이미 다른 회원이 쓰는 이메일·휴대폰이면
             # 남의 계정을 덮어쓰지 않고 409 로 돌려준다.

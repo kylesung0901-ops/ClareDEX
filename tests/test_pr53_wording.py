@@ -163,7 +163,7 @@ class AlertsApiWordingTest(unittest.TestCase):
         status, _ = self._req("/api/auth/verify-sms-otp", "POST", {"phone": self.phone, "code": code})
         self.assertEqual(status, 200)
         payload = json.dumps({
-            "phone": self.phone, "name": "문구회원", "watchlist": ["BTC"],
+            "phone": self.phone, "name": "문구회원", "watchlist": ["BTC"], "password": "wording-pass-53",
             "alert_rule": {"metric": "kimp_pct", "operator": ">=", "threshold": 3.0,
                            "label": "김프 +3.0% 이상"},
         }).encode("utf-8")

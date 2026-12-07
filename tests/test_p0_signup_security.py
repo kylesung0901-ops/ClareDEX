@@ -192,7 +192,8 @@ class SignupWithoutPhoneHttpTest(unittest.TestCase):
         status, _, raw = _request(self.base + "/api/auth/verify-sms-otp", "POST",
                                   {"phone": phone, "code": code})
         self.assertEqual(status, 200, raw)
-        status, data, cookie = self._signup({"phone": phone, "name": "인증회원", "watchlist": ["ETH"]})
+        status, data, cookie = self._signup({"phone": phone, "name": "인증회원", "watchlist": ["ETH"],
+                                            "password": "p0-pass-1043"})
         self.assertEqual(status, 201, data)
         self.assertTrue(cookie.startswith("claredex_member_session="), cookie)
         user = data.get("user") or {}
@@ -231,7 +232,8 @@ class SignupWithoutPhoneHttpTest(unittest.TestCase):
         code = sms_data.get("preview_code")
         if code:
             _request(self.base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
-        status, data, cookie = self._signup({"phone": phone, "watchlist": ["BTC"]})
+        status, data, cookie = self._signup({"phone": phone, "watchlist": ["BTC"],
+                                            "password": "p0-pass-2031"})
         self.assertEqual(status, 201, data)
         self.assertTrue(cookie)
 
@@ -505,7 +507,7 @@ class SignupPagePhoneOtpContractTest(unittest.TestCase):
         self.assertNotIn('id="phoneOptBox"', self.html)
 
     def test_otp_flow_visible_from_start(self) -> None:
-        self.assertIn("가입하려면 아래 인증번호 6자리 확인까지 마쳐야 합니다", self.html)
+        self.assertIn("가입하려면 인증번호 6자리 확인과 로그인 비밀번호 설정까지 마쳐야 합니다", self.html)
         self.assertIn('id="sendSmsBtn"', self.html)
         self.assertIn('id="verifySmsBtn"', self.html)
         self.assertIn("인증번호 6자리", self.html)
@@ -514,7 +516,7 @@ class SignupPagePhoneOtpContractTest(unittest.TestCase):
         for bad in ("지금 건너뛰어도 가입됩니다", "번호 없이 시작", "번호 없이 가입",
                     "휴대폰 번호는 선택입니다", "인증은 SMS 알림 켤 때"):
             self.assertNotIn(bad, self.html, bad)
-        self.assertIn("btn.disabled = !flow.phoneVerified", self.html)
+        self.assertIn("btn.disabled = !ready", self.html)
         self.assertIn("휴대폰 인증을 먼저 완료해 주세요", self.html)
         self.assertIn('provider: email ? "email" : "phone"', self.html)
 
