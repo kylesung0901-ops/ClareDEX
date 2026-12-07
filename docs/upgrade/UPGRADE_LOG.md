@@ -5,6 +5,75 @@
 
 ---
 
+## 가입 페이지 스토리텔링 랜딩 · 전자책 리드 마그넷 · 2026-12-07 KST — PR [#86](https://github.com/kylesung0901-ops/ClareDEX/pull/86)
+
+### 0. 배경 — 첫 화면은 줄였는데, 번호를 넣을 이유가 없었다
+v69로 첫 화면을 '번호 + 인증번호'만 남겼지만 퍼널은 여전히 번호 입력 전에 끊겼다(7세션 중 7세션).
+번호를 넣을 **이유(미끼)** 와, 넣기 전에 읽을 **이야기**가 없었던 것이 원인으로 판단.
+미스터마켓 구조(결핍 훅 → 폰 목업 → 3단 스토리텔링 → Q&A → 반론 FAQ → 최종 CTA)를 빌리되,
+클레어덱스의 실제 무기로 채우고, 사용자가 지시한 **전자책 리드 마그넷**을 붙였다.
+
+### 1. 첫 화면 (0스크롤 계약 유지)
+| 요소 | 내용 |
+|---|---|
+| 배경 | 네이비·차콜 + 골드. PC는 `min-height: calc(100vh - 64px)`로 첫 화면 전체가 다크 |
+| 뱃지 | `원문 공시·포지션 진단 · 무료` |
+| 헤드라인 | `내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요?` (모바일 2줄 / PC 3줄) |
+| 혜택 칩 | `🎁 가입 즉시 무료 제공 · 「실전 매매 바로 적용 매매법」 전자책` |
+| 폼 | `#phone` + `#sendSmsBtn(인증번호 받기)` + 6자리 OTP(발송 후 펼침) + `광고 전화 0건 · 인증 후 10초 만에 바로 열립니다` + 마케팅 동의(선택) 1줄 |
+| 목업 | 잠금화면 3건: DART 공급계약 3초 결론 / 과거 사례 1일·3일 / 내 포지션 4단계 순서도 · `[예시]` 각주 |
+
+실측(Playwright): 모바일 390×844에서 인증번호 버튼 하단 **523px**, PC 1440×900에서 **615px**, scrollY 0.
+
+### 2. 3단 스토리텔링 + 문의 + 최종 CTA
+1. **클레어덱스만의 4가지**(원문 3초 결론 / 같은 유형 과거 사례 3건 / 내 포지션 핵심포인트·순서도 / 잠든 사이 S등급 푸시) + `기사 뒤지는 시간은 줄고, 판단할 근거만 남습니다`
+2. **전자책 섹션**(아래 3절)
+3. **3문 3답** — 기습 공시 → 3초 결론 푸시 / 공포탐욕·김프 극단 → 과거 7일 통계 / FOMC·CPI 새벽 → 잠금화면 3줄
+4. **FAQ 3개**(유료 전환·광고 전화 반론 포함) → **문의 블록** → **최종 CTA** `뒤늦게 기사 보던 습관, 오늘 끝내세요` + `지금 내 번호로 10초 만에 열기 ↑`
+
+- 문의는 새 API를 만들지 않고 기존 `POST /api/leads`(`kind:"inquiry"`, `contact`, `interest`, `note`)에 그대로 접수한다.
+  실측: 201 + `문의를 접수했습니다. 영업일 기준 하루 안에 답변드립니다.`
+- 최종 CTA는 이동 없이 `#phone` 으로 스크롤 + 포커스(실측 scrollY 0 · activeElement `phone`).
+
+### 3. 전자책 리드 마그넷 — 「실전 매매 바로 적용 매매법」
+| 자리 | 구현 |
+|---|---|
+| 표지 | HTML/CSS로 3D 북(책등·종이 두께·골드 프레임·무료 씰)을 그려 **1200×1644 PNG**(투명 배경)로 렌더 → `public/assets/ebook-cover.png` |
+| 히어로 | 번호 입력 카드 바로 위 혜택 칩(`🎁 가입 즉시 무료 제공`) |
+| 스토리 | 왼쪽 표지 / 오른쪽 1~3장 구성 소개 + `가입 완료 즉시 열람 가능` + `전자책 받으러 10초 인증 →` |
+| 가입 완료(2단계) | 상단 `🎁 「실전 매매 바로 적용 매매법」 전자책 받기` 카드 + `전자책 열기` |
+| 배포 파일 | `/ebook.pdf` HEAD 확인 → 있으면 새 창으로 열고, 없으면 `전자책 파일을 준비하고 있습니다` 안내(404 화면 없음). **`public/ebook.pdf` 를 올리면 코드 수정 없이 켜진다** |
+
+- 문구는 `특정 종목 추천이나 수익을 약속하는 자료가 아니라, 공식 원문과 지표를 읽는 기준을 정리한 참고 자료입니다` 로 사실 범위만 적었다.
+  금지어(`수익 보장`·`매수/매도 추천`·`AI 투자 비서`·`카톡으로 매일 발송`·`타점`) 0건.
+
+### 4. 유지한 계약
+- `tests/test_signup_above_fold_v69.py` 3건 통과(0스크롤 boundingBox · 포지션 진입 카피 · 폼 순서)
+- `from=position` / `from=derivatives` / `from=post` 헤드라인 전환 + `next` 복귀, OTP 서버 검증(400/403), 2단계 온보딩, 마케팅 동의 선택, 3종 고지
+- 바뀐 문구 1건: 안심 한 줄 `광고 전화·스팸 없음` → `광고 전화 0건`(v71 승인 문구). 그에 맞춰 `tests/test_web_push.py`·`verify.py` 의 낡은 문자열 단언을 새 문구로 갱신.
+
+### 5. 버전·검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest tests -q` | **852 passed, 16 subtests** (신규 `tests/test_v71_signup_landing.py` 18건) |
+| `python3 verify.py` | **781/781** (v71에서 '광고 전화 0건'·`auth-shell` 단언 3건을 새 구조에 맞게 갱신) |
+| 컴플라이언스 | `position_diag.check_display_copy(signup.html)` → `[]` |
+| 실측 | 390×844 · 1440×900 가로 넘침 0, JS 오류 0, 문의 201, 전자책 카드 노출 |
+| 에셋 버전 | `?v=20261207v71` (HTML 6종 + verify.py + 기존 테스트 5종 상수) |
+
+### 6. 실측 화면 (`downloads/claredex-v71/`)
+`signup-hero-pc.png` · `signup-hero-mobile.png` · `signup-story-mobile.png` · `signup-story-pc.png` ·
+`signup-ebook-pc.png` · `signup-ebook-mobile.png` · `signup-step2-ebook-mobile.png` ·
+`signup-step2-ebook-card.png` · `signup-inquiry-mobile.png`
+
+### 7. 머지·배포
+- PR [#86](https://github.com/kylesung0901-ops/ClareDEX/pull/86) → `live-prod-snapshot` 머지.
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: `/signup.html` 에셋 `?v=20261207v71` · 다크 히어로 + `🎁 가입 즉시 무료 제공` 칩 · 스크롤 아래 전자책 섹션 · FAQ 아래 문의 블록.
+- 남은 일: 실제 배포할 전자책 PDF를 `public/ebook.pdf` 로 올리면 2단계 `전자책 열기`가 바로 동작한다.
+
+---
+
 ## 잠금 보상 2종 — 파생지표·개별 글 실제 과거 사례 · 2026-12-07 KST — PR [#85](https://github.com/kylesung0901-ops/ClareDEX/pull/85)
 
 ### 0. 배경 — 소셜 유입에는 '지금 열리는 한 가지'가 없었다
