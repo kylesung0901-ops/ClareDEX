@@ -407,13 +407,16 @@ class UiContractTest(unittest.TestCase):
 
     def test_cta_points_to_phone_otp_signup(self) -> None:
         self.assertIn("휴대폰 인증(10초)으로 핵심포인트 · 순서도 열기", self.html)
-        self.assertIn('href="signup.html?cta_id=position_unlock"', self.html)
+        # v69: 포지션 맥락을 가입 화면이 이어받도록 from=position 을 함께 넘긴다
+        self.assertIn('href="signup.html?from=position&amp;cta_id=position_unlock"', self.html)
+        self.assertIn('"signup.html?from=position&next=" + encodeURIComponent("/?diag=" + state.token)',
+                      self.js)
         self.assertIn("renderCheckpoints(result.checkpoints, false, result.flowchart, spot)", self.js)
         self.assertIn("renderFlowchart(flowchart)", self.js)
 
     def test_asset_version_is_v68(self) -> None:
-        self.assertIn("position.js?v=20261207v68", self.html)
-        self.assertIn("style.css?v=20261207v68", self.html)
+        self.assertIn("position.js?v=20261207v69", self.html)
+        self.assertIn("style.css?v=20261207v69", self.html)
 
     def test_diagnosis_counter_is_real_not_simulated(self) -> None:
         """누적 진단 인원은 서버 DB 집계만, 10건 이상일 때만 보여 준다 — 무작위 수치 없음."""

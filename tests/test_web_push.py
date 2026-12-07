@@ -372,11 +372,10 @@ class PushCopyTest(unittest.TestCase):
         self.assertIn("클레어덱스 <span>실시간 푸시</span>", self.index)
         self.assertIn("잠금화면 푸시", self.index)
         self.assertIn("푸시로", self.index)
-        self.assertIn("내 알림 계정 연동", self.signup)
-        self.assertIn("(1인 1계정 본인 확인)", self.signup)
-        self.assertIn("브라우저·기기를 바꿔도 내 관심종목과 푸시 알림 설정이 사라지지 않게 번호로 1회 연동합니다.",
-                      self.signup)
-        self.assertIn("(광고·스팸 발송 없음)", self.signup)
+        # v69: 가입 첫 화면은 '휴대폰 번호 + 인증번호 받기'만 — 안심 한 줄을 번호 입력란 바로 아래에 둔다
+        self.assertIn('<label for="phone">휴대폰 번호</label>', self.signup)
+        self.assertIn("광고 전화·스팸 없음 · 인증 후 10초 만에 바로 열립니다", self.signup)
+        self.assertIn("인증번호 받기", self.signup)
         for html in (self.index, self.signup):
             self.assertIn("🔔 이 기기 푸시 알림 켜기", html)
 

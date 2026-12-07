@@ -990,10 +990,10 @@ def server_checks(port: int) -> None:
 
         status, headers, raw = http(base + "/signup.html")
         signup_html = raw.decode("utf-8", "replace")
-        check(status == 200 and "내 알림 계정 연동" in signup_html
-              and "(1인 1계정 본인 확인)" in signup_html
+        check(status == 200 and '<label for="phone">휴대폰 번호</label>' in signup_html
+              and "인증번호 받기" in signup_html
               and "id=\"smsCode\"" in signup_html and "인증번호 6자리" in signup_html,
-              "GET /signup.html → 200 · 내 알림 계정 연동 + 인증번호 6자리 한 단계", f"HTTP {status}")
+              "GET /signup.html → 200 · 휴대폰 번호 + 인증번호 받기 + 인증번호 6자리 한 단계", f"HTTP {status}")
         # 고지 박스는 화면에서 제거됨(PR #47). '준비 중'은 소셜 로그인 버튼에만 남아 있으면 안 된다.
         signup_wo_notice = signup_html
         check("data-social" not in signup_html and "준비 중" not in signup_wo_notice
@@ -1011,37 +1011,37 @@ def server_checks(port: int) -> None:
         m_email = re.search(r'<input[^>]*id="email"[^>]*>', signup_html)
         m_name = re.search(r'<input[^>]*id="name"[^>]*>', signup_html)
         form_pos = signup_html.find('id="bellForm"')
-        submit_pos = signup_html.find('id="signupBtn"')
-        check(m_email is not None and m_name is not None and 0 < form_pos < submit_pos
-              and form_pos < m_email.start() < submit_pos and form_pos < m_name.start() < submit_pos
+        setup_pos = signup_html.find('id="stepSetup"')
+        phone_pos = signup_html.find('id="phone"')
+        check(m_email is not None and m_name is not None and 0 < form_pos < phone_pos < setup_pos
+              and form_pos < m_email.start() and form_pos < m_name.start()
               and "hidden" not in m_email.group(0) and "hidden" not in m_name.group(0)
               and "인증번호는 보내지 않습니다" in signup_html
               and "you@gmail.com" in m_email.group(0),
-              "이메일·성함/닉네임 입력란이 가입 폼에 바로 노출 (접힘·숨김 없음 · 이메일 형식 안내)")
+              "이메일·성함/닉네임 입력란: 가입 완료 뒤 2단계 설정 폼 안에 숨김 없이 노출"
+              " (첫 화면은 번호·인증번호만 · 이메일 형식 안내)")
         check("EMAIL_RE" in signup_html and "이메일 형식이 올바르지 않습니다" in signup_html
               and "email: email || undefined" in signup_html
               and "name: name || undefined" in signup_html,
               "가입 화면: 이메일 실시간 형식 검증 + 이메일·성함을 /api/signup 으로 전송")
-        check("가입 전 미리 보는 내 종목 3초 브리핑" in signup_html
+        check("고른 자산의 3초 브리핑" in signup_html
               and "/api/posts?limit=60" in signup_html and "/api/calendar" in signup_html,
-              "1단계: 관심자산 선택 → 최근 공시 · S등급 일정 즉시 미리보기 연동")
+              "2단계: 관심자산 선택 → 최근 공시 · S등급 일정 즉시 미리보기 연동")
         check("잠든 사이 내 종목 S등급 기습 공시" in signup_html and "3초 결론" in signup_html
               and "리딩방" not in signup_html and "광고 전화 0건" not in signup_html
               and "trust-badges" not in signup_html,
               "2단계: 야간 기습 공시 비상벨 카피 (스팸 보증 배지 제거)")
 
         # --- 2단계 카피: 방어적 변명 제거 → '받는 곳' 중심
-        check("<label for=\"phone\">내 알림 계정 연동" in signup_html
-              and "(1인 1계정 본인 확인)" in signup_html
-              and "브라우저·기기를 바꿔도 내 관심종목과 푸시 알림 설정이 사라지지 않게 번호로 1회 연동합니다." in signup_html
-              and "(광고·스팸 발송 없음)" in signup_html
-              and 'data-default-label="번호 확인"' in signup_html
-              and ">번호 확인</button>" in signup_html
+        check("<label for=\"phone\">휴대폰 번호</label>" in signup_html
+              and "광고 전화·스팸 없음 · 인증 후 10초 만에 바로 열립니다" in signup_html
+              and 'data-default-label="인증번호 받기"' in signup_html
+              and ">인증번호 받기</button>" in signup_html
               and "가입 완료 · 비상벨 켜기" in signup_html
               and "휴대폰 인증을 마치면 비상벨이 켜집니다" not in signup_html
               and "광고 전화나 제3자 판매에는 쓰지 않습니다" not in signup_html
               and "앱 설치 없이 웹 푸시로 받으며, 원할 때 언제든 바로 끌 수 있습니다." in signup_html,
-              "2단계 카피: 비상벨 받을 번호 · 번호 확인 · 가입 완료·비상벨 켜기 (방어적 문구 제거)")
+              "첫 화면 카피: 휴대폰 번호 · 인증번호 받기 · 안심 한 줄 (버튼명이 발송임을 분명히)")
         check("커뮤니티·뉴스가 돌기 전, 내가 정한 기준선만 조용히 짚어드립니다." in signup_html
               and "잠든 사이 내 종목" in signup_html,
               "STEP 2 서브카피: 잠든 사이 · 커뮤니티·뉴스가 돌기 전 기준선")
@@ -1055,7 +1055,7 @@ def server_checks(port: int) -> None:
               and "번호 없이 시작" not in signup_html and "번호 없이 가입" not in signup_html
               and "휴대폰 번호는 선택입니다" not in signup_html
               and "가입하려면 아래 인증번호 6자리 확인까지 마쳐야 합니다" in signup_html,
-              "가입 화면: 휴대폰 번호 입력·[번호 확인]이 접힘 없이 펼쳐진 필수 입력 (우회 문구 없음)")
+              "가입 화면: 휴대폰 번호 입력·[인증번호 받기]가 접힘 없이 펼쳐진 필수 입력 (우회 문구 없음)")
         check("btn.disabled = !flow.phoneVerified" in signup_html
               and "휴대폰 인증을 먼저 완료해 주세요" in signup_html
               and "phone: phone," in signup_html
@@ -1067,9 +1067,10 @@ def server_checks(port: int) -> None:
         form_at = signup_html.find('id="bellForm"')
         preview_at = signup_html.find('id="smsPreview"')
         phone_at = signup_html.find('id="phone"')
-        check(0 < form_at < preview_at < phone_at,
-              "푸시 미리보기 카드가 번호 입력란 바로 위 (가입 폼 안)",
-              f"form={form_at} preview={preview_at} phone={phone_at}")
+        setup_at = signup_html.find('id="stepSetup"')
+        check(0 < form_at < phone_at < setup_at < preview_at,
+              "첫 화면은 번호 입력이 먼저 · 푸시 미리보기는 가입 완료 뒤 2단계 설정 안",
+              f"form={form_at} phone={phone_at} setup={setup_at} preview={preview_at}")
         check("🔔 잠금화면 푸시 미리보기" in signup_html and "방금 전" in signup_html
               and "클레어덱스 <span>실시간 푸시</span>" in signup_html
               and "앱 설치도, 텔레그램 무음에 묻힐 걱정도 없이" in signup_html,
@@ -4442,7 +4443,7 @@ def static_checks() -> None:
     check('id="optionalBox"' in signup_html and "<details" in signup_html
           and "이메일 · 성함 · 비밀번호" in signup_html and "나중에 설정 · 선택" in signup_html
           and 'id="alertPanelBox"' in signup_html,
-          "가입 화면: 이메일·성함·비밀번호를 선택 접힘으로 내려 3탭(자산·번호·인증번호) 유지")
+          "가입 화면: 이메일·성함·비밀번호·지표 알림은 가입 뒤 2단계 설정에서 선택 접힘으로 유지")
     check('stage("signup_phone_start"' in signup_html and 'stage("signup_otp_sent"' in signup_html,
           "가입 화면 계측: 번호 입력 시작 · 인증번호 발송 단계 전송")
     check("password && password.length < 4" in signup_html and "password: password || undefined" in signup_html
@@ -4558,14 +4559,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261207v68' in index_html and 'app.js?v=20261207v68' in index_html
-          and 'track.js?v=20261207v68' in index_html
-          and 'push.js?v=20261207v68' in index_html
-          and 'style.css?v=20261207v68' in signup_html
-          and 'track.js?v=20261207v68' in signup_html
-          and 'push.js?v=20261207v68' in signup_html
-          and 'admin.css?v=20261207v68' in admin_html_cache
-          and 'app.js?v=20261207v68' in admin_html_cache,
+    check('style.css?v=20261207v69' in index_html and 'app.js?v=20261207v69' in index_html
+          and 'track.js?v=20261207v69' in index_html
+          and 'push.js?v=20261207v69' in index_html
+          and 'style.css?v=20261207v69' in signup_html
+          and 'track.js?v=20261207v69' in signup_html
+          and 'push.js?v=20261207v69' in signup_html
+          and 'admin.css?v=20261207v69' in admin_html_cache
+          and 'app.js?v=20261207v69' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v61 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -4963,8 +4964,8 @@ def position_checks(port: int) -> None:
         check('id="posLockedBody"' in html and html.count('<div class="pos-blur-node') >= 4
               and "관점 확인 순서도 — 4단계" in html
               and "휴대폰 인증(10초)으로 핵심포인트 · 순서도 열기" in html
-              and "signup.html?cta_id=position_unlock" in html,
-              "포지션 진단: 긴 모자이크 + 순서도 미리보기 + 휴대폰 OTP 가입 CTA")
+              and "signup.html?from=position&amp;cta_id=position_unlock" in html,
+              "포지션 진단: 긴 모자이크 + 순서도 미리보기 + 휴대폰 OTP 가입 CTA(from=position 으로 맥락 연결)")
         status, _, raw = http(base + "/api/position/today")
         info = json.loads(raw)
         total_now = int(info.get("total") or 0)

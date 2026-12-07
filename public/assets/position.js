@@ -686,7 +686,7 @@
 
     var unlock = $("#posUnlockCta");
     if (unlock && state.token) {
-      unlock.href = "signup.html?next=" + encodeURIComponent("/?diag=" + state.token) + "&cta_id=position_unlock";
+      unlock.href = "signup.html?from=position&next=" + encodeURIComponent("/?diag=" + state.token) + "&cta_id=position_unlock";
     }
     var alertCta = $("#posAlertCta");
     if (alertCta && position.symbol) {
@@ -858,7 +858,7 @@
       track("position_blur_click", state.variant);
       var btn = document.getElementById("loginBtn");
       if (btn && !btn.hidden) btn.click();
-      else window.location.href = "signup.html?next=" + encodeURIComponent("/?diag=" + state.token) + "&cta_id=position_unlock";
+      else window.location.href = "signup.html?from=position&next=" + encodeURIComponent("/?diag=" + state.token) + "&cta_id=position_unlock";
     });
     var unlock = $("#posUnlockCta");
     if (unlock) unlock.addEventListener("click", function () { track("position_blur_click", state.variant); });
