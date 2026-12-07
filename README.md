@@ -114,7 +114,9 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 - **phone_auth_state** — 휴대폰 번호별 인증 통과 상태(인증 시각, 갱신 시각). 이메일 없이 가입하는 1단계 퍼널의 기준이며 인증 후 30분 안에만 가입 가능.
 - **naver_publish** — 네이버 발행 이력(draft_id, post_id, status, url, message, attempted_at, published_at)
 - **post_reactions** — 글별 반응 집계(post_id, kind=`like`/`star`/`bull`/`caution`, count, updated_at). `(post_id, kind)` 기본키 하나로 모읍니다.
-- **post_comments** — 댓글·대댓글(post_id, parent_id(대댓글일 때), author_name, body, created_at). 대댓글의 대댓글은 2단계를 넘지 않도록 최상위 댓글 밑으로 모읍니다.
+- **post_comments** — 댓글·대댓글(post_id, parent_id(대댓글일 때), **user_id(휴대폰 인증 회원이 남긴 댓글만 · 활동 배지 근거)**, author_name, body, created_at). 대댓글의 대댓글은 2단계를 넘지 않도록 최상위 댓글 밑으로 모읍니다.
+- **post_votes** — **v74 1초 관점 투표**(post_id, choice=`positive`/`watch`/`volatile`, voter_key(토큰+IP의 sha256 앞 40자), created_at). `(post_id, voter_key)` UNIQUE 로 1인 1표.
+- **plaza_posts** — **v74 종목별 한줄 광장**(symbol, user_id, body, created_at). 읽기는 공개, 쓰기는 휴대폰 인증 회원만.
 - **visitor_sessions** — 사람 방문 1건(30분 무활동이면 새 세션). `visitor_id`(익명 난수) · `date_kst` · `started_at`/`last_seen_at` · `source_channel`(인스타그램/쓰레드/텔레그램/네이버/구글/직접 접속/기타) · `referrer_url`·`referrer_host` · `utm_source/medium/campaign` · `landing_path` · `device_type`(모바일/데스크톱) · `max_stage`·`max_stage_label`(1 메인 → 6 가입 완료) · `last_path`·`last_detail_title` · `pageviews` · `journey_json`(화면 이동 순서) · `is_member`. 봇은 이 표에 들어오지 않습니다.
 - **visitor_events** — 화면 이벤트 원장(session_id, visitor_id, date_kst, stage, stage_rank, path, detail_title, created_at, dwell_ms). 일별 집계와 퍼널은 이 표에서 계산합니다.
 - **bot_hits_daily** — 봇 차단 일별 카운터(date_kst, hits, last_user_agent, last_path, updated_at). 봇 필터가 실제로 작동하는지 운영자가 숫자로 확인합니다.
@@ -133,7 +135,11 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/admin/admin.css`, `/admin/app.js` | 콘솔 전용 자산 |
 | GET | `/api/ticker` | BTC KRW/USD, 김치프리미엄, 공포탐욕, 롱숏, **펀딩비·미결제약정(PR #42 · 바이낸스 USDⓈ-M → OKX 폴백, 실패 시 값 없음)**, USD/KRW, ETH. 실패 시 `data/market_cache.json` 폴백(`stale: true`) |
 | GET | `/api/posts?category=&tag=&q=&importance=&topic=&limit=` | 속보 목록 (importance=S/A/B 필터 · **PR #42**: `topic=exchange-notice` 로 거래소 공지 레이더) + 글마다 `flow`(4단계 네온 순서도) · `reaction_count` · `comment_count` |
-| GET | `/api/posts/<id>/engagement` | 상세 모달용 반응 집계 + 댓글·대댓글 트리(`replies`) + `comment_count` |
+| GET | `/api/posts/<id>/engagement` | 상세 모달·글 페이지용 반응 집계 + **1초 관점 투표**(`vote.options/count/pct/total/my_choice/question/official`, `?token=` 로 내 선택 표시) + 댓글·대댓글 트리(`replies`, 회원 댓글은 `display_name`·`badges`) + `comment_count` |
+| POST | `/api/posts/<id>/votes` | **v74** `{choice: positive\|watch\|volatile, token}` → 201 첫 표 · 같은 사람(토큰+IP)은 200 `created:false`(1인 1표) + `vote.total/options[].pct`. 잘못된 선택 400 `invalid_choice` · IP 60초 30회 초과 → 429 |
+| GET | `/api/plaza?symbol=BTC` | **v74 종목별 한줄 광장** — 종목 칩 6종(`symbols[].count`) + 최근 한 줄(`items[]`, `display_name`·`badges`) + `can_write`(휴대폰 인증 회원 여부) |
+| POST | `/api/plaza` | **v74** `{symbol, body}` → 회원만 201(120자·2자 이상). 비회원 401 `member_required` + `signup` 링크 · IP 60초 3건 초과 → 429 |
+| POST | `/api/me/nickname` | **v74** `{nickname}` → 2~16자·사칭/연락처/링크 금지 검증 후 저장. 비회원 401 `login_required` · 잘못된 값 400 `invalid_nickname` |
 | POST | `/api/posts/<id>/reactions` | `{kind: like\|star\|bull\|caution, delta: ±1}` → 갱신된 반응 카운트(0 미만 불가). **IP 기준 60초 30회 초과 → 429** `rate_limited` |
 | POST | `/api/posts/<id>/comments` | `{author_name?, body, parent_id?}` → 댓글·대댓글 저장(익명 허용 · 500자 제한) + 갱신된 engagement. **IP 기준 60초 5건 초과 → 429** `rate_limited` + `Retry-After` |
 | POST | `/api/track` | **공개 화면 계측(익명)** — `{visitor_id, session_id, stage, path?, detail_title?, referrer?, utm_source?, utm_medium?, utm_campaign?, screen_w?, webdriver?}`. 사람이면 세션·여정을 기록하고 200, 봇(빈 UA·크롤러·`navigator.webdriver`)이면 기록하지 않고 `bot_hits_daily` 만 올린 뒤 200 `{recorded:false, reason:"bot"}`. 모르는 단계 400 `invalid_stage` · IP 60초 180건 초과 시 조용히 버림 |
@@ -178,6 +184,8 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | GET | `/api/admin/sns-studio?date=` | 오늘의 쓰레드 글(요일별 7종 중 1개) + 7일 포맷 로테이션 미리보기 + 인스타 릴스 기획(후킹·3컷·데이터 펀치라인·캡션) |
 | GET | `/api/admin/sns-autopilot` | 오늘 발행 횟수/상한·쿨다운·이슈 키·쓰레드/텔레그램/인스타 자격증명 준비 상태 |
 | GET | `/api/admin/comments?q=&limit=&offset=` | 최근 댓글(본문·닉네임·글 제목 검색) + 글 제목·대댓글 수 + 전체 건수 |
+| GET | `/api/admin/discussion-question?post_id=` | **v74 오늘의 토론 질문** — 띄운 질문 목록(`items[].post_id/title/question/at`) + 1클릭 프리셋 5종 + 글자 한도 |
+| POST | `/api/admin/discussion-question` | **v74** `{post_id, question}` → 등록/수정(120자), 빈 문자열이면 내리기. 글 상단·댓글 최상단 `CLAREDEX 공식 질문` 배지로 고정 · 잘못된 글 404 · 길이 초과 400 |
 | DELETE | `/api/admin/comments/<id>` | 댓글 삭제(대댓글 포함) — 운영자 세션 필요 · 없으면 404 |
 | POST | `/api/admin/posts/status` | `{id, status}` 공개↔숨김 |
 | POST | `/api/admin/posts/delete` | `{id}` 글 삭제(연결 초안 포함) |
@@ -425,6 +433,14 @@ python3 sns_studio.py reels --date 2026-12-04 --market live --out /tmp/reel.mp4
 - **캐시 갱신** — `style.css`·`app.js`·`admin.css` 를 `?v=20261201v24` 로 올려 배포 직후 브라우저가 PR #17–#24 화면을 바로 받도록 했습니다.
 - **인터랙티브 마이크로 시각화** — 화면 맨 위 **2px 샴페인 골드 읽기 진행률**(`assets/app.js`, 스크롤 비율) · 비상벨 바 아래 **공포탐욕 SVG 반원 게이지**(`/api/market`의 `fng`, 바늘은 `requestAnimationFrame`으로 부드럽게 회전 · 값에 따라 극단적 공포~극단적 탐욕 색) · **롱/숏 2색 비율 바**(emerald 롱 vs coral 숏, OKX 계정 비율·관측 시각 표기) · 최신 속보 카드의 **스태거 리빌**(`opacity`+`translateY`, `prefers-reduced-motion` 에서는 즉시 표시) · 필터 위 **즉시 검색**(`종목·키워드 검색`, 제목·요약·태그·출처를 90ms 디바운스로 걸러내고 맞는 글자를 골드 형광펜 `<mark>` 로 표시, `/` 키로 포커스, 결과 건수 표시) · 상세 모달의 **`공유 링크 복사`**(`#post-<id>` 주소를 클립보드에 복사 · `링크가 복사되었습니다` 토스트 · 그 주소로 들어오면 해당 글 모달이 바로 열림).
 - **운영자 페이지(/admin)** — 비밀번호 로그인 게이트 → **콘텐츠 관리의 `상태 전체 / 공개 / 숨김` 필터 + 행별 `숨김·공개` 1클릭 토글**, 그리고 **`중복 글 정리` 패널**(PR #23: 제목에서 날짜·숫자만 다른 공개 글을 묶어 `오래된 것 N건 숨기기` 한 번으로 최신 1건만 남김 · 숨긴 글은 표에서 언제든 복원) → 초안 목록, 제목/서식 유지 본문/HTML/태그/이미지 링크 복사, 미리보기·HTML·텍스트 탭, 로그아웃. 정적 프리뷰에서는 초안 대신 비공개 안내를 표시합니다.
+
+### 상세 모달·글 페이지 커뮤니티 (v74)
+
+- **1초 관점 투표** — 본문·잠금 보상 아래(모달은 반응 버튼 위)에 `이 이슈, 시장에 어떤 영향일까요?` 와 **`긍정 요인` / `신중·관망` / `단기 변동`** 세 칸이 있습니다. 비회원도 클릭 한 번으로 참여하고 즉시 비율(%)을 보며, 브라우저 토큰+IP 로 **1인 1표**(다시 눌러도 표가 늘지 않음). 운영자가 그 글에 `오늘의 토론 질문`을 띄우면 투표 질문이 그 질문으로 바뀌고 `공식 질문` 배지가 붙습니다. 저장은 `post_votes`, 결과 비율은 화면에서 계산합니다.
+- **글 페이지 댓글·대댓글** — `/p/<id>` 에도 댓글 창을 전면에 두었습니다. 읽기는 누구나, **비회원이 쓰려 하면 `10초 휴대폰 인증으로 의견 남기기 →`**(`/signup.html?from=comment&next=/p/<id>`)로 가입으로 이어집니다. 회원 댓글은 서버가 정한 표시 이름(닉네임 → 이름 → `투자자·0000`)으로 저장되고, 본문 옆에 **실제 DB 활동 배지**(`첫 의견` · `토론 참여(3건+)` · `종목 광장(3건+)` · `연속 출석 N일`)가 최대 2개 붙습니다. 댓글 자리에서 **닉네임 변경**(`POST /api/me/nickname`)도 바로 됩니다.
+- **종목별 한줄 광장** — 메인 `최신 속보` 아래 **`BTC · ETH · 삼성전자 · SK하이닉스 · NVDA · 연준·금리`** 칩을 누르면 그 종목의 한 줄 의견이 전환됩니다(칩에 실제 건수 표시). 읽기는 누구나, 한 줄 남기기는 휴대폰 인증 회원(120자)이며 작성 즉시 목록에 반영됩니다.
+- **피드 카드 참여 표시** — 실제 `투표 N명 · 댓글 N개` 가 1건 이상일 때만 카드 하단에 작게 표시합니다(0건이면 칸 자체가 없음).
+- **어드민 `오늘의 토론 질문`** — `/admin/#comments` 상단 패널에서 글을 고르고 **프리셋 5종을 한 번 누르면** 바로 등록됩니다(직접 입력·내리기도 가능). 등록된 질문은 글 상단과 댓글 최상단에 `CLAREDEX 공식 질문` 배지로 고정되고, 글 페이지 투표의 질문이 되며, `/admin/#posts` 의 각 글 `질문` 버튼으로도 그 자리로 갈 수 있습니다.
 
 ## 공식 일정(카운트다운) 데이터
 

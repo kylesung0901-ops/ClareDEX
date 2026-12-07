@@ -283,11 +283,13 @@ CREATE TABLE IF NOT EXISTS post_reactions (
 
 CREATE INDEX IF NOT EXISTS idx_post_reactions_post ON post_reactions(post_id);
 
--- 상세 모달 댓글·대댓글 — parent_id 가 NULL 이면 최상위 댓글
+-- 상세 모달·글 페이지 댓글·대댓글 — parent_id 가 NULL 이면 최상위 댓글
+-- user_id 는 휴대폰 인증 회원이 남긴 댓글에만 채운다(익명 댓글은 NULL · 활동 뱃지 계산의 근거).
 CREATE TABLE IF NOT EXISTS post_comments (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     post_id     INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
     parent_id   INTEGER REFERENCES post_comments(id) ON DELETE CASCADE,
+    user_id     INTEGER,
     author_name TEXT NOT NULL,
     body        TEXT NOT NULL,
     created_at  TEXT NOT NULL
@@ -295,6 +297,30 @@ CREATE TABLE IF NOT EXISTS post_comments (
 
 CREATE INDEX IF NOT EXISTS idx_post_comments_post ON post_comments(post_id, id);
 CREATE INDEX IF NOT EXISTS idx_post_comments_parent ON post_comments(parent_id);
+
+-- 1초 관점 투표 — 글 1건에 브라우저 토큰+IP 1표. 선택은 긍정 요인/신중·관망/단기 변동 3가지뿐이다.
+CREATE TABLE IF NOT EXISTS post_votes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id    INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    choice     TEXT NOT NULL,
+    voter_key  TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_post_votes_once ON post_votes(post_id, voter_key);
+CREATE INDEX IF NOT EXISTS idx_post_votes_post ON post_votes(post_id);
+
+-- 종목별 한줄 광장 — 휴대폰 인증 회원의 한 줄 의견. 읽기는 비회원에게도 열려 있다.
+CREATE TABLE IF NOT EXISTS plaza_posts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol     TEXT NOT NULL,
+    user_id    INTEGER NOT NULL,
+    body       TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_plaza_symbol ON plaza_posts(symbol, id DESC);
+CREATE INDEX IF NOT EXISTS idx_plaza_user   ON plaza_posts(user_id);
 
 -- 방문자 세션: 사람 방문 1건(30분) = 1행. 봇은 여기에 들어오지 않는다(별도 카운터로 센다).
 -- max_stage 는 계단식 순서(1 메인 → 6 가입 완료)의 최고 도달 단계다.
@@ -627,6 +653,19 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
         user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
         if "calendar_token" not in user_cols:
             conn.execute("ALTER TABLE users ADD COLUMN calendar_token TEXT")
+        # v74 커뮤니티: 댓글 작성 회원(활동 뱃지 근거) · 글별 '오늘의 토론 질문'.
+        #   기존 댓글은 user_id 가 NULL(익명)로 남는다 — 지어내지 않는다.
+        comment_cols = {r[1] for r in conn.execute("PRAGMA table_info(post_comments)")}
+        if "user_id" not in comment_cols:
+            conn.execute("ALTER TABLE post_comments ADD COLUMN user_id INTEGER")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_post_comments_user ON post_comments(user_id)")
+        post_cols = {r[1] for r in conn.execute("PRAGMA table_info(posts)")}
+        for column, ddl in (
+            ("discussion_question", "ALTER TABLE posts ADD COLUMN discussion_question TEXT"),
+            ("discussion_question_at", "ALTER TABLE posts ADD COLUMN discussion_question_at TEXT"),
+        ):
+            if column not in post_cols:
+                conn.execute(ddl)
         # 같은 회사·같은 공시 유형·같은 날·같은 핵심 금액은 한 건 — NULL(기존 글)은 충돌하지 않는다.
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_dedupe ON posts(dedupe_key)"
@@ -2764,8 +2803,13 @@ def bump_reaction(conn: sqlite3.Connection, post_id: int, kind: str, delta: int)
 
 
 def add_comment(conn: sqlite3.Connection, post_id: int, author_name: str | None,
-                body: str, parent_id: int | None = None) -> dict[str, Any]:
-    """댓글 저장. parent_id 가 대댓글이면 같은 글의 최상위 댓글 아래로 붙인다(2단계까지)."""
+                body: str, parent_id: int | None = None,
+                user_id: int | None = None) -> dict[str, Any]:
+    """댓글 저장. parent_id 가 대댓글이면 같은 글의 최상위 댓글 아래로 붙인다(2단계까지).
+
+    user_id 는 휴대폰 인증 회원이 남긴 댓글에만 넣는다 — 익명 댓글은 NULL 이고
+    활동 뱃지 계산에서 빠진다(가짜 회원·가짜 활동을 만들지 않는다).
+    """
     text = str(body or "").strip()
     if not text:
         raise ValueError("댓글 내용을 입력해 주세요.")
@@ -2789,9 +2833,9 @@ def add_comment(conn: sqlite3.Connection, post_id: int, author_name: str | None,
         if row["parent_id"] is not None:
             parent = int(row["parent_id"])
     cur = conn.execute(
-        """INSERT INTO post_comments (post_id, parent_id, author_name, body, created_at)
-           VALUES (?, ?, ?, ?, ?)""",
-        (int(post_id), parent, author, text, config.iso_kst()),
+        """INSERT INTO post_comments (post_id, parent_id, user_id, author_name, body, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (int(post_id), parent, int(user_id) if user_id else None, author, text, config.iso_kst()),
     )
     conn.commit()
     saved = conn.execute("SELECT * FROM post_comments WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -2799,10 +2843,13 @@ def add_comment(conn: sqlite3.Connection, post_id: int, author_name: str | None,
 
 
 def _comment_dict(row: Any) -> dict[str, Any]:
+    keys = row.keys() if hasattr(row, "keys") else []
+    user_id = row["user_id"] if "user_id" in keys else None
     return {
         "id": int(row["id"]),
         "post_id": int(row["post_id"]),
         "parent_id": int(row["parent_id"]) if row["parent_id"] is not None else None,
+        "user_id": int(user_id) if user_id else None,
         "author_name": row["author_name"],
         "body": row["body"],
         "created_at": row["created_at"],
@@ -2890,25 +2937,28 @@ def delete_comment(conn: sqlite3.Connection, comment_id: int) -> dict[str, Any] 
     return removed
 
 
-def engagement_payload(conn: sqlite3.Connection, post_id: int) -> dict[str, Any]:
-    """상세 모달 1회 호출용 — 반응 집계 + 댓글·대댓글 + 총 댓글 수."""
+def engagement_payload(conn: sqlite3.Connection, post_id: int,
+                       voter_key: str | None = None) -> dict[str, Any]:
+    """상세 모달·글 페이지 1회 호출용 — 반응 집계 + 투표 + 댓글·대댓글 + 총 댓글 수."""
     comments = comment_tree(conn, post_id)
     total = sum(1 + len(c["replies"]) for c in comments)
     return {
         "post_id": int(post_id),
         "reactions": reaction_counts(conn, post_id),
+        "vote": vote_breakdown(conn, post_id, voter_key),
         "comments": comments,
         "comment_count": total,
     }
 
 
 def engagement_counts(conn: sqlite3.Connection, post_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
-    """목록 화면용: 글 id → {reactions 총합, comment_count}. 쿼리 2번으로 끝낸다."""
+    """목록 화면용: 글 id → {reactions 총합, comment_count, vote_count}. 쿼리 3번으로 끝낸다."""
     wanted = [int(i) for i in post_ids]
     if not wanted:
         return {}
     marks = ",".join("?" for _ in wanted)
-    out: dict[int, dict[str, Any]] = {i: {"reaction_count": 0, "comment_count": 0} for i in wanted}
+    out: dict[int, dict[str, Any]] = {i: {"reaction_count": 0, "comment_count": 0, "vote_count": 0}
+                                      for i in wanted}
     for row in conn.execute(
         f"SELECT post_id, SUM(count) AS total FROM post_reactions WHERE post_id IN ({marks}) GROUP BY post_id",
         wanted,
@@ -2919,7 +2969,320 @@ def engagement_counts(conn: sqlite3.Connection, post_ids: Iterable[int]) -> dict
         wanted,
     ).fetchall():
         out[int(row["post_id"])]["comment_count"] = int(row["total"] or 0)
+    for row in conn.execute(
+        f"SELECT post_id, COUNT(*) AS total FROM post_votes WHERE post_id IN ({marks}) GROUP BY post_id",
+        wanted,
+    ).fetchall():
+        out[int(row["post_id"])]["vote_count"] = int(row["total"] or 0)
     return out
+
+
+# ---------------------------------------------------------------- 1초 관점 투표 (v74)
+# 방향을 권하는 선택지는 두지 않는다 — 시장 영향에 대한 '관점'만 센다.
+#   긍정 요인 / 신중·관망 / 단기 변동 (매수·매도·호재·악재 같은 리딩방 표현 금지)
+VOTE_CHOICES: tuple[tuple[str, str], ...] = (
+    ("positive", "긍정 요인"),
+    ("watch", "신중·관망"),
+    ("volatile", "단기 변동"),
+)
+VOTE_CHOICE_LABELS = dict(VOTE_CHOICES)
+VOTE_QUESTION_DEFAULT = "이 이슈, 시장에 어떤 영향일까요?"
+
+PLAZA_MAX_LEN = 120            # 종목 광장 한줄 의견 최대 길이(자)
+PLAZA_MIN_LEN = 2
+
+
+def vote_totals(conn: sqlite3.Connection, post_id: int) -> dict[str, int]:
+    """글 1건의 선택지별 투표 수 + 합계."""
+    counts = {key: 0 for key, _ in VOTE_CHOICES}
+    for row in conn.execute(
+        "SELECT choice, COUNT(*) AS n FROM post_votes WHERE post_id = ? GROUP BY choice",
+        (int(post_id),),
+    ).fetchall():
+        key = str(row["choice"])
+        if key in counts:
+            counts[key] = int(row["n"] or 0)
+    counts["total"] = sum(counts[key] for key, _ in VOTE_CHOICES)
+    return counts
+
+
+def my_vote(conn: sqlite3.Connection, post_id: int, voter_key: str | None) -> str | None:
+    if not voter_key:
+        return None
+    row = conn.execute(
+        "SELECT choice FROM post_votes WHERE post_id = ? AND voter_key = ?",
+        (int(post_id), str(voter_key)),
+    ).fetchone()
+    return str(row["choice"]) if row else None
+
+
+def add_vote(conn: sqlite3.Connection, post_id: int, choice: str,
+             voter_key: str) -> dict[str, Any]:
+    """투표 1표. 같은 사람(토큰+IP)이 다시 누르면 새 표를 만들지 않고 기존 선택을 돌려준다."""
+    if choice not in VOTE_CHOICE_LABELS:
+        raise ValueError("투표 선택지가 올바르지 않습니다.")
+    key = str(voter_key or "").strip()
+    if not key:
+        raise ValueError("투표 식별자를 확인하지 못했습니다.")
+    before = my_vote(conn, post_id, key)
+    if before:
+        return {"created": False, "previous": before, "choice": before,
+                "totals": vote_totals(conn, post_id)}
+    conn.execute(
+        "INSERT INTO post_votes (post_id, choice, voter_key, created_at) VALUES (?, ?, ?, ?)",
+        (int(post_id), choice, key[:80], config.iso_kst()),
+    )
+    conn.commit()
+    return {"created": True, "previous": None, "choice": choice,
+            "totals": vote_totals(conn, post_id)}
+
+
+def vote_breakdown(conn: sqlite3.Connection, post_id: int,
+                   voter_key: str | None = None) -> dict[str, Any]:
+    """화면용 투표 묶음 — 선택지·표수·비율·내 선택."""
+    totals = vote_totals(conn, post_id)
+    total = totals["total"]
+    options = []
+    for key, label in VOTE_CHOICES:
+        count = int(totals.get(key) or 0)
+        options.append({"key": key, "label": label, "count": count,
+                        "pct": round(count * 100 / total) if total else 0})
+    return {"options": options, "total": total, "my_choice": my_vote(conn, post_id, voter_key)}
+
+
+# ---------------------------------------------------------------- 종목별 한줄 광장 (v74)
+# 화면·검색에서 쓰는 종목 키. 새 종목은 서버 상수만 늘리면 된다.
+PLAZA_SYMBOLS: tuple[str, ...] = ("BTC", "ETH", "삼성전자", "SK하이닉스", "NVDA", "연준·금리")
+
+
+def plaza_symbol(value: Any) -> str | None:
+    """허용된 종목 키만 돌려준다(임의 문자열로 저장되는 일을 막는다)."""
+    text = str(value or "").strip()
+    return text if text in PLAZA_SYMBOLS else None
+
+
+def add_plaza_post(conn: sqlite3.Connection, symbol: str, user_id: int,
+                   body: str) -> dict[str, Any]:
+    key = plaza_symbol(symbol)
+    if not key:
+        raise ValueError("광장에 없는 종목입니다.")
+    text = " ".join(str(body or "").split())
+    if len(text) < PLAZA_MIN_LEN:
+        raise ValueError("한 줄 의견을 2자 이상 적어 주세요.")
+    if len(text) > PLAZA_MAX_LEN:
+        raise ValueError(f"한 줄 의견은 {PLAZA_MAX_LEN}자 이내로 적어 주세요.")
+    cur = conn.execute(
+        "INSERT INTO plaza_posts (symbol, user_id, body, created_at) VALUES (?, ?, ?, ?)",
+        (key, int(user_id), text, config.iso_kst()),
+    )
+    conn.commit()
+    return {"id": int(cur.lastrowid), "symbol": key, "user_id": int(user_id),
+            "body": text, "created_at": config.iso_kst()}
+
+
+def plaza_list(conn: sqlite3.Connection, symbol: str, limit: int = 30) -> list[dict[str, Any]]:
+    key = plaza_symbol(symbol)
+    if not key:
+        return []
+    rows = conn.execute(
+        "SELECT id, symbol, user_id, body, created_at FROM plaza_posts"
+        " WHERE symbol = ? ORDER BY id DESC LIMIT ?",
+        (key, max(1, int(limit))),
+    ).fetchall()
+    return [{"id": int(r["id"]), "symbol": r["symbol"], "user_id": int(r["user_id"]),
+             "body": r["body"], "created_at": r["created_at"]} for r in rows]
+
+
+def plaza_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    out = {key: 0 for key in PLAZA_SYMBOLS}
+    for row in conn.execute(
+        "SELECT symbol, COUNT(*) AS n FROM plaza_posts GROUP BY symbol"
+    ).fetchall():
+        if row["symbol"] in out:
+            out[str(row["symbol"])] = int(row["n"] or 0)
+    return out
+
+
+# ---------------------------------------------------------------- 닉네임·활동 뱃지 (v74)
+NICKNAME_MIN = 2
+NICKNAME_MAX = 16
+# 운영자를 사칭하거나 서비스 이름을 쓰는 닉네임은 받지 않는다.
+NICKNAME_RESERVED = ("운영자", "관리자", "클레어덱스", "claredex", "admin", "웨일파트너스")
+BADGE_STREAK_MIN = 2
+BADGE_TALK_MIN = 3
+BADGE_PLAZA_MIN = 3
+
+
+def default_nickname(user: dict[str, Any] | None) -> str:
+    """닉네임·이름이 없는 회원의 익명 표시 — 회원 번호 기반 고정값(개인정보 없음)."""
+    try:
+        uid = int((user or {}).get("id") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    return f"투자자·{uid % 10000:04d}" if uid else "투자자·0000"
+
+
+def display_name(user: dict[str, Any] | None) -> str:
+    """댓글·광장에 보이는 이름 — 설정 닉네임 → 성함 → 익명 기본 닉네임."""
+    nick = str((user or {}).get("nickname") or "").strip()
+    if nick:
+        return nick[:NICKNAME_MAX]
+    name = str((user or {}).get("name") or "").strip()
+    if name:
+        return name[:NICKNAME_MAX]
+    return default_nickname(user)
+
+
+def clean_nickname(value: Any) -> str:
+    """닉네임 검증 — 2~16자 · 공백/특수문자 정리 · 사칭·연락처·URL 금지."""
+    text = " ".join(str(value or "").split())
+    if len(text) < NICKNAME_MIN:
+        raise ValueError(f"닉네임은 {NICKNAME_MIN}자 이상으로 정해 주세요.")
+    if len(text) > NICKNAME_MAX:
+        raise ValueError(f"닉네임은 {NICKNAME_MAX}자 이내로 정해 주세요.")
+    if not re.fullmatch(r"[0-9A-Za-z가-힣_·.\- ]+", text):
+        raise ValueError("닉네임에는 한글·영문·숫자··_-. 만 쓸 수 있습니다.")
+    if re.search(r"(?<!\d)(?:\+?82[-\s]?)?0?1[016789][-\s]?\d{3,4}[-\s]?\d{4}(?!\d)", text):
+        raise ValueError("전화번호는 닉네임으로 쓸 수 없습니다.")
+    if "@" in text or "http" in text.lower() or ".com" in text.lower():
+        raise ValueError("링크·이메일은 닉네임으로 쓸 수 없습니다.")
+    lowered = text.lower().replace(" ", "")
+    if any(word in lowered for word in NICKNAME_RESERVED):
+        raise ValueError("운영자·서비스 이름은 닉네임으로 쓸 수 없습니다.")
+    return text
+
+
+def set_nickname(conn: sqlite3.Connection, user_id: int, nickname: Any) -> dict[str, Any] | None:
+    text = clean_nickname(nickname)
+    conn.execute("UPDATE users SET nickname = ? WHERE id = ?", (text, int(user_id)))
+    conn.commit()
+    return get_user_by_id(conn, int(user_id))
+
+
+def _streak_days(days: Iterable[str], today: str | None = None) -> int:
+    """오늘(또는 어제)부터 거슬러 올라간 연속 활동 일수."""
+    have = sorted({str(d) for d in days if d})
+    if not have:
+        return 0
+    try:
+        anchor = date.fromisoformat(today or config.iso_kst()[:10])
+    except ValueError:
+        anchor = date.today()
+    have_set = {date.fromisoformat(d) for d in have if len(d) == 10}
+    if not have_set:
+        return 0
+    cursor = anchor if anchor in have_set else anchor - timedelta(days=1)
+    if cursor not in have_set:
+        return 0
+    streak = 0
+    while cursor in have_set:
+        streak += 1
+        cursor -= timedelta(days=1)
+    return streak
+
+
+def activity_badges(activity: dict[str, Any]) -> list[dict[str, str]]:
+    """실제 DB 활동만으로 만든 뱃지 — 가장 센 것 2개만 보여 준다(화면을 더덕더덕 붙이지 않는다).
+
+    '첫 의견'은 더 높은 참여 뱃지가 없을 때만 붙인다(같이 붙이면 의미가 겹친다).
+    """
+    earned: list[dict[str, str]] = []
+    if int(activity.get("comments") or 0) >= BADGE_TALK_MIN:
+        earned.append({"key": "talk", "label": "토론 참여"})
+    if int(activity.get("plaza") or 0) >= BADGE_PLAZA_MIN:
+        earned.append({"key": "plaza", "label": "종목 광장"})
+    if not earned and int(activity.get("total") or 0) >= 1:
+        earned.append({"key": "first", "label": "첫 의견"})
+    streak = int(activity.get("streak") or 0)
+    if streak >= BADGE_STREAK_MIN:
+        earned.insert(0, {"key": "streak",
+                          "label": f"연속 출석 {streak}일" if streak >= 3 else "연속 출석"})
+    return earned[:2]
+
+
+def member_activity(conn: sqlite3.Connection, user_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+    """회원별 댓글·광장 건수와 연속 출석 일수(쿼리 2번 + 파이썬 계산)."""
+    wanted = sorted({int(u) for u in user_ids if u})
+    out: dict[int, dict[str, Any]] = {}
+    if not wanted:
+        return out
+    marks = ",".join("?" for _ in wanted)
+    raw: dict[int, dict[str, Any]] = {u: {"comments": 0, "plaza": 0, "days": set()} for u in wanted}
+    for row in conn.execute(
+        f"SELECT user_id, substr(created_at, 1, 10) AS d, COUNT(*) AS n FROM post_comments"
+        f" WHERE user_id IN ({marks}) GROUP BY user_id, d", wanted,
+    ).fetchall():
+        uid = int(row["user_id"])
+        if uid in raw:
+            raw[uid]["comments"] += int(row["n"] or 0)
+            raw[uid]["days"].add(str(row["d"]))
+    for row in conn.execute(
+        f"SELECT user_id, substr(created_at, 1, 10) AS d, COUNT(*) AS n FROM plaza_posts"
+        f" WHERE user_id IN ({marks}) GROUP BY user_id, d", wanted,
+    ).fetchall():
+        uid = int(row["user_id"])
+        if uid in raw:
+            raw[uid]["plaza"] += int(row["n"] or 0)
+            raw[uid]["days"].add(str(row["d"]))
+    for uid, item in raw.items():
+        total = int(item["comments"]) + int(item["plaza"])
+        if total <= 0:
+            continue          # 활동이 없는 회원은 뱃지 계산 대상이 아니다
+        activity = {"comments": int(item["comments"]), "plaza": int(item["plaza"]),
+                    "total": total, "streak": _streak_days(item["days"])}
+        activity["badges"] = activity_badges(activity)
+        out[uid] = activity
+    return out
+
+
+def users_brief(conn: sqlite3.Connection, user_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+    """댓글·광장 표시용 최소 정보(id·nickname·name)만 한 번에 읽는다."""
+    wanted = sorted({int(u) for u in user_ids if u})
+    if not wanted:
+        return {}
+    marks = ",".join("?" for _ in wanted)
+    rows = conn.execute(
+        f"SELECT id, nickname, name FROM users WHERE id IN ({marks})", wanted
+    ).fetchall()
+    return {int(r["id"]): {"id": int(r["id"]), "nickname": r["nickname"], "name": r["name"]}
+            for r in rows}
+
+
+def set_discussion_question(conn: sqlite3.Connection, post_id: int,
+                            question: str | None) -> dict[str, Any] | None:
+    """운영자 '오늘의 토론 질문' — 빈 값이면 내린다(NULL)."""
+    text = " ".join(str(question or "").split())
+    if len(text) > DISCUSSION_QUESTION_MAX:
+        raise ValueError(f"질문은 {DISCUSSION_QUESTION_MAX}자 이내로 적어 주세요.")
+    if not post_exists(conn, int(post_id)):
+        return None
+    if not text:
+        conn.execute("UPDATE posts SET discussion_question = NULL, discussion_question_at = NULL"
+                     " WHERE id = ?", (int(post_id),))
+        conn.commit()
+        return get_post(conn, int(post_id))
+    conn.execute("UPDATE posts SET discussion_question = ?, discussion_question_at = ? WHERE id = ?",
+                 (text, config.iso_kst(), int(post_id)))
+    conn.commit()
+    return get_post(conn, int(post_id))
+
+
+DISCUSSION_QUESTION_MAX = 120
+
+
+def list_discussion_questions(conn: sqlite3.Connection, limit: int = 10) -> list[dict[str, Any]]:
+    """운영자가 띄운 '오늘의 토론 질문' 목록(최근 순)."""
+    rows = conn.execute(
+        """SELECT id, title, status, discussion_question, discussion_question_at
+             FROM posts
+            WHERE discussion_question IS NOT NULL AND discussion_question <> ''
+            ORDER BY discussion_question_at DESC, id DESC LIMIT ?""",
+        (max(1, int(limit)),),
+    ).fetchall()
+    return [{"post_id": int(r["id"]), "title": r["title"], "status": r["status"],
+             "question": r["discussion_question"], "at": r["discussion_question_at"]}
+            for r in rows]
+
 
 
 # ---------------------------------------------------------------- 비밀번호 · 재방문 로그인

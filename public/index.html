@@ -33,13 +33,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261207v73">
-<script src="assets/track.js?v=20261207v73" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261207v74">
+<script src="assets/track.js?v=20261207v74" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261207v73" defer></script>
+<script src="assets/push.js?v=20261207v74" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
-<script src="assets/app.js?v=20261207v73" defer></script>
-<script src="assets/position.js?v=20261207v73" defer></script>
+<script src="assets/app.js?v=20261207v74" defer></script>
+<script src="assets/position.js?v=20261207v74" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -498,6 +498,33 @@
     </div>
   </section>
 
+  <!-- 종목별 한줄 광장 — 읽기는 누구나, 한 줄은 휴대폰 인증 회원 -->
+  <section class="plaza" id="plaza" aria-labelledby="plazaTitle">
+    <div class="plaza-head">
+      <p class="section-label" id="plazaTitle">종목별 한줄 광장</p>
+      <p class="plaza-sub">공식 원문을 본 사람들이 한 줄로 남기는 관점입니다. 매수·매도 권유가 아닙니다.</p>
+    </div>
+    <div id="plazaMount"><!--ssr:plaza-->
+      <div class="plaza-shell" id="plazaShell" data-symbol="BTC">
+        <div class="plaza-chips" id="plazaChips" role="tablist" aria-label="종목 고르기">
+          <button class="plaza-chip is-active" type="button" role="tab" aria-selected="true" data-plaza="BTC">BTC</button>
+          <button class="plaza-chip" type="button" role="tab" aria-selected="false" data-plaza="ETH">ETH</button>
+          <button class="plaza-chip" type="button" role="tab" aria-selected="false" data-plaza="삼성전자">삼성전자</button>
+          <button class="plaza-chip" type="button" role="tab" aria-selected="false" data-plaza="SK하이닉스">SK하이닉스</button>
+          <button class="plaza-chip" type="button" role="tab" aria-selected="false" data-plaza="NVDA">NVDA</button>
+          <button class="plaza-chip" type="button" role="tab" aria-selected="false" data-plaza="연준·금리">연준·금리</button>
+        </div>
+        <div class="plaza-panel" id="plazaPanel">
+          <ul class="plaza-list" id="plazaList"></ul>
+          <p class="plaza-empty" id="plazaEmpty" hidden>종목 칩을 눌러 이 종목의 한 줄을 봐 주세요.</p>
+          <div class="plaza-gate" id="plazaGate">
+            <p>읽기는 누구나. 의견은 휴대폰 인증 한 번이면 남길 수 있습니다.</p>
+            <a class="btn btn-gold btn-sm" href="/signup.html?from=plaza&amp;next=/%23plaza" data-cta="plaza_signup">10초 휴대폰 인증으로 한 줄 남기기 →</a>
+          </div>
+        </div>
+      </div><!--/ssr:plaza--></div>
+  </section>
+
   <!-- 공개 속도 실측(Latency Ledger): 원문 발표 시각 → 게시 시각 지연. 추정치 없이 실측값만 -->
   <section class="latency" id="latency" aria-labelledby="latencyLabel">
     <div class="latency-head">
@@ -695,6 +722,8 @@
       </section>
 
       <section class="eng" id="engSection" aria-label="이 속보에 대한 반응과 댓글">
+        <!-- 1초 관점 투표 — 본문 아래, 댓글 바로 위 -->
+        <div class="vote-block" id="detailVote" hidden></div>
         <div class="reactions" id="reactions" role="group" aria-label="반응 남기기">
           <!-- P0-7: 방향 판단(호재/주의)을 유도하지 않는다 — 사실 확인·유용성·관심종목만 센다. -->
           <button class="react-btn" type="button" data-kind="like" aria-pressed="false"><span aria-hidden="true">📌</span><span class="react-label">도움됨</span><span class="react-count" data-count="like">0</span></button>
@@ -708,6 +737,10 @@
           </div>
           <ul class="comment-list" id="commentList"></ul>
           <p class="comment-empty" id="commentEmpty">첫 의견을 남겨보세요. 이 속보를 어떻게 읽었는지가 다음 사람에게 도움이 됩니다.</p>
+          <div class="comment-gate" id="detailCommentGate" hidden>
+            <p class="comment-gate-text">읽기는 누구나. 의견은 휴대폰 인증 한 번이면 남길 수 있습니다.</p>
+            <a class="btn btn-gold btn-sm" id="detailCommentSignup" href="signup.html?from=comment" data-cta="comment_signup">10초 휴대폰 인증으로 의견 남기기 →</a>
+          </div>
           <form class="comment-form" id="commentForm" autocomplete="off">
             <div class="comment-form-row">
               <input class="comment-name" id="commentName" type="text" maxlength="40" placeholder="닉네임 (선택)" aria-label="닉네임 (선택)">
@@ -988,6 +1021,7 @@
   </div>
 </div>
 
+<script src="assets/social.js?v=20261207v74"></script>
 <script>
 (function () {
   "use strict";
@@ -2371,8 +2405,9 @@
 
   function engagementBadge(p) {
     const parts = [];
-    if (Number(p.comment_count) > 0) parts.push(`💬 ${Number(p.comment_count)}`);
-    if (Number(p.reaction_count) > 0) parts.push(`👍 ${Number(p.reaction_count)}`);
+    if (Number(p.vote_count) > 0) parts.push(`투표 ${Number(p.vote_count)}명`);
+    if (Number(p.comment_count) > 0) parts.push(`댓글 ${Number(p.comment_count)}개`);
+    if (!parts.length && Number(p.reaction_count) > 0) parts.push(`반응 ${Number(p.reaction_count)}`);
     return parts.join(" · ");
   }
 
@@ -2659,6 +2694,16 @@
     $("#commentBody").value = "";
     $("#commentName").value = readLocal(COMMENT_NAME_KEY, "") || "";
     renderReactions(DETAIL.counts);
+
+    /* 1초 관점 투표 — 글을 열 때마다 그 글의 실제 표로 다시 그린다 */
+    const voteBox = $("#detailVote");
+    if (voteBox) {
+      voteBox.hidden = false;
+      voteBox.innerHTML = "";
+      voteBox.removeAttribute("data-vote-ready");
+      voteBox.removeAttribute("data-vote-bound");
+      if (window.CDSocial) window.CDSocial.mountVote(voteBox, post.id);
+    }
 
     const scrim = $("#detailScrim");
     scrim.hidden = false;
@@ -2986,12 +3031,25 @@
     top.className = "comment-top";
     const author = document.createElement("span");
     author.className = "comment-author";
-    author.textContent = comment.author_name || "익명";
+    author.textContent = comment.display_name || comment.author_name || "익명";
     const time = document.createElement("span");
     time.className = "comment-time";
     time.textContent = timeAgo(comment.created_at);
     time.title = absTime(comment.created_at) + " KST";
     top.appendChild(author);
+    /* 실제 DB 활동으로 계산된 뱃지 — 서버가 보낸 것만 그린다 */
+    const badges = (comment.badges || []).slice(0, 2);
+    if (badges.length) {
+      const row = document.createElement("span");
+      row.className = "badge-row";
+      badges.forEach((badge) => {
+        const chip = document.createElement("span");
+        chip.className = "badge-chip badge-" + String(badge.key || "");
+        chip.textContent = badge.label || "";
+        row.appendChild(chip);
+      });
+      top.appendChild(row);
+    }
     top.appendChild(time);
 
     const body = document.createElement("p");
@@ -3121,6 +3179,7 @@
     const post = postById(postId);
     if (!post) return;
     post.comment_count = Number(payload.comment_count) || 0;
+    if (payload.vote) post.vote_count = Number(payload.vote.total) || 0;
     const total = Object.keys(payload.reactions || {}).reduce((sum, k) => sum + Number(payload.reactions[k] || 0), 0);
     post.reaction_count = total;
     $$(`[data-post-id="${postId}"]`).forEach((card) => {
@@ -3152,8 +3211,46 @@
       DETAIL.counts = data.reactions || {};
       renderReactions(DETAIL.counts);
       renderComments(data);
+      /* 투표도 같은 응답으로 지금 숫자로 다시 칠한다 */
+      const voteBox = $("#detailVote");
+      if (voteBox && data.vote) {
+        const totalEl = $(".vote-total", voteBox);
+        if (totalEl) totalEl.textContent = Number(data.vote.total || 0) + "명 참여";
+        (data.vote.options || []).forEach((option) => {
+          const btn = $('.vote-option[data-vote="' + option.key + '"]', voteBox);
+          if (!btn) return;
+          const mine = data.vote.my_choice === option.key;
+          btn.setAttribute("aria-pressed", mine ? "true" : "false");
+          btn.classList.toggle("is-mine", !!mine);
+          const fill = $(".vote-fill", btn);
+          if (fill) fill.style.width = Number(option.pct || 0) + "%";
+          const pct = $(".vote-pct", btn);
+          if (pct) pct.textContent = Number(option.pct || 0) + "%";
+          const count = $(".vote-count", btn);
+          if (count) count.textContent = Number(option.count || 0) + "명";
+        });
+        const questionEl = $(".vote-question", voteBox);
+        if (questionEl && data.vote.question) questionEl.textContent = data.vote.question;
+      }
       setEngagementEnabled(true);
       $("#engNote").textContent = "";
+      /* 비회원은 읽기만 — 댓글 자리에 가입 문을 연다 */
+      const member = isMember();
+      const gate = $("#detailCommentGate");
+      if (gate) {
+        gate.hidden = member;
+        const link = $("#detailCommentSignup");
+        if (link) link.href = "signup.html?from=comment" + nextParam(post);
+      }
+      const form = $("#commentForm");
+      if (form) form.hidden = !member;
+      const nameInput = $("#commentName");
+      if (nameInput) nameInput.hidden = member;
+      const bodyInput = $("#commentBody");
+      if (bodyInput && member) {
+        const info = memberInfo() || {};
+        bodyInput.placeholder = (info.nickname || info.name || "회원") + " 님으로 의견을 남깁니다";
+      }
       $("#commentName").value = $("#commentName").value || readLocal(COMMENT_NAME_KEY, "") || "";
     } catch (err) {
       if (DETAIL.post !== post) return;
@@ -4506,6 +4603,8 @@
   loadPosts().then(() => {
     openLinkedPost();
     loadStats();
+    /* 종목별 한줄 광장 — 읽기는 누구나, 한 줄은 휴대폰 인증 회원 */
+    if (window.CDSocial) window.CDSocial.plaza($("#plaza"));
     lastPollAt = Date.now();
     startLivePolling();
   });

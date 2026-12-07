@@ -102,8 +102,8 @@ class StoryLandingMarkupTest(unittest.TestCase):
         self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
 
     def test_assets_bumped_to_v72(self) -> None:
-        self.assertIn("style.css?v=20261207v73", self.html)
-        self.assertIn("track.js?v=20261207v73", self.html)
+        self.assertIn("style.css?v=20261207v74", self.html)
+        self.assertIn("track.js?v=20261207v74", self.html)
         self.assertNotIn("20261207v71", self.html)
         self.assertNotIn("20261207v70", self.html)
 
@@ -132,7 +132,7 @@ class EbookLeadMagnetTest(unittest.TestCase):
         self.assertGreater(cover.stat().st_size, 50_000, "표지 이미지가 너무 작습니다(저해상도 의심)")
         head = cover.read_bytes()[:8]
         self.assertEqual(head, b"\x89PNG\r\n\x1a\n")
-        self.assertIn('ebook-cover.png?v=20261207v73', self.html)
+        self.assertIn('ebook-cover.png?v=20261207v74', self.html)
 
     def test_ebook_story_section(self) -> None:
         self.assertIn('id="ebook"', self.html)

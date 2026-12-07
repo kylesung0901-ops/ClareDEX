@@ -44,6 +44,7 @@ import admin_totp  # noqa: E402  (RFC 6238 시험값·코드 계산)
 import content  # noqa: E402
 import db  # noqa: E402
 import naver_drafts  # noqa: E402
+import p2  # noqa: E402  (컴플라이언스 금지어 점검 — v74 신규 문구)
 import server  # noqa: E402
 import thumbnail  # noqa: E402  (2회차 공유 카드 렌더·문장 선택)  (운영자 비밀번호·세션 규칙을 한 곳에서 가져온다)
 import collector  # noqa: E402  (공포탐욕 구간 이동 판정·상태 파일 검사)
@@ -60,6 +61,8 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 블로그 초안에 다시는 들어가면 안 되는 문구 (신고 상태를 단정하는 표현)
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
+# v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
+VERIFY_ASSET_VERSION = "20261207v74"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -2324,6 +2327,8 @@ def server_checks(port: int) -> None:
 
         # 상세 모달 반응·댓글 · 번호+비밀번호 로그인 (같은 테스트 서버에서)
         engagement_checks(base)
+        # v74 커뮤니티 — 1초 관점 투표 · 댓글 가입 유도 · 종목 광장 · 오늘의 질문 · 활동 뱃지
+        community_checks(base, admin_cookie)
         # 모바일 PWA 설치(manifest·아이콘·Service Worker·설치 배너) — 같은 서버에서
         pwa_checks(port)
     finally:
@@ -2664,6 +2669,167 @@ def engagement_checks(base: str) -> None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+
+
+def community_checks(base: str, admin_cookie: str) -> None:
+    """v74 — 커뮤니티·투표·댓글·종목 광장 (요청: '고객들이 더 재미를 붙이고 소통하게').
+
+    실제 서버로 확인한다: 1초 관점 투표(1인 1표) · 비회원 댓글 가입 유도 · 회원 댓글
+    닉네임·활동 뱃지 · 종목별 한줄 광장 · 어드민 '오늘의 토론 질문' · 금지어 0건.
+    """
+    print("\n── v74. 커뮤니티 · 1초 관점 투표 · 종목 광장 ───────────────────")
+    status, _, raw = http(base + "/api/posts?limit=3")
+    posts = (json.loads(raw).get("posts") or []) if status == 200 else []
+    if not check(status == 200 and bool(posts), "v74 확인용 글 목록", f"{len(posts)}건"):
+        return
+    post = posts[0]
+    pid = int(post["id"])
+    check("vote_count" in post and "comment_count" in post,
+          "피드 카드: 투표·댓글 수를 함께 내려준다",
+          f"투표 {post.get('vote_count')} · 댓글 {post.get('comment_count')}")
+
+    # ---------- 1) 1초 관점 투표
+    vote_url = f"{base}/api/posts/{pid}/votes"
+    stamp = str(time.time_ns())
+    status, _, raw = http(vote_url, "POST", {"choice": "positive", "token": "verify-" + stamp})
+    first = json.loads(raw) if raw else {}
+    check(status == 201 and first.get("created") is True
+          and [o["label"] for o in first["vote"]["options"]] == ["긍정 요인", "신중·관망", "단기 변동"],
+          "POST 관점 투표 → 201 · 선택지 3종", f"HTTP {status}")
+    check(sum(o["pct"] for o in first["vote"]["options"]) == 100 and first["vote"]["total"] >= 1,
+          "투표 결과는 즉시 비율(%)로", f"합계 {sum(o['pct'] for o in first['vote']['options'])}%")
+    status, _, raw = http(vote_url, "POST", {"choice": "watch", "token": "verify-" + stamp})
+    again = json.loads(raw) if raw else {}
+    check(status == 200 and again.get("created") is False
+          and again["vote"]["my_choice"] == "positive",
+          "같은 사람(토큰+IP) 재투표 → 새 표 없음 · 1인 1표", f"HTTP {status}")
+    status, _, raw = http(vote_url, "POST", {"choice": "up", "token": "verify-" + stamp})
+    check(status == 400 and (json.loads(raw) if raw else {}).get("code") == "invalid_choice",
+          "없는 선택지 → 400 invalid_choice", f"HTTP {status}")
+    status, _, _ = http(f"{base}/api/posts/99999999/votes", "POST",
+                        {"choice": "positive", "token": "verify-x"})
+    check(status == 404, "없는 글 투표 → 404", f"HTTP {status}")
+    with db.session() as conn:
+        conn.execute("DELETE FROM post_votes WHERE post_id = ? AND voter_key = ?",
+                     (pid, server.voter_key_for("127.0.0.1", "verify-" + stamp)))
+        conn.commit()
+
+    # ---------- 2) 글 페이지 — 투표 + 댓글·가입 유도
+    status, _, raw = http(f"{base}/p/{pid}")
+    html = raw.decode("utf-8", "replace")
+    check(status == 200 and 'id="postVote"' in html and "1초 관점 투표" in html
+          and all(label in html for label in ("긍정 요인", "신중·관망", "단기 변동")),
+          "GET /p/<id> → 본문 아래 1초 관점 투표", f"HTTP {status}")
+    check('id="postComments"' in html and 'id="commentGate"' in html
+          and f"signup.html?from=comment&amp;next=/p/{pid}" in html
+          and "10초 휴대폰 인증으로 의견 남기기" in html,
+          "GET /p/<id> → 댓글·대댓글 노출 · 비회원은 10초 인증 가입으로")
+
+    # ---------- 3) 회원 댓글 — 서버가 정한 닉네임 + 실제 활동 뱃지
+    member_phone = "010-9876-1234"
+    cookie = ""
+    with db.session() as conn:
+        member = db.get_user_by_phone(conn, member_phone)
+        member_id = int(member["id"]) if member else 0
+        if member_id and not member.get("nickname"):
+            conn.execute("UPDATE users SET nickname = '검증닉' WHERE id = ?", (member_id,))
+            conn.commit()
+    if member_id:
+        cookie = f"claredex_member_session={server.make_member_token(member_id)}"
+        with db.session() as conn:
+            db.add_comment(conn, pid, "무시됨", "v74 회원 댓글 검증", user_id=member_id)
+            payload = server._community_payload(conn, pid)
+        comments = [c for c in payload["comments"] if c["body"] == "v74 회원 댓글 검증"]
+        node = comments[-1] if comments else {}
+        check(bool(node) and node.get("member") is True and node.get("author_name") == "검증닉"
+              and isinstance(node.get("badges"), list),
+              "회원 댓글: 서버가 정한 닉네임 + 실제 활동 뱃지",
+              f"{node.get('author_name')} · {[b['label'] for b in node.get('badges') or []]}")
+        status, _, raw = http(f"{base}/p/{pid}", cookie=cookie)
+        member_html = raw.decode("utf-8", "replace")
+        check(status == 200 and 'id="commentForm"' in member_html and 'id="commentGate"' not in member_html,
+              "회원 /p/<id> → 댓글 입력 폼(가입 유도 없음)", f"HTTP {status}")
+        status, _, raw = http(f"{base}/api/me/nickname", "POST", {"nickname": "010-1234-5678"}, cookie=cookie)
+        check(status == 400 and (json.loads(raw) if raw else {}).get("code") == "invalid_nickname",
+              "전화번호 닉네임 → 400", f"HTTP {status}")
+        status, _, _ = http(f"{base}/api/me/nickname", "POST", {"nickname": "누구"})
+        check(status == 401, "비회원 닉네임 변경 → 401", f"HTTP {status}")
+        with db.session() as conn:
+            conn.execute("DELETE FROM post_comments WHERE post_id = ? AND body = ?",
+                         (pid, "v74 회원 댓글 검증"))
+            conn.commit()
+
+    # ---------- 4) 종목별 한줄 광장
+    status, _, raw = http(base + "/api/plaza?symbol=BTC")
+    plaza = json.loads(raw) if raw else {}
+    check(status == 200 and plaza.get("symbol") == "BTC"
+          and [s["key"] for s in plaza.get("symbols") or []]
+          == ["BTC", "ETH", "삼성전자", "SK하이닉스", "NVDA", "연준·금리"],
+          "GET /api/plaza → 종목 6종 칩", f"HTTP {status}")
+    status, _, raw = http(base + "/api/plaza", "POST", {"symbol": "BTC", "body": "v74 비회원 시도"})
+    guest = json.loads(raw) if raw else {}
+    check(status == 401 and guest.get("code") == "member_required"
+          and "/signup.html?from=plaza" in (guest.get("signup") or ""),
+          "비회원 한줄 의견 → 401 + 10초 인증 안내", f"HTTP {status}")
+    if member_id:
+        status, _, raw = http(base + "/api/plaza", "POST",
+                              {"symbol": "BTC", "body": "v74 광장 검증 한 줄"}, cookie=cookie)
+        saved = json.loads(raw) if raw else {}
+        item = (saved.get("items") or [{}])[0]
+        check(status == 201 and item.get("body") == "v74 광장 검증 한 줄"
+              and bool(item.get("display_name")),
+              "회원 한줄 의견 → 201 · 바로 목록에 반영", f"HTTP {status}")
+        with db.session() as conn:
+            conn.execute("DELETE FROM plaza_posts WHERE body = ?", ("v74 광장 검증 한 줄",))
+            conn.commit()
+    status, _, raw = http(base + "/api/plaza", "POST", {"symbol": "없는종목", "body": "x"}, cookie=cookie)
+    check(status in (400, 401), "광장에 없는 종목 → 거부", f"HTTP {status}")
+
+    # ---------- 5) 어드민 '오늘의 토론 질문' 1클릭
+    status, _, _ = http(base + "/api/admin/discussion-question")
+    check(status == 401, "미로그인 질문 API → 401", f"HTTP {status}")
+    status, _, raw = http(base + "/api/admin/discussion-question", cookie=admin_cookie)
+    listing = json.loads(raw) if raw else {}
+    check(status == 200 and len(listing.get("presets") or []) >= 3 and listing.get("max_len") == 120,
+          "어드민 질문 API → 프리셋·글자 한도", f"프리셋 {len(listing.get('presets') or [])}건")
+    question = "검증 질문 — 이 발표, 내 종목에는 어떤 영향일까요?"
+    status, _, raw = http(base + "/api/admin/discussion-question", "POST",
+                          {"post_id": pid, "question": question}, cookie=admin_cookie)
+    saved = json.loads(raw) if raw else {}
+    check(status == 200 and saved.get("question") == question and saved.get("permalink") == f"/p/{pid}",
+          "어드민 1클릭 등록 → 글에 질문 고정", f"HTTP {status}")
+    status, _, raw = http(base + f"/p/{pid}")
+    banner = raw.decode("utf-8", "replace")
+    check("CLAREDEX 공식 질문" in banner and question in banner and "vote-official" in banner,
+          "글 상단·댓글 최상단에 'CLAREDEX 공식 질문' 배지")
+    status, _, raw = http(base + "/api/admin/discussion-question", "POST",
+                          {"post_id": pid, "question": ""}, cookie=admin_cookie)
+    check(status == 200 and (json.loads(raw) if raw else {}).get("question") is None,
+          "어드민 질문 내리기", f"HTTP {status}")
+    status, _, raw = http(base + "/api/admin/discussion-question", "POST",
+                          {"post_id": pid, "question": "가" * 200}, cookie=admin_cookie)
+    check(status == 400, "질문 120자 초과 → 400", f"HTTP {status}")
+
+    # ---------- 6) 문구·구성
+    banned = p2.scan_text(" ".join((db.VOTE_QUESTION_DEFAULT, "긍정 요인 신중·관망 단기 변동",
+                                     "읽기는 누구나. 의견은 휴대폰 인증 한 번이면 남길 수 있습니다.",
+                                     "종목별 한줄 광장 · 첫 의견 · 토론 참여 · 종목 광장 · 연속 출석",
+                                     "CLAREDEX 공식 질문 · 오늘의 토론 질문")))
+    check(not banned, "v74 신규 문구: 금지어 0건", str(banned))
+    index_html = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
+    post_tpl = (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8")
+    check('id="plaza"' in index_html and "종목별 한줄 광장" in index_html
+          and all(f'data-plaza="{s}"' in index_html for s in db.PLAZA_SYMBOLS),
+          "메인: 종목별 한줄 광장 섹션·칩")
+    check("{{VOTE_BLOCK}}" in post_tpl and "{{COMMENTS_BLOCK}}" in post_tpl
+          and "{{DISCUSSION_BANNER}}" in post_tpl,
+          "글 템플릿: 투표·댓글·질문 자리")
+    check((config.PUBLIC_DIR / "assets" / "social.js").is_file()
+          and f"social.js?v={VERIFY_ASSET_VERSION}" in post_tpl,
+          "공용 스크립트 social.js 연결")
+    console = admin_console_html()
+    check('id="questionPanel"' in console and "오늘의 토론 질문" in console,
+          "어드민 콘솔: 오늘의 토론 질문 패널")
 
 
 def quality_editorial_checks(port: int) -> None:
@@ -4619,15 +4785,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261207v73' in index_html and 'app.js?v=20261207v73' in index_html
-          and 'track.js?v=20261207v73' in index_html
-          and 'push.js?v=20261207v73' in index_html
-          and 'style.css?v=20261207v73' in signup_html
-          and 'track.js?v=20261207v73' in signup_html
-          and 'push.js?v=20261207v73' in signup_html
-          and 'admin.css?v=20261207v73' in admin_html_cache
-          and 'app.js?v=20261207v73' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v73 (push.js 포함)")
+    check('style.css?v=20261207v74' in index_html and 'app.js?v=20261207v74' in index_html
+          and 'track.js?v=20261207v74' in index_html
+          and 'push.js?v=20261207v74' in index_html
+          and 'style.css?v=20261207v74' in signup_html
+          and 'track.js?v=20261207v74' in signup_html
+          and 'push.js?v=20261207v74' in signup_html
+          and 'admin.css?v=20261207v74' in admin_html_cache
+          and 'app.js?v=20261207v74' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v74 (push.js · social.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")

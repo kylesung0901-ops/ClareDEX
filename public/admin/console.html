@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261207v73">
+<link rel="stylesheet" href="admin.css?v=20261207v74">
 </head>
 <body>
 
@@ -416,6 +416,38 @@
 
         <div class="panel" style="padding:12px 16px;margin-bottom:14px;color:#5d6470;font-size:12.5px;line-height:1.65">
           공개 댓글은 IP 당 60초에 5건까지만 저장됩니다(초과 시 429). 여기서 지운 댓글은 사라지고 되돌릴 수 없습니다.
+        </div>
+
+        <!-- v74 · 오늘의 토론 질문 — 어떤 글이든 1클릭으로 질문을 띄워 빈 댓글창을 연다 -->
+        <div class="panel question-panel" id="questionPanel">
+          <div class="panel-head">
+            <h3>오늘의 토론 질문</h3>
+            <span class="meta" id="questionCurrent">—</span>
+          </div>
+          <p class="hint" style="margin-top:0">
+            글을 고르고 프리셋을 누르면 그 자리에서 바로 등록됩니다. 질문은 글 상단과 댓글 최상단에
+            <b>CLAREDEX 공식 질문</b> 배지로 고정되고, 그 글이 1초 관점 투표의 질문이 됩니다.
+          </p>
+          <div class="question-grid">
+            <label class="question-field">
+              <span>질문을 띄울 글</span>
+              <select class="select" id="questionPost" aria-label="질문을 띄울 글 고르기">
+                <option value="">최근 공개 글 불러오는 중…</option>
+              </select>
+            </label>
+            <label class="question-field question-field-wide">
+              <span>질문 (최대 120자)</span>
+              <input class="input" id="questionText" type="text" maxlength="120"
+                placeholder="예: 이 이슈, 내 종목에는 어떤 영향일까요?" autocomplete="off">
+            </label>
+          </div>
+          <div class="question-presets" id="questionPresets" role="group" aria-label="질문 프리셋"></div>
+          <div class="question-actions">
+            <button class="btn btn-sm btn-primary" id="questionSave" type="button">질문 띄우기</button>
+            <button class="btn btn-sm" id="questionClear" type="button">내리기</button>
+            <span class="hint" id="questionMsg" role="status"></span>
+          </div>
+          <ul class="question-active" id="questionActive"></ul>
         </div>
 
         <div class="toolbar">
@@ -949,6 +981,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261207v73"></script>
+<script src="app.js?v=20261207v74"></script>
 </body>
 </html>

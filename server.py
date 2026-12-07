@@ -153,6 +153,8 @@ _admin_login_fails: dict[str, list[float]] = {}  # client ip → 실패 시각 �
 ENGAGEMENT_RATE_LIMITS: dict[str, tuple[int, float]] = {
     "comments": (5, 60.0),    # 60초에 댓글 5개
     "reactions": (30, 60.0),  # 60초에 반응 30회
+    "votes": (30, 60.0),      # 60초에 관점 투표 30회(여러 글을 넘겨 보는 사람을 덮는다)
+    "plaza": (3, 60.0),       # 60초에 한줄 의견 3건 — 도배 방지
     "track": (180, 60.0),     # 60초에 화면 이벤트 180건 (사람 1명이 낼 수 있는 양보다 넉넉하다)
     "push_subscribe": (20, 60.0),  # 60초에 푸시 구독 20회 (한 기기 재연결을 넉넉히 덮는다)
     "push_test": (5, 60.0),        # 60초에 테스트 푸시 5회 — 같은 기기를 반복해서 찌르지 않게
@@ -1064,8 +1066,192 @@ def _post_id_from_route(route: str, suffix: str) -> int | None:
 
 
 def _engagement_json(conn, post_id: int) -> dict:
+    """(하위 호환) 반응·댓글만 담은 묶음 — 화면은 투표까지 담은 _community_payload 를 쓴다."""
     payload = db.engagement_payload(conn, post_id)
     return {"ok": True, **payload}
+
+
+# ---------------------------------------------------------------- 커뮤니티 (v74)
+# 1초 관점 투표 · 댓글 · 종목별 한줄 광장 · 활동 뱃지.
+#   방향을 권하는 문구는 쓰지 않는다(매수·매도·호재·악재) — 관점만 센다.
+VOTE_OPTIONS = db.VOTE_CHOICES
+VOTE_QUESTION_DEFAULT = db.VOTE_QUESTION_DEFAULT
+PLAZA_SYMBOLS = db.PLAZA_SYMBOLS
+PLAZA_LIMIT = 30
+# 운영자 '오늘의 토론 질문' 1클릭 프리셋 — 방향·수익을 권하지 않는 관점 질문만.
+DISCUSSION_PRESETS: tuple[str, ...] = (
+    "이 이슈, 내 종목에는 어떤 영향일까요?",
+    "오늘 이 발표에서 가장 먼저 확인해야 할 숫자는 무엇일까요?",
+    "이 속보는 어디까지 이미 가격에 반영됐을까요?",
+    "지금 시장 반응은 과한 편일까요, 아직 초입일까요?",
+    "다음 발표 전까지 무엇을 확인해 두어야 할까요?",
+)
+# 닉네임을 바꾸지 않은 회원에게는 '투자자·0000' 형태의 고정 익명 이름을 보여 준다.
+
+def voter_key_for(ip: str, token: str | None, user_agent: str | None = None) -> str:
+    """1인 1표 식별자 — 브라우저 토큰 + IP(토큰이 없으면 IP + 기기). 원문은 저장하지 않는다."""
+    token = str(token or "").strip()[:64]
+    raw = f"{ip}|{token}" if token else f"{ip}|ua:{(user_agent or '')[:120]}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
+
+
+def _decorate_community_items(conn, items: list[dict]) -> list[dict]:
+    """댓글·광장 항목에 회원 표시 이름과 실제 활동 뱃지를 붙인다(쿼리 2번)."""
+    ids = [int(it["user_id"]) for it in items if it.get("user_id")]
+    users = db.users_brief(conn, ids)
+    activity = db.member_activity(conn, ids)
+    for item in items:
+        uid = item.get("user_id")
+        user = users.get(int(uid)) if uid else None
+        if user:
+            item["author_name"] = db.display_name(user)
+            item["display_name"] = item["author_name"]
+            item["badges"] = list((activity.get(int(uid)) or {}).get("badges") or [])
+            item["member"] = True
+        else:
+            item["display_name"] = item.get("author_name") or "익명"
+            item["badges"] = []
+            item["member"] = False
+    return items
+
+
+def _community_payload(conn, post_id: int, voter_key: str | None = None) -> dict:
+    """engagement 응답 — 투표 포함 + 댓글 작성자 표시 이름·뱃지."""
+    payload = db.engagement_payload(conn, post_id, voter_key)
+    flat: list[dict] = []
+    for comment in payload.get("comments") or []:
+        flat.append(comment)
+        flat.extend(comment.get("replies") or [])
+    _decorate_community_items(conn, flat)
+    post = db.get_post(conn, post_id) or {}
+    payload["vote"]["question"] = (str(post.get("discussion_question") or "").strip()
+                                   or VOTE_QUESTION_DEFAULT)
+    payload["vote"]["official"] = bool(str(post.get("discussion_question") or "").strip())
+    payload["discussion_question"] = str(post.get("discussion_question") or "").strip()
+    return payload
+
+
+def _badge_html(badges: list[dict] | None) -> str:
+    chips = "".join(f'<span class="badge-chip badge-{_ssr_esc(b.get("key"))}">'
+                    f'{_ssr_esc(b.get("label"))}</span>' for b in (badges or [])[:2])
+    return f'<span class="badge-row">{chips}</span>' if chips else ""
+
+
+def _discussion_banner_html(post: dict) -> str:
+    question = str(post.get("discussion_question") or "").strip()
+    if not question:
+        return ""
+    return ('<p class="discuss-banner" id="discussBanner">'
+            '<span class="discuss-badge">CLAREDEX 공식 질문</span>'
+            f'<span class="discuss-text">{_ssr_esc(question)}</span></p>')
+
+
+def _vote_block_html(post: dict, vote: dict, question: str, official: bool) -> str:
+    """1초 관점 투표 — 비회원도 클릭 한 번, 결과는 즉시 비율로."""
+    post_id = int(post["id"])
+    total = int(vote.get("total") or 0)
+    my_choice = vote.get("my_choice") or ""
+    buttons = []
+    for option in vote.get("options") or []:
+        key = option["key"]
+        pct = int(option.get("pct") or 0)
+        count = int(option.get("count") or 0)
+        pressed = "true" if my_choice == key else "false"
+        buttons.append(
+            f'<button class="vote-option{" is-mine" if my_choice == key else ""}" type="button"'
+            f' data-vote="{_ssr_esc(key)}" aria-pressed="{pressed}">'
+            f'<span class="vote-label">{_ssr_esc(option["label"])}</span>'
+            f'<span class="vote-bar" aria-hidden="true"><span class="vote-fill" style="width:{pct}%"></span></span>'
+            f'<span class="vote-pct">{pct}%</span>'
+            f'<span class="vote-count">{count}명</span></button>')
+    head_badge = ('<span class="vote-official">공식 질문</span>' if official else "")
+    return (
+        f'<section class="vote-block" id="postVote" data-post-id="{post_id}"'
+        f' aria-labelledby="voteQuestion">'
+        '<div class="vote-head"><p class="vote-kicker">1초 관점 투표</p>'
+        f'<p class="vote-total" id="voteTotal">{total}명 참여</p></div>'
+        f'<p class="vote-question" id="voteQuestion">{_ssr_esc(question)}{head_badge}</p>'
+        f'<div class="vote-options" role="group" aria-label="관점 선택">{"".join(buttons)}</div>'
+        '<p class="vote-note" id="voteNote">클릭 한 번이면 끝 · 1인 1표</p>'
+        '</section>')
+
+
+def _plaza_payload(conn, symbol: str | None, member: dict | None) -> dict:
+    """종목별 한줄 광장 — 종목 칩·최근 한줄·작성 가능 여부(휴대폰 인증 회원)."""
+    key = db.plaza_symbol(symbol) or db.PLAZA_SYMBOLS[0]
+    items = db.plaza_list(conn, key, PLAZA_LIMIT)
+    _decorate_community_items(conn, items)
+    counts = db.plaza_counts(conn)
+    return {
+        "symbol": key,
+        "symbols": [{"key": s, "count": int(counts.get(s, 0))} for s in PLAZA_SYMBOLS],
+        "items": items,
+        "count": len(items),
+        "total_count": int(counts.get(key, 0)),
+        "can_write": bool(member),
+        "me": db.display_name(member) if member else None,
+        "signup": "/signup.html?from=plaza&next=/%23plaza",
+    }
+
+
+def _comment_node_html(comment: dict, is_reply: bool = False, can_reply: bool = False) -> str:
+    name = comment.get("display_name") or comment.get("author_name") or "익명"
+    body = _ssr_esc(comment.get("body"))
+    when = _ssr_esc(str(comment.get("created_at") or "")[:16].replace("T", " "))
+    badges = _badge_html(comment.get("badges"))
+    reply_btn = ("" if (is_reply or not can_reply) else
+                 f'<div class="comment-actions"><button class="reply-toggle" type="button"'
+                 f' data-reply="{int(comment["id"])}" aria-expanded="false">답글</button></div>')
+    return (f'<li class="comment{" is-reply" if is_reply else ""}" data-comment-id="{int(comment["id"])}">'
+            f'<div class="comment-top"><span class="comment-author">{_ssr_esc(name)}</span>'
+            f'{badges}<time class="comment-time" datetime="{_ssr_esc(comment.get("created_at"))}">{when}</time></div>'
+            f'<p class="comment-body-text">{body}</p>{reply_btn}</li>')
+
+
+def _comments_block_html(post: dict, payload: dict, tier: str,
+                         member_name: str | None) -> str:
+    """글 페이지 댓글·대댓글 — 비회원은 읽기 + 가입 CTA, 회원은 바로 작성."""
+    post_id = int(post["id"])
+    comments = payload.get("comments") or []
+    total = int(payload.get("comment_count") or 0)
+    nodes: list[str] = []
+    is_member = tier != p2.GUEST and bool(member_name)
+    for comment in comments:
+        nodes.append(_comment_node_html(comment, can_reply=is_member))
+        for reply in comment.get("replies") or []:
+            nodes.append(_comment_node_html(reply, is_reply=True))
+    if is_member:
+        composer = (
+            '<form class="comment-form" id="commentForm" autocomplete="off">'
+            f'<p class="comment-as">의견은 <b>{_ssr_esc(member_name)}</b> 님 이름으로 남습니다 · '
+            '<button class="link-button" id="nicknameEdit" type="button">닉네임 변경</button></p>'
+            '<div class="comment-form-row">'
+            '<textarea class="comment-body" id="commentBody" maxlength="500" rows="2"'
+            ' placeholder="이 속보를 어떻게 읽었는지 남겨 보세요" aria-label="댓글 내용" required></textarea>'
+            '<button class="btn btn-gold btn-sm comment-submit" id="commentSubmit" type="submit">등록</button>'
+            '</div><p class="comment-msg" id="commentMsg" role="status"></p></form>'
+        )
+    else:
+        composer = (
+            '<div class="comment-gate" id="commentGate">'
+            '<p class="comment-gate-text">읽기는 누구나. 의견은 휴대폰 인증 한 번이면 남길 수 있습니다.</p>'
+            f'<a class="btn btn-gold btn-sm" href="/signup.html?from=comment&amp;next=/p/{post_id}"'
+            ' data-cta="comment_signup">10초 휴대폰 인증으로 의견 남기기 →</a></div>'
+        )
+    empty_hidden = "hidden" if total else ""
+    return (
+        f'<section class="post-comments" id="postComments" data-post-id="{post_id}"'
+        ' aria-labelledby="commentsTitle">'
+        f'{_discussion_banner_html(post)}'
+        '<div class="comments-head"><h2 class="post-h2" id="commentsTitle">댓글·의견 '
+        f'<span id="commentCount">{total}</span></h2>'
+        '<p class="comments-note">공식 원문을 읽은 사람들의 관점입니다. 매수·매도 권유가 아닙니다.</p></div>'
+        f'<ul class="comment-list" id="commentList">{"".join(nodes)}</ul>'
+        f'<p class="comment-empty" id="commentEmpty" {empty_hidden}>첫 의견을 남겨 보세요. '
+        '이 속보를 어떻게 읽었는지가 다음 사람에게 도움이 됩니다.</p>'
+        f'{composer}'
+        '</section>')
+
 
 
 def _member_json(user: dict, rule: dict | None) -> dict:
@@ -1411,6 +1597,7 @@ def build_home_preload(tier: str = p2.GUEST) -> dict:
         "calendar": calendar,
         "position": {"today": position_today, "total": position_total,
                      "min": db.POSITION_COUNT_MIN},
+        "plaza": _plaza_home_payload(tier),
         "editorial": _editorial_preload(),
     }
 
@@ -1654,12 +1841,77 @@ def _ssr_body(post: dict, lines: int = 3) -> str:
 
 
 def _ssr_engagement_badge(post: dict) -> str:
+    """피드 카드의 소형 참여 카운트 — 실제 투표·댓글이 1건 이상일 때만."""
     parts = []
-    if int(post.get("comment_count") or 0) > 0:
-        parts.append(f"💬 {int(post['comment_count'])}")
-    if int(post.get("reaction_count") or 0) > 0:
-        parts.append(f"👍 {int(post['reaction_count'])}")
+    votes = int(post.get("vote_count") or 0)
+    comments = int(post.get("comment_count") or 0)
+    if votes > 0:
+        parts.append(f"투표 {votes}명")
+    if comments > 0:
+        parts.append(f"댓글 {comments}개")
+    if not parts and int(post.get("reaction_count") or 0) > 0:
+        parts.append(f"반응 {int(post.get('reaction_count') or 0)}")
     return " · ".join(parts)
+
+
+def _ssr_plaza_item(item: dict) -> str:
+    name = item.get("display_name") or item.get("author_name") or "투자자"
+    when = str(item.get("created_at") or "")[:16].replace("T", " ")
+    return (f'<li class="plaza-item" data-plaza-id="{int(item["id"])}">'
+            f'<p class="plaza-text">{_ssr_esc(item.get("body"))}</p>'
+            f'<p class="plaza-meta"><span class="plaza-name">{_ssr_esc(name)}</span>'
+            f'{_badge_html(item.get("badges"))}'
+            f'<time datetime="{_ssr_esc(item.get("created_at"))}">{_ssr_esc(when)}</time></p></li>')
+
+
+def _ssr_plaza(payload: dict | None, tier: str = p2.GUEST) -> str:
+    """종목별 한줄 광장 — 종목 칩 + 최근 한줄 + 작성 자리(회원) / 가입 문(비회원)."""
+    payload = payload or {}
+    symbol = payload.get("symbol") or db.PLAZA_SYMBOLS[0]
+    counts = {s["key"]: int(s.get("count") or 0) for s in payload.get("symbols") or []}
+    chips = "".join(
+        f'<button class="plaza-chip{" is-active" if key == symbol else ""}" type="button"'
+        f' role="tab" aria-selected="{"true" if key == symbol else "false"}"'
+        f' data-plaza="{_ssr_esc(key)}">{_ssr_esc(key)}'
+        + (f'<span class="plaza-chip-count">{counts.get(key, 0)}</span>' if counts.get(key) else "")
+        + '</button>' for key in db.PLAZA_SYMBOLS)
+    items = payload.get("items") or []
+    list_html = "".join(_ssr_plaza_item(item) for item in items)
+    if tier != p2.GUEST:
+        composer = (
+            '<form class="plaza-form" id="plazaForm" autocomplete="off">'
+            '<div class="plaza-form-row">'
+            '<input class="plaza-input" id="plazaInput" type="text" maxlength="120"'
+            ' placeholder="이 종목, 한 줄로 어떻게 보시나요?" aria-label="한줄 의견">'
+            '<button class="btn btn-gold btn-sm" id="plazaSubmit" type="submit">남기기</button>'
+            '</div><p class="plaza-msg" id="plazaMsg" role="status"></p></form>')
+    else:
+        composer = (
+            '<div class="plaza-gate" id="plazaGate">'
+            '<p>읽기는 누구나. 의견은 휴대폰 인증 한 번이면 남길 수 있습니다.</p>'
+            '<a class="btn btn-gold btn-sm" href="/signup.html?from=plaza&amp;next=/%23plaza"'
+            ' data-cta="plaza_signup">10초 휴대폰 인증으로 한 줄 남기기 →</a></div>')
+    return (
+        '<div class="plaza-shell" id="plazaShell" data-symbol="' + _ssr_esc(symbol) + '">'
+        f'<div class="plaza-chips" id="plazaChips" role="tablist" aria-label="종목 고르기">{chips}</div>'
+        '<div class="plaza-panel" id="plazaPanel">'
+        f'<ul class="plaza-list" id="plazaList">{list_html}</ul>'
+        f'<p class="plaza-empty" id="plazaEmpty"{" hidden" if items else ""}>'
+        '아직 이 종목에 남겨진 한 줄이 없습니다. 첫 한 줄을 남겨 보세요.</p>'
+        f'{composer}'
+        '</div></div>')
+
+
+def _plaza_home_payload(tier: str = p2.GUEST) -> dict:
+    """첫 화면 프리로드용 광장 묶음(실패해도 메인은 뜨게 빈 값)."""
+    try:
+        with db.session() as conn:
+            return _plaza_payload(conn, db.PLAZA_SYMBOLS[0], None)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[plaza] 프리로드 건너뜀: {exc}")
+        return {"symbol": db.PLAZA_SYMBOLS[0],
+                "symbols": [{"key": s, "count": 0} for s in db.PLAZA_SYMBOLS],
+                "items": [], "count": 0, "total_count": 0, "can_write": False}
 
 
 def _ssr_feed_more(hidden: int) -> str:
@@ -2221,6 +2473,7 @@ def render_home_html(source: str, preload: dict, insight: dict | None = None,
                  + (_ssr_feed_more(len(posts) - FEED_PAGE) if len(posts) > FEED_PAGE else ""))
                 or '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>',
         "count": _ssr_count_line(stats),
+        "plaza": _ssr_plaza(preload.get("plaza") or {}, str(preload.get("tier") or p2.GUEST)),
         "latency": _ssr_latency(preload.get("latency") or {}),
         "calendar-next": cal["next"],
         "calendar-list": cal["events"],
@@ -2783,7 +3036,8 @@ def _post_watch_block(post: dict, gated: dict | None, tier: str) -> str:
 
 
 def build_post_page(post: dict, base: str | None = None, related: list[dict] | None = None,
-                    tier: str = p2.GUEST, past_cases: list[dict] | None = None) -> str:
+                    tier: str = p2.GUEST, past_cases: list[dict] | None = None,
+                    community: dict | None = None, member_name: str | None = None) -> str:
     """글 1건 → 서버 렌더링 HTML(/p/<id>). OG·canonical·NewsArticle JSON-LD 포함.
 
     수익을 암시하는 문구는 넣지 않는다 — 사실(원문·시각·수치)과 출처만 보여 준다.
@@ -2844,6 +3098,15 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
                        f'<p>{_ssr_esc(impact)}</p></section>')
 
     related = [p for p in (related or []) if int(p.get("id") or 0) != post_id][:4]
+    # 커뮤니티(v74): 본문·잠금 보상 아래 1초 관점 투표 → 바로 아래 댓글·대댓글.
+    #   투표·댓글 값은 DB 의 실제 기록만 쓴다(지어낸 표·가짜 댓글 없음).
+    community = community or {}
+    vote = community.get("vote") or {"options": [{"key": k, "label": lb, "count": 0, "pct": 0}
+                                                  for k, lb in VOTE_OPTIONS],
+                                     "total": 0, "my_choice": None}
+    vote_question = str(vote.get("question") or VOTE_QUESTION_DEFAULT)
+    vote_block = _vote_block_html(post, vote, vote_question, bool(vote.get("official")))
+    comments_block = _comments_block_html(post, community, tier, member_name)
     related_html = ""
     if related:
         links = "".join(
@@ -2904,6 +3167,9 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "VERIFIED_AT": _ssr_esc(verified_label),
         "DELAY": _ssr_esc(_ago_label(delay)),
         "RELATED": related_html,
+        "DISCUSSION_BANNER": _discussion_banner_html(post),
+        "VOTE_BLOCK": vote_block,
+        "COMMENTS_BLOCK": comments_block,
         "COMPLIANCE": _ssr_esc(POST_COMPLIANCE),
     }
     template_path = config.PUBLIC_DIR / POST_PAGE_TEMPLATE
@@ -3363,11 +3629,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with db.session() as conn:
                 related = db.list_posts(conn, limit=5)
-                tier = p2.tier_of(self._member_user(conn))
+                member = self._member_user(conn)
+                tier = p2.tier_of(member)
                 candidates = db.list_posts(conn, limit=300)
+                community = _community_payload(conn, post_id)
+                member_name = db.display_name(member) if member else None
             past_cases = (history_insights.build_cases(post, [dict(p) for p in candidates])
                           if tier != p2.GUEST else [])
-            html = build_post_page(post, related=related, tier=tier, past_cases=past_cases)
+            html = build_post_page(post, related=related, tier=tier, past_cases=past_cases,
+                                   community=community, member_name=member_name)
         except Exception as exc:  # noqa: BLE001 — 템플릿이 깨져도 글 주소가 500 으로 죽지 않게
             print(f"[post] 렌더링 실패: {exc}")
             self._send_json({"ok": False, "error": "글 화면을 만들지 못했습니다."}, 500)
@@ -4147,15 +4417,25 @@ class Handler(BaseHTTPRequestHandler):
                 items.append(item)
             self._send_json({"ok": True, "count": len(items), "tier": tier, "posts": items})
             return
+        if route == "/api/plaza":
+            # 종목별 한줄 광장 — 읽기는 누구나, 쓰기는 휴대폰 인증 회원.
+            symbol = (qs.get("symbol") or [db.PLAZA_SYMBOLS[0]])[0]
+            with db.session() as conn:
+                member = self._member_user(conn)
+                payload = _plaza_payload(conn, symbol, member)
+            self._send_json({"ok": True, **payload}, 200)
+            return
         engagement_post_id = _post_id_from_route(route, "/engagement")
         if engagement_post_id is not None:
-            # 상세 모달: 반응 집계 + 댓글·대댓글 한 번에
+            # 상세 모달·글 페이지: 반응 집계 + 1초 관점 투표 + 댓글·대댓글 한 번에
+            voter = (qs.get("token") or [""])[0]
+            key = voter_key_for(self._client_ip(), voter)
             with db.session() as conn:
                 if not db.post_exists(conn, engagement_post_id):
                     self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
                     return
-                payload = _engagement_json(conn, engagement_post_id)
-            self._send_json(payload, 200)
+                payload = _community_payload(conn, engagement_post_id, key)
+            self._send_json({"ok": True, **payload}, 200)
             return
         past_cases_route = re.fullmatch(r"/api/posts/(\d{1,12})/past-cases", route)
         if past_cases_route:
@@ -4582,6 +4862,31 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "total": total, "count": len(items), "limit": limit,
                              "offset": offset, "items": items})
             return
+        if route == "/api/admin/discussion-question":
+            # '오늘의 토론 질문' — 어느 글에든 운영자가 1클릭으로 띄우는 공식 질문.
+            if not self._require_admin():
+                return
+            try:
+                pid = int((qs.get("post_id") or ["0"])[0])
+            except ValueError:
+                pid = 0
+            with db.session() as conn:
+                if pid:
+                    post = db.get_post(conn, pid)
+                    if not post:
+                        self._send_json({"ok": False, "code": "not_found",
+                                         "error": "해당 글이 없습니다."}, 404)
+                        return
+                    active = [{"post_id": pid, "title": post.get("title"),
+                               "status": post.get("status"),
+                               "question": post.get("discussion_question"),
+                               "at": post.get("discussion_question_at")}]
+                else:
+                    active = db.list_discussion_questions(conn, limit=10)
+            self._send_json({"ok": True, "items": active,
+                             "presets": list(DISCUSSION_PRESETS),
+                             "max_len": db.DISCUSSION_QUESTION_MAX}, 200)
+            return
         if route == "/api/admin/collector":
             if not self._require_admin():
                 return
@@ -4906,26 +5211,103 @@ class Handler(BaseHTTPRequestHandler):
                              "reactions": counts}, 200)
             return
 
+        # ---------------------------------------------------- 1초 관점 투표 (v74)
+        vote_post_id = _post_id_from_route(route, "/votes")
+        if vote_post_id is not None:
+            if self._engagement_limited("votes"):
+                return
+            choice = str(body.get("choice") or "").strip()
+            if choice not in db.VOTE_CHOICE_LABELS:
+                self._send_json({"ok": False, "code": "invalid_choice",
+                                 "error": "긍정 요인·신중·관망·단기 변동 중 하나를 골라 주세요."}, 400)
+                return
+            key = voter_key_for(self._client_ip(), body.get("token"),
+                                self.headers.get("User-Agent"))
+            with db.session() as conn:
+                if not db.post_exists(conn, vote_post_id):
+                    self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
+                    return
+                try:
+                    result = db.add_vote(conn, vote_post_id, choice, key)
+                except ValueError as exc:
+                    self._send_json({"ok": False, "code": "invalid_choice", "error": str(exc)}, 400)
+                    return
+                vote = db.vote_breakdown(conn, vote_post_id, key)
+                post = db.get_post(conn, vote_post_id) or {}
+            engagement_rate_record("votes", self._client_ip())
+            question = (str(post.get("discussion_question") or "").strip() or VOTE_QUESTION_DEFAULT)
+            self._send_json({"ok": True, "post_id": vote_post_id, "created": bool(result.get("created")),
+                             "changed": result.get("previous") not in (None, choice),
+                             "vote": {**vote, "question": question,
+                                      "official": bool(str(post.get("discussion_question") or "").strip())}
+                             }, 201 if result.get("created") else 200)
+            return
+
+        # ---------------------------------------------------- 종목별 한줄 광장 (v74)
+        if route == "/api/plaza":
+            if self._engagement_limited("plaza"):
+                return
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "member_required",
+                                     "error": "한줄 의견은 휴대폰 인증 회원이 남길 수 있습니다.",
+                                     "signup": "/signup.html?from=plaza&next=/%23plaza"}, 401)
+                    return
+                try:
+                    db.add_plaza_post(conn, body.get("symbol"), int(user["id"]), body.get("body"))
+                except ValueError as exc:
+                    self._send_json({"ok": False, "code": "invalid_plaza", "error": str(exc)}, 400)
+                    return
+                payload = _plaza_payload(conn, body.get("symbol"), user)
+            engagement_rate_record("plaza", self._client_ip())
+            self._send_json({"ok": True, **payload}, 201)
+            return
+
+        # ---------------------------------------------------- 닉네임 (v74)
+        if route == "/api/me/nickname":
+            with db.session() as conn:
+                user = self._member_user(conn)
+                if not user:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인이 필요합니다."}, 401)
+                    return
+                try:
+                    updated = db.set_nickname(conn, int(user["id"]), body.get("nickname"))
+                except ValueError as exc:
+                    self._send_json({"ok": False, "code": "invalid_nickname", "error": str(exc)}, 400)
+                    return
+                rule = db.get_active_alert_rule(conn, user.get("phone"))
+            self._send_json({"ok": True, "member": _member_json(updated or user, rule),
+                             "nickname": db.display_name(updated or user)}, 200)
+            return
+
         # ---------------------------------------------------- 댓글·대댓글
         comment_post_id = _post_id_from_route(route, "/comments")
         if comment_post_id is not None:
             if self._engagement_limited("comments"):
                 return
-            author = body.get("author_name")
             text = body.get("body")
             parent_id = body.get("parent_id")
             with db.session() as conn:
                 if not db.post_exists(conn, comment_post_id):
                     self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
                     return
+                # 로그인 회원이면 이름은 서버가 정한 표시 이름을 쓴다(사칭·입력 변조 방지).
+                user = self._member_user(conn)
+                author = db.display_name(user) if user else body.get("author_name")
                 try:
-                    db.add_comment(conn, comment_post_id, author, text, parent_id)
+                    db.add_comment(conn, comment_post_id, author, text, parent_id,
+                                   user_id=int(user["id"]) if user else None)
                 except ValueError as exc:
                     self._send_json({"ok": False, "code": "invalid_comment", "error": str(exc)}, 400)
                     return
-                payload = _engagement_json(conn, comment_post_id)
+                payload = _community_payload(
+                    conn, comment_post_id,
+                    voter_key_for(self._client_ip(), body.get("token"),
+                                  self.headers.get("User-Agent")))
             engagement_rate_record("comments", self._client_ip())
-            self._send_json(payload, 201)
+            self._send_json({"ok": True, **payload}, 201)
             return
 
         if route == "/api/admin/login":
@@ -5110,6 +5492,36 @@ class Handler(BaseHTTPRequestHandler):
             admin_totp.disable(updated_by=f"admin@{self._client_ip()}")
             audit("totp_disable", "2FA 끔(비밀번호 확인)", self._client_ip())
             self._send_json({"ok": True, "two_factor": admin_totp.status()})
+            return
+
+        if route == "/api/admin/discussion-question":
+            # 어느 글에든 '오늘의 토론 질문' 1클릭 등록·수정·내리기.
+            if not self._require_admin():
+                return
+            try:
+                post_id = int(body.get("post_id"))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "code": "post_required",
+                                 "error": "질문을 띄울 글을 골라 주세요."}, 400)
+                return
+            question = body.get("question")
+            with db.session() as conn:
+                try:
+                    post = db.set_discussion_question(conn, post_id, question)
+                except ValueError as exc:
+                    self._send_json({"ok": False, "code": "invalid_question", "error": str(exc)}, 400)
+                    return
+                if not post:
+                    self._send_json({"ok": False, "code": "not_found",
+                                     "error": "해당 글이 없습니다."}, 404)
+                    return
+                active = db.list_discussion_questions(conn, limit=10)
+            shown = str(post.get("discussion_question") or "").strip()
+            audit("discussion_question" if shown else "discussion_question_clear",
+                  f"#{post_id} {shown[:60]}", self._client_ip())
+            self._send_json({"ok": True, "post_id": post_id, "question": shown or None,
+                             "at": post.get("discussion_question_at"),
+                             "permalink": f"/p/{post_id}", "items": active}, 200)
             return
 
         if route == "/api/admin/posts/status":
