@@ -1027,14 +1027,15 @@ def server_checks(port: int) -> None:
         check("고른 자산의 3초 브리핑" in signup_html
               and "/api/posts?limit=60" in signup_html and "/api/calendar" in signup_html,
               "2단계: 관심자산 선택 → 최근 공시 · S등급 일정 즉시 미리보기 연동")
+        # v71: '광고 전화 0건'은 이제 첫 화면 안심 한 줄의 승인 문구다(스팸 보증 배지·리딩방 문구는 그대로 금지).
         check("잠든 사이 내 종목 S등급 기습 공시" in signup_html and "3초 결론" in signup_html
-              and "리딩방" not in signup_html and "광고 전화 0건" not in signup_html
-              and "trust-badges" not in signup_html,
+              and "리딩방" not in signup_html and "trust-badges" not in signup_html
+              and "광고 전화 0건 · 인증 후 10초 만에 바로 열립니다" in signup_html,
               "2단계: 야간 기습 공시 비상벨 카피 (스팸 보증 배지 제거)")
 
         # --- 2단계 카피: 방어적 변명 제거 → '받는 곳' 중심
         check("<label for=\"phone\">휴대폰 번호</label>" in signup_html
-              and "광고 전화·스팸 없음 · 인증 후 10초 만에 바로 열립니다" in signup_html
+              and "광고 전화 0건 · 인증 후 10초 만에 바로 열립니다" in signup_html
               and 'data-default-label="인증번호 받기"' in signup_html
               and ">인증번호 받기</button>" in signup_html
               and "가입 완료 · 비상벨 켜기" in signup_html
@@ -1110,8 +1111,8 @@ def server_checks(port: int) -> None:
         check("REQUEST.asset" in signup_html and "selected.add(REQUEST.asset)" in signup_html
               and "requestNote" in signup_html,
               "signup.html?watch= 관심자산 자동 체크·안내")
-        check('class="auth-grid"' not in signup_html and "auth-shell" in signup_html,
-              "가입 화면 단일 컬럼 (auth-grid 2단 제거)")
+        check('class="auth-grid"' not in signup_html and 'class="sg-hero-inner"' in signup_html,
+              "가입 화면 단일 컬럼 (auth-grid 2단 제거 · v71 히어로는 폼+예시 폰)")
         consent_pos = signup_html.find("마케팅 활용 동의")
         check(consent_pos > 0 and "[보기]" in signup_html
               and "광고·마케팅 활용 및 제3자 제공 동의" in signup_html,
@@ -4559,14 +4560,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261207v70' in index_html and 'app.js?v=20261207v70' in index_html
-          and 'track.js?v=20261207v70' in index_html
-          and 'push.js?v=20261207v70' in index_html
-          and 'style.css?v=20261207v70' in signup_html
-          and 'track.js?v=20261207v70' in signup_html
-          and 'push.js?v=20261207v70' in signup_html
-          and 'admin.css?v=20261207v70' in admin_html_cache
-          and 'app.js?v=20261207v70' in admin_html_cache,
+    check('style.css?v=20261207v71' in index_html and 'app.js?v=20261207v71' in index_html
+          and 'track.js?v=20261207v71' in index_html
+          and 'push.js?v=20261207v71' in index_html
+          and 'style.css?v=20261207v71' in signup_html
+          and 'track.js?v=20261207v71' in signup_html
+          and 'push.js?v=20261207v71' in signup_html
+          and 'admin.css?v=20261207v71' in admin_html_cache
+          and 'app.js?v=20261207v71' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v70 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,

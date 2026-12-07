@@ -373,8 +373,9 @@ class PushCopyTest(unittest.TestCase):
         self.assertIn("잠금화면 푸시", self.index)
         self.assertIn("푸시로", self.index)
         # v69: 가입 첫 화면은 '휴대폰 번호 + 인증번호 받기'만 — 안심 한 줄을 번호 입력란 바로 아래에 둔다
+        # v71: 안심 한 줄 문구를 '광고 전화 0건'으로 명확히 바꿨다(첫 화면 계약·위치는 그대로).
         self.assertIn('<label for="phone">휴대폰 번호</label>', self.signup)
-        self.assertIn("광고 전화·스팸 없음 · 인증 후 10초 만에 바로 열립니다", self.signup)
+        self.assertIn("광고 전화 0건 · 인증 후 10초 만에 바로 열립니다", self.signup)
         self.assertIn("인증번호 받기", self.signup)
         for html in (self.index, self.signup):
             self.assertIn("🔔 이 기기 푸시 알림 켜기", html)
