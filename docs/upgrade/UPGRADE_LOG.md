@@ -55,7 +55,7 @@ v69로 첫 화면을 '번호 + 인증번호'만 남겼지만 퍼널은 여전히
 ### 5. 버전·검증
 | 항목 | 결과 |
 |---|---|
-| `python3 -m pytest tests -q` | **852 passed, 16 subtests** (신규 `tests/test_v71_signup_landing.py` 18건) |
+| `python3 -m pytest tests -q` | **852 passed, 16 subtests** (신규 `tests/test_v71_signup_landing.py` 19건) |
 | `python3 verify.py` | **781/781** (v71에서 '광고 전화 0건'·`auth-shell` 단언 3건을 새 구조에 맞게 갱신) |
 | 컴플라이언스 | `position_diag.check_display_copy(signup.html)` → `[]` |
 | 실측 | 390×844 · 1440×900 가로 넘침 0, JS 오류 0, 문의 201, 전자책 카드 노출 |
