@@ -232,7 +232,7 @@
     else if (name === "visitors") loadAnalytics();
     else if (name === "members") loadUsers();
     else if (name === "posts") { loadPosts(); loadDuplicates(); loadQuality(); loadReviewQueue(); loadGradeDist(); }
-    else if (name === "comments") loadComments();
+    else if (name === "comments") { loadComments(); loadDiscussionQuestion(); }
     else if (name === "leads") loadLeads();
     else if (name === "editorial") { loadEditorial(); loadCompliance(); }
     else if (name === "system") { loadSystem(); loadMissedEvents(); }
@@ -1061,6 +1061,7 @@
           <td style="text-align:right;white-space:nowrap">
             <button class="btn btn-sm" type="button" data-act="view" data-id="${post.id}">보기</button>
             <button class="btn btn-sm" type="button" data-act="toggle" data-id="${post.id}" data-status="${post.status === "published" ? "hidden" : "published"}">${post.status === "published" ? "숨김" : post.status === "draft" ? "초안 공개" : "공개"}</button>
+            <button class="btn btn-sm" type="button" data-act="question" data-id="${post.id}" title="이 글에 오늘의 토론 질문 띄우기">질문</button>
             <button class="btn btn-sm btn-danger" type="button" data-act="delete" data-id="${post.id}">삭제</button>
           </td>
         </tr>`).join("");
@@ -1076,6 +1077,21 @@
     if (!post) return;
     if (btn.dataset.act === "view") showPostModal(post);
     else if (btn.dataset.act === "toggle") togglePost(post, btn.dataset.status);
+    else if (btn.dataset.act === "question") {
+      /* 콘텐츠 관리에서 누른 '질문' — 댓글 관리 화면의 질문 패널로 그 글을 들고 간다 */
+      location.hash = "comments";
+      setTimeout(() => {
+        const sel = $("#questionPost");
+        if (sel) {
+          ensureQuestionPostOption(String(id), post.title);
+          sel.value = String(id);
+        }
+        const box = $("#questionPanel");
+        if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
+        const text = $("#questionText");
+        if (text) text.focus();
+      }, 120);
+    }
     else if (btn.dataset.act === "delete") confirmDeletePost(post);
   });
 
@@ -1519,6 +1535,129 @@
       loadComments();
     }, 280);
   });
+
+  /* ============================================================= 오늘의 토론 질문 (v74) */
+  const QUESTION_PRESETS_FALLBACK = [
+    "이 이슈, 내 종목에는 어떤 영향일까요?",
+    "오늘 이 발표에서 가장 먼저 확인해야 할 숫자는 무엇일까요?",
+    "이 속보는 어디까지 이미 가격에 반영됐을까요?",
+    "지금 시장 반응은 과한 편일까요, 아직 초입일까요?",
+    "다음 발표 전까지 무엇을 확인해 두어야 할까요?"
+  ];
+
+  function ensureQuestionPostOption(value, title) {
+    const sel = $("#questionPost");
+    if (!sel || !value) return;
+    const exists = Array.from(sel.options).some((o) => o.value === String(value));
+    if (!exists) {
+      const opt = document.createElement("option");
+      opt.value = String(value);
+      opt.textContent = `#${value} · ${String(title || "").slice(0, 60)}`;
+      sel.appendChild(opt);
+    }
+  }
+
+  function renderQuestionActive(items) {
+    const box = $("#questionActive");
+    if (!box) return;
+    const list = items || [];
+    $("#questionCurrent").textContent = list.length ? `지금 ${list.length}건 떠 있음` : "아직 없음";
+    if (!list.length) {
+      box.innerHTML = '<li class="question-empty">아직 띄운 질문이 없습니다. 첫 질문이 빈 댓글창을 엽니다.</li>';
+      return;
+    }
+    box.innerHTML = list.map((q) => `
+      <li data-post="${q.post_id}">
+        <span class="badge gold">CLAREDEX 공식 질문</span>
+        <span class="question-active-text">${esc(q.question || "")}</span>
+        <span class="question-active-meta">#${q.post_id} · ${esc(String(q.title || "").slice(0, 44))}</span>
+        <a class="btn btn-sm" href="/p/${q.post_id}" target="_blank" rel="noopener">글 보기</a>
+        <button class="btn btn-sm btn-danger" type="button" data-question-clear="${q.post_id}">내리기</button>
+      </li>`).join("");
+  }
+
+  async function loadDiscussionQuestion(selectPostId) {
+    const panel = $("#questionPanel");
+    if (!panel) return;
+    let data;
+    try { ({ data } = await api("admin/discussion-question")); }
+    catch (e) { if (isSoft(e)) return; return; }
+    const presets = data.presets || QUESTION_PRESETS_FALLBACK;
+    const box = $("#questionPresets");
+    box.innerHTML = presets.map((text) =>
+      `<button class="btn btn-sm question-preset" type="button" data-preset="${esc(text)}">${esc(text)}</button>`).join("");
+    renderQuestionActive(data.items || []);
+    /* 공개 글 목록 — 글 고르기 한 번이면 등록 준비 끝 */
+    try {
+      const { data: posts } = await api("admin/posts?status=published&limit=80");
+      const sel = $("#questionPost");
+      const items = posts.items || [];
+      const current = sel.value;
+      sel.innerHTML = '<option value="">— 글 고르기 —</option>' + items.map((p) =>
+        `<option value="${p.id}">#${p.id} · ${esc(String(p.title || "").slice(0, 60))}</option>`).join("");
+      if (selectPostId) ensureQuestionPostOption(String(selectPostId));
+      if (current && Array.from(sel.options).some((o) => o.value === current)) sel.value = current;
+    } catch (e) { /* 글 목록이 없어도 질문 목록은 보여 준다 */ }
+    if (selectPostId) $("#questionPost").value = String(selectPostId);
+  }
+
+  async function saveDiscussionQuestion(question, silent) {
+    const sel = $("#questionPost");
+    const msg = $("#questionMsg");
+    const postId = Number(sel && sel.value);
+    if (!postId) {
+      if (!silent) { msg.textContent = "질문을 띄울 글을 먼저 골라 주세요."; toast("글을 먼저 고르세요.", "err"); }
+      if (sel) sel.focus();
+      return false;
+    }
+    if (msg) msg.textContent = "저장 중…";
+    try {
+      const { status, data } = await api("admin/discussion-question", postJSON({ post_id: postId, question }));
+      if (status !== 200 || !data.ok) {
+        if (msg) msg.textContent = data.error || "저장하지 못했습니다.";
+        toast(data.error || "저장하지 못했습니다.", "err");
+        return false;
+      }
+      if (msg) msg.textContent = data.question ? "등록했습니다 · " + data.permalink : "질문을 내렸습니다.";
+      toast(data.question ? "오늘의 질문을 띄웠습니다." : "질문을 내렸습니다.", "ok");
+      renderQuestionActive(data.items || []);
+      return true;
+    } catch (e) {
+      if (!(isSoft(e)) && msg) msg.textContent = "저장에 실패했습니다.";
+      if (!(isSoft(e))) toast("저장에 실패했습니다.", "err");
+      return false;
+    }
+  }
+
+  if ($("#questionPanel")) {
+    $("#questionPresets").addEventListener("click", async (ev) => {
+      const btn = ev.target.closest("[data-preset]");
+      if (!btn) return;
+      const text = btn.getAttribute("data-preset") || "";
+      $("#questionText").value = text;
+      if (!$("#questionPost").value) { toast("글을 먼저 고르면 프리셋 한 번으로 등록됩니다.", "err"); $("#questionPost").focus(); return; }
+      /* 프리셋 1클릭 = 바로 등록 */
+      await saveDiscussionQuestion(text);
+    });
+    $("#questionSave").addEventListener("click", async () => {
+      const text = ($("#questionText").value || "").trim();
+      if (!text) { toast("질문을 입력하거나 프리셋을 눌러 주세요.", "err"); $("#questionText").focus(); return; }
+      await saveDiscussionQuestion(text);
+    });
+    $("#questionClear").addEventListener("click", async () => {
+      if (!$("#questionPost").value) { toast("질문을 내릴 글을 골라 주세요.", "err"); $("#questionPost").focus(); return; }
+      $("#questionText").value = "";
+      await saveDiscussionQuestion("");
+    });
+    $("#questionActive").addEventListener("click", async (ev) => {
+      const btn = ev.target.closest("[data-question-clear]");
+      if (!btn) return;
+      ensureQuestionPostOption(btn.getAttribute("data-question-clear"));
+      $("#questionPost").value = btn.getAttribute("data-question-clear");
+      await saveDiscussionQuestion("");
+      await loadDiscussionQuestion();
+    });
+  }
 
   /* ============================================================= 수집기 · 시스템 */
   function parseSourceStatus(value) {

@@ -32,8 +32,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/style.css?v=20261207v73">
-<script src="/assets/track.js?v=20261207v73" defer></script>
+<link rel="stylesheet" href="/assets/style.css?v=20261207v74">
+<script src="/assets/track.js?v=20261207v74" defer></script>
 <script src="/assets/install.js?v=20261204v56" defer></script>
 <script type="application/ld+json">{{JSON_LD}}</script>
 </head>
@@ -63,6 +63,8 @@
     <h1 class="post-title">{{TITLE_TEXT}}</h1>
     <p class="post-byline">{{BYLINE}}</p>
 
+    {{DISCUSSION_BANNER}}
+
     <section class="post-conclusion" aria-labelledby="postConclusion">
       <p class="post-kicker">3초 결론</p>
       <p class="post-conclusion-text" id="postConclusion">{{CONCLUSION}}</p>
@@ -91,6 +93,10 @@
     {{CARD_META}}
 
     {{WATCH_BLOCK}}
+
+    {{VOTE_BLOCK}}
+
+    {{COMMENTS_BLOCK}}
 
     <section class="post-source" aria-labelledby="postSource">
       <h2 class="post-h2" id="postSource">원문 출처</h2>
@@ -212,6 +218,20 @@
       }
       done(false);
     });
+  })();
+</script>
+<script src="/assets/social.js?v=20261207v74"></script>
+<script>
+  /* 커뮤니티(v74) — 1초 관점 투표 · 댓글·대댓글 · 활동 뱃지 */
+  (function () {
+    "use strict";
+    function boot() {
+      var vote = document.getElementById("postVote");
+      if (vote && window.CDSocial) window.CDSocial.mountVote(vote, vote.getAttribute("data-post-id"));
+      var comments = document.getElementById("postComments");
+      if (comments && window.CDSocial) window.CDSocial.comments(comments);
+    }
+    if (window.CDSocial) window.CDSocial.ready(boot);
   })();
 </script>
 <script>

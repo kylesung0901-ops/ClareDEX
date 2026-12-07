@@ -4443,3 +4443,202 @@ h1, h2, h3 { font-weight: 800; }
   .ebook-thumb { width: 48px; }
   .ebook-card .btn { grid-column: 1 / -1; width: 100%; }
 }
+
+/* ==========================================================================
+   v74 · 커뮤니티 — 1초 관점 투표 · 댓글·대댓글 · 종목별 한줄 광장 · 활동 뱃지
+   글 페이지(밝은 종이빛)와 상세 모달(밤빛)에서 같은 부품을 쓰되 색만 바꾼다.
+   ========================================================================== */
+
+/* ---------- 공통 토큰: 밝은 배경(글 페이지·메인) 기본 ---------- */
+.vote-block,
+.post-comments,
+.plaza {
+  --cm-text: var(--ink);
+  --cm-body: var(--body);
+  --cm-sub: var(--faint);
+  --cm-line: var(--line);
+  --cm-panel: #fff;
+  --cm-soft: var(--paper-2);
+  --cm-chip: rgba(154, 123, 34, .10);
+  --cm-chip-text: #7a6118;
+}
+
+/* 상세 모달(밤빛) 안에서는 같은 부품을 밤색으로 */
+.eng .vote-block,
+.eng-comments {
+  --cm-text: #e6eef9;
+  --cm-body: #cfdaea;
+  --cm-sub: #8fa2b8;
+  --cm-line: rgba(255, 255, 255, .12);
+  --cm-panel: rgba(255, 255, 255, .04);
+  --cm-soft: rgba(255, 255, 255, .06);
+  --cm-chip: rgba(242, 201, 76, .16);
+  --cm-chip-text: #ffe9a8;
+}
+
+/* ---------- 1초 관점 투표 ---------- */
+.vote-block {
+  margin: 20px 0 4px;
+  padding: 16px 18px 14px;
+  border: 1px solid var(--cm-line);
+  border-radius: 14px;
+  background: var(--cm-panel);
+}
+.vote-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.vote-kicker {
+  margin: 0; font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--gold-champagne); font-weight: 700;
+}
+.vote-total { margin: 0; font-family: var(--mono); font-size: 11px; color: var(--cm-sub); }
+.vote-question { margin: 6px 0 12px; font-size: 14.5px; font-weight: 700; color: var(--cm-text); line-height: 1.5; }
+.vote-official {
+  display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 999px;
+  background: var(--cm-chip); color: var(--cm-chip-text);
+  font-size: 10px; font-weight: 700; vertical-align: 2px;
+}
+.vote-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.vote-option {
+  display: grid; gap: 6px; padding: 10px 11px; cursor: pointer;
+  border: 1px solid var(--cm-line); border-radius: 11px; background: transparent;
+  text-align: left; transition: border-color .15s ease, background .15s ease;
+}
+.vote-option:hover { border-color: var(--gold-champagne); }
+.vote-option:disabled { opacity: .6; cursor: progress; }
+.vote-option.is-mine { border-color: rgba(242, 201, 76, .72); background: var(--cm-chip); }
+.vote-option .vote-label { font-size: 12.5px; font-weight: 700; color: var(--cm-text); }
+.vote-bar { display: block; height: 4px; border-radius: 999px; background: var(--cm-soft); overflow: hidden; }
+.vote-fill { display: block; height: 100%; border-radius: 999px; background: var(--gold); transition: width .45s ease; }
+.vote-option .vote-pct { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--cm-text); }
+.vote-option .vote-count { font-family: var(--mono); font-size: 10.5px; color: var(--cm-sub); }
+.vote-note { margin: 10px 0 0; font-size: 11.5px; color: var(--cm-sub); }
+@media (max-width: 520px) {
+  .vote-options { grid-template-columns: 1fr; }
+  .vote-option { grid-template-columns: minmax(0, 1fr) 72px auto auto; align-items: center; gap: 10px; }
+  .vote-option .vote-label { grid-column: 1; }
+}
+
+/* ---------- 공식 질문 배너 ---------- */
+.discuss-banner {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
+  margin: 16px 0 14px; padding: 10px 14px; border-radius: 12px;
+  border-left: 3px solid var(--gold); background: var(--paper-2);
+  font-size: 13px; color: var(--ink); line-height: 1.55;
+}
+.discuss-badge {
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .1em; font-weight: 700;
+  color: var(--gold-deep); text-transform: uppercase;
+}
+.discuss-text { font-weight: 600; }
+
+/* ---------- 댓글·대댓글 (글 페이지) ---------- */
+.post-comments { margin: 26px 0 0; padding-top: 20px; border-top: 1px solid var(--cm-line); }
+.comments-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.comments-head .post-h2 { margin: 0; }
+.comments-head .post-h2 span { font-family: var(--mono); font-size: 12px; color: var(--cm-sub); font-weight: 400; margin-left: 3px; }
+.comments-note { margin: 0; font-size: 11.5px; color: var(--cm-sub); }
+.post-comments .comment-list { margin-top: 14px; }
+.post-comments .comment-author { color: var(--cm-text); }
+.post-comments .comment-body-text { color: var(--cm-body); }
+.post-comments .comment-time { color: var(--cm-sub); }
+.comment-gate {
+  margin-top: 14px; padding: 14px 16px; border: 1px dashed var(--cm-line);
+  border-radius: 12px; background: var(--cm-soft);
+}
+.comment-gate-text { margin: 0 0 10px; font-size: 12.5px; color: var(--cm-sub); }
+.comment-as { margin: 0; font-size: 12px; color: var(--cm-sub); }
+.comment-as b { color: var(--cm-text); }
+.nickname-form { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.nickname-form input {
+  padding: 7px 10px; border-radius: 9px; border: 1px solid var(--cm-line);
+  background: var(--cm-panel); color: var(--cm-text); font-size: 12.5px; max-width: 160px;
+}
+
+/* ---------- 활동 뱃지 ---------- */
+.badge-row { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.badge-chip {
+  display: inline-block; padding: 1px 7px; border-radius: 999px;
+  background: var(--cm-chip, rgba(242, 201, 76, .16));
+  color: var(--cm-chip-text, #7a6118);
+  font-size: 10px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap;
+}
+.badge-streak { background: rgba(220, 38, 38, .12); color: #b91c1c; }
+.badge-talk { background: rgba(37, 99, 235, .12); color: #1d4ed8; }
+.badge-plaza { background: rgba(154, 123, 34, .14); color: #7a6118; }
+.eng .badge-streak { background: rgba(248, 113, 113, .18); color: #fca5a5; }
+.eng .badge-talk { background: rgba(96, 165, 250, .18); color: #93c5fd; }
+.eng .badge-plaza { background: rgba(242, 201, 76, .18); color: #ffe9a8; }
+.eng .badge-first { background: rgba(242, 201, 76, .14); color: #ffe9a8; }
+
+/* ---------- 종목별 한줄 광장 ---------- */
+.plaza { margin: 34px auto 8px; }
+.plaza-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.plaza-head .section-label { margin: 0; }
+.plaza-sub { margin: 0; font-size: 12px; color: var(--faint); }
+.plaza-shell { margin-top: 14px; }
+.plaza-chips { display: flex; gap: 7px; flex-wrap: wrap; }
+.plaza-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 7px 13px;
+  border-radius: 999px; border: 1px solid var(--line-2); background: #fff;
+  color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: all .15s ease;
+}
+.plaza-chip:hover { border-color: var(--gold-champagne); color: var(--ink); }
+.plaza-chip.is-active {
+  border-color: var(--gold); background: rgba(242, 201, 76, .16); color: var(--ink);
+  box-shadow: 0 2px 10px -6px rgba(154, 123, 34, .6);
+}
+.plaza-chip-count { font-family: var(--mono); font-size: 10.5px; color: var(--gold-deep); }
+.plaza-panel {
+  margin-top: 12px; padding: 6px 16px 14px; border: 1px solid var(--line);
+  border-radius: 14px; background: #fff;
+}
+.plaza-list { list-style: none; margin: 0; padding: 0; }
+.plaza-item { padding: 11px 0; border-bottom: 1px solid var(--paper-3); }
+.plaza-item:last-child { border-bottom: 0; }
+.plaza-text { margin: 0; font-size: 13.5px; line-height: 1.65; color: var(--body); overflow-wrap: anywhere; }
+.plaza-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 5px 0 0; font-size: 11px; color: var(--faint); }
+.plaza-name { font-weight: 700; color: var(--muted); }
+.plaza-meta time { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+.plaza-empty { margin: 12px 0 0; font-size: 12.5px; color: var(--faint); }
+.plaza-gate { margin-top: 12px; padding: 12px 14px; border: 1px dashed var(--line-2); border-radius: 12px; background: var(--paper-2); }
+.plaza-gate p { margin: 0 0 9px; font-size: 12px; color: var(--muted); }
+.plaza-form { margin-top: 12px; }
+.plaza-form-row { display: flex; gap: 8px; }
+.plaza-input {
+  flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-2);
+  background: #fff; font-size: 13px; color: var(--ink);
+}
+.plaza-input:focus { outline: none; border-color: var(--gold-champagne); }
+.plaza-input::placeholder { color: var(--faint); }
+.plaza-msg { margin: 7px 0 0; font-size: 11.5px; color: var(--ruby-ink); }
+.plaza-msg.is-ok { color: #1d7a46; }
+.plaza-form .btn { flex: none; }
+@media (max-width: 560px) {
+  .plaza-form-row { flex-wrap: wrap; }
+  .plaza-form .btn { width: 100%; }
+  .plaza-panel { padding: 4px 13px 12px; }
+}
+
+/* v74 · 글 페이지(밝은 종이빛)의 댓글 입력 — 모달의 밤색 입력칸 색을 덮어쓴다 */
+.post-comments .comment-name,
+.post-comments .comment-body {
+  border: 1px solid var(--line-2);
+  background: #fff;
+  color: var(--ink);
+}
+.post-comments .comment-body { min-height: 78px; }
+.post-comments .comment-name::placeholder,
+.post-comments .comment-body::placeholder { color: var(--faint); }
+.post-comments .comment-name:focus,
+.post-comments .comment-body:focus { border-color: var(--gold-champagne); background: #fff; }
+.post-comments .comment-msg { color: var(--ruby-ink); }
+.post-comments .comment-msg.is-ok { color: #1d7a46; }
+.post-comments .reply-toggle { color: var(--muted); }
+.post-comments .reply-toggle:hover { color: var(--ink); }
+.post-comments .comment-submit { align-self: stretch; }
+.post-comments .comment-form-row { gap: 8px; }
+@media (max-width: 520px) {
+  .post-comments .comment-form-row { flex-wrap: wrap; }
+  .post-comments .comment-submit { width: 100%; padding: 10px 16px; }
+}
+.post-comments .comment-as .link-button { color: var(--ink-2); text-decoration: underline; }

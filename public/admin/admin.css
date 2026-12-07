@@ -1088,3 +1088,24 @@ table.data td.num { font-size: 12px; color: #475569; }
   animation: connSpin .9s linear infinite;
 }
 @keyframes connSpin { to { transform: rotate(360deg); } }
+
+/* v74 · 오늘의 토론 질문 패널 */
+.question-panel { padding: 16px 18px; margin-bottom: 14px; }
+.question-panel .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.question-panel h3 { margin: 0; font-size: 14px; }
+.question-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 10px; margin-top: 10px; }
+.question-field { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: #5d6470; }
+.question-field .select, .question-field .input { width: 100%; }
+.question-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.question-preset { text-align: left; font-size: 11.5px; }
+.question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.question-actions .hint { margin: 0; }
+.question-active { list-style: none; margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid #ece7dc; display: flex; flex-direction: column; gap: 8px; }
+.question-active li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }
+.question-active-text { flex: 1; min-width: 200px; font-weight: 600; color: #1e293b; }
+.question-active-meta { font-size: 11px; color: #5d6470; }
+.question-empty { font-size: 12px; color: #5d6470; }
+.badge.gold { background: rgba(242, 201, 76, .18); color: #7a6118; }
+@media (max-width: 720px) {
+  .question-grid { grid-template-columns: 1fr; }
+}
