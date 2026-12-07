@@ -4073,3 +4073,363 @@ h1, h2, h3 { font-weight: 800; }
   margin: -2px 0 10px; padding-left: 24px;
   font-size: 11px; line-height: 1.55; color: #7a7f88; letter-spacing: -0.005em;
 }
+
+/* ==========================================================================
+   2026-12-07 v71 — 가입 페이지: 다크 프리미엄 히어로 + 3단 스토리텔링 랜딩
+   첫 화면 계약(v69): #phone + #sendSmsBtn 이 스크롤 없이 보인다.
+   ========================================================================== */
+.sg-page { background: var(--paper); }
+.sg-page main > section { max-width: none; margin: 0; padding-left: 0; padding-right: 0; }
+
+/* 헤더 — 다크 히어로 위에서도 읽히게 (푸터 브랜드는 건드리지 않는다) */
+.sg-page .site-header {
+  background: rgba(8, 13, 24, .93);
+  border-bottom: 1px solid rgba(242, 201, 76, .18);
+  box-shadow: none;
+  -webkit-backdrop-filter: saturate(150%) blur(14px);
+  backdrop-filter: saturate(150%) blur(14px);
+}
+.sg-page .site-header .brand-name { color: #f7f3e8; }
+.sg-page .site-header .main-nav a { color: rgba(232, 236, 245, .7); }
+.sg-page .site-header .main-nav a:hover { color: #fff; }
+.sg-page .site-header .link-quiet { color: rgba(232, 236, 245, .72); }
+.sg-page .site-header .link-quiet:hover { color: #fff; }
+
+/* ---------------------------------------------------------------- 히어로 */
+.sg-hero {
+  position: relative; overflow: hidden;
+  background:
+    radial-gradient(92% 72% at 82% -8%, rgba(242, 201, 76, .18), rgba(242, 201, 76, 0) 62%),
+    radial-gradient(72% 62% at 2% 2%, rgba(44, 73, 118, .5), rgba(44, 73, 118, 0) 68%),
+    linear-gradient(180deg, #070c16 0%, #0b1120 54%, #0e1728 100%);
+  color: #f4f1e8;
+}
+.sg-hero::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(rgba(255, 255, 255, .035) 1px, transparent 1px);
+  background-size: 100% 46px; opacity: .55;
+}
+.sg-hero-inner {
+  position: relative; z-index: 1;
+  max-width: 1120px; margin: 0 auto; padding: 46px 32px 64px;
+  display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(300px, .94fr);
+  gap: 56px; align-items: center;
+}
+.sg-badge {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 6px 13px; border-radius: 999px;
+  border: 1px solid rgba(242, 201, 76, .4); background: rgba(242, 201, 76, .1);
+  color: #f4d47c; font-size: 11.5px; font-weight: 700; letter-spacing: .01em;
+}
+.sg-badge::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--gold); box-shadow: 0 0 8px rgba(242, 201, 76, .9);
+}
+.sg-hero h1 {
+  margin: 16px 0 0; font-family: var(--sans); font-weight: 800;
+  font-size: clamp(30px, 3.1vw, 42px); line-height: 1.32; letter-spacing: -0.04em;
+  color: #fbf8f0; text-wrap: balance; max-width: 14em;
+}
+.sg-h1-lead { white-space: nowrap; }
+.sg-hl { color: #f6d06a; }
+.sg-hero .lead {
+  margin: 14px 0 0; max-width: 30em; font-size: 15px; line-height: 1.75;
+  color: rgba(231, 236, 246, .76);
+}
+.sg-hero .req-note { margin-top: 12px; }
+
+/* 인증 카드 — 기본은 밝은 카드(가입 완료 뒤 설정 화면) */
+.sg-form-card {
+  position: relative; margin-top: 22px; max-width: 470px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  padding: 22px 22px 18px; color: var(--ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 34px 64px -48px rgba(15, 23, 42, .6);
+}
+.sg-form-card::before {
+  content: ""; position: absolute; left: 16px; right: 16px; top: 0; height: 1px;
+  background: linear-gradient(90deg, rgba(242, 201, 76, 0), rgba(242, 201, 76, .9), rgba(242, 201, 76, 0));
+}
+/* 다크 히어로 위의 유리 카드(1단계) */
+.sg-form-dark {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .035));
+  border-color: rgba(242, 201, 76, .26);
+  box-shadow: 0 34px 70px -44px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .1);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.sg-form-dark .vf-badge { background: rgba(242, 201, 76, .12); border-color: rgba(242, 201, 76, .34); color: #f2d387; }
+.sg-form-dark .vf-step-note { color: rgba(233, 237, 246, .55); }
+.sg-form-dark .field label { color: rgba(240, 243, 250, .84); }
+.sg-form-dark .field input { background: rgba(6, 10, 18, .62); border-color: rgba(255, 255, 255, .16); color: #fbfaf6; }
+.sg-form-dark .field input::placeholder { color: rgba(255, 255, 255, .34); }
+.sg-form-dark .field input:focus { border-color: rgba(242, 201, 76, .85); box-shadow: 0 0 0 3px rgba(242, 201, 76, .18); }
+.sg-form-dark .field .err { color: #ff9b9b; }
+.sg-form-dark .field .err.ok { color: #8fd6ab; }
+.sg-form-dark .safe-line { color: #93d8ae; }
+.sg-form-dark .safe-line::before { background: rgba(143, 214, 171, .14); border-color: rgba(143, 214, 171, .42); color: #93d8ae; }
+.sg-form-dark .fast-note { color: rgba(233, 237, 246, .5); }
+.sg-form-dark .consent { background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .12); }
+.sg-form-dark .consent-line label { color: rgba(240, 243, 250, .82); }
+.sg-form-dark .consent-why { color: rgba(233, 237, 246, .5); }
+.sg-form-dark .btn-view { background: transparent; border-color: rgba(255, 255, 255, .2); color: rgba(240, 243, 250, .7); }
+.sg-form-dark .btn-view:hover { border-color: rgba(242, 201, 76, .7); color: #f6d06a; }
+.sg-form-dark .auth-fine { color: rgba(233, 237, 246, .46); }
+.sg-form-dark .verified-pill { color: #93d8ae; }
+.sg-form-dark .otp-box { background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .12); color: rgba(240, 243, 250, .8); }
+.sg-form-dark .otp-box b { color: #f2d387; }
+.sg-form-dark .otp-box .code { background: rgba(6, 10, 18, .7); border-color: rgba(255, 255, 255, .18); color: #ffb3b3; }
+.sg-form-dark .consent-line .btn-view { margin-left: 0; }
+.sg-login { margin: 14px 0 0; font-size: 12.5px; color: rgba(233, 237, 246, .62); }
+.sg-login a { color: #f2d387; border-bottom-color: rgba(242, 201, 76, .4); }
+.sg-login a:hover { color: #fff; border-bottom-color: rgba(255, 255, 255, .4); }
+
+/* 잠금화면 폰 목업 */
+.sg-hero-aside { display: flex; justify-content: center; }
+.sg-phone { width: 100%; max-width: 340px; }
+.sg-phone-frame {
+  position: relative; border-radius: 42px; padding: 11px;
+  background: linear-gradient(160deg, #2a3550 0%, #0d1524 44%, #1b2438 100%);
+  box-shadow: 0 50px 90px -50px rgba(0, 0, 0, .95), inset 0 0 0 1px rgba(255, 255, 255, .08);
+}
+.sg-phone-frame::after {
+  content: ""; position: absolute; left: 50%; transform: translateX(-50%); top: 20px;
+  width: 92px; height: 18px; border-radius: 999px; background: #060a12;
+}
+.sg-phone-screen {
+  border-radius: 32px; padding: 34px 13px 13px; min-height: 470px;
+  background:
+    radial-gradient(120% 60% at 50% 0%, rgba(78, 108, 162, .55), rgba(11, 17, 32, 0) 62%),
+    linear-gradient(180deg, #101a2e, #070c16 72%);
+  color: #eef2fa; display: flex; flex-direction: column; gap: 8px;
+}
+.sg-status { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10.5px; color: rgba(238, 242, 250, .6); }
+.sg-status-icons { letter-spacing: .16em; }
+.sg-lock-label { margin: 2px 0 2px; font-size: 10px; letter-spacing: .12em; color: rgba(238, 242, 250, .46); }
+.sg-noti {
+  border-radius: 14px; padding: 10px 12px 11px;
+  background: rgba(255, 255, 255, .09); border: 1px solid rgba(255, 255, 255, .09);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.sg-noti-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 9.5px; color: rgba(238, 242, 250, .55); }
+.sg-noti-app { display: inline-flex; align-items: center; gap: 6px; letter-spacing: .06em; }
+.sg-noti-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--gold); display: inline-block; }
+.sg-noti-title {
+  margin: 4px 0 0; font-size: 12.5px; font-weight: 700; letter-spacing: -0.015em; color: #fff;
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.sg-noti-body { margin: 3px 0 0; font-size: 11px; line-height: 1.55; color: rgba(238, 242, 250, .72); }
+.sg-noti-body b { color: #f2d387; font-weight: 700; }
+.sg-noti-muted { color: rgba(238, 242, 250, .45); }
+.sg-noti-flow { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; counter-reset: sgstep; }
+.sg-noti-flow li { font-size: 10.5px; color: rgba(238, 242, 250, .8); padding-left: 17px; position: relative; line-height: 1.5; }
+.sg-noti-flow li::before {
+  counter-increment: sgstep; content: counter(sgstep);
+  position: absolute; left: 0; top: 1px; width: 13px; height: 13px; border-radius: 50%;
+  font-family: var(--mono); font-size: 8px; line-height: 13px; text-align: center;
+  color: #0b1120; background: var(--gold);
+}
+.sg-lock-foot { margin: auto 0 0; padding-top: 6px; text-align: center; font-size: 9.5px; color: rgba(238, 242, 250, .38); }
+.sg-phone-caption { margin: 12px 0 0; font-size: 10.5px; line-height: 1.65; color: rgba(233, 237, 246, .42); text-align: center; }
+.sg-example {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: #f2d387;
+  border: 1px solid rgba(242, 201, 76, .35); border-radius: 999px; padding: 1px 6px; margin-right: 4px;
+}
+
+/* ------------------------------------------------------- 스토리텔링 공통 */
+.sg-section { padding: 68px 0; }
+.sg-wrap { max-width: 980px; margin: 0 auto; padding: 0 32px; }
+.sg-eyebrow {
+  margin: 0 0 10px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .18em;
+  color: var(--gold-deep); text-transform: uppercase;
+}
+.sg-h2 { margin: 0; font-size: clamp(22px, 2.6vw, 30px); font-weight: 800; letter-spacing: -0.035em; color: var(--ink); line-height: 1.35; }
+.sg-sub { margin: 10px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.7; }
+
+/* 1단 — 4가지 핵심 가치 */
+.sg-value-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 28px; }
+.sg-value {
+  position: relative; background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; padding: 22px 22px 20px; box-shadow: 0 1px 2px rgba(15, 23, 42, .03);
+}
+.sg-value::before {
+  content: ""; position: absolute; left: 22px; top: 0; width: 34px; height: 2px;
+  background: var(--gold); border-radius: 2px;
+}
+.sg-value-no { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; color: var(--gold-deep); }
+.sg-value h3 { margin: 8px 0 6px; font-size: 17px; font-weight: 700; letter-spacing: -0.025em; color: var(--ink); }
+.sg-value p { margin: 0; font-size: 13.5px; line-height: 1.75; color: var(--muted); }
+.sg-value-tag {
+  display: inline-block; margin-top: 14px; font-family: var(--mono); font-size: 10px;
+  letter-spacing: .08em; color: var(--faint); border: 1px solid var(--line);
+  border-radius: 999px; padding: 2px 8px;
+}
+.sg-closing {
+  margin: 26px 0 0; padding: 20px 24px; border-radius: 12px; text-align: center;
+  background: linear-gradient(120deg, #0b1120, #16233a 60%, #0d1524);
+  color: #f6d06a; font-size: 16.5px; font-weight: 700; letter-spacing: -0.02em;
+  border: 1px solid rgba(242, 201, 76, .24);
+}
+
+/* 2단 — 3문 3답 */
+.sg-pain { background: linear-gradient(180deg, var(--paper-2), var(--paper)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.sg-pain-list { margin-top: 26px; display: grid; gap: 10px; }
+.sg-pain-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 18px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px;
+}
+.sg-q { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--ink-2); letter-spacing: -0.015em; }
+.sg-q::before { content: "Q."; margin-right: 8px; font-family: var(--mono); font-size: 11px; color: var(--gold-deep); }
+.sg-a { margin: 0; }
+.sg-a span {
+  display: inline-block; background: var(--navy); color: #f6d06a; font-size: 12.5px; font-weight: 700;
+  border-radius: 999px; padding: 6px 14px; white-space: nowrap;
+}
+.sg-a span::before { content: "→"; margin-right: 6px; color: rgba(246, 208, 106, .7); }
+
+/* 3단 — FAQ · 문의 · 최종 CTA */
+.sg-final-wrap { padding-bottom: 76px; }
+.sg-faq { margin-top: 26px; border-top: 1px solid var(--line); }
+.sg-faq-item { padding: 18px 0; border-bottom: 1px solid var(--line); }
+.sg-faq-q { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); letter-spacing: -0.02em; line-height: 1.6; }
+.sg-faq-a { margin: 7px 0 0; font-size: 13.5px; line-height: 1.8; color: var(--muted); }
+.sg-qmark, .sg-amark { font-family: var(--mono); font-size: 12px; margin-right: 8px; }
+.sg-qmark { color: var(--gold-deep); }
+.sg-amark { color: var(--navy-3); }
+
+.sg-inquiry {
+  margin-top: 40px; padding: 26px 28px; border-radius: 16px;
+  background: linear-gradient(150deg, #0b1120, #16233a 65%, #0d1524);
+  border: 1px solid rgba(242, 201, 76, .24); color: #eef2fa;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start;
+}
+.sg-inquiry-eyebrow { margin: 0 0 8px; font-family: var(--mono); font-size: 10px; letter-spacing: .18em; color: #f2d387; }
+.sg-inquiry h3 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.45; color: #fbf8f0; }
+.sg-inquiry-copy p:last-child { margin: 10px 0 0; font-size: 12.5px; line-height: 1.75; color: rgba(231, 236, 246, .66); }
+.sg-inquiry-form { display: grid; gap: 8px; }
+.sg-inquiry-form input, .sg-inquiry-form textarea {
+  width: 100%; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(6, 10, 18, .55); padding: 12px 13px; font-size: 13.5px; color: #fbfaf6;
+  outline: none; resize: vertical;
+}
+.sg-inquiry-form input::placeholder, .sg-inquiry-form textarea::placeholder { color: rgba(255, 255, 255, .32); }
+.sg-inquiry-form input:focus, .sg-inquiry-form textarea:focus {
+  border-color: rgba(242, 201, 76, .85); box-shadow: 0 0 0 3px rgba(242, 201, 76, .16);
+}
+.sg-inquiry-form .btn-gold { min-height: 46px; }
+.sg-inquiry-state { margin: 2px 0 0; min-height: 16px; font-size: 11.5px; line-height: 1.6; color: rgba(231, 236, 246, .6); }
+.sg-inquiry-state.is-ok { color: #9fe0b8; }
+.sg-inquiry-state.is-err { color: #ffabab; }
+
+.sg-final { margin-top: 56px; text-align: center; }
+.sg-final h2 { margin: 0; font-size: clamp(22px, 2.8vw, 30px); font-weight: 800; letter-spacing: -0.035em; color: var(--ink); }
+.sg-final p { display: block; margin: 10px auto 0; max-width: 30em; font-size: 13.5px; color: var(--muted); line-height: 1.75; }
+.sg-final-btn { margin-top: 20px; min-height: 52px; padding: 0 28px; font-size: 15px; font-weight: 800; }
+.sg-final p.sg-final-fine { margin: 12px auto 0; font-size: 11.5px; color: var(--faint); }
+
+/* 가입 완료 — 예시 폰을 걷고 설정 카드에 집중(배경도 종이색으로 돌려 밝은 설정 카드를 읽기 쉽게) */
+.sg-done .sg-hero { background: var(--paper); color: var(--ink); }
+.sg-done .sg-hero::before { display: none; }
+.sg-done .sg-gift { display: none; }
+.sg-done .sg-hero-aside { display: none; }
+.sg-done .sg-hero-inner { grid-template-columns: minmax(0, 1fr); padding-top: 28px; padding-bottom: 40px; }
+.sg-done .sg-hero-copy { width: 100%; max-width: 700px; margin: 0 auto; }
+.sg-done .sg-hero h1,
+.sg-done .sg-hero .lead,
+.sg-done .sg-hero .sg-badge,
+.sg-done .sg-login { display: none; }
+.sg-done .sg-form-card { max-width: 700px; margin-top: 0; }
+
+/* PC 첫 화면은 히어로가 뷰포트를 채운다(아래 스토리는 스크롤 뒤). */
+@media (min-width: 981px) {
+  .sg-hero { display: flex; align-items: center; min-height: calc(100vh - 64px); }
+  .sg-hero-inner { width: 100%; }
+  .sg-done .sg-hero { min-height: 0; display: block; }
+}
+@media (max-width: 980px) {
+  .sg-hero-inner { grid-template-columns: minmax(0, 1fr); gap: 34px; padding: 34px 24px 48px; }
+  .sg-phone { max-width: 330px; }
+  .sg-phone-screen { min-height: 440px; }
+  .sg-inquiry { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 24px 22px; }
+}
+@media (max-width: 640px) {
+  .sg-hero-inner { padding: 24px 18px 40px; gap: 26px; }
+  .sg-hero h1 { font-size: 25px; line-height: 1.42; margin-top: 12px; max-width: none; }
+  .sg-page .site-header .header-actions a[href="/?login=1"] { display: inline-flex; }
+  .sg-hero .lead { font-size: 13.5px; margin-top: 10px; }
+  .sg-form-card { margin-top: 16px; padding: 16px 14px 14px; border-radius: 14px; max-width: none; }
+  .sg-badge { font-size: 11px; padding: 5px 11px; }
+  .sg-section { padding: 44px 0; }
+  .sg-wrap { padding: 0 18px; }
+  .sg-value-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 20px; }
+  .sg-value { padding: 18px 18px 16px; }
+  .sg-closing { margin-top: 20px; padding: 16px 18px; font-size: 14.5px; }
+  .sg-pain-row { grid-template-columns: minmax(0, 1fr); gap: 9px; padding: 14px 16px; }
+  .sg-a span { font-size: 12px; }
+  .sg-inquiry { padding: 20px 16px; border-radius: 14px; }
+  .sg-inquiry h3 { font-size: 17px; }
+  .sg-final { margin-top: 34px; }
+  .sg-final-btn { width: 100%; }
+  .sg-faq-q { font-size: 14px; }
+  .sg-faq-a { font-size: 13px; }
+  .sg-done .sg-hero-inner { padding-top: 18px; }
+}
+
+/* ---------------------------------------------------- v71 전자책(리드 마그넷) */
+.sg-gift {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin: 14px 0 0; padding: 8px 14px; border-radius: 10px;
+  background: rgba(242, 201, 76, .1); border: 1px solid rgba(242, 201, 76, .36);
+  color: #f6e2ac; font-size: 12.5px; line-height: 1.5;
+}
+.sg-gift b { color: #f6d06a; font-weight: 800; }
+
+.sg-ebook { background: linear-gradient(180deg, var(--paper-2), var(--paper)); border-top: 1px solid var(--line); }
+.sg-ebook-inner { display: grid; grid-template-columns: minmax(0, .88fr) minmax(0, 1.12fr); gap: 48px; align-items: center; }
+.sg-ebook-art { position: relative; display: flex; justify-content: center; }
+.sg-ebook-art::before {
+  content: ""; position: absolute; inset: 16% 8% 10%;
+  background: radial-gradient(50% 46% at 50% 58%, rgba(242, 201, 76, .16), rgba(242, 201, 76, 0) 76%);
+  filter: blur(26px);
+}
+.sg-ebook-art img {
+  position: relative; width: 100%; max-width: 366px; height: auto;
+  filter: drop-shadow(0 30px 38px rgba(11, 17, 32, .3));
+}
+.sg-ebook-badge {
+  display: inline-block; margin: 10px 0 0; font-family: var(--mono); font-size: 10px;
+  letter-spacing: .12em; color: var(--gold-deep); background: #fdf8ea;
+  border: 1px solid #e7d9b4; border-radius: 999px; padding: 3px 10px;
+}
+.sg-ebook-list { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
+.sg-ebook-list li { position: relative; padding-left: 44px; font-size: 13.5px; line-height: 1.7; color: var(--body); }
+.sg-ebook-list b {
+  position: absolute; left: 0; top: 2px; font-family: var(--mono); font-size: 10px; letter-spacing: .06em;
+  color: #0b1120; background: #f5e2a6; border-radius: 4px; padding: 2px 7px;
+}
+.sg-ebook-note { margin: 16px 0 0; font-size: 11.5px; line-height: 1.7; color: var(--faint); }
+.sg-ebook-btn { margin-top: 18px; min-height: 48px; padding: 0 22px; font-size: 14px; }
+
+/* 가입 완료(2단계) 상단 전자책 카드 */
+.ebook-card {
+  display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  margin: 0 0 14px; padding: 12px 14px; border-radius: 12px;
+  background: linear-gradient(180deg, #fdf8ea, #fbf3dd); border: 1px solid #e7d9b4;
+}
+.ebook-thumb { width: 60px; height: auto; border-radius: 4px; box-shadow: 0 10px 18px -12px rgba(11, 17, 32, .7); }
+.ebook-card b { display: block; font-size: 13px; color: var(--ink); letter-spacing: -0.01em; line-height: 1.5; }
+.ebook-card span { display: block; margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.ebook-card .btn { flex: none; }
+
+@media (max-width: 980px) {
+  .sg-ebook-inner { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .sg-ebook-art img { max-width: 280px; }
+  .sg-ebook-copy { max-width: 560px; }
+}
+@media (max-width: 640px) {
+  .sg-gift { font-size: 11.5px; padding: 7px 11px; gap: 6px; }
+  .sg-ebook-art img { max-width: 232px; }
+  .sg-ebook-list li { font-size: 13px; padding-left: 42px; }
+  .sg-ebook-btn { width: 100%; }
+  .ebook-card { grid-template-columns: 48px minmax(0, 1fr); }
+  .ebook-thumb { width: 48px; }
+  .ebook-card .btn { grid-column: 1 / -1; width: 100%; }
+}

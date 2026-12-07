@@ -1,0 +1,182 @@
+"""v71 — 가입 페이지 스토리텔링 랜딩(.sg-* 구조)의 문구·계약·컴플라이언스 검사.
+
+2026-12-07: 미스터마켓형 구조(결핍 훅 → 폰 목업 → 3단 스토리텔링 → Q&A → 무료·반론 FAQ → 최종 CTA)를
+클레어덱스의 실제 무기(원문 3초 결론 · 과거 사례 1일·3일 · 포지션 순서도 · S등급 웹 푸시)로 다시 썼다.
+v69의 첫 화면 계약(#phone + #sendSmsBtn 0스크롤)과 맥락 진입(from=position/derivatives/post)은 그대로다.
+
+실행: python3 -m pytest tests/test_v71_signup_landing.py -q
+"""
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+import config
+import position_diag
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _read(name: str) -> str:
+    return (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
+
+
+class StoryLandingMarkupTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = _read("signup.html")
+
+    # ---- 첫 화면
+    def test_deficiency_hook_hero(self) -> None:
+        self.assertIn('class="sg-badge" id="signupEyebrow">원문 공시·포지션 진단 · 무료<', self.html)
+        self.assertIn('<span class="sg-h1-lead">내 포지션 흔들리는 이유,</span>', self.html)
+        self.assertIn('<span class="sg-hl">아직도 기사 나온 뒤에 찾으세요?</span>', self.html)
+        self.assertIn("광고 전화 0건 · 인증 후 10초 만에 바로 열립니다", self.html)
+
+    def test_form_contract_from_v69(self) -> None:
+        phone_at = self.html.find('id="phone"')
+        code_at = self.html.find('id="smsCode"')
+        setup_at = self.html.find('id="stepSetup"')
+        self.assertTrue(0 < phone_at < code_at < setup_at, "번호 → 인증번호 → 2단계 설정 순서")
+        for needle in ('id="sendSmsBtn"', 'id="verifySmsBtn"', 'id="marketing"', 'id="requestNote"',
+                       "가입하려면 아래 인증번호 6자리 확인까지 마쳐야 합니다"):
+            self.assertIn(needle, self.html, needle)
+
+    def test_phone_mockup_is_marked_as_example(self) -> None:
+        self.assertIn('class="sg-phone-frame"', self.html)
+        self.assertIn("DART 공급계약 공시", self.html)
+        self.assertIn("같은 유형 과거 사례 3건", self.html)
+        self.assertIn("내 포지션 4단계 순서도", self.html)
+        self.assertIn("[예시]", self.html)
+        self.assertIn("실제 공시가 아닙니다", self.html)
+
+    # ---- 1단
+    def test_four_values_and_closing(self) -> None:
+        for title in ("공시 원문 3초 결론", "같은 유형 과거 사례 3건",
+                      "내 포지션 핵심포인트·순서도", "잠든 사이 S등급 기습 푸시"):
+            self.assertIn(f"<h3>{title}</h3>", self.html, title)
+        self.assertIn("기사 뒤지는 시간은 줄고, 판단할 근거만 남습니다", self.html)
+
+    # ---- 2단
+    def test_pain_point_three_questions(self) -> None:
+        for q, a in (
+            ("갑자기 기습 공시(유상증자·수주·8-K)가 뜨면?", "3초 결론 푸시"),
+            ("공포탐욕·김프가 극단 구간에 닿으면?", "과거 7일 통계 즉시 열림"),
+            ("FOMC·CPI가 새벽에 발표되면?", "잠금화면 3줄 요약"),
+        ):
+            self.assertIn(q, self.html, q)
+            self.assertIn(a, self.html, a)
+        self.assertIn("시장은 꼭 내가 안 보고 있을 때 움직이잖아요", self.html)
+
+    # ---- 3단
+    def test_faq_removes_objection_with_facts(self) -> None:
+        self.assertIn("이거 나중에 유료로 바뀌거나 광고 전화 오는 거 아니에요?", self.html)
+        self.assertIn("기본 속보·포지션 진단·과거 사례 열람은 무료이며, 광고 전화는 0건입니다. "
+                      "원할 때 언제든 알림을 끌 수 있습니다.", self.html)
+
+    def test_inquiry_block_posts_to_existing_api(self) -> None:
+        self.assertIn("맞춤 알림 연동 · 서비스 제휴 · 의견이 있으신가요?", self.html)
+        self.assertIn('id="inquiryForm"', self.html)
+        self.assertIn('id="inquiryContact"', self.html)
+        self.assertIn('fetch("/api/leads"', self.html)
+        self.assertIn('kind: "inquiry"', self.html)
+        self.assertIn("답변 받을 휴대폰 번호나 텔레그램·이메일을 남겨 주세요.", self.html)
+
+    def test_final_cta_scrolls_to_phone(self) -> None:
+        self.assertIn("뒤늦게 기사 보던 습관, 오늘 끝내세요", self.html)
+        self.assertIn("지금 내 번호로 10초 만에 열기", self.html)
+        self.assertIn('id="finalCta"', self.html)
+        self.assertIn("phoneEl.scrollIntoView(", self.html)
+        self.assertIn("phoneEl.focus({ preventScroll: true })", self.html)
+
+    # ---- 유지 계약
+    def test_entry_contexts_still_switch_headline_and_return(self) -> None:
+        for needle in ("POSITION · 10초 인증 · FREE", "DERIVATIVES · 10초 인증 · FREE",
+                       "POST · 10초 인증 · FREE", 'id="returnToPost"',
+                       "raw.startsWith(\"/\")", "raw.startsWith(\"//\")"):
+            self.assertIn(needle, self.html, needle)
+
+    def test_compliance_notices_and_support_label_kept(self) -> None:
+        for line in config.LEGAL_NOTICES:
+            self.assertIn(line, self.html, line[:20])
+        self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
+
+    def test_assets_bumped_to_v71(self) -> None:
+        self.assertIn("style.css?v=20261207v71", self.html)
+        self.assertIn("track.js?v=20261207v71", self.html)
+        self.assertNotIn("20261207v70", self.html)
+
+    def test_display_copy_has_no_banned_words(self) -> None:
+        self.assertEqual(position_diag.check_display_copy(self.html), [])
+
+
+class EbookLeadMagnetTest(unittest.TestCase):
+    """가입 리드 마그넷 — 「실전 매매 바로 적용 매매법」 전자책."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = _read("signup.html")
+        cls.css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
+
+    def test_hero_gift_chip(self) -> None:
+        self.assertIn("가입 즉시 무료 제공", self.html)
+        self.assertIn("「실전 매매 바로 적용 매매법」 전자책", self.html)
+        self.assertIn('class="sg-gift"', self.html)
+        # 혜택 칩은 번호 입력란보다 앞에, 폼 카드 안/바로 위에 있다(첫 화면 계약 유지)
+        self.assertLess(self.html.find('class="sg-gift"'), self.html.find('id="phone"'))
+
+    def test_cover_image_shipped(self) -> None:
+        cover = config.PUBLIC_DIR / "assets" / "ebook-cover.png"
+        self.assertTrue(cover.is_file(), "전자책 표지 이미지 누락")
+        self.assertGreater(cover.stat().st_size, 50_000, "표지 이미지가 너무 작습니다(저해상도 의심)")
+        head = cover.read_bytes()[:8]
+        self.assertEqual(head, b"\x89PNG\r\n\x1a\n")
+        self.assertIn('ebook-cover.png?v=20261207v71', self.html)
+
+    def test_ebook_story_section(self) -> None:
+        self.assertIn('id="ebook"', self.html)
+        self.assertIn("가입 즉시 드리는", self.html)
+        for chapter in ("공시 원문 숫자로 급등·급락 전조 읽는 법",
+                        "김프·펀딩비·공포탐욕 구간별 대응 기준",
+                        "현물·선물 포지션 손익비·청산 거리 관리 원칙"):
+            self.assertIn(chapter, self.html, chapter)
+        self.assertIn("가입 완료 즉시 열람 가능", self.html)
+
+    def test_ebook_delivery_on_step_two(self) -> None:
+        self.assertIn('id="ebookCard"', self.html)
+        self.assertIn('id="ebookDownload"', self.html)
+        self.assertIn("전자책 파일을 준비하고 있습니다", self.html)
+        self.assertIn('fetch(EBOOK_SRC, { method: "HEAD", cache: "no-store" })', self.html)
+        # 2단계(가입 완료) 화면 안에 있어야 한다
+        setup_at = self.html.find('id="stepSetup"')
+        card_at = self.html.find('id="ebookCard"')
+        self.assertTrue(setup_at < card_at, "전자책 카드는 2단계 설정 화면 안에 있어야 합니다")
+
+    def test_ebook_copy_passes_compliance(self) -> None:
+        start = self.html.find('id="ebook"')
+        end = self.html.find('id="pain"')
+        section = self.html[start:end]
+        self.assertEqual(position_diag.check_display_copy(section), [])
+        for banned in ("수익 보장", "매수/매도 추천", "AI 투자 비서", "카톡으로 매일 발송"):
+            self.assertNotIn(banned, section, banned)
+        self.assertIn("특정 종목 추천이나 수익을 약속하는 자료가 아니라", section)
+
+
+class StoryLandingStyleTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
+
+    def test_dark_hero_and_gold_highlight(self) -> None:
+        for sel in (".sg-hero {", ".sg-form-dark {", ".sg-h1-lead { white-space: nowrap; }",
+                    ".sg-hl { color: #f6d06a; }", ".sg-hero-aside {", ".sg-inquiry {"):
+            self.assertIn(sel, self.css, sel)
+        self.assertIn("@media (min-width: 981px)", self.css)
+
+    def test_story_sections_are_single_column_on_mobile(self) -> None:
+        self.assertIn(".sg-value-grid { grid-template-columns: minmax(0, 1fr);", self.css)
+        self.assertIn(".sg-pain-row { grid-template-columns: minmax(0, 1fr);", self.css)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
