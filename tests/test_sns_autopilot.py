@@ -221,7 +221,9 @@ class PublishTest(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertIn("sendPhoto", captured["url"])
         self.assertTrue(captured["params"].get("caption").startswith("본문"))
-        self.assertIn("유사투자자문업자", captured["params"].get("caption"))  # P0-7 3종 고지
+        # 2026-12-07 사용자 요청: 텔레그램에는 사실 글만 — 면책 문구를 붙이지 않는다.
+        self.assertNotIn("유사투자자문업자", captured["params"].get("caption"))
+        self.assertEqual(captured["params"].get("caption"), "본문")
 
     def test_telegram_without_photo_uses_message(self) -> None:
         captured: dict = {}
