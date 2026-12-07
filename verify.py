@@ -4559,15 +4559,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261207v69' in index_html and 'app.js?v=20261207v69' in index_html
-          and 'track.js?v=20261207v69' in index_html
-          and 'push.js?v=20261207v69' in index_html
-          and 'style.css?v=20261207v69' in signup_html
-          and 'track.js?v=20261207v69' in signup_html
-          and 'push.js?v=20261207v69' in signup_html
-          and 'admin.css?v=20261207v69' in admin_html_cache
-          and 'app.js?v=20261207v69' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v61 (push.js 포함)")
+    check('style.css?v=20261207v70' in index_html and 'app.js?v=20261207v70' in index_html
+          and 'track.js?v=20261207v70' in index_html
+          and 'push.js?v=20261207v70' in index_html
+          and 'style.css?v=20261207v70' in signup_html
+          and 'track.js?v=20261207v70' in signup_html
+          and 'push.js?v=20261207v70' in signup_html
+          and 'admin.css?v=20261207v70' in admin_html_cache
+          and 'app.js?v=20261207v70' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v70 (push.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
@@ -5116,6 +5116,143 @@ def position_checks(port: int) -> None:
             pass
 
 
+def locked_reward_checks(port: int) -> None:
+    """v70 — 잠금 보상 2종(파생지표 과거 사례 · 개별 글 과거 사례).
+
+    확인하는 것: 비회원 HTML·API 응답에 잠긴 수치·사례가 없다(0바이트) · 로그인 세션에서는
+    같은 자리의 값이 열린다 · 가입 CTA가 원래 화면으로 돌아온다.
+    """
+    print("\n── v70 잠금 보상 — 파생지표 · 개별 글 과거 사례 ─────────────")
+    import history_insights
+    import p2
+
+    base = f"http://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--host", "127.0.0.1"],
+        cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "CLAREDEX_STATS_FETCH": "0",
+             "CLAREDEX_EVENT_REMINDERS": "0", "CLAREDEX_ALERT_OPS": "0"},
+    )
+
+    def _stop() -> None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+    ready = False
+    for _ in range(80):
+        if proc.poll() is not None:
+            break
+        try:
+            status, _, _ = http(base + "/api/health", timeout=2)
+            if status == 200:
+                ready = True
+                break
+        except Exception:  # noqa: BLE001
+            time.sleep(0.25)
+    if not ready:
+        _stop()
+        check(False, "v70 검증용 서버 기동", "/api/health 응답 없음")
+        return
+
+    try:
+        # ---------- 1) 비회원: 미리보기만, 잠긴 수치 0바이트
+        status, _, raw = http(base + "/")
+        html = raw.decode("utf-8", "replace")
+        check(status == 200 and 'id="derivReward"' in html and 'data-locked="1"' in html
+              and "from=derivatives" in html and "next=%2F%23derivatives" in html,
+              "파생지표 잠금 카드(비회원): 미리보기 + 10초 인증 CTA → /#derivatives",
+              f"HTTP {status}")
+        insight = history_insights.market_insight()
+        if insight:
+            leaked = [str(insight.get("median")), str(insight.get("min")), str(insight.get("max"))]
+            leaked += [str(c.get("date")) for c in insight.get("cases") or []]
+            leaked = [value for value in leaked if value not in ("None", "")]
+            hits = [value for value in leaked if value in html]
+            check(not hits, "비회원 홈 HTML에 잠긴 과거 사례 수치 0바이트",
+                  f"검사한 값 {len(leaked)}개 · 노출 {hits}")
+        else:
+            check('data-locked="1"' in html,
+                  "과거 사례 통계가 없어도 잠금 카드 유지(임의 수치 없음)")
+
+        status, _, raw = http(base + "/api/market/history-insights")
+        body = raw.decode("utf-8", "replace")
+        data = json.loads(body) if status == 200 else {}
+        check(status == 200 and data.get("locked") is True and "insight" not in data
+              and "median" not in body and "cases" not in body,
+              "비회원 GET /api/market/history-insights: 잠금 미리보기만",
+              f"HTTP {status}")
+
+        # ---------- 2) 비회원 글 페이지
+        with db.session() as conn:
+            posts = db.list_posts(conn, limit=3)
+        pid = int(posts[0]["id"]) if posts else None
+        if pid:
+            status, _, raw = http(base + f"/p/{pid}")
+            html = raw.decode("utf-8", "replace")
+            check(status == 200 and 'id="postPastCases"' in html and 'data-locked="1"' in html
+                  and f"from=post&next=/p/{pid}" in html,
+                  "글 잠금 카드(비회원): 3초 결론 아래 + 10초 인증 CTA → 이 글",
+                  f"/p/{pid} HTTP {status}")
+            check("ppc-flow" not in html and "Yahoo Finance 일봉 종가" not in html.split("postPastCases")[-1][:4000],
+                  "비회원 글 HTML에 과거 사례 수치 없음(0바이트)")
+            status, _, raw = http(base + f"/api/posts/{pid}/past-cases")
+            body = raw.decode("utf-8", "replace")
+            data = json.loads(body) if status == 200 else {}
+            check(status == 200 and data.get("locked") is True and "cases" not in data,
+                  "비회원 GET /api/posts/<id>/past-cases: 잠금만")
+
+        # ---------- 3) 회원: 같은 자리에서 열림
+        phone = "010-7700-7700"
+        with db.session() as conn:
+            user = db.upsert_user(conn, email=None, name="v70검증", provider="phone",
+                                  phone=phone, phone_verified=True, watchlist=["BTC"])
+            user_id = int(user["id"])
+        cookie = f"claredex_member_session={server.make_member_token(user_id)}"
+        status, _, raw = http(base + "/", cookie=cookie)
+        html = raw.decode("utf-8", "replace")
+        check(status == 200 and 'id="derivReward"' in html and 'data-locked="0"' in html
+              and "열림" in html,
+              "회원 홈: 파생지표 과거 사례 잠금 해제", f"HTTP {status}")
+        if insight:
+            check(f"{insight.get('median')}" in html,
+                  "회원 홈: 실제 7일 중앙값 표시", f"{insight.get('median')}%")
+        status, _, raw = http(base + "/api/market/history-insights", cookie=cookie)
+        data = json.loads(raw.decode("utf-8", "replace")) if status == 200 else {}
+        check(status == 200 and data.get("locked") is False and "insight" in data,
+              "회원 GET /api/market/history-insights: 실제 수치 내려줌")
+        if pid:
+            status, _, raw = http(base + f"/p/{pid}", cookie=cookie)
+            html = raw.decode("utf-8", "replace")
+            check(status == 200 and "열림 · 무료 회원" in html,
+                  "회원 글 페이지: 과거 사례 잠금 해제", f"/p/{pid} HTTP {status}")
+
+        # ---------- 4) 가입 화면 진입 맥락 · 마케팅 동의 1줄
+        status, _, raw = http(base + "/signup.html?from=derivatives&next=/%23derivatives")
+        html = raw.decode("utf-8", "replace")
+        check(status == 200 and "consent-why" in html and "미동의해도 가입·알림은 그대로" in html
+              and "DERIVATIVES · 10초 인증 · FREE" in html,
+              "가입 화면: 마케팅 동의 1줄 안내 + from=derivatives 맥락", f"HTTP {status}")
+
+        # ---------- 5) 새 문구 컴플라이언스
+        for name in ("index.html", "post.html", "signup.html", "briefing.html"):
+            (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
+        pages = {name: (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
+                 for name in ("index.html", "post.html", "signup.html", "briefing.html")}
+        notices = p2.scan_notices(pages)
+        check(notices.get("ok") is True, "v70 문구: 고지 문구 유지·금지어 0건")
+        banned = p2.scan_text("공포탐욕 10 이하 최근 7회, 그 뒤 7일 실제 변동폭 · 출발가 회복 비율 보기")
+        banned += p2.scan_text("같은 유형의 과거 사례 — 발표일 종가에서 1일·3일 실제 흐름")
+        check(not banned, "v70 신규 문구: 금지어 0건", str(banned))
+    finally:
+        _stop()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)
@@ -5138,6 +5275,7 @@ def main() -> int:
     naver_publish_checks()
     p1_card_checks()
     p2_checks(port)
+    locked_reward_checks(port)
     position_checks(port)
     static_checks()
 

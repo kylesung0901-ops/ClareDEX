@@ -3967,3 +3967,109 @@ h1, h2, h3 { font-weight: 800; }
   .setup-head h2 { font-size: 17px; }
   .setup-block .alarm-title { font-size: 15.5px; }
 }
+
+/* ------------------------------------------------ v70 잠금 보상 — 실제 과거 사례
+   파생지표 센터 하단(밝은 카드) · 글 상세 3초 결론 아래(어두운 카드).
+   비회원 화면에는 블러 막대만 두고 실제 수치·사례를 글자로 넣지 않는다. */
+.deriv-reward {
+  margin-top: 12px; padding: 14px 16px 15px;
+  border: 1px solid rgba(198, 161, 74, .45); border-radius: var(--radius);
+  background: linear-gradient(180deg, #fffdf6, #f8f1df);
+  box-shadow: 0 18px 36px -34px rgba(15, 23, 42, .5);
+}
+.deriv-reward.is-open { border-color: rgba(16, 122, 87, .35); background: linear-gradient(180deg, #fbfffa, #eef8f1); }
+.deriv-reward-head { display: block; }
+.deriv-reward-kicker {
+  display: flex; align-items: center; gap: 6px; margin: 0;
+  font-size: 10.5px; font-weight: 800; letter-spacing: .02em; color: var(--gold-deep);
+}
+.deriv-lock-dot {
+  flex: none; width: 10px; height: 10px; border-radius: 3px;
+  background: linear-gradient(135deg, #e6c873, #b8871f);
+  box-shadow: 0 0 0 3px rgba(198, 161, 74, .16);
+}
+.deriv-open-badge {
+  flex: none; padding: 1px 6px; border-radius: 999px;
+  background: #047857; color: #f2fbf6; font-size: 9.5px; font-weight: 800; letter-spacing: .02em;
+}
+.deriv-reward-title { margin: 7px 0 3px; font-family: var(--serif, inherit); font-size: 16.5px; letter-spacing: -0.01em; color: var(--ink); }
+.deriv-reward-title b { color: var(--gold-deep); font-family: var(--mono); font-size: 15px; }
+.deriv-reward-teaser { margin: 0; font-size: 12.5px; line-height: 1.6; color: #5b5f66; }
+.deriv-reward-bars, .ppc-bars { display: grid; gap: 7px; margin: 11px 0 12px; }
+.ppc-bar-row { display: flex; align-items: center; gap: 10px; }
+.ppc-bar {
+  height: 9px; border-radius: 5px;
+  background: linear-gradient(90deg, rgba(20, 28, 45, .24), rgba(20, 28, 45, .07));
+  filter: blur(1.1px);
+}
+.ppc-bar-sm { opacity: .6; }
+.deriv-reward-stats {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px;
+  margin: 12px 0 4px; padding: 10px 0 2px; border-top: 1px solid rgba(15, 23, 42, .08);
+}
+.deriv-reward-stats div { min-width: 0; }
+.deriv-reward-stats dt { font-size: 10.5px; color: #7b8088; margin-bottom: 3px; }
+.deriv-reward-stats dd { margin: 0; font-family: var(--mono); font-size: 15px; font-weight: 700; color: var(--ink); }
+.deriv-reward-stats dd b { font-weight: 700; }
+.deriv-reward-cases { list-style: none; margin: 9px 0 0; padding: 0; display: grid; gap: 3px; }
+.deriv-reward-cases li {
+  display: flex; align-items: baseline; gap: 10px;
+  padding-top: 4px; border-top: 1px dashed rgba(15, 23, 42, .1); font-size: 12px;
+}
+.deriv-reward-cases li b { margin-left: auto; font-family: var(--mono); }
+.ppc-case-date { font-family: var(--mono); font-size: 10.5px; color: #6b7078; }
+.ppc-case-meta { color: #7b8088; }
+.deriv-reward b.is-up, .post-past-cases b.is-up { color: #047857; }
+.deriv-reward b.is-down, .post-past-cases b.is-down { color: #b91c3c; }
+.deriv-reward .ppc-flat, .post-past-cases .ppc-flat { color: #6b7280; }
+.deriv-reward-cta { display: flex; width: 100%; justify-content: center; margin-top: 12px; }
+.deriv-reward-note { margin: 9px 0 0; font-size: 11px; line-height: 1.65; color: #7b8088; }
+@media (max-width: 640px) {
+  .deriv-reward { padding: 13px 13px 14px; }
+  .deriv-reward-title { font-size: 15.5px; }
+  .deriv-reward-stats { grid-template-columns: 1fr 1fr; }
+  .deriv-reward-stats .deriv-reward-range { grid-column: 1 / -1; }
+  .deriv-reward-stats dd { font-size: 14px; }
+}
+
+/* 글 상세 — 밝은 종이 배경에 맞춘 금색 카드 (3초 결론 바로 아래) */
+.post-past-cases {
+  margin: 0 0 26px; padding: 16px 18px 16px;
+  border: 1px solid rgba(198, 161, 74, .45); border-radius: var(--radius);
+  background: linear-gradient(180deg, #fffdf6, #f8f1df);
+  box-shadow: 0 18px 36px -34px rgba(15, 23, 42, .5);
+}
+.post-past-cases .ppc-kicker {
+  display: flex; align-items: center; gap: 6px; margin: 0;
+  font-size: 10.5px; font-weight: 800; letter-spacing: .02em; color: var(--gold-deep);
+}
+.post-past-cases .ppc-kicker.is-open { color: #047857; }
+.post-past-cases .post-h2 {
+  margin: 7px 0 5px; font-family: var(--serif); font-size: 17px; font-weight: 700;
+  letter-spacing: -0.01em; color: var(--ink); text-transform: none;
+}
+.ppc-teaser, .ppc-lead { margin: 0 0 4px; font-size: 13.5px; line-height: 1.62; color: #5b5f66; }
+.post-past-cases .ppc-bar {
+  background: linear-gradient(90deg, rgba(20, 28, 45, .24), rgba(20, 28, 45, .07));
+  filter: blur(1.1px);
+}
+.ppc-list { list-style: none; margin: 11px 0 0; padding: 0; display: grid; gap: 11px; }
+.ppc-list li { padding-top: 9px; border-top: 1px solid rgba(15, 23, 42, .1); }
+.ppc-case-title { display: block; font-size: 13.5px; line-height: 1.5; color: var(--ink); text-decoration: none; }
+.ppc-case-title:hover { color: var(--gold-deep); }
+.ppc-case-title .ppc-case-date { margin-right: 6px; color: var(--faint); }
+.ppc-flow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 5px 0 0; font-size: 12px; color: var(--muted); }
+.ppc-asset { font-weight: 700; color: var(--ink-2); }
+.ppc-flow b { font-family: var(--mono); font-size: 12.5px; }
+.post-past-cases .ppc-note { margin: 9px 0 0; font-size: 11.5px; line-height: 1.65; color: var(--faint); }
+.post-past-cases .btn-block { display: flex; width: 100%; justify-content: center; margin-top: 12px; }
+@media (max-width: 640px) {
+  .post-past-cases { padding: 14px 15px 15px; }
+  .post-past-cases .post-h2 { font-size: 16px; }
+}
+
+/* 가입 첫 화면 — 마케팅 활용 동의 1줄 안내 (v70) */
+.consent-why {
+  margin: -2px 0 10px; padding-left: 24px;
+  font-size: 11px; line-height: 1.55; color: #7a7f88; letter-spacing: -0.005em;
+}

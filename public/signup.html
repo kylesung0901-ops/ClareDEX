@@ -33,9 +33,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261207v69">
-<script src="assets/track.js?v=20261207v69" defer></script>
-<script src="assets/push.js?v=20261207v69" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261207v70">
+<script src="assets/track.js?v=20261207v70" defer></script>
+<script src="assets/push.js?v=20261207v70" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
 </head>
 <body>
@@ -105,6 +105,7 @@
             <label for="marketing"><input type="checkbox" id="marketing" name="marketing"> 마케팅 활용 동의 <span class="consent-opt">선택</span></label>
             <button class="btn-view" type="button" id="viewConsent" aria-haspopup="dialog">[보기]</button>
           </div>
+          <p class="consent-why" id="consentWhy">선택 · 미동의해도 가입·알림은 그대로 · 동의 시 S등급 급변·내 종목 요약 외 이벤트 소식도 받습니다</p>
 
           <button class="btn btn-gold btn-block" type="submit" id="signupBtn" hidden style="margin-top:14px">가입 완료 · 비상벨 켜기</button>
           <p class="auth-fine">앱 설치 없이 웹 푸시로 받으며, 원할 때 언제든 바로 끌 수 있습니다.</p>
@@ -451,6 +452,10 @@
   })();
   const POSITION_CONTEXT = FROM.indexOf("position") === 0
     || NEXT_URL.indexOf("diag=") !== -1 || NEXT_URL.indexOf("position") !== -1;
+  /* 파생지표 잠금 카드(from=derivatives → /#derivatives) · 글 잠금 카드(from=post → /p/<id>) */
+  const DERIV_CONTEXT = FROM.indexOf("derivatives") === 0 || NEXT_URL.indexOf("derivatives") !== -1;
+  const POST_CONTEXT = !POSITION_CONTEXT && !DERIV_CONTEXT
+    && (FROM === "post" || /^\/p\/\d+/.test(NEXT_URL));
 
   /* 첫 화면 제목·부제: 일반 진입 / 포지션 진단 진입 */
   function applyEntryCopy() {
@@ -462,6 +467,16 @@
       if (title) title.textContent = "방금 진단한 포지션 핵심포인트 · 순서도, 10초 인증으로 바로 열기";
       if (lead) lead.textContent = "휴대폰 번호와 인증번호 6자리만 확인하면 보던 진단 화면으로 바로 돌아갑니다. 이메일·비밀번호는 없습니다.";
       document.title = "포지션 핵심포인트 · 순서도 10초 인증으로 열기 · 클레어덱스";
+    } else if (DERIV_CONTEXT) {
+      if (eyebrow) eyebrow.textContent = "DERIVATIVES · 10초 인증 · FREE";
+      if (title) title.textContent = "지금 구간과 같은 과거 사례 · 그 뒤 7일 변동, 10초 인증으로 바로 열기";
+      if (lead) lead.textContent = "휴대폰 번호와 인증번호 6자리만 확인하면 보던 파생지표 화면으로 돌아가 과거 사례가 바로 열립니다. 이메일·비밀번호는 없습니다.";
+      document.title = "파생지표 과거 사례 10초 인증으로 열기 · 클레어덱스";
+    } else if (POST_CONTEXT) {
+      if (eyebrow) eyebrow.textContent = "POST · 10초 인증 · FREE";
+      if (title) title.textContent = "이 속보와 같은 유형의 과거 사례, 10초 인증으로 바로 열기";
+      if (lead) lead.textContent = "휴대폰 번호와 인증번호 6자리만 확인하면 보던 속보로 돌아가 과거 사례 1일·3일 흐름이 바로 열립니다.";
+      document.title = "과거 사례 10초 인증으로 열기 · 클레어덱스";
     } else {
       if (title) title.textContent = "휴대폰 번호 1개로 10초 만에 무료 시작";
       if (lead) lead.textContent = "내 종목 공시 3초 결론 · 포지션 핵심포인트가 바로 열립니다";
@@ -1576,7 +1591,9 @@
         back.setAttribute("href", NEXT_URL);
         back.textContent = POSITION_CONTEXT
           ? "진단한 포지션 핵심포인트 · 순서도 바로 열기 →"
-          : (NEXT_URL.indexOf("diag=") !== -1 ? "보던 진단 결과로 돌아가기 →" : "보던 속보로 돌아가기 →");
+          : (DERIV_CONTEXT ? "파생지표 과거 사례 바로 열기 →"
+          : (POST_CONTEXT ? "보던 속보의 과거 사례 바로 열기 →"
+          : "보던 속보로 돌아가기 →"));
       } else {
         back.hidden = true;
       }

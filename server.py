@@ -108,6 +108,7 @@ import card as card_schema  # noqa: E402
 import collector  # noqa: E402
 import content  # noqa: E402
 import db  # noqa: E402
+import history_insights  # noqa: E402  (v70 잠금 보상 — 실제 과거 사례)
 import p2  # noqa: E402
 import position_diag  # noqa: E402  (5회차 내 포지션 시장관점 진단)
 import push_service  # noqa: E402
@@ -1343,6 +1344,136 @@ def build_home_preload(tier: str = p2.GUEST) -> dict:
     }
 
 
+def _sign(n: float) -> str:
+    return "+" if n > 0 else ""
+
+
+def _pct_span(value: float | None) -> str:
+    """과거 변동 — 오르면 초록, 내리면 빨강. '예측'이 아니라 이미 지나간 값이다."""
+    if value is None:
+        return '<b class="ppc-flat">—</b>'
+    cls = "is-up" if value > 0 else ("is-down" if value < 0 else "ppc-flat")
+    return f'<b class="{cls}">{_sign(value)}{value:.2f}%</b>'
+
+
+def _signup_link(params: dict[str, str], label: str, cta_id: str) -> str:
+    """가입 화면 링크 — 사이트 안 주소만, next 는 인코딩해서 넘긴다."""
+    query = urllib.parse.urlencode({**params, "cta_id": cta_id})
+    return (f'<a class="btn btn-gold deriv-reward-cta" href="/signup.html?{query}"'
+            f' data-cta="{_ssr_esc(cta_id)}">{_ssr_esc(label)}</a>')
+
+
+def _bar_rows(count: int = 3) -> str:
+    """잠금 카드의 흐림 자리 — 글자·숫자를 넣지 않는다(응답 본문 0바이트 원칙)."""
+    widths = ((74, 44), (58, 36), (66, 50))
+    rows = []
+    for left, right in widths[:count]:
+        rows.append(f'<div class="ppc-bar-row"><span class="ppc-bar" style="width:{left}px"></span>'
+                    f'<span class="ppc-bar ppc-bar-sm" style="width:{right}px"></span></div>')
+    return "".join(rows)
+
+
+def _ssr_deriv_insight(tier: str, summary: dict, insight: dict | None,
+                       kimp: float | None = None) -> str:
+    """파생지표 센터 하단 잠금 카드 — 비회원은 미리보기만, 회원은 실제 과거 사례."""
+    band = summary.get("band") or {}
+    fng_raw = summary.get("fng")
+    fng_text = f"{fng_raw:g}" if isinstance(fng_raw, (int, float)) else "—"
+    band_line = (f"공포탐욕 {fng_text} · {band.get('range')}({band.get('label')})")
+    kimp_line = f" · 김프 {kimp:+.2f}%" if isinstance(kimp, (int, float)) else ""
+    if tier != p2.GUEST and insight:
+        cases = insight.get("cases") or []
+        rows = "".join(
+            f'<li><span class="ppc-case-date">{_ssr_esc(str(c.get("date")))}</span>'
+            f'<span class="ppc-case-meta">공포탐욕 {int(c.get("fng") or 0)}</span>'
+            f'{_pct_span(c.get("change"))}</li>' for c in cases)
+        return (
+            '<article class="deriv-reward is-open" id="derivReward" data-locked="0">'
+            '<div class="deriv-reward-head">'
+            '<p class="deriv-reward-kicker"><span class="deriv-open-badge">열림</span>무료 회원 · 잠금 보상</p>'
+            f'<h3 class="deriv-reward-title">지금 구간과 같은 과거 사례 <b>{int(insight.get("n") or 0)}회</b></h3>'
+            f'<p class="deriv-reward-teaser">{_ssr_esc(band_line)}{_ssr_esc(kimp_line)} — 그 뒤 7일</p>'
+            '</div>'
+            '<dl class="deriv-reward-stats">'
+            f'<div><dt>7일 뒤 중앙값</dt><dd>{_pct_span(insight.get("median"))}</dd></div>'
+            f'<div><dt>출발가 회복</dt><dd><b>{int(insight.get("recovered") or 0)} / {int(insight.get("n") or 0)}</b></dd></div>'
+            '<div class="deriv-reward-range"><dt>범위</dt><dd>'
+            f'{_pct_span(insight.get("min"))} ~ {_pct_span(insight.get("max"))}</dd></div>'
+            '</dl>'
+            f'<ul class="deriv-reward-cases">{rows}</ul>'
+            '<p class="deriv-reward-note">근거: 공포탐욕 일별 기록(Alternative.me) · '
+            f'BTC는 {_ssr_esc(str(insight.get("series") or "업비트 일봉 종가"))}, 이후 7일 · '
+            f'{_ssr_esc(str(insight.get("period") or ""))} · 과거 사례이며 미래를 예측하지 않습니다.</p>'
+            '</article>')
+    if tier != p2.GUEST:
+        return (
+            '<article class="deriv-reward" id="derivReward" data-locked="0">'
+            '<div class="deriv-reward-head">'
+            '<p class="deriv-reward-kicker"><span class="deriv-open-badge">열림</span>무료 회원 · 잠금 보상</p>'
+            '<h3 class="deriv-reward-title">지금 구간과 같은 과거 사례</h3>'
+            f'<p class="deriv-reward-teaser">{_ssr_esc(band_line)}{_ssr_esc(kimp_line)}</p>'
+            '</div>'
+            '<p class="deriv-reward-note">과거 사례 통계를 준비하고 있습니다. 표본이 3회 이상 모이면 '
+            '이 자리에 실제 변동폭이 열립니다. 지금은 임의 숫자를 보여 드리지 않습니다.</p>'
+            '</article>')
+    teaser = str(summary.get("teaser") or "")
+    return (
+        '<article class="deriv-reward is-locked" id="derivReward" data-locked="1">'
+        '<div class="deriv-reward-head">'
+        '<p class="deriv-reward-kicker"><span class="deriv-lock-dot" aria-hidden="true"></span>잠금 보상 · 휴대폰 인증 10초</p>'
+        '<h3 class="deriv-reward-title">지금 구간과 같은 과거 사례 통계</h3>'
+        f'<p class="deriv-reward-teaser">{_ssr_esc(teaser or "지금과 같은 공포탐욕 구간, 그 뒤 7일 실제 변동폭 보기")}</p>'
+        '</div>'
+        f'<div class="deriv-reward-bars" aria-hidden="true">{_bar_rows(3)}</div>'
+        + _signup_link({"from": "derivatives", "next": "/#derivatives"},
+                       "휴대폰 인증(10초)으로 바로 열기 →", "deriv_history")
+        + '<p class="deriv-reward-note">번호 + 인증번호 6자리면 끝 — 이메일·비밀번호 없이 '
+        '바로 열리고, 이 화면으로 돌아옵니다.</p></article>')
+
+
+def _ssr_post_past_cases(tier: str, post: dict, cases: list[dict]) -> str:
+    """글 상세의 '같은 유형 과거 사례' 카드 — 비회원 응답에는 사례 수치가 없다."""
+    post_id = int(post.get("id") or 0)
+    if tier != p2.GUEST:
+        if not cases:
+            return ('<section class="post-past-cases" aria-labelledby="postPastCases">'
+                    '<p class="ppc-kicker is-open">열림 · 무료 회원</p>'
+                    '<h2 class="post-h2" id="postPastCases">같은 유형의 과거 사례</h2>'
+                    '<p class="ppc-note">같은 유형의 과거 공시·속보가 아직 3건 미만입니다. '
+                    '쌓이는 대로 이 자리에 1일·3일 실제 흐름이 열립니다. 임의 사례는 넣지 않습니다.</p>'
+                    '</section>')
+        rows = []
+        for case in cases:
+            asset = str(case.get("asset") or "")
+            if case.get("proxy"):
+                asset = f"시장 대표 · {asset}"
+            rows.append(
+                f'<li><a class="ppc-case-title" href="/p/{int(case.get("post_id") or 0)}">'
+                f'<span class="ppc-case-date">{_ssr_esc(str(case.get("date")))}</span>'
+                f'{_ssr_esc(str(case.get("title")))}</a>'
+                f'<p class="ppc-flow"><span class="ppc-asset">{_ssr_esc(asset)}</span>'
+                f'<span>1일 {_pct_span(case.get("d1"))}</span>'
+                f'<span>3일 {_pct_span(case.get("d3"))}</span></p></li>')
+        series = cases[0].get("series") or "일봉 종가"
+        return ('<section class="post-past-cases" aria-labelledby="postPastCases" data-unlocked="1">'
+                '<p class="ppc-kicker is-open">열림 · 무료 회원</p>'
+                f'<h2 class="post-h2" id="postPastCases">같은 유형의 과거 사례 {len(cases)}건</h2>'
+                '<p class="ppc-lead">각 사례의 자산이 발표일 종가에서 1일·3일 뒤 어떻게 움직였는지입니다.</p>'
+                '<ol class="ppc-list">' + "".join(rows) + '</ol>'
+                f'<p class="ppc-note">근거: {_ssr_esc(str(series))} · 발표일(KST) 종가 대비 · '
+                '주가 일봉이 없는 종목은 같은 시장 지수로 표시 · 과거 사례이며 미래를 예측하지 않습니다.</p>'
+                '</section>')
+    return ('<section class="post-past-cases is-locked" aria-labelledby="postPastCases" data-locked="1">'
+            '<p class="ppc-kicker"><span class="deriv-lock-dot" aria-hidden="true"></span>잠금 보상 · 휴대폰 인증 10초</p>'
+            '<h2 class="post-h2" id="postPastCases">이 속보와 같은 유형의 과거 사례</h2>'
+            '<p class="ppc-teaser">같은 유형의 공시·속보가 나온 뒤 발표일 종가에서 1일·3일, 실제로 어떻게 움직였는지 보기</p>'
+            f'<div class="ppc-bars" aria-hidden="true">{_bar_rows(3)}</div>'
+            f'<a class="btn btn-gold btn-block" href="/signup.html?from=post&next=/p/{post_id}&cta_id=post_cases"'
+            ' data-cta="post_cases">휴대폰 인증(10초)으로 과거 사례 열기 →</a>'
+            '<p class="ppc-note">번호 + 인증번호 6자리면 끝 — 가입하면 이 속보로 바로 돌아와 열립니다.</p>'
+            '</section>')
+
+
 def _ssr_position_count(preload: dict) -> str:
     """첫 화면의 진단 배지 — 실제 누적 건수가 10건 이상일 때만 보여 준다(임의 숫자 없음)."""
     info = preload.get("position") or {}
@@ -1958,7 +2089,28 @@ def _ssr_hero_proof(posts: list[dict]) -> str:
     )
 
 
-def render_home_html(source: str, preload: dict) -> str:
+def _market_value(preload: dict, key: str) -> float | None:
+    """프리로드 시세에서 숫자 하나 — 없으면 None(임의 값으로 채우지 않는다)."""
+    values = (preload.get("ticker") or {}).get("values") or {}
+    raw = values.get(key)
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    for item in (preload.get("ticker") or {}).get("items") or []:
+        if item.get("key") == key and isinstance(item.get("value"), (int, float)):
+            return float(item["value"])
+    return None
+
+
+def _current_fng(preload: dict) -> float | None:
+    return _market_value(preload, "fear_greed")
+
+
+def _current_kimp(preload: dict) -> float | None:
+    return _market_value(preload, "kimchi_premium")
+
+
+def render_home_html(source: str, preload: dict, insight: dict | None = None,
+                     kimp: float | None = None) -> str:
     """public/index.html 을 첫 데이터로 채워 돌려준다 (블록은 <!--ssr:name--> … <!--/ssr:name-->)."""
     posts = preload.get("posts") or []
     stats = preload.get("stats") or {}
@@ -2002,6 +2154,10 @@ def render_home_html(source: str, preload: dict) -> str:
         "calendar-next": cal["next"],
         "calendar-list": cal["events"],
         "position-count": _ssr_position_count(preload),
+        "deriv-insight": _ssr_deriv_insight(
+            str(preload.get("tier") or p2.GUEST),
+            history_insights.market_insight_summary(insight, _current_fng(preload)),
+            insight, kimp),
         "preload": ("<script>window.__CLAREDEX_PRELOAD__ = "
                     + _js_json(preload) + ";</script>"),
     }
@@ -2556,7 +2712,7 @@ def _post_watch_block(post: dict, gated: dict | None, tier: str) -> str:
 
 
 def build_post_page(post: dict, base: str | None = None, related: list[dict] | None = None,
-                    tier: str = p2.GUEST) -> str:
+                    tier: str = p2.GUEST, past_cases: list[dict] | None = None) -> str:
     """글 1건 → 서버 렌더링 HTML(/p/<id>). OG·canonical·NewsArticle JSON-LD 포함.
 
     수익을 암시하는 문구는 넣지 않는다 — 사실(원문·시각·수치)과 출처만 보여 준다.
@@ -2658,6 +2814,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "LABEL_LINE": label_line,
         "BYLINE": _ssr_esc(f"원문 발표 {published_label} · 확인 {verified_label} · 게시 지연 {_ago_label(delay)}"),
         "CONCLUSION": _ssr_esc(conclusion or title),
+        "PAST_CASES": _ssr_post_past_cases(tier, post, past_cases or []),
         "NUMBERS": numbers_html_search,
         "CARD_NUMBERS": _gated_numbers_html(gated) if gated else "",
         "CARD_CONTEXT": _gated_context_html(gated) if gated else "",
@@ -3083,7 +3240,9 @@ class Handler(BaseHTTPRequestHandler):
             with db.session() as conn:
                 tier = p2.tier_of(self._member_user(conn))
             preload = build_home_preload(tier)
-            html = render_home_html(path.read_text(encoding="utf-8"), preload)
+            insight = history_insights.market_insight()
+            html = render_home_html(path.read_text(encoding="utf-8"), preload,
+                                    insight=insight, kimp=_current_kimp(preload))
         except Exception as exc:  # noqa: BLE001 — 프리로드가 깨져도 원본 HTML 로 내려보낸다
             print(f"[home] 프리로드 실패: {exc}")
             self._send_file(path)
@@ -3130,7 +3289,10 @@ class Handler(BaseHTTPRequestHandler):
             with db.session() as conn:
                 related = db.list_posts(conn, limit=5)
                 tier = p2.tier_of(self._member_user(conn))
-            html = build_post_page(post, related=related, tier=tier)
+                candidates = db.list_posts(conn, limit=300)
+            past_cases = (history_insights.build_cases(post, [dict(p) for p in candidates])
+                          if tier != p2.GUEST else [])
+            html = build_post_page(post, related=related, tier=tier, past_cases=past_cases)
         except Exception as exc:  # noqa: BLE001 — 템플릿이 깨져도 글 주소가 500 으로 죽지 않게
             print(f"[post] 렌더링 실패: {exc}")
             self._send_json({"ok": False, "error": "글 화면을 만들지 못했습니다."}, 500)
@@ -3783,6 +3945,23 @@ class Handler(BaseHTTPRequestHandler):
             # 가입 화면이 김프·공포탐욕·롱비율 현재 수치와 지표 프리셋을 그릴 때 쓴다.
             self._send_json(get_market_payload(), 200)
             return
+        if route == "/api/market/history-insights":
+            # v70 잠금 보상 — 비회원은 미리보기(구간·횟수)만, 회원 세션에만 실제 수치·사례.
+            # 잠긴 수치는 비회원 응답 본문에 한 글자도 넣지 않는다.
+            with db.session() as conn:
+                tier = p2.tier_of(self._member_user(conn))
+            insight = history_insights.market_insight()
+            summary = history_insights.market_insight_summary(insight, None)
+            if tier == p2.GUEST:
+                self._send_json({"ok": True, "locked": True, "tier": tier,
+                                 "preview": {"fng": summary.get("fng"),
+                                             "band": summary.get("band"),
+                                             "n": summary.get("n"),
+                                             "teaser": summary.get("teaser")}}, 200)
+                return
+            self._send_json({"ok": True, "locked": False, "tier": tier,
+                             "insight": insight}, 200)
+            return
         if route == "/api/market/quote":
             # 포지션 확인 폼의 현재가 자동 채움 — 종목·거래소별 실시간 시세(실패 시 캐시 환산).
             self._handle_market_quote(qs)
@@ -3870,6 +4049,29 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 payload = _engagement_json(conn, engagement_post_id)
             self._send_json(payload, 200)
+            return
+        past_cases_route = re.fullmatch(r"/api/posts/(\d{1,12})/past-cases", route)
+        if past_cases_route:
+            # v70 잠금 보상 — 이 글과 같은 유형의 과거 사례. 비회원은 세부 수치 없이 잠금만.
+            post_id = int(past_cases_route.group(1))
+            post = load_public_post(post_id)
+            if not post:
+                self._send_json({"ok": False, "code": "not_found",
+                                 "error": "해당 글이 없거나 공개되지 않았습니다."}, 404)
+                return
+            with db.session() as conn:
+                tier = p2.tier_of(self._member_user(conn))
+                candidates = db.list_posts(conn, limit=300) if tier != p2.GUEST else []
+            if tier == p2.GUEST:
+                self._send_json({"ok": True, "locked": True, "tier": tier,
+                                 "teaser": "같은 유형의 공시·속보가 나온 뒤 1일·3일 실제 흐름",
+                                 "cta": "휴대폰 인증(10초)으로 과거 사례 열기 →",
+                                 "signup": f"/signup.html?from=post&next=/p/{post_id}&cta_id=post_cases"}, 200)
+                return
+            cases = history_insights.build_cases(post, [dict(p) for p in candidates])
+            self._send_json({"ok": True, "locked": False, "tier": tier,
+                             "count": len(cases), "cases": cases,
+                             "note": "과거 사례이며 미래를 예측하지 않습니다"}, 200)
             return
         if re.fullmatch(r"/api/posts/\d+", route):
             # 글 1건 공개 API (PR #41) — 공개 글만, 내부 필드(품질 플래그·원문 해시·품질 점수)는 뺀다.
@@ -5757,6 +5959,19 @@ def warm_reaction_stats() -> threading.Thread:
     return thread
 
 
+def warm_history_insights() -> threading.Thread:
+    """v70 — 공포탐욕 구간 과거 사례를 백그라운드에서 미리 계산해 첫 화면이 기다리지 않게 한다."""
+    def worker() -> None:
+        try:
+            history_insights.market_insight()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[과거 사례] 미리 계산 건너뜀: {exc}")
+
+    thread = threading.Thread(target=worker, name="claredex-history-insights", daemon=True)
+    thread.start()
+    return thread
+
+
 def serve(port: int = 8000, host: str = "0.0.0.0") -> ThreadingHTTPServer:
     source = admin_password_source()
     if source == "default":
@@ -5783,6 +5998,7 @@ def main() -> int:
     start_event_reminder_loop()
     start_alert_ops_loop()
     warm_reaction_stats()
+    warm_history_insights()
     print(f"ClareDEX v2 · http://localhost:{args.port}  (Ctrl+C 로 종료)")
     try:
         httpd.serve_forever()
