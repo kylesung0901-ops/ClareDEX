@@ -5,6 +5,39 @@
 
 ---
 
+## 가입 첫 화면 10초 인증 개편 · 2026-12-07 12:00 KST — PR [#83](https://github.com/kylesung0901-ops/ClareDEX/pull/83) (`6b7e905`)
+
+### 0. 배경
+7일 퍼널에서 가입 화면에 온 7세션이 **전부 전화번호 입력 전에 이탈**(80% 가설 포함).
+원인은 첫 화면(above the fold)을 관심자산 10개 카드가 전부 차지하고 전화번호 입력란이
+스크롤 아래에 있던 것. 1안(사용자 승인 완료)으로 첫 화면을 번호·인증번호만 남긴다.
+
+### 1. 변경
+- 첫 화면: 휴대폰 번호 + **[인증번호 받기]**(기존 `번호 확인` 변경) + 안심 한 줄. 자동 포커스.
+  모바일 390px은 입력·버튼 세로 적층. 인증번호 확인이 끝나면 별도 버튼 없이 **즉시 가입 완료**
+  (서버 `400 phone_required`·`403 verification_required` OTP 검증은 그대로).
+- 관심자산·3초 브리핑·푸시 미리보기·1초 비상벨·이메일/성함/비밀번호 → 가입 완료 직후
+  **2단계 설정** 화면으로 이동. `이 설정 저장하기` / `나중에 설정하고 속보 보기 →`.
+- 포지션 진단 진입(`from=position`·`next=/?diag=`)에서 카드 제목을 포지션 맥락으로 바꾸고
+  가입 완료 뒤 `진단한 포지션 핵심포인트 · 순서도 바로 열기 →`로 복귀.
+- 에셋 버전 `?v=20261207v69`. 신규 실측 테스트 `tests/test_signup_above_fold_v69.py`.
+
+### 2. 검증
+| 항목 | 결과 |
+|---|---|
+| `pytest` 전체 | **814 passed, 2 skipped, 16 subtests** |
+| `verify.py` 전체 | **768/768** |
+| Above-the-fold 실측(Playwright) | 모바일 390×844 · 데스크톱 1440×900 모두 `#phone`·`#sendSmsBtn` boundingBox 뷰포트 안(스크롤 0), 버튼 문구 `인증번호 받기` |
+| E2E | 발송(테스트 코드) → 6자리 확인 → 즉시 가입 완료(DB 확인) → 2단계 설정 저장 / 포지션 진입 맥락·복귀 링크 `/?diag=<토큰>` |
+| CI | Vercel 3체크 통과 |
+
+### 3. 머지·배포
+- PR [#83](https://github.com/kylesung0901-ops/ClareDEX/pull/83) → `live-prod-snapshot` 머지 커밋 **`6b7e905`** (2026-12-07 12:00 KST).
+- 배포는 VPS 수동: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: 라이브 `/signup.html` 에 `인증번호 받기` 문구와 에셋 쿼리 `?v=20261207v69`, 스크롤 없이 번호 입력란이 보이면 반영 완료. 이탈률 효과는 어드민 퍼널 감시 notes 로 추적.
+
+---
+
 ## 1회차 · 2026-12-05 22:48 KST
 
 ### 0. 이번 회차 범위
