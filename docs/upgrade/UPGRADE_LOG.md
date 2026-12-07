@@ -539,3 +539,37 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#81](https://github.com/kylesung0901-ops/ClareDEX/pull/81) → `live-prod-snapshot` 머지 커밋 **`7ba26af`** (2026-12-07 00:38 KST). Vercel 체크 2건은 배포 횟수 제한(`build-rate-limit`)으로 실패했고 코드 검증과 무관하다.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: `assets/position.js?v=20261207v68` · 입력 영역 맨 위 `선물(레버리지)/현물` 토글 · 사진 선택 즉시 `이미지 업로드 완료` · 현물 선택 시 레버리지·청산가 숨김·현재가 자동 · 비가입자 잠금은 470px 모자이크 + 4단계 순서도 미리보기 + `휴대폰 인증(10초)…` CTA · 로그인 세션에서 순서도 4단계·분기 2개.
+
+## 텔레그램 면책 문구 제거 · 2026-12-07 11:15 KST — PR [#82](https://github.com/kylesung0901-ops/ClareDEX/pull/82)
+
+### 1. 요청
+> "그냥 그대로 해당 코인 및 경제 관려된것만 브리핑하면 돼 / 왜 밑에 불필요하게 클레어덱스는 유사투자자문업자로 정식 금융투자업자가아니다 이런말 쓰지마 / 그냥 해당 속보에 대한 이미지와 해당 사실에 대한 글만 올려주면 돼"
+
+텔레그램으로 나가는 글(채널 속보·회원 1:1 알림·아침 브리핑) 하단에 붙던 3종 고지 한 줄을 없앤다. 화면(웹) 고지는 건드리지 않는다.
+
+### 2. 변경
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 채널 속보·인사이트 캡션 | `sns_autopilot.py` `publish_telegram` | 본문 + `\n\n` + `TELEGRAM_NOTICE` → **본문 그대로**(sendPhoto 캡션·sendMessage 동일) |
+| 회원 1:1 봇 알림 | `telegram_alerts.py` `send_message` | 본문 + 3종 고지 → **본문 그대로** |
+| 아침 브리핑 DM | `telegram_alerts.py` `_briefing_text` | 하단 ` · `.join(`LEGAL_NOTICES`) 줄 삭제(개인 브리핑·공통 브리핑 두 갈래 모두) |
+| 상수 | `config.py` | `TELEGRAM_NOTICE` 삭제 — 텔레그램 전용 값이었고 다른 사용처 0곳 |
+
+### 3. 그대로 둔 것
+- 웹 푸터 3종 고지: `public/index.html`·`public/signup.html`·`public/briefing.html`, 글 상세 `server.POST_COMPLIANCE` — 컴플라이언스 점검기(`p2.scan_text`·`verify.py`) 기준 유지.
+- 네이버 초안(`naver_drafts.py`)의 3종 고지.
+- 텔레그램 브리핑의 짧은 한 줄 `개별 투자 상담 불가 · 과거 사례는 미래를 예측하지 않습니다.`
+- 이미 발행된 채널 메시지의 과거 문구(수정·삭제하지 않음).
+
+### 4. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest -q` | **790 passed**, 9 failed / 14 skipped — 실패 9건은 변경 전 `live-prod-snapshot`(stash 후 동일 실행)과 **동일**(`test_naver_publish` 7건 playwright 미설치 · `test_p0_compliance_perf::HttpGzipTest` · `test_pwa_install` 1건 서버 404) |
+| `python3 verify.py` | **691/712** — 실패 21건도 변경 전과 동일(수집 글 0건 빈 DB · node 미설치) |
+| 변경 테스트 | `test_sns_autopilot`(캡션 == 본문) · `test_insights_collector`(캡션에 `유사투자자문업자` 없음) · `test_p2b_briefing_stats_recap_bot`(브리핑에 `유사투자자문업자`·`신고번호` 없음) |
+| 실발송 페이로드 | 채널 `sendPhoto.caption`·봇 `sendMessage.text` 모두 본문 그대로(고지 0건), 아침 브리핑 텍스트도 0건 |
+
+### 5. 머지·배포
+- PR [#82](https://github.com/kylesung0901-ops/ClareDEX/pull/82) → `live-prod-snapshot` 머지 커밋 **`28fec84`** (2026-12-07 11:15 KST). Vercel 체크 2건 + Preview Comments 통과.
+- 배포는 VPS 수동: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: 다음 급속보의 텔레그램 캡션 끝에 `유사투자자문업자` 문구가 없고, 사진+사실 글만 보이면 반영 완료.
