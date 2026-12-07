@@ -315,9 +315,9 @@ class ChannelPayloadTest(unittest.TestCase):
         self.assertTrue(result["photo"])
         self.assertIn("/sendPhoto", calls[0][1])
         self.assertEqual(calls[0][2]["photo"], "https://www.claredex.com/media/insights/x.jpg")
-        # P0-7: 채널 캡션에도 3종 고지가 한 줄 붙는다(본문은 그대로 시작).
+        # 2026-12-07 사용자 요청: 채널 캡션은 사실 글 그대로 — 면책 문구 꼬리표 없음.
         self.assertTrue(calls[0][2]["caption"].startswith("요약"))
-        self.assertIn("유사투자자문업자", calls[0][2]["caption"])
+        self.assertNotIn("유사투자자문업자", calls[0][2]["caption"])
 
     def test_telegram_falls_back_to_message_without_image(self):
         calls = []

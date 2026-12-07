@@ -84,17 +84,12 @@ def get_json(url: str, timeout: float = 10.0) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def with_notice(text: str) -> str:
-    """P0-7: 봇 메시지에도 3종 고지 한 줄을 붙인다(이미 있으면 두 번 넣지 않는다)."""
-    body = str(text or "").rstrip()
-    if not body or "유사투자자문업자" in body:
-        return body
-    return f"{body}\n\n{config.TELEGRAM_NOTICE}"
-
-
 def send_message(chat_id: str | int, text: str, post_fn=None) -> dict:
-    """봇 → 회원 1:1 메시지. 실패하면 {ok: False, error} 를 그대로 돌려준다."""
-    text = with_notice(text)
+    """봇 → 회원 1:1 메시지. 실패하면 {ok: False, error} 를 그대로 돌려준다.
+
+    2026-12-07 사용자 요청: 면책 문구를 덧붙이지 않는다 — 보낸 본문 그대로 나간다.
+    """
+    text = str(text or "").rstrip()
     if not configured():
         return {"ok": False, "error": "bot_token_unconfigured"}
     if str(os.environ.get("CLAREDEX_TELEGRAM_DRY_RUN", "")).strip().lower() in ("1", "true", "yes"):
@@ -211,7 +206,6 @@ def _briefing_text(payload: dict) -> str:
         lines.extend(str(x) for x in payload["briefing_lines"])
         lines.append("자세히: " + utm.site_link("telegram_bot", "/briefing", campaign="morning_briefing"))
         lines.append("개별 투자 상담 불가 · 과거 사례는 미래를 예측하지 않습니다.")
-        lines.append(" · ".join(config.LEGAL_NOTICES))
         return "\n".join(lines)
     overnight = payload.get("overnight") or {}
     lines.append(f"밤사이 공식 공시 {overnight.get('count', 0)}건")
@@ -229,7 +223,6 @@ def _briefing_text(payload: dict) -> str:
     # P0-2: 봇으로 나가는 사이트 링크에는 utm_source=telegram_bot 을 붙인다.
     lines.append("자세히: " + utm.site_link("telegram_bot", "/briefing", campaign="morning_briefing"))
     lines.append("개별 투자 상담 불가 · 과거 사례는 미래를 예측하지 않습니다.")
-    lines.append(" · ".join(config.LEGAL_NOTICES))
     return "\n".join(lines)
 
 

@@ -527,6 +527,9 @@ class TelegramBotTest(unittest.TestCase):
         self.assertEqual(sent[0][0], "999")
         self.assertIn("오늘 확인할 항목", sent[0][1])
         self.assertIn("개별 투자 상담 불가", sent[0][1])
+        # 2026-12-07 사용자 요청: 브리핑 하단에 법정 3종 고지(유사투자자문업·신고번호)를 붙이지 않는다.
+        self.assertNotIn("유사투자자문업자", sent[0][1])
+        self.assertNotIn("신고번호", sent[0][1])
 
 
 # ---------------------------------------------------------------- 정적 마크업 · 이벤트
