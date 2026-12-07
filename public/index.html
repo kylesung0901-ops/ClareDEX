@@ -33,13 +33,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261207v69">
-<script src="assets/track.js?v=20261207v69" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261207v70">
+<script src="assets/track.js?v=20261207v70" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261207v69" defer></script>
+<script src="assets/push.js?v=20261207v70" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
-<script src="assets/app.js?v=20261207v69" defer></script>
-<script src="assets/position.js?v=20261207v69" defer></script>
+<script src="assets/app.js?v=20261207v70" defer></script>
+<script src="assets/position.js?v=20261207v70" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -381,6 +381,20 @@
     </article>
   </div>
   <p class="deriv-note">사용자가 설정한 임계값 기준 알림이며 매수·매도 권유가 아닙니다. 값은 공식 API 응답 그대로이고 확인 시각은 KST입니다.</p>
+
+  <!-- v70 잠금 보상 — 지금 구간과 같은 과거 사례 통계 (비회원은 미리보기·블러만) -->
+  <!--ssr:deriv-insight-->
+  <article class="deriv-reward is-locked" id="derivReward" data-locked="1">
+    <div class="deriv-reward-head">
+      <p class="deriv-reward-kicker"><span class="deriv-lock-dot" aria-hidden="true"></span>잠금 보상 · 휴대폰 인증 10초</p>
+      <h3 class="deriv-reward-title">지금 구간과 같은 과거 사례 통계</h3>
+      <p class="deriv-reward-teaser">지금과 같은 공포탐욕 구간, 그 뒤 7일 실제 변동폭 보기</p>
+    </div>
+    <div class="deriv-reward-bars" aria-hidden="true"><div class="ppc-bar-row"><span class="ppc-bar" style="width:74px"></span><span class="ppc-bar ppc-bar-sm" style="width:44px"></span></div><div class="ppc-bar-row"><span class="ppc-bar" style="width:58px"></span><span class="ppc-bar ppc-bar-sm" style="width:36px"></span></div><div class="ppc-bar-row"><span class="ppc-bar" style="width:66px"></span><span class="ppc-bar ppc-bar-sm" style="width:50px"></span></div></div>
+    <a class="btn btn-gold deriv-reward-cta" href="/signup.html?from=derivatives&amp;next=/%23derivatives&amp;cta_id=deriv_history" data-cta="deriv_history">휴대폰 인증(10초)으로 바로 열기 →</a>
+    <p class="deriv-reward-note">번호 + 인증번호 6자리면 끝 — 이메일·비밀번호 없이 바로 열리고, 이 화면으로 돌아옵니다.</p>
+  </article>
+  <!--/ssr:deriv-insight-->
   </section>
 
   <!-- 오늘의 한 장 (다크 카드 1장) -->
