@@ -5,6 +5,71 @@
 
 ---
 
+## 잠금 보상 2종 — 파생지표·개별 글 실제 과거 사례 · 2026-12-07 KST — PR [#85](https://github.com/kylesung0901-ops/ClareDEX/pull/85)
+
+### 0. 배경 — 소셜 유입에는 '지금 열리는 한 가지'가 없었다
+기존 잠금 카드는 ① 포지션 진단 ② 숫자 해석(card) 글이 있는 상세에만 붙었다.
+인스타·쓰레드·네이버 블로그 유입이 처음 닿는 **파생지표 센터**와 **`/p/{id}`**에는
+"10초 인증하면 지금 바로 열리는 것"이 없었고, v69에서 첫 화면을 번호+인증번호로 줄인 만큼
+두 자리에 잠금 보상을 붙여 휴대폰 인증(마케팅 동의 포함)으로 이어지게 한다.
+
+### 1. 무엇을 열리게 했나
+| 자리 | 잠금 콘텐츠 | 근거 데이터 |
+|---|---|---|
+| 파생지표 센터 하단 | 지금 공포탐욕 **같은 구간**에 있었던 과거 날들의 **그 뒤 7일 BTC 변동** — 표본·중앙값·범위·출발가 회복 N/M·최근 5일 | 공포탐욕 일별 기록(Alternative.me) + BTC 업비트 KRW 일봉 종가(실패 시 Yahoo BTC-USD) |
+| `/p/{id}` 3초 결론 아래 | 같은 자산·같은 유형(topic)·같은 카테고리 순으로 고른 **과거 공시·속보 최대 3건**, 발표일 종가 대비 **1일·3일** 실제 흐름 | 업비트 일봉(코인) · Yahoo Finance 일봉(미국·국내 주식·지수). 일봉이 없는 종목은 `시장 대표 · KOSDAQ/KOSPI/나스닥/BTC`로 명시 |
+
+- 표본이 3건 미만이면 통계를 만들지 않는다(`compute_market_insight` → None). 임의 숫자 금지.
+- 유사 사례가 0건인 글은 회원 화면에 "같은 유형의 과거 공시·속보가 아직 3건 미만"을 그대로 적는다.
+- 가격은 **발표일(KST) 종가 → 다음 거래일/3번째 거래일 종가**로 계산하며, 그 산식을 화면 하단에 적는다.
+
+### 2. 보안 — 비회원 응답 0바이트
+- 비회원 HTML: 블러 막대(`.ppc-bar`)만. 잠긴 중앙값·범위·사례 날짜·목록은 문자로 존재하지 않는다.
+- 비회원 API: `/api/market/history-insights` → `locked:true` + `preview{fng,band,n,teaser}`만,
+  `/api/posts/<id>/past-cases` → `locked:true` + 안내 문구만. `insight`·`cases` 키 자체를 넣지 않는다.
+- 미리보기에서 허용한 유일한 수치는 **횟수**(`공포탐욕 10 이하 최근 7회`) — 결핍을 보여 주는 최소 정보.
+- 회원 판정은 기존 세션 쿠키(`_member_user` → `p2.tier_of`) 그대로. 새 권한 체계를 만들지 않았다.
+
+### 3. 가입 화면 연결
+- CTA: `/signup.html?from=derivatives&next=/%23derivatives&cta_id=deriv_history`
+  · `/signup.html?from=post&next=/p/{id}&cta_id=post_cases`
+- `from=derivatives` → eyebrow `DERIVATIVES · 10초 인증 · FREE`, 제목 `지금 구간과 같은 과거 사례 · 그 뒤 7일 변동, 10초 인증으로 바로 열기`,
+  완료 화면 복귀 링크 `파생지표 과거 사례 바로 열기 →`
+- `from=post` → eyebrow `POST · 10초 인증 · FREE`, 제목 `이 속보와 같은 유형의 과거 사례, 10초 인증으로 바로 열기`,
+  복귀 링크 `보던 속보의 과거 사례 바로 열기 →`
+- 마케팅 동의 1줄: `선택 · 미동의해도 가입·알림은 그대로 · 동의 시 S등급 급변·내 종목 요약 외 이벤트 소식도 받습니다`
+  — 선택 동의·미체크 가능 원칙 유지. **"동의 시 우선 발송"처럼 코드에 없는 혜택을 약속하지 않았다**(브리프 예시 문구에서 바꾼 이유).
+
+### 4. 버전·검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest tests -q` | **833 passed, 16 subtests** (신규 `tests/test_v70_locked_rewards.py` 17건 포함) |
+| `python3 verify.py` | **781/781** — `v70 잠금 보상` 12항목 추가 |
+| 비회원 홈 HTML 0바이트 | 중앙값·범위·사례 날짜 8개 값 검사 → 노출 0 |
+| 비회원 API | `locked:true`·`insight`/`cases` 없음 |
+| 회원 해제 | 홈 `data-locked="0"` + 실제 중앙값 / `/p/<id>` `data-unlocked="1"` + 3건 |
+| 금지어 | `p2.scan_text` 0건 · `p2.scan_notices` ok |
+| 에셋 버전 | `?v=20261207v70` (HTML 6종 + verify.py + 기존 테스트 4종 상수) |
+
+### 5. 실측 화면 (Playwright · 모바일 390×844 · 데스크톱 1440×900)
+| 화면 | 파일 |
+|---|---|
+| 파생지표 잠금 | `downloads/claredex-v70/derivatives-locked.png` · `derivatives-locked-desktop.png` |
+| 글 잠금 | `downloads/claredex-v70/post-locked.png` · `post-locked-desktop.png` |
+| 글 해제(회원) | `downloads/claredex-v70/post-unlocked.png` · `post-unlocked-desktop.png` |
+| 파생지표 해제(회원) | `downloads/claredex-v70/derivatives-unlocked.png` · `derivatives-unlocked-desktop.png` |
+| 가입 진입 맥락 | `downloads/claredex-v70/signup-deriv.png` · `signup-post.png` |
+- JS 오류 0 · CTA 가로 넘침 0 · 회원 글 카드 `같은 유형의 과거 사례 3건`.
+
+### 6. 머지·배포
+- PR [#85](https://github.com/kylesung0901-ops/ClareDEX/pull/85) → `live-prod-snapshot` 머지. 머지 커밋 해시는 후속 기록 커밋에 적는다.
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: 라이브 `/` 에셋 `?v=20261207v70` · 비회원 파생지표 아래 `잠금 보상 · 휴대폰 인증 10초` 카드 ·
+  비회원 `/p/<id>` 3초 결론 바로 아래 잠금 카드 · 로그인 세션에서 같은 자리에 표본·중앙값·1일/3일 사례.
+- 참고: 첫 회원 요청은 외부 시세를 한 번 받아 1~2초 더 걸릴 수 있다(서버 시작 시 백그라운드로 미리 계산).
+
+---
+
 ## 가입 첫 화면 10초 인증 개편 · 2026-12-07 12:00 KST — PR [#83](https://github.com/kylesung0901-ops/ClareDEX/pull/83) (`6b7e905`)
 
 ### 0. 배경
