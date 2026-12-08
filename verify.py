@@ -35,6 +35,8 @@ VERIFY_ADMIN_PASSWORD = "verify-admin-password-2026"
 VERIFY_NEW_PASSWORD = "verify-admin-new-password-2026"
 VERIFY_TMP = Path(tempfile.mkdtemp(prefix="claredex-verify-"))
 os.environ["ADMIN_PASSWORD"] = VERIFY_ADMIN_PASSWORD
+# 검증 하네스: 발송 채널이 없어도 인증번호 흐름을 재현한다(운영 기본값은 꺼짐).
+os.environ.setdefault("CLAREDEX_ALLOW_PREVIEW_CODE", "1")
 os.environ["CLAREDEX_ADMIN_AUTH_FILE"] = str(VERIFY_TMP / "admin_auth.json")
 os.environ["CLAREDEX_ADMIN_AUDIT_FILE"] = str(VERIFY_TMP / "admin_audit.jsonl")
 # 2단계 인증(TOTP) 상태 파일도 임시 경로 — 실제 운영 2FA 설정을 건드리지 않는다.
@@ -2703,21 +2705,25 @@ def community_checks(base: str, admin_cookie: str) -> None:
           f"투표 {post.get('vote_count')} · 댓글 {post.get('comment_count')}")
 
     # ---------- 1) 1초 관점 투표
+    # 1인 1표는 서버가 서명해 발급한 쿠키로 식별한다(2026-12-08 보안 수정).
+    #   검증 실행마다 새 서명 쿠키를 써서 지난 실행의 표와 겹치지 않게 한다.
     vote_url = f"{base}/api/posts/{pid}/votes"
-    stamp = str(time.time_ns())
-    status, _, raw = http(vote_url, "POST", {"choice": "positive", "token": "verify-" + stamp})
+    voter_token = server.make_voter_token()
+    voter_cookie = f"claredex_voter={voter_token}"
+    voter_key = server.voter_key_for("127.0.0.1", voter_token)
+    status, _, raw = http(vote_url, "POST", {"choice": "positive"}, cookie=voter_cookie)
     first = json.loads(raw) if raw else {}
     check(status == 201 and first.get("created") is True
           and [o["label"] for o in first["vote"]["options"]] == ["긍정 요인", "신중·관망", "단기 변동"],
           "POST 관점 투표 → 201 · 선택지 3종", f"HTTP {status}")
     check(sum(o["pct"] for o in first["vote"]["options"]) == 100 and first["vote"]["total"] >= 1,
           "투표 결과는 즉시 비율(%)로", f"합계 {sum(o['pct'] for o in first['vote']['options'])}%")
-    status, _, raw = http(vote_url, "POST", {"choice": "watch", "token": "verify-" + stamp})
+    status, _, raw = http(vote_url, "POST", {"choice": "watch"}, cookie=voter_cookie)
     again = json.loads(raw) if raw else {}
     check(status == 200 and again.get("created") is False
           and again["vote"]["my_choice"] == "positive",
           "같은 사람(토큰+IP) 재투표 → 새 표 없음 · 1인 1표", f"HTTP {status}")
-    status, _, raw = http(vote_url, "POST", {"choice": "up", "token": "verify-" + stamp})
+    status, _, raw = http(vote_url, "POST", {"choice": "up"}, cookie=voter_cookie)
     check(status == 400 and (json.loads(raw) if raw else {}).get("code") == "invalid_choice",
           "없는 선택지 → 400 invalid_choice", f"HTTP {status}")
     status, _, _ = http(f"{base}/api/posts/99999999/votes", "POST",
@@ -2725,7 +2731,7 @@ def community_checks(base: str, admin_cookie: str) -> None:
     check(status == 404, "없는 글 투표 → 404", f"HTTP {status}")
     with db.session() as conn:
         conn.execute("DELETE FROM post_votes WHERE post_id = ? AND voter_key = ?",
-                     (pid, server.voter_key_for("127.0.0.1", "verify-" + stamp)))
+                     (pid, voter_key))
         conn.commit()
 
     # ---------- 2) 글 페이지 — 투표 + 댓글·가입 유도

@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import config  # noqa: E402
+os.environ.setdefault("CLAREDEX_ALLOW_PREVIEW_CODE", "1")  # 테스트: 발송 채널 미설정 시에만
 
 BANNED = ("타점", "역지")
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", "node_modules", "data"}

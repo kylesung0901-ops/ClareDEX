@@ -266,7 +266,10 @@ class LlmPromptTest(unittest.TestCase):
         # JSON 예시의 중괄호가 살아 있고, 제목·본문이 실제 값으로 치환됐다
         self.assertIn('"hook_lines"', seen["prompt"])
         self.assertIn("제목:", seen["prompt"])
-        self.assertIn("본문:", seen["prompt"])
+        # 2026-12-08 보안: 외부 본문은 <source_data> 로 격리된다(구분자 + "지시 아님" 규칙).
+        self.assertIn("<source_data>", seen["prompt"])
+        self.assertIn("</source_data>", seen["prompt"])
+        self.assertTrue(seen["prompt"].rstrip().endswith("</source_data>"))
         self.assertNotIn("{title}", seen["prompt"])
         self.assertNotIn("{body}", seen["prompt"])
 

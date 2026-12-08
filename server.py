@@ -4279,6 +4279,9 @@ class Handler(BaseHTTPRequestHandler):
         status = 429 if code_name in ("cooldown", "rate_limited", "too_many") else 400
         if code_name == "delivery_failed":
             status = 502
+        if code_name == "delivery_unconfigured":
+            # 발송 수단이 없으면 성공으로 답하지 않는다(운영 기본값).
+            status = 503
         self._send_json(result, status)
 
     # ------------------------------------------------------------ 내 알림 설정 (PR #21)
