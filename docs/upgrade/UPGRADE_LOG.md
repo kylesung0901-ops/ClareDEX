@@ -60,6 +60,7 @@
 |---|---|
 | `python3 -m pytest tests -q` | **1074 passed**, 30 subtests (신규 `tests/test_v78_legal_footer.py` **26건**) |
 | `python3 verify.py` | **895/895 통과** (v78 블록 **21건**: 약관·방침 라우트·사업자 푸터·옛 주소 0건·문서 문구) |
+| `python3 -m pytest tests/security -q` | **35 passed** |
 
 ---
 
