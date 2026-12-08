@@ -5997,6 +5997,9 @@ def v78_checks(port: int) -> None:
               "v78 post.html: 글 화면 푸터도 같은 사업자 정보")
         check("개인정보처리방침 전문 보기" in signup_html and 'href="/privacy.html"' in signup_html,
               "v78 가입 화면: 동의 모달에서 개인정보처리방침 전문 보기")
+        check('가입하면 <a href="/terms.html">이용약관</a>과 '
+              '<a href="/privacy.html">개인정보처리방침</a>에 동의한 것으로 봅니다.' in signup_html,
+              "v78 가입 버튼 아래: 약관·방침 동의 고지")
 
         # ---------- 5) 옛 문의 주소 0건 · 문서 문구
         check("AdminContact" not in index_html and "AdminContact" not in signup_html
