@@ -88,9 +88,10 @@
 | 실측 스크린샷 | `/workspace/downloads/claredex-funnel-v75/` — 390px·1440px 첫 화면, 맛보기 카드, 가입 STEP 1/발송 후/STEP 2/완료(전자책 대기) |
 | 부수 수정 | 관리자 `missed-events/scan`의 DART RSS 대기 20s→8s(점검 응답 40.8s→29.5s), `docs`의 금지어 표기 정리 |
 
-### 6. 배포
-VPS 수동: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
-확인: 라이브 `/` HTML에서 `tasteReward`와 `v=20261208v75`, `/api/ebook` 응답 `available:false`.
+### 6. 머지·배포
+- PR [#92](https://github.com/kylesung0901-ops/ClareDEX/pull/92) → `live-prod-snapshot` 머지 커밋 **`1679453`** (2026-12-08 22:10 KST). Vercel 체크 3건 통과. PR #91(글로벌 미러)과 `sns_autopilot.publish_telegram`에서 합쳐졌다 — 같은 함수가 `button`·`photo_path` 를 함께 받는다.
+- VPS 수동: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 확인: 라이브 `/` HTML에서 `tasteReward`와 `v=20261208v75`, `/api/ebook` 응답 `available:false`.
 
 ---
 
