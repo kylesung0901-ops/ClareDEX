@@ -136,6 +136,37 @@ docker exec claredex-v2 python naver_publish.py --check
 docker exec claredex-v2 python naver_publish.py --dry-run --limit 2
 ```
 
+### 3-1b. 신규 가입 알림 — 운영자 개인 봇(@kylesungplan_bot) (v78)
+
+고객이 **가입(=전화번호 등록)을 마치는 순간** 운영자 개인 텔레그램으로 한 통이 옵니다.
+번호 · 마케팅 동의 · 유입 출처(`utm_*`, 없으면 직접 유입) · 시각(KST) · `/admin/#members` 링크가 담기고,
+같은 회원의 재로그인·설정 저장에는 다시 오지 않습니다. 발송은 데몬 스레드(타임아웃 5초)라 가입 응답을 막지 않습니다.
+
+**가장 쉬운 길 — `.env` 도 재빌드도 필요 없다.**
+1. BotFather 에서 받은 `@kylesungplan_bot` 토큰을 `/admin/#security` → **신규 가입 알림 (텔레그램)** 의 토큰 칸에 붙여넣기
+2. 텔레그램에서 `@kylesungplan_bot` 에게 `/start` 한 번
+3. **내 채팅 ID 가져오기** → **봇 연결 저장** → **테스트 알림 보내기**
+   (저장값은 `data/claredex.db` 의 `site_settings` 에 남아 재배포 후에도 유지됩니다)
+
+`.env` 로 넣고 싶다면(우선순위: 어드민 저장값 → 아래 ① → ② → ③):
+
+```env
+# ① 신규 이름
+ADMIN_ALERT_TELEGRAM_BOT_TOKEN=123456789:AA...
+ADMIN_ALERT_TELEGRAM_CHAT_ID=123456789
+# ② 예전 이름 (① 이 없을 때만)
+# ADMIN_TELEGRAM_BOT_TOKEN=
+# ADMIN_TELEGRAM_CHAT_ID=
+# ③ 마지막 fallback — 공개 발행 봇을 그대로 쓰는 경우에만 (chat id 는 개인 값을 넣어야 한다)
+# TELEGRAM_BOT_TOKEN=
+# TELEGRAM_CHAT_ID=
+```
+
+- 봇 토큰과 chat id 가 **둘 다** 있어야 보냅니다. 공개 채널용 `TELEGRAM_CHANNEL_ID` 는 개인 알림에 쓰지 않습니다.
+- 토큰은 어드민 화면·API·감사 로그에 원문으로 나오지 않습니다(`123456789:••••••••Dsaw`).
+- 확인: `/admin/#security` 의 배지가 **연결됨** · **테스트 알림 보내기** 성공 · 텔레그램 폰 알림 수신.
+- API: `GET/POST /api/admin/telegram` · `POST /api/admin/telegram/test` · `POST /api/admin/telegram/discover` (운영자 세션, 비로그인 401).
+
 ### 3-2. 단방향 텔레그램 알림 봇 · 아침 브리핑 · 알림 운영 루프 (PR #44)
 
 `.env` 에 아래를 넣고 컨테이너를 재시작하면 회원이 웹에서 봇을 연결해 S/A 속보·아침 브리핑을 받습니다.

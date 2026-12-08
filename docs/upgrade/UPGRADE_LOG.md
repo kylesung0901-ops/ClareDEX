@@ -56,12 +56,80 @@
 ### 5. 에셋 버전
 `?v=20261209v78` — index·signup·post·briefing·admin 콘솔·terms·privacy(`verify.py` 버전 계약·기존 테스트 단언 포함).
 
+---
+
+## 신규 가입 텔레그램 즉시 알림(@kylesungplan_bot) · 어드민에서 토큰 연결·검증 · 2026-12-09 KST — v78
+
+### 0. 배경
+가입 알림은 `server.py` 에 이미 있었지만 세 가지가 어긋나 있었다.
+1. **가입이 아닐 때도 울렸다** — `/api/signup` 은 가입 뒤 2단계 설정 저장(관심자산·알림)과
+   비밀번호 재설정 흐름에서도 다시 호출되므로, 같은 회원이 설정을 저장할 때마다 '신규 가입' 알림이 또 갔다.
+2. **알아야 할 것이 빠졌다** — 본문에 마케팅 동의·유입 출처(`utm_*`)·어드민 링크가 없어서,
+   어느 캠페인이 가입을 만들었는지 폰에서는 알 수 없었다.
+3. **연결이 `.env` 뿐이었다** — 봇 토큰을 넣으려면 VPS `.env` 를 고치고 컨테이너를 다시 빌드해야 했고,
+   채팅창에 토큰을 올려 확인하는 것 말고는 방법이 없었다(대표님이 가장 꺼리는 방식).
+
+### 1. 가입·전화번호 등록에서만 한 통
+| 상황 | 알림 | 근거 |
+|---|---|---|
+| 새 번호로 가입 (`/api/signup` → 새 회원) | `🎉 클레어덱스 신규 가입` 1통 | `signup_alert_kind(existing) == "signup"` |
+| 기존 회원(이메일만)이 번호를 처음 붙임 | `📱 클레어덱스 전화번호 등록` 1통 | `existing["phone"]` 이 비어 있음 → `"phone"` |
+| 같은 회원의 재로그인(`/api/login`) | 없음 | 로그인 경로는 알림을 부르지 않는다 |
+| 같은 회원의 설정 저장(`/api/signup` 재호출) | 없음 | 이미 번호가 있는 회원 → `None` |
+- 발송은 지금처럼 **데몬 스레드**(`notify_admin_signup`, 타임아웃 5초) — 가입 응답 시간·성공률은 그대로다.
+- 알림이 실패해도 가입은 성공한다(예외를 스레드 안에서 삼킨다).
+
+### 2. 본문
+```
+🎉 [클레어덱스 신규 가입]
+· 휴대폰: 010-1234-5678
+· 마케팅 동의: 동의            ← 미동의 / 값이 없으면 미동의
+· 유입: instagram · cpc · 12월런칭 · 릴스A   ← 없으면 '직접 유입'
+· 시각: 2026-12-09 01:05 KST
+· 성함/닉네임: 홍길동
+· 이메일: a@b.co
+· 관심자산: BTC, NVDA
+· 비상벨: 김프 +3.0% 이상
+→ https://www.claredex.com/admin/#members
+```
+- 유입 출처는 **DB 에 남은 첫 유입**(`users.utm_*`)을 우선 쓰고, 없으면 이번 요청 값을 쓴다 — 재방문이 캠페인을 덮지 않는다.
+
+### 3. 연결 — 우선순위와 어드민 칸
+| 순위 | 어디 | 값 |
+|---|---|---|
+| 1 | 어드민 `/admin/#security` 저장값 (`site_settings.admin_alert_telegram_*`) | 봇 토큰 · chat id |
+| 2 | `.env` | `ADMIN_ALERT_TELEGRAM_BOT_TOKEN` · `ADMIN_ALERT_TELEGRAM_CHAT_ID` |
+| 3 | `.env` (예전 이름) | `ADMIN_TELEGRAM_BOT_TOKEN` · `ADMIN_TELEGRAM_CHAT_ID` |
+| 4 | `.env` (마지막 fallback) | `TELEGRAM_BOT_TOKEN` · `TELEGRAM_CHAT_ID` |
+- **봇 토큰과 chat id 가 둘 다 있어야** 보낸다. 공개 채널용 `TELEGRAM_CHANNEL_ID` 는 개인 알림에 쓰지 않는다.
+- 봇 토큰은 형식(`123456789:AA…`)을 확인해 저장하고, **API 응답·화면·감사 로그·오류 문구 어디에도 원문으로 나가지 않는다**(`123456789:••••••••Dsaw`).
+  텔레그램 오류 문구에는 요청 URL(토큰 포함)이 섞여 오므로 한 번 더 지운다.
+- 어드민 칸 버튼: **봇 연결 저장** · **내 채팅 ID 가져오기**(`getUpdates`) · **테스트 알림 보내기** · **연결 해제**.
+- API: `GET/POST /api/admin/telegram` · `POST /api/admin/telegram/test` · `POST /api/admin/telegram/discover` (모두 운영자 세션, 비로그인 401).
+
+### 4. 처음 연결 순서 (대표님용)
+1. BotFather 에서 `@kylesungplan_bot` 토큰 확인 → `/admin/#security` **신규 가입 알림 (텔레그램)** 의 토큰 칸에 붙여넣기.
+2. 텔레그램에서 `@kylesungplan_bot` 에게 `/start` 한 번 보내기.
+3. **내 채팅 ID 가져오기** → 채팅 ID가 자동으로 채워진다(직접 넣어도 된다).
+4. **봇 연결 저장** → **테스트 알림 보내기** → 폰에서 확인. VPS 재빌드는 필요 없다.
+
+### 5. 에셋 버전
+`?v=20261209v78` — 관리자 콘솔 `app.js`·`admin.css`(이번 변경)와 공개 페이지(같은 날 머지된 약관·방침 PR)가 같은 버전을 쓴다.
+
 ### 6. 검증
 | 항목 | 결과 |
 |---|---|
-| `python3 -m pytest tests -q` | **1075 passed**, 30 subtests (신규 `tests/test_v78_legal_footer.py` **27건**) |
-| `python3 verify.py` | **896/896 통과** (v78 블록 **22건**: 약관·방침 라우트·사업자 푸터·동의 고지·옛 주소 0건·문서 문구) |
-| `python3 -m pytest tests/security -q` | **35 passed** |
+| `python3 -m pytest tests -q` | **1088 passed**, 30 subtests (신규 `tests/test_admin_alert_telegram.py` **15건** · 약관 PR 과 합친 수치) |
+| `python3 verify.py` | **902/902 통과** · `tests/security` 35 passed (텔레그램 블록: 본문 5항목 · 미동의/직접 유입 · 알림 시점 · 마스킹 · 신규 env · fallback · chat id 없음) |
+| 외부 HTTP | 텔레그램 API 를 로컬 스텁으로 대체해 **실제 전송 payload**(`/bot<토큰>/sendMessage`, `chat_id`, `text`)를 검사 · 401 거절 시 사유가 API·화면에 남는지 |
+| 가입 e2e | 미리보기 인증번호로 실제 가입 → 스텁이 `sendMessage` 1건 수신(번호·동의·유입·시각·링크) → 재로그인·설정 저장 → **추가 0건** |
+| 어드민 저장값만으로 | env 없이 토큰·chat id 저장 → 가입 알림 발송 · 테스트 발송 · `getUpdates` 채팅 ID 찾기 · 401(비로그인) · 400(형식 오류) |
+| 브라우저 실측(Playwright) | 1440×900 · 390×844 `/admin/#security` — 칸·배지·상태 문구, 형식 오류 안내, 채팅 ID 자동 채움(`555000111`), 저장 후 마스킹(`987654321:••••••••9abc`), 테스트 성공·실패(`텔레그램이 보내지 못했습니다: Bad Request: chat not found`), 콘솔 예외 0 · 가로 넘침 0(`.table-wrap` 수정) |
+
+### 7. 남은 확인
+- 대표님이 한 번만 연결하면 된다(§4). 그전까지 알림은 **나가지 않는다**(설정이 없으면 조용히 건너뛴다).
+- 같은 봇을 회원용 단방향 알림(`CLAREDEX_TELEGRAM_ALERT_*`)에 쓰지 않는다 — 그 봇은 회원 DM 전용이다.
+- 웹훅이 걸린 봇은 `getUpdates` 가 비어 있을 수 있다. 그때는 채팅 ID를 직접 넣으면 된다.
 
 ---
 

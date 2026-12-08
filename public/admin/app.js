@@ -184,6 +184,7 @@
     leads: { items: [], kind: "", status: "", q: "", counts: {}, loaded: false },
     editorial: null,
     ads: null,
+    telegram: null,
     drafts: [],
     draft: null,
     draftTab: "preview",
@@ -239,7 +240,7 @@
     else if (name === "system") { loadSystem(); loadMissedEvents(); }
     else if (name === "alerts") loadAlertsOps();
     else if (name === "blog") loadDrafts();
-    else if (name === "security") { loadSecurity(); loadAds(); }
+    else if (name === "security") { loadSecurity(); loadAds(); loadTelegram(); }
   }
 
   window.addEventListener("hashchange", () => {
@@ -2654,6 +2655,145 @@
   const pixelIdEl = $("#pixelId");
   if (pixelIdEl) pixelIdEl.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter") { ev.preventDefault(); saveAds(String(pixelIdEl.value || "").trim()); }
+  });
+
+  /* v78 — 신규 가입 알림(@kylesungplan_bot): 토큰·채팅 ID 저장 · 채팅 ID 자동 찾기 · 테스트 발송 */
+  async function loadTelegram() {
+    let data;
+    try { ({ data } = await api("admin/telegram")); }
+    catch (e) {
+      if (isSoft(e)) return;
+      return;
+    }
+    state.telegram = (data && data.telegram) || null;
+    renderTelegram();
+  }
+
+  function renderTelegram() {
+    const tg = state.telegram || {};
+    const on = !!tg.configured;
+    const badge = $("#tgBadge");
+    if (badge) {
+      badge.className = "badge " + (on ? "ok" : "muted");
+      badge.innerHTML = `<span class="pip"></span>${on ? "연결됨" : "꺼짐"}`;
+    }
+    const tokenEl = $("#tgToken");
+    if (tokenEl && document.activeElement !== tokenEl) {
+      tokenEl.value = "";
+      tokenEl.placeholder = tg.bot_token_set
+        ? `${tg.bot_token_masked} (저장됨 · 바꿀 때만 새로 입력)`
+        : "봇 토큰 (123456789:AA…)";
+    }
+    const chatEl = $("#tgChat");
+    if (chatEl && document.activeElement !== chatEl) chatEl.value = tg.chat_id || "";
+    const stateEl = $("#tgState");
+    if (stateEl) {
+      const from = tg.source === "settings" ? "어드민 저장값"
+        : tg.source === "env" ? `.env (${(tg.keys || []).join(" · ")})`
+        : "설정 없음";
+      stateEl.textContent = on
+        ? `동작 중 · ${from} · ${tg.bot_username || "봇"} → ${tg.chat_id}`
+        : "아직 연결되지 않았습니다 — 봇 토큰과 채팅 ID를 넣고 저장하세요.";
+    }
+  }
+
+  async function saveTelegram() {
+    const err = $("#tgErr");
+    const btn = $("#tgSave");
+    if (err) err.textContent = "";
+    if (btn) { btn.disabled = true; btn.textContent = "저장 중…"; }
+    try {
+      const { data } = await api("admin/telegram", postJSON({
+        bot_token: String(($("#tgToken") || {}).value || "").trim(),
+        chat_id: String(($("#tgChat") || {}).value || "").trim(),
+      }));
+      if (!data || data.ok === false) throw new Error((data && data.error) || "저장하지 못했습니다.");
+      state.telegram = (data && data.telegram) || null;
+      renderTelegram();
+      toast(data.message || "저장했습니다.", "ok");
+    } catch (e) {
+      if (err) err.textContent = isSoft(e)
+        ? "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."
+        : (e.message || "저장하지 못했습니다.");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "봇 연결 저장"; }
+    }
+  }
+
+  async function testTelegram() {
+    const err = $("#tgErr");
+    const btn = $("#tgTest");
+    if (err) err.textContent = "";
+    if (btn) { btn.disabled = true; btn.textContent = "보내는 중…"; }
+    try {
+      const { data } = await api("admin/telegram/test", postJSON({}));
+      if (!data || data.ok === false) throw new Error((data && data.error) || "테스트 알림을 보내지 못했습니다.");
+      toast(data.message || "테스트 알림을 보냈습니다.", "ok");
+    } catch (e) {
+      /* 보내지 못한 사유(잘못된 토큰·chat id·차단)는 반드시 화면에 남긴다. */
+      if (err) err.textContent = isSoft(e)
+        ? "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."
+        : (e.message || "테스트 알림을 보내지 못했습니다.");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "테스트 알림 보내기"; }
+    }
+  }
+
+  async function discoverTelegram() {
+    const err = $("#tgErr");
+    const btn = $("#tgDiscover");
+    if (err) err.textContent = "";
+    if (btn) { btn.disabled = true; btn.textContent = "찾는 중…"; }
+    try {
+      const { data } = await api("admin/telegram/discover", postJSON({
+        bot_token: String(($("#tgToken") || {}).value || "").trim(),
+      }));
+      if (!data || data.ok === false) throw new Error((data && data.error) || "채팅 ID를 찾지 못했습니다.");
+      const chats = (data && data.chats) || [];
+      if (chats.length) {
+        const chatEl = $("#tgChat");
+        if (chatEl) chatEl.value = chats[0].id;
+        const label = chats[0].title || chats[0].username || chats[0].id;
+        toast(`채팅 ID를 찾았습니다 · ${label} (${chats[0].id})`, "ok");
+      } else if (err) {
+        err.textContent = data.message || "채팅 ID를 찾지 못했습니다.";
+      }
+    } catch (e) {
+      if (err) err.textContent = isSoft(e)
+        ? "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."
+        : (e.message || "채팅 ID를 찾지 못했습니다.");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "내 채팅 ID 가져오기"; }
+    }
+  }
+
+  async function clearTelegram() {
+    const err = $("#tgErr");
+    if (err) err.textContent = "";
+    try {
+      const { data } = await api("admin/telegram", postJSON({ clear: true }));
+      if (!data || data.ok === false) throw new Error((data && data.error) || "해제하지 못했습니다.");
+      state.telegram = (data && data.telegram) || null;
+      renderTelegram();
+      toast(data.message || "연결을 해제했습니다.", "ok");
+    } catch (e) {
+      if (err) err.textContent = isSoft(e)
+        ? "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."
+        : (e.message || "해제하지 못했습니다.");
+    }
+  }
+
+  const tgSaveEl = $("#tgSave");
+  if (tgSaveEl) tgSaveEl.addEventListener("click", saveTelegram);
+  const tgTestEl = $("#tgTest");
+  if (tgTestEl) tgTestEl.addEventListener("click", testTelegram);
+  const tgDiscoverEl = $("#tgDiscover");
+  if (tgDiscoverEl) tgDiscoverEl.addEventListener("click", discoverTelegram);
+  const tgClearEl = $("#tgClear");
+  if (tgClearEl) tgClearEl.addEventListener("click", clearTelegram);
+  const tgChatEl = $("#tgChat");
+  if (tgChatEl) tgChatEl.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); saveTelegram(); }
   });
 
   /* P0-6: 활성 세션 목록 + 즉시 취소 */

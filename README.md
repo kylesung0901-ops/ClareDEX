@@ -32,8 +32,11 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `ADMIN_TELEGRAM_BOT_TOKEN` | 없음 | 운영자 개인 알림 봇 토큰(`@kylesungplan_bot`). 없으면 `TELEGRAM_BOT_TOKEN` 을 대신 씁니다. |
-| `ADMIN_TELEGRAM_CHAT_ID` | 없음 | 운영자 개인 chat id. **이 값이 없으면 알림을 보내지 않습니다** — 공개 채널(`TELEGRAM_CHANNEL_ID`)로 잘못 나가는 일을 막습니다. |
+| `ADMIN_ALERT_TELEGRAM_BOT_TOKEN` | 없음 | 신규 가입 알림 봇 토큰(`@kylesungplan_bot`). 없으면 아래 `ADMIN_TELEGRAM_BOT_TOKEN`→`TELEGRAM_BOT_TOKEN` 순으로 대신 씁니다. **어드민 `/admin/#security` 에 저장한 값이 있으면 그것이 먼저입니다.** |
+| `ADMIN_ALERT_TELEGRAM_CHAT_ID` | 없음 | 신규 가입 알림을 받을 개인 chat id. **이 값이 없으면 알림을 보내지 않습니다** — 공개 채널(`TELEGRAM_CHANNEL_ID`)로 잘못 나가는 일을 막습니다. |
+| `ADMIN_ALERT_TELEGRAM_API_BASE` | `https://api.telegram.org` | 텔레그램 API 주소. 테스트에서 로컬 스텁을 가리킬 때만 씁니다. |
+| `ADMIN_TELEGRAM_BOT_TOKEN` | 없음 | 예전 이름 — `ADMIN_ALERT_*` 가 없을 때 대신 쓰는 운영자 개인 알림 봇 토큰. |
+| `ADMIN_TELEGRAM_CHAT_ID` | 없음 | 예전 이름 — `ADMIN_ALERT_*` 가 없을 때 대신 쓰는 운영자 개인 chat id. |
 | `CLAREDEX_SESSION_SECRET` | 자동 생성 | 회원 세션 쿠키 서명 키. 없으면 `data/session_secret` 에 만들어 두고 재사용합니다(볼륨에 보존). |
 | `CLAREDEX_TELEGRAM_ALERT_BOT_USERNAME` | 없음 | **회원용 단방향 알림 봇** 사용자명. 없으면 연결 링크를 만들지 않습니다(503 `telegram_unconfigured`). |
 | `CLAREDEX_TELEGRAM_ALERT_BOT_TOKEN` | 없음 | 위 봇의 BotFather 토큰. |
@@ -544,7 +547,8 @@ python3 naver_drafts.py --check   # 초안 문맥 검사만(생성 없이)
 
 ## 검증 결과 (요약)
 
-`python3 verify.py` → **644/644 통과** · `python3 -m pytest` → **567 passed**
+`python3 verify.py` → **902/902 통과** · `python3 -m pytest` → **1088 passed**
+- 신규 가입 텔레그램 알림(v78): 새 회원·번호 최초 등록에서만 한 통(데몬 스레드, 타임아웃 5초), 재로그인·설정 저장 0건, 본문에 번호·마케팅 동의·유입 출처(`utm_*`, 없으면 직접 유입)·시각(KST)·어드민 링크, 연결 우선순위 `site_settings`→`ADMIN_ALERT_TELEGRAM_*`→`ADMIN_TELEGRAM_*`→`TELEGRAM_BOT_TOKEN/CHAT_ID`, 어드민에서 토큰 마스킹·테스트 발송·`getUpdates` 채팅 ID 찾기 — `tests/test_admin_alert_telegram.py` 15개
 - 글 품질 엔진(PR #37): 템플릿 상용구 없는 3초 결론·핵심 수치·영향 자산 구조, 원문 수치 미확인 → `draft` 보류(문자·푸시·SNS 제외), 품질 점수 감점(상용구·수치 부재·사건 미확인·문장 반복), CTA 성과 보드(버튼별 클릭→가입→인증), 리드 상태/메모 PATCH, 히어로·오늘의 한 장 편집기 → 첫 HTML 반영, 네이버 초안 문맥 경고 — `tests/test_quality_editorial_leads.py` 20개
 - 급속보 전용 발행(2026-12-04): 일반·랜덤 슬롯 제거, `insights_collector` SNS 발행 `disabled`, 같은 지표 하루 1회·최소 30분 간격, BTC/ETH ±5%·김프 급변·S급 긴급 속보만 텔레그램+쓰레드+릴스 — `tests/test_sns_schedule.py` 15개
 - 방문자 · 유입경로(봇 제외): 봇 판별(빈 UA·크롤러 18종·`navigator.webdriver`·prefetch, CUBOT 기기명 오탐 없음), 레퍼러/UTM 분류(`l.instagram.com`·`threads.net`·`t.me`·`m.search.naver.com`·`google.com`·직접·기타), 세션 여정 진행(최고 단계 유지·중복 breadcrumb 방지·페이지뷰 정의·가입 완료 회원 표시), 분석 페이로드(요약·일별 14일·유입/UTM/레퍼러·6단계 퍼널·최근 여정·빈 DB 0), `POST /api/track` 사람 200/봇 미기록/잘못된 단계 400, `GET /api/admin/analytics` 401, 봇 페이지 GET 카운터 증가·`/api/health`·`/admin/` 제외, 계측 스크립트·관리자 탭 존재 — `tests/test_visitor_analytics.py` 38개

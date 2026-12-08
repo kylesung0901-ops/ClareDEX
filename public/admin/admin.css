@@ -359,6 +359,8 @@ table.data.wide td.num .cell-sub { display: block; }
 /* ------------------------------------------------------------------ tables */
 .table-panel { padding: 0; overflow: hidden; }
 .table-scroll { overflow-x: auto; }
+/* v78 — '활성 세션' 표가 좁은 화면에서 페이지를 밀어내지 않게(390px 가로 넘침 0). */
+.table-wrap { overflow-x: auto; }
 table.data { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 720px; }
 table.data.compact { min-width: 380px; }
 table.data th {
