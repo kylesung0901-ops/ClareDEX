@@ -38,6 +38,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 import db  # noqa: E402
 import p2  # noqa: E402
+import server  # noqa: E402  (투표자 서명 쿠키 발급)
 import server  # noqa: E402
 
 ASSET_VERSION = "20261207v74"
@@ -423,24 +424,27 @@ class CommunityHttpTest(unittest.TestCase):
     # ---- 1) 1초 관점 투표
     def test_vote_once_then_same_person_blocked(self) -> None:
         url = f"{self.base}/api/posts/{self.post_id}/votes"
-        token = f"v74-test-{time.time_ns()}"     # 이 테스트만의 새 사람 → 앞선 실행과 섞이지 않는다
-        _, before, _ = _http(f"{self.base}/api/posts/{self.post_id}/engagement?token={token}")
+        # 1인 1표는 서버가 서명해 발급한 쿠키로 식별한다(2026-12-08 보안 수정).
+        #   테스트 실행마다 새 쿠키 = 이 테스트만의 새 사람 → 앞선 실행과 섞이지 않는다.
+        voter_cookie = "claredex_voter=" + server.make_voter_token()
+        _, before, _ = _http(f"{self.base}/api/posts/{self.post_id}/engagement",
+                             cookie=voter_cookie)
         base_total = int((before.get("vote") or {}).get("total") or 0)
-        status, data, _ = _http(url, "POST", {"choice": "positive", "token": token})
+        status, data, _ = _http(url, "POST", {"choice": "positive"}, cookie=voter_cookie)
         self.assertEqual(status, 201, data)
         self.assertTrue(data["created"])
         self.assertEqual(data["vote"]["my_choice"], "positive")
         self.assertEqual(data["vote"]["total"], base_total + 1)
-        status, data, _ = _http(url, "POST", {"choice": "watch", "token": token})
+        status, data, _ = _http(url, "POST", {"choice": "watch"}, cookie=voter_cookie)
         self.assertEqual(status, 200, data)
         self.assertFalse(data["created"])
         self.assertEqual(data["vote"]["my_choice"], "positive")   # 첫 선택 유지
         self.assertEqual(data["vote"]["total"], base_total + 1)
-        status, data, _ = _http(url, "POST", {"choice": "up", "token": token})
+        status, data, _ = _http(url, "POST", {"choice": "up"}, cookie=voter_cookie)
         self.assertEqual(status, 400)
         self.assertEqual(data.get("code"), "invalid_choice")
         status, _, _ = _http(f"{self.base}/api/posts/99999999/votes", "POST",
-                             {"choice": "positive", "token": token})
+                             {"choice": "positive"}, cookie=voter_cookie)
         self.assertEqual(status, 404)
 
     def test_engagement_has_vote_block(self) -> None:
