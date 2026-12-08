@@ -2,7 +2,7 @@
 
   1) 메인 히어로 직후 '잠금 맛보기' — 비회원 응답에는 실제 1일·3일 수치가 0바이트.
   2) 가입 첫 화면은 번호 + 인증번호만, 비밀번호는 인증 뒤 STEP 2로 열린다.
-     - public/ebook.pdf 가 없으면 가입 완료 카드가 '등록 대기 중'을 정직하게 알린다.
+     - public/ebook.pdf 가 없으면 가입 완료 카드가 '받기 요청' 버튼과 순차 발송 안내를 보여 준다.
   3) SNS·블로그 직행 CTA — 본문 도배 없이 쓰레드 답글 / 텔레그램 버튼 / 블로그 하단 1줄에
      utm_source·utm_medium 이 붙은 우리 사이트 링크만 붙는다.
 
@@ -119,7 +119,7 @@ class HomeMarkupTest(unittest.TestCase):
     def test_assets_bumped_to_v75(self) -> None:
         for name in ("index.html", "post.html", "signup.html", "briefing.html"):
             text = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
-            self.assertIn("20261208v76", text, name)
+            self.assertIn("20261208v77", text, name)
             self.assertNotIn("20261207v74", text, name)
 
 
@@ -154,7 +154,7 @@ class SignupStepTest(unittest.TestCase):
 
     def test_ebook_pending_state_uses_api_check(self) -> None:
         self.assertIn('fetch("/api/ebook", { cache: "no-store" })', self.html)
-        self.assertIn("전자책 파일 등록 대기 중", self.html)
+        self.assertIn("가입하신 번호로 담당자가 순차 발송해 드립니다", self.html)
         self.assertIn('id="ebookState"', self.html)
 
 

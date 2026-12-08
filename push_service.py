@@ -260,6 +260,85 @@ def build_alert_payload(message: str, *, kind: str = "market_alert",
     }
 
 
+# ---------------------------------------------------------------- 운영자(대표) 알림 (v77)
+# 새 문의·전자책 발송 요청이 들어오면 운영자가 켜 둔 기기(admin_push_subscriptions)로 바로 알린다.
+# 회원 알림과 달리 야간 무음·관심종목 규칙을 타지 않는다 — 영업 대응용 알림이다.
+ADMIN_LEAD_TITLES = {
+    "ebook_request": "📩 새 전자책 발송 요청",
+    "inquiry": "📩 새 1:1 문의",
+    "pro_waitlist": "📩 새 Pro 대기 신청",
+}
+ADMIN_LEAD_URL = "/admin/#leads"
+
+
+def build_admin_lead_payload(lead: dict) -> dict:
+    """리드 1건 → 운영자 기기 알림 JSON. 개인정보는 마스킹한 번호까지만 싣는다."""
+    import db  # 순환 임포트 방지
+
+    lead = lead if isinstance(lead, dict) else {}
+    kind = str(lead.get("kind") or "")
+    phone = str(lead.get("phone") or "").strip()
+    contact = str(lead.get("contact") or "").strip()
+    who = db.mask_phone(phone) if phone else (contact[:40] or "연락처 없음")
+    if kind == "ebook_request":
+        body = f"{who} 님이 전자책을 요청했습니다"
+    elif kind == "pro_waitlist":
+        body = f"{who} 님이 Pro 출시 알림을 신청했습니다"
+    else:
+        body = f"{who} 님이 문의를 남겼습니다"
+    return {
+        "title": _clip(ADMIN_LEAD_TITLES.get(kind, "📩 새 문의 접수"), 90),
+        "body": _clip(body, 140),
+        "url": ADMIN_LEAD_URL,
+        "tag": f"claredex-admin-lead-{lead.get('id') or 'new'}",
+        "kind": "admin_lead",
+        "icon": PUSH_ICON,
+        "badge": PUSH_ICON,
+        "sent_at": config.iso_kst(),
+    }
+
+
+def build_admin_test_payload() -> dict:
+    """운영자 알림이 실제로 도착하는지 확인하는 테스트 알림."""
+    return {
+        "title": "🔔 문의 알림 테스트",
+        "body": "새 전자책 요청·문의가 들어오면 이 알림이 울립니다.",
+        "url": ADMIN_LEAD_URL,
+        "tag": "claredex-admin-test",
+        "kind": "admin_test",
+        "icon": PUSH_ICON,
+        "badge": PUSH_ICON,
+        "sent_at": config.iso_kst(),
+    }
+
+
+def send_to_admin_subscriptions(conn, payload: dict,
+                                send_fn: Callable[[dict, dict], dict] | None = None) -> dict:
+    """운영자가 켜 둔 모든 기기로 알림 1건. 만료(404/410) 구독은 active=0 으로 내린다."""
+    import db  # 순환 임포트 방지
+
+    result = {"ok": False, "total": 0, "sent": 0, "failed": 0, "expired": 0,
+              "no_subscription": False}
+    subscriptions = db.list_admin_push_subscriptions(conn, active_only=True)
+    result["total"] = len(subscriptions)
+    if not subscriptions:
+        result["no_subscription"] = True
+        return result
+    when = config.iso_kst()
+    for row in subscriptions:
+        outcome = _safe_send(send_fn, _subscription_dict(row), payload)
+        if outcome.get("ok"):
+            result["sent"] += 1
+            db.mark_admin_push_sent(conn, str(row.get("endpoint")), when)
+        else:
+            result["failed"] += 1
+            if outcome.get("expired"):
+                result["expired"] += 1
+                db.deactivate_admin_push_subscription(conn, str(row.get("endpoint")))
+    result["ok"] = result["sent"] > 0
+    return result
+
+
 def send_alert_to_phone(conn, phone: str, payload: dict,
                         send_fn: Callable[[dict, dict], dict] | None = None) -> dict:
     """이 번호로 켜 둔 웹 푸시 구독으로만 알림을 보낸다 — 문자(SMS) 발송은 없다.

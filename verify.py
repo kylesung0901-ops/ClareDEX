@@ -34,6 +34,9 @@ config.load_env()
 # 검증 전용 운영자 비밀번호·해시 파일 (실제 운영 비밀번호/파일은 건드리지 않는다)
 VERIFY_ADMIN_PASSWORD = "verify-admin-password-2026"
 VERIFY_NEW_PASSWORD = "verify-admin-new-password-2026"
+# v77 — 운영자 문의 알림 구독 검증용 가짜 키(저장·조회만 확인하고 실제 발송에는 쓰지 않는다)
+VERIFY_PUSH_KEY = ("BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM")
+VERIFY_PUSH_AUTH = "tBHItJI5svbpez7KI4CCXg"
 VERIFY_TMP = Path(tempfile.mkdtemp(prefix="claredex-verify-"))
 os.environ["ADMIN_PASSWORD"] = VERIFY_ADMIN_PASSWORD
 # 검증 하네스: 발송 채널이 없어도 인증번호 흐름을 재현한다(운영 기본값은 꺼짐).
@@ -65,7 +68,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261208v76"
+VERIFY_ASSET_VERSION = "20261208v77"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -4890,15 +4893,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261208v76' in index_html and 'app.js?v=20261208v76' in index_html
-          and 'track.js?v=20261208v76' in index_html
-          and 'push.js?v=20261208v76' in index_html
-          and 'style.css?v=20261208v76' in signup_html
-          and 'track.js?v=20261208v76' in signup_html
-          and 'push.js?v=20261208v76' in signup_html
-          and 'admin.css?v=20261208v76' in admin_html_cache
-          and 'app.js?v=20261208v76' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v76 (push.js · social.js 포함)")
+    check('style.css?v=20261208v77' in index_html and 'app.js?v=20261208v77' in index_html
+          and 'track.js?v=20261208v77' in index_html
+          and 'push.js?v=20261208v77' in index_html
+          and 'style.css?v=20261208v77' in signup_html
+          and 'track.js?v=20261208v77' in signup_html
+          and 'push.js?v=20261208v77' in signup_html
+          and 'admin.css?v=20261208v77' in admin_html_cache
+          and 'app.js?v=20261208v77' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v77 (push.js · social.js · phone-format.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
@@ -5733,6 +5736,165 @@ def meta_ads_checks(port: int) -> None:
         _stop()
 
 
+def v77_checks(port: int) -> None:
+    """v77 — 휴대폰 자동 하이픈 · 전자책 받기 요청 · 운영자 문의 알림.
+
+    확인하는 것: 가입·로그인 화면이 phone-format.js 를 v77 로 싣는다(자동 하이픈) ·
+    전자책 카드가 '받기 요청'으로 접수한다(중복은 한 건, 발송완료 뒤엔 새 건) ·
+    운영자 문의 알림 API(상태·구독·테스트) 가 비로그인 401 로 막힌다.
+    """
+    print("\n─ v77 휴대폰 자동 하이픈 · 전자책 요청 · 운영자 알림 ─────────")
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="claredex-v77-"))
+    base = f"http://127.0.0.1:{port}"
+    env = {**os.environ,
+           "CLAREDEX_DB_PATH": str(tmp / "claredex.db"),
+           "CLAREDEX_ADMIN_AUTH_FILE": str(tmp / "admin_auth.json"),
+           "CLAREDEX_ADMIN_AUDIT_FILE": str(tmp / "admin_audit.jsonl"),
+           "CLAREDEX_ADMIN_TOTP_FILE": str(tmp / "admin_totp.json"),
+           "CLAREDEX_MARKET_CACHE": str(tmp / "market_cache.json"),
+           "CLAREDEX_HISTORY_CACHE": str(tmp / "history_insights.json"),
+           "CLAREDEX_HISTORY_INSIGHTS": "0",
+           "CLAREDEX_STATS_FETCH": "0", "CLAREDEX_EVENT_REMINDERS": "0",
+           "CLAREDEX_ALERT_OPS": "0", "ADMIN_PASSWORD": VERIFY_ADMIN_PASSWORD}
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--host", "127.0.0.1"],
+        cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+    )
+
+    def _stop() -> None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+    try:
+        ready = False
+        for _ in range(120):
+            if proc.poll() is not None:
+                break
+            try:
+                status, _, _ = http(base + "/api/health", timeout=2)
+                if status == 200:
+                    ready = True
+                    break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.25)
+        if not check(ready, "v77 서버 기동 (임시 DB)"):
+            _stop()
+            return
+
+        # ---------- 1) 자동 하이픈 자산
+        status, _, raw = http(base + "/assets/phone-format.js")
+        script = raw.decode("utf-8", "replace")
+        check(status == 200 and "ClareDEXPhone" in script and "Backspace" in script,
+              "v77 /assets/phone-format.js: 자동 하이픈 · 백스페이스 처리", f"HTTP {status}")
+        for path in ("/signup.html", "/"):
+            status, _, raw = http(base + path)
+            html = raw.decode("utf-8", "replace")
+            check(status == 200 and 'phone-format.js?v=20261208v77' in html
+                  and '<script src="assets/phone-format.js' in html,
+                  f"v77 {path}: phone-format.js v77 로드", f"HTTP {status}")
+
+        # ---------- 2) 전자책 카드 — 받기 요청
+        status, _, raw = http(base + "/signup.html")
+        html = raw.decode("utf-8", "replace")
+        check("전자책 받기 요청" in html and 'kind: "ebook_request"' in html
+              and "가입하신 번호로 담당자가 순차 발송해 드립니다" in html,
+              "v77 전자책 카드: 받기 요청 버튼 + 순차 발송 안내")
+        check("등록 대기 중" not in html and "전자책 파일 등록 대기 중" not in html,
+              "v77 전자책 카드: '대기 중' 문구 0건")
+        status, _, raw = http(base + "/api/ebook")
+        payload = json.loads(raw.decode("utf-8"))
+        check(status == 200 and payload.get("available") is False
+              and "순차 발송" in str(payload.get("note") or ""),
+              "v77 /api/ebook: 파일 없음 + 순차 발송 안내", f"HTTP {status}")
+
+        # ---------- 3) /api/leads ebook_request (중복·발송완료 뒤 새 접수)
+        lead_phone = "010-7777-7701"
+        status, _, raw = http(base + "/api/leads", "POST", {"kind": "ebook_request"})
+        body = json.loads(raw.decode("utf-8"))
+        check(status == 400 and body.get("code") == "phone_required",
+              "v77 전자책 요청: 번호 없으면 400", f"HTTP {status}")
+        status, _, raw = http(base + "/api/leads", "POST",
+                              {"kind": "ebook_request", "phone": lead_phone,
+                               "cta_id": "verify_ebook", "utm_source": "verify"})
+        body = json.loads(raw.decode("utf-8"))
+        first_id = (body.get("lead") or {}).get("id")
+        check(status == 201 and first_id and "순차 발송" in str(body.get("message") or ""),
+              "v77 전자책 요청 접수 (201 · 순차 발송 안내)", f"HTTP {status}")
+        status, _, raw = http(base + "/api/leads", "POST",
+                              {"kind": "ebook_request", "phone": lead_phone})
+        body = json.loads(raw.decode("utf-8"))
+        check(bool(body.get("duplicate")) and (body.get("lead") or {}).get("id") == first_id,
+              "v77 전자책 요청 중복 클릭: 새 행 없이 같은 접수", f"HTTP {status}")
+
+        # ---------- 4) 어드민 — 문의·Pro 리드 탭
+        status, _, _ = http(base + "/api/admin/leads")
+        check(status == 401, "v77 어드민 리드 목록: 비로그인 401", f"HTTP {status}")
+        status, headers, raw = http(base + "/api/admin/login", "POST",
+                                    {"password": VERIFY_ADMIN_PASSWORD})
+        cookie = (headers.get("Set-Cookie") or "").split(";")[0]
+        check(status == 200 and bool(cookie), "v77 운영자 로그인", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/leads?kind=ebook_request", cookie=cookie)
+        payload = json.loads(raw.decode("utf-8"))
+        item = (payload.get("items") or [{}])[0]
+        check(status == 200 and item.get("kind") == "ebook_request"
+              and item.get("kind_label") == "전자책 요청" and item.get("phone") == lead_phone,
+              "v77 어드민 리드: 전자책 요청 배지·번호 노출", f"HTTP {status}")
+        check(any(s.get("key") == "sent" and s.get("label") == "발송완료"
+                  for s in payload.get("statuses") or []),
+              "v77 어드민 리드: 상태 '발송완료' 제공")
+        status, _, raw = http(base + f"/api/admin/leads/{first_id}", "PATCH",
+                              {"status": "sent"}, cookie=cookie)
+        check(status == 200 and (json.loads(raw.decode("utf-8")).get("lead") or {}).get("status") == "sent",
+              "v77 어드민 리드: 대기 → 발송완료 저장", f"HTTP {status}")
+        status, _, raw = http(base + "/api/leads", "POST",
+                              {"kind": "ebook_request", "phone": lead_phone})
+        body = json.loads(raw.decode("utf-8"))
+        check(status == 201 and not body.get("duplicate")
+              and (body.get("lead") or {}).get("id") != first_id,
+              "v77 발송완료 뒤 같은 번호의 새 요청은 새 건", f"HTTP {status}")
+
+        # ---------- 5) 운영자 문의 알림 API (구독은 맨 뒤 — 실제 발송 시도를 피한다)
+        status, _, _ = http(base + "/api/admin/push/status")
+        check(status == 401, "v77 운영자 푸시 상태: 비로그인 401", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/push/status", cookie=cookie)
+        payload = json.loads(raw.decode("utf-8"))
+        check(status == 200 and payload.get("ok") is True and payload.get("active") == 0,
+              "v77 운영자 푸시 상태: 등록 기기 0대", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/push/subscribe", "POST", {"endpoint": "x"},
+                              cookie=cookie)
+        check(status == 400, "v77 운영자 푸시 구독: 잘못된 구독 400", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/push/subscribe", "POST",
+                              {"endpoint": "https://verify.invalid/admin-push-0001",
+                               "keys": {"p256dh": VERIFY_PUSH_KEY, "auth": VERIFY_PUSH_AUTH}},
+                              cookie=cookie)
+        payload = json.loads(raw.decode("utf-8"))
+        check(status == 200 and payload.get("active") == 1,
+              "v77 운영자 푸시 구독 저장", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/push/status", cookie=cookie)
+        payload = json.loads(raw.decode("utf-8"))
+        check(status == 200 and any(str(d.get("tail") or "").endswith("0001")
+                                    for d in payload.get("devices") or []),
+              "v77 운영자 푸시 상태: 등록 기기 1대", f"HTTP {status}")
+
+        # ---------- 6) 문의 푸시 안내가 어드민 화면에 있다
+        status, _, raw = http(base + "/admin/console.html", cookie=cookie)
+        console = raw.decode("utf-8", "replace")
+        check(status == 200 and 'id="leadPushEnable"' in console
+              and "이 기기에서 문의 푸시 알림 켜기" in console
+              and 'value="ebook_request"' in console and 'value="sent"' in console,
+              "v77 어드민 콘솔: 문의 푸시 켜기 버튼·전자책 요청 필터·발송완료", f"HTTP {status}")
+    finally:
+        _stop()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)
@@ -5759,6 +5921,7 @@ def main() -> int:
     locked_reward_checks(port)
     position_checks(port)
     meta_ads_checks(port)
+    v77_checks(port)
     static_checks()
 
     passed = sum(1 for ok, _, _ in RESULTS if ok)

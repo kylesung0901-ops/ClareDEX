@@ -234,7 +234,7 @@
     else if (name === "members") loadUsers();
     else if (name === "posts") { loadPosts(); loadDuplicates(); loadQuality(); loadReviewQueue(); loadGradeDist(); }
     else if (name === "comments") { loadComments(); loadDiscussionQuestion(); }
-    else if (name === "leads") loadLeads();
+    else if (name === "leads") { loadLeads(); refreshLeadPushState(); }
     else if (name === "editorial") { loadEditorial(); loadCompliance(); }
     else if (name === "system") { loadSystem(); loadMissedEvents(); }
     else if (name === "alerts") loadAlertsOps();
@@ -2052,8 +2052,9 @@
   }
 
   /* ============================================================= 문의 · Pro 리드 */
-  const LEAD_KIND_LABEL = { pro_waitlist: "Pro 대기", inquiry: "1:1 문의" };
-  const LEAD_STATUS_LABEL = { waiting: "대기", replied: "답변함", done: "완료" };
+  const LEAD_KIND_LABEL = { pro_waitlist: "Pro 대기", inquiry: "1:1 문의", ebook_request: "전자책 요청" };
+  const LEAD_KIND_CHIP = { pro_waitlist: "gold", inquiry: "navy", ebook_request: "signal" };
+  const LEAD_STATUS_LABEL = { waiting: "대기", sent: "발송완료", replied: "답변함", done: "완료" };
 
   async function loadLeads() {
     const box = $("#leadRows");
@@ -2084,10 +2085,10 @@
     $("#leadTotal").textContent = `전체 ${num(counts.total || 0)}건`;
     $("#leadWaiting").textContent = `대기 ${num(byStatus.waiting || 0)}`;
     $("#navLeads").textContent = num(counts.total || 0);
-    $("#leadResult").innerHTML = `Pro 대기 <b>${num(byKind.pro_waitlist || 0)}</b> · 문의 <b>${num(byKind.inquiry || 0)}</b> · 표시 <b>${num(items.length)}</b>`;
+    $("#leadResult").innerHTML = `전자책 요청 <b>${num(byKind.ebook_request || 0)}</b> · Pro 대기 <b>${num(byKind.pro_waitlist || 0)}</b> · 문의 <b>${num(byKind.inquiry || 0)}</b> · 표시 <b>${num(items.length)}</b>`;
     const box = $("#leadRows");
     if (!items.length) {
-      box.innerHTML = '<tr><td colspan="8" class="loading">조건에 맞는 리드가 없습니다. Pro 대기 신청·1:1 문의가 들어오면 여기에 쌓입니다.</td></tr>';
+      box.innerHTML = '<tr><td colspan="8" class="loading">조건에 맞는 리드가 없습니다. 전자책 요청·Pro 대기 신청·1:1 문의가 들어오면 여기에 쌓입니다.</td></tr>';
       return;
     }
     box.innerHTML = items.map((l) => {
@@ -2095,8 +2096,8 @@
       const src = [l.utm_source, l.cta_id].filter(Boolean).join(" / ") || "직접";
       return `<tr data-lead="${l.id}">
         <td class="nowrap">${esc(fmtDate(l.created_at))}<br><small class="lead-src">${esc(src)}</small></td>
-        <td><span class="chip ${l.kind === "pro_waitlist" ? "gold" : "navy"}">${esc(LEAD_KIND_LABEL[l.kind] || l.kind)}</span></td>
-        <td><b>${esc(contact)}</b></td>
+        <td><span class="chip ${LEAD_KIND_CHIP[l.kind] || "navy"}">${esc(LEAD_KIND_LABEL[l.kind] || l.kind)}</span>${l.kind === "ebook_request" && l.status === "waiting" ? ' <span class="chip signal">보내기 전</span>' : ""}</td>
+        <td class="nowrap"><b>${esc(contact)}</b></td>
         <td class="lead-interest">${esc(l.interest || "—")}</td>
         <td class="cell-title">${l.source_title ? esc(decodeEntities(l.source_title)) : "—"}</td>
         <td><select class="select select-sm" data-role="status">${Object.keys(LEAD_STATUS_LABEL).map((k) => `<option value="${k}"${(l.status === k ? " selected" : "")}>${LEAD_STATUS_LABEL[k]}</option>`).join("")}</select></td>
@@ -2145,6 +2146,129 @@
       clearTimeout(leadTimer);
       leadTimer = setTimeout(reload, 220);
     });
+  }
+
+  /* ============================================================= 문의 푸시 알림 (v77)
+     대표님 PC·폰에서 한 번만 켜 두면, 새 전자책 요청·문의가 들어올 때마다 이 기기로 알림이 울린다.
+     이 브라우저의 구독을 /api/admin/push/subscribe 에 저장하고, 서버는 리드가 접수되면 그 기기들로 보낸다. */
+  const leadPush = { active: 0, configured: false, here: false, busy: false, note: "" };
+
+  function pushSupported() {
+    return typeof navigator !== "undefined" && "serviceWorker" in navigator
+      && "PushManager" in window && "Notification" in window;
+  }
+
+  function b64ToUint8(base64String) {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  function renderLeadPushState() {
+    const btn = $("#leadPushEnable");
+    const label = $("#leadPushState");
+    if (!btn || !label) return;
+    if (!pushSupported()) {
+      btn.hidden = true;
+      label.textContent = "이 브라우저는 웹 푸시를 지원하지 않습니다. 크롬·엣지·삼성 인터넷에서 켜 주세요.";
+      return;
+    }
+    btn.hidden = false;
+    btn.disabled = leadPush.busy;
+    btn.textContent = leadPush.here ? "이 기기 알림 켜짐 · 다시 확인" : "이 기기에서 문의 푸시 알림 켜기";
+    if (leadPush.note) { label.textContent = leadPush.note; return; }
+    if (leadPush.here) label.textContent = `이 기기로 받는 중 · 등록 기기 ${num(leadPush.active)}대`;
+    else if (leadPush.active) label.textContent = `등록 기기 ${num(leadPush.active)}대 · 이 기기는 아직 꺼짐`;
+    else label.textContent = "아직 켜지 않았습니다";
+    if (!leadPush.configured) label.textContent += " · 서버 푸시 키 미설정";
+  }
+
+  async function refreshLeadPushState() {
+    if (!pushSupported()) { renderLeadPushState(); return; }
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
+      const { data } = await api("admin/push/status");
+      leadPush.active = Number((data && data.active) || 0);
+      leadPush.configured = !!(data && data.configured);
+      leadPush.here = !!(sub && ((data && data.devices) || []).some((d) => sub.endpoint.endsWith(String(d.tail || ""))));
+    } catch (e) {
+      if (isSoft(e)) return;
+      leadPush.here = false;
+    }
+    renderLeadPushState();
+  }
+
+  async function enableLeadPush() {
+    if (leadPush.busy) return;
+    leadPush.busy = true;
+    leadPush.note = "";
+    renderLeadPushState();
+    try {
+      if (!pushSupported()) {
+        throw new Error("이 브라우저는 웹 푸시를 지원하지 않습니다. 크롬·엣지·삼성 인터넷에서 켜 주세요.");
+      }
+      if (Notification.permission === "denied") {
+        throw new Error("브라우저에서 알림이 차단되어 있습니다. 주소창 옆 자물쇠에서 알림을 허용해 주세요.");
+      }
+      let permission = Notification.permission;
+      if (permission !== "granted") permission = await Notification.requestPermission();
+      if (permission !== "granted") throw new Error("알림 권한을 허용해야 푸시가 도착합니다.");
+
+      const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+      const keyRes = await fetch("/api/push/public-key", { cache: "no-store" });
+      const keyData = await keyRes.json().catch(() => ({}));
+      if (!keyRes.ok || !keyData.ok || !keyData.public_key) {
+        throw new Error(keyData.error || "서버 푸시 키를 받지 못했습니다.");
+      }
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: b64ToUint8(keyData.public_key)
+        });
+      }
+      const json = sub.toJSON ? sub.toJSON() : {};
+      const keys = json.keys || {};
+      if (!json.endpoint || !keys.p256dh || !keys.auth) {
+        throw new Error("푸시 구독 정보를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.");
+      }
+      const { data } = await api("admin/push/subscribe", postJSON({
+        endpoint: json.endpoint,
+        keys: { p256dh: keys.p256dh, auth: keys.auth },
+        label: "관리자 콘솔"
+      }));
+      if (!data.ok) throw new Error(data.error || "구독을 저장하지 못했습니다.");
+      leadPush.here = true;
+      leadPush.active = Number(data.active || 1);
+      leadPush.configured = true;
+      toast(data.message || "이 기기로 문의 알림을 받습니다.");
+      /* 켠 직후 테스트 알림 1건 — "켰는데 안 울리는" 상태를 만들지 않는다. */
+      try {
+        const test = await api("admin/push/test", postJSON({}));
+        if (test.data && test.data.message) leadPush.note = test.data.message;
+      } catch (e) {
+        if (!isSoft(e) && e && e.message) leadPush.note = e.message;
+      }
+    } catch (e) {
+      if (!isSoft(e)) {
+        const msg = (e && e.message) || "알림을 켜지 못했습니다.";
+        toast(msg, "bad");
+        leadPush.note = msg;
+      }
+    } finally {
+      leadPush.busy = false;
+      renderLeadPushState();
+    }
+  }
+
+  function bindLeadPush() {
+    const btn = $("#leadPushEnable");
+    if (btn) btn.addEventListener("click", () => { enableLeadPush(); });
+    renderLeadPushState();
   }
 
   /* ============================================================= 카피 · 오늘의 한 장 */
@@ -2269,6 +2393,7 @@
       toast("최신 글에서 초안을 채웠습니다. 고쳐서 저장하세요.");
     });
     bindLeadFilters();
+    bindLeadPush();
   }
   bindEditorial();
 

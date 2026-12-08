@@ -54,6 +54,11 @@ public/ 정적 파일 + JSON API.
   GET  /api/naver-drafts             네이버 초안 목록
   POST /api/admin/login              {password} → 세션 쿠키 발급
   POST /api/admin/logout             세션 쿠키 폐기
+  GET  /api/admin/leads              ?kind= &status= &q=   전자책 요청·Pro 대기·1:1 문의 목록 + 현황
+  PATCH /api/admin/leads/<id>        {status, note}   대기 → 발송완료 등 상태 변경
+  GET  /api/admin/push/status        운영자 문의 알림 기기(구독) 수·상태
+  POST /api/admin/push/subscribe     {endpoint, keys{p256dh,auth}}  이 기기를 문의 알림 수신 기기로 등록
+  POST /api/admin/push/test          등록된 기기로 테스트 알림 1건
   POST /api/admin/posts/status       {id, status}  공개↔숨김
   POST /api/admin/posts/delete       {id}          글 삭제(연결 초안 포함)
   GET  /api/admin/comments           ?q= &limit= &offset=   최근 댓글(스팸 점검용 · 글 제목 포함)
@@ -1159,6 +1164,54 @@ def notify_admin_signup(**fields) -> threading.Thread | None:
             pass
 
     thread = threading.Thread(target=_worker, name="admin-signup-telegram", daemon=True)
+    thread.start()
+    return thread
+
+
+def admin_lead_text(lead: dict) -> str:
+    """새 문의·전자책 발송 요청을 운영자 텔레그램 본문으로 만든다(번호는 마스킹)."""
+    kind = str((lead or {}).get("kind") or "")
+    label = db.LEAD_LABELS.get(kind, kind or "문의")
+    phone = str((lead or {}).get("phone") or "").strip()
+    contact = str((lead or {}).get("contact") or "").strip()
+    lines = [f"📩 [클레어덱스 {label}]"]
+    lines.append(f"· 연락처: {db.mask_phone(phone) if phone else (contact or '-')}")
+    if (lead or {}).get("interest"):
+        lines.append(f"· 내용: {str(lead.get('interest'))[:80]}")
+    if (lead or {}).get("utm_source"):
+        lines.append(f"· 유입: {str(lead.get('utm_source'))[:60]}")
+    if (lead or {}).get("source_title"):
+        lines.append(f"· 보고 있던 글: {str(lead.get('source_title'))[:60]}")
+    lines.append(f"· 시각: {str((lead or {}).get('created_at') or config.iso_kst())}")
+    lines.append("→ https://www.claredex.com/admin/#leads")
+    return "\n".join(lines)
+
+
+def notify_admin_new_lead(lead: dict, *, ip: str = "") -> threading.Thread | None:
+    """새 리드·문의 1건을 운영자에게 알린다 — 운영자 기기 웹 푸시 + 텔레그램(설정 시).
+
+    접수 응답을 기다리지 않는다(데몬 스레드). 알림이 실패해도 접수 자체는 그대로 성공이다.
+    번호는 마스킹해서 보낸다 — 잠금화면에 남는 정보까지 최소로 둔다.
+    """
+    if not lead:
+        return None
+    payload = push_service.build_admin_lead_payload(lead)
+    text = admin_lead_text(lead)
+
+    def _worker() -> None:
+        try:
+            with db.session() as conn:
+                push_service.send_to_admin_subscriptions(conn, payload)
+        except Exception:  # noqa: BLE001 — 알림 실패가 접수를 막지 않는다
+            pass
+        if admin_telegram_target() is None:
+            return
+        try:
+            _send_admin_telegram(text)
+        except Exception:  # noqa: BLE001
+            pass
+
+    thread = threading.Thread(target=_worker, name="admin-lead-alert", daemon=True)
     thread.start()
     return thread
 
@@ -4014,6 +4067,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "code": "phone_required",
                              "error": "Pro 대기 신청은 휴대폰 번호가 필요합니다."}, 400)
             return
+        # v77 — 전자책은 번호로 보내 드리므로 번호가 있어야 접수한다(가입 화면이 이미 가진 번호를 그대로 보낸다).
+        if kind == "ebook_request" and not phone:
+            self._send_json({"ok": False, "code": "phone_required",
+                             "error": "전자책을 받으실 휴대폰 번호가 필요합니다."}, 400)
+            return
         if kind == "inquiry" and not (phone or contact):
             self._send_json({"ok": False, "code": "contact_required",
                              "error": "답변 받을 휴대폰 번호나 텔레그램·이메일을 남겨 주세요."}, 400)
@@ -4028,29 +4086,43 @@ class Handler(BaseHTTPRequestHandler):
             source_post_id = int(source_post_id) if source_post_id not in (None, "", 0) else None
         except (TypeError, ValueError):
             source_post_id = None
+        duplicate = False
         try:
             with db.session() as conn:
-                lead = db.add_lead(
-                    conn,
-                    kind=kind,
-                    phone=phone,
-                    contact=contact,
-                    interest=interest,
-                    source_post_id=source_post_id,
-                    source_title=str(body.get("source_title") or ""),
-                    utm_source=str(body.get("utm_source") or ""),
-                    cta_id=str(body.get("cta_id") or ""),
-                    note=str(body.get("note") or ""),
-                )
+                # v77 — 같은 번호로 전자책 버튼을 여러 번 눌러도 '대기' 리드는 한 건만 만든다.
+                existing = (db.find_waiting_lead(conn, kind=kind, phone=phone)
+                            if kind == "ebook_request" else None)
+                if existing:
+                    lead = existing
+                    duplicate = True
+                else:
+                    lead = db.add_lead(
+                        conn,
+                        kind=kind,
+                        phone=phone,
+                        contact=contact,
+                        interest=interest,
+                        source_post_id=source_post_id,
+                        source_title=str(body.get("source_title") or ""),
+                        utm_source=str(body.get("utm_source") or ""),
+                        cta_id=str(body.get("cta_id") or ""),
+                        note=str(body.get("note") or ""),
+                    )
         except ValueError as exc:
             self._send_json({"ok": False, "code": "invalid_lead", "error": str(exc)}, 400)
             return
         engagement_rate_record("leads", self._client_ip())
-        message = ("Pro 대기 명단에 올렸습니다. 출시 준비가 끝나면 이 번호로 먼저 알려드립니다."
-                   if kind == "pro_waitlist" else "문의를 접수했습니다. 영업일 기준 하루 안에 답변드립니다.")
+        # v77 — 새 리드·문의는 운영자 기기 푸시 + 텔레그램으로 즉시 알린다(응답을 기다리지 않음).
+        if not duplicate:
+            notify_admin_new_lead(lead, ip=self._client_ip())
+        message = {
+            "pro_waitlist": "Pro 대기 명단에 올렸습니다. 출시 준비가 끝나면 이 번호로 먼저 알려드립니다.",
+            "ebook_request": "전자책 발송 요청을 접수했습니다. 가입하신 번호로 순차 발송해 드립니다.",
+        }.get(kind, "문의를 접수했습니다. 영업일 기준 하루 안에 답변드립니다.")
         self._send_json({
             "ok": True,
             "lead": {"id": lead.get("id"), "kind": lead.get("kind"), "status": lead.get("status")},
+            "duplicate": duplicate,
             "message": message,
             "telegram": config.TELEGRAM_URL,
             "inquiry_telegram": config.INQUIRY_TELEGRAM_URL,
@@ -5245,6 +5317,22 @@ class Handler(BaseHTTPRequestHandler):
                              for k in db.LEAD_STATUSES],
             })
             return
+        if route == "/api/admin/push/status":
+            # v77 — 운영자 문의 알림: 이 계정에 등록된 기기 수와 푸시 발송 준비 상태
+            if not self._require_admin():
+                return
+            with db.session() as conn:
+                subs = db.list_admin_push_subscriptions(conn, active_only=True)
+            self._send_json({
+                "ok": True,
+                "active": len(subs),
+                "configured": push_service.configured(),
+                "devices": [{"tail": str(s.get("endpoint") or "")[-12:],
+                             "label": s.get("label") or "",
+                             "created_at": s.get("created_at"),
+                             "last_sent_at": s.get("last_sent_at")} for s in subs],
+            })
+            return
         if route == "/api/admin/editorial":
             # 히어로 카피 · 오늘의 한 장 편집기 — 저장된 문구 + 최신 글에서 뽑은 초안
             if not self._require_admin():
@@ -5654,9 +5742,11 @@ class Handler(BaseHTTPRequestHandler):
             # v75 — 가입 완료 화면이 깨진 404 링크를 내보내지 않게 파일 상태만 알린다.
             ebook = config.PUBLIC_DIR / "ebook.pdf"
             available = ebook.is_file() and ebook.stat().st_size > 0
+            # v77 — 파일을 직접 발송하는 동안에도 '대기 중'이 아니라 '요청하면 보내 드린다'로 안내한다.
             payload = {"ok": True, "available": available, "url": "/ebook.pdf" if available else None,
+                       "request_url": "/api/leads", "kind": "ebook_request",
                        "note": ("전자책 파일이 등록되었습니다." if available else
-                                "전자책 파일 등록 대기 중 · 등록 즉시 안내드립니다.")}
+                                "가입하신 번호로 담당자가 순차 발송해 드립니다.")}
             if available:
                 payload["size"] = ebook.stat().st_size
                 payload["updated_at"] = config.fmt_kst(
@@ -6039,6 +6129,49 @@ class Handler(BaseHTTPRequestHandler):
                              "message": "비밀번호를 변경했습니다. 컨테이너를 재시작해도 유지됩니다."})
             return
 
+        # ------------------------------------------------ v77 운영자 문의 푸시 알림
+        if route == "/api/admin/push/subscribe":
+            # 이 브라우저(대표님 PC·폰)를 문의 알림 수신 기기로 등록한다.
+            if not self._require_admin():
+                return
+            keys = body.get("keys") if isinstance(body.get("keys"), dict) else {}
+            try:
+                with db.session() as conn:
+                    saved = db.save_admin_push_subscription(
+                        conn,
+                        endpoint=str(body.get("endpoint") or ""),
+                        p256dh=str(keys.get("p256dh") or ""),
+                        auth=str(keys.get("auth") or ""),
+                        label=str(body.get("label") or ""),
+                        user_agent=str(self.headers.get("User-Agent") or ""),
+                    )
+                    active = db.count_admin_push_subscriptions(conn, active_only=True)
+            except ValueError as exc:
+                self._send_json({"ok": False, "code": "invalid_subscription", "error": str(exc)}, 400)
+                return
+            audit("admin_push_subscribe", f"문의 알림 기기 등록 {str(saved.get('endpoint'))[-12:]}",
+                  self._client_ip())
+            self._send_json({"ok": True, "active": active,
+                             "message": "이 기기로 새 문의·전자책 요청 알림을 받습니다."})
+            return
+        if route == "/api/admin/push/test":
+            # 등록된 운영자 기기로 테스트 알림 1건 — "켰는데 안 울린다"를 바로 확인한다.
+            if not self._require_admin():
+                return
+            with db.session() as conn:
+                result = push_service.send_to_admin_subscriptions(
+                    conn, push_service.build_admin_test_payload())
+            if result.get("no_subscription"):
+                self._send_json({"ok": False, "code": "not_subscribed",
+                                 "error": "등록된 운영자 기기가 없습니다. 먼저 이 기기에서 알림을 켜 주세요."},
+                                400)
+                return
+            self._send_json({"ok": bool(result.get("sent")), "sent": result.get("sent"),
+                             "failed": result.get("failed"),
+                             "message": ("테스트 알림을 보냈습니다. 잠금화면·알림함을 확인해 주세요."
+                                         if result.get("sent") else
+                                         "알림을 보내지 못했습니다. 서버 푸시 설정(VAPID)을 확인해 주세요.")})
+            return
         # ------------------------------------------------ v76 광고 전환 추적 설정
         if route == "/api/admin/settings":
             if not self._require_admin():
