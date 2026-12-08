@@ -105,13 +105,20 @@ class RunTest(unittest.TestCase):
         image = result["image"]
         self.assertTrue(Path(image["path"]).is_file())
         self.assertTrue(image["path"].endswith(".png"))
-        # 본문에는 주소·해시태그·브랜드가 없다
-        for _, payload in stubs.calls[:2]:
+        # 본문(답글 제외)에는 주소·해시태그·브랜드가 없다 — 링크는 v75 답글 CTA 한 줄로만 간다
+        main_calls = [p for _, p in stubs.calls if not p.get("reply_to")]
+        self.assertEqual(len(main_calls), 2)
+        for payload in main_calls:
             text = payload["text"]
             self.assertNotIn("claredex.com", text)
             self.assertNotIn("#", text)
             self.assertNotIn("클레어덱스", text)
             self.assertLessEqual(len(text.splitlines()), 4)
+        # 쓰레드 답글 1건에만 utm 링크가 붙는다
+        replies = [p for _, p in stubs.calls if p.get("reply_to")]
+        self.assertEqual(len(replies), 1)
+        self.assertIn("utm_source=threads", replies[0]["text"])
+        self.assertIn("utm_medium=social", replies[0]["text"])
         # 사진은 공개 URL 이 만들어질 때만 함께 넘긴다(여기서는 임시 폴더라 빈 값).
         self.assertEqual(result["image"]["url"], "")
         state = sa.load_state(self.state)

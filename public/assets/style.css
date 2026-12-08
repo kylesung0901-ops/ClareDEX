@@ -3919,6 +3919,31 @@ h1, h2, h3 { font-weight: 800; }
   font-size: 9.5px; color: #2f6b4a; background: #eef7f1; border: 1px solid #b9d8c6;
 }
 .fast-note { margin: 0 0 12px; font-size: 11px; color: var(--faint); line-height: 1.6; }
+/* v75 — 인증번호를 보낸 뒤에는 번호 칸을 접어 인증번호 한 칸에만 집중한다(0스크롤). */
+.fast-step.is-sent .field-phone,
+.fast-step.is-sent .fast-note,
+.fast-step.is-verified .field-phone,
+.fast-step.is-verified .fast-note { display: none; }
+.phone-verified-line {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0 0 8px; padding: 8px 11px; border-radius: var(--radius-sm);
+  background: rgba(47, 107, 74, .07); border: 1px solid rgba(47, 107, 74, .22);
+  font-size: 11.5px; color: var(--ink-2);
+}
+.phone-verified-no { font-family: var(--mono); font-size: 11.5px; color: var(--ink); }
+.phone-change {
+  margin-left: auto; padding: 2px 8px; font-size: 10.5px; font-weight: 700;
+  color: var(--muted); background: transparent; border: 1px solid var(--line-2);
+  border-radius: 999px; cursor: pointer;
+}
+.phone-change:hover { color: var(--ink); border-color: var(--line); }
+.vf-step-head-2 { margin: 2px 0 10px; }
+.sg-form-dark .phone-verified-line {
+  background: rgba(147, 216, 174, .1); border-color: rgba(147, 216, 174, .28); color: #cfe9da;
+}
+.sg-form-dark .phone-verified-no { color: #f2f6f3; }
+.sg-form-dark .phone-change { color: rgba(233, 237, 246, .7); border-color: rgba(233, 237, 246, .25); }
+.sg-form-dark .vf-badge { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .16); color: #dfe4ee; }
 .consent-line {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   margin: 4px 0 0; padding: 9px 12px;
@@ -4040,6 +4065,38 @@ h1, h2, h3 { font-weight: 800; }
   .deriv-reward-stats { grid-template-columns: 1fr 1fr; }
   .deriv-reward-stats .deriv-reward-range { grid-column: 1 / -1; }
   .deriv-reward-stats dd { font-size: 14px; }
+}
+
+/* ------------------------------------------------ v75 첫 화면 잠금 맛보기 (히어로 직후)
+   같은 유형 과거 공시 1일·3일 실제 등락 — 비회원은 블러 자리만, 회원은 실제 값. */
+.taste { margin: 18px 0 0; padding: 0; }
+.taste-reward { margin-top: 0; padding: 16px 18px 16px; }
+.taste-head .deriv-reward-title { font-size: 17.5px; line-height: 1.45; }
+.taste-table { margin: 12px 0 4px; padding: 9px 0 2px; border-top: 1px solid rgba(15, 23, 42, .08); }
+.taste-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px; align-items: center;
+  gap: 8px; margin: 0; padding: 5px 0; font-size: 12px;
+}
+.taste-row + .taste-row { border-top: 1px dashed rgba(15, 23, 42, .1); }
+.taste-row-head { padding-bottom: 2px; border-top: 0; font-size: 10.5px; font-weight: 800; color: #7b8088; }
+.taste-row-head span:not(:first-child), .taste-row > .taste-locked, .taste-row > b { text-align: right; }
+.taste-locked {
+  justify-self: end; padding: 1px 9px; border-radius: 999px;
+  font-family: var(--mono); font-size: 10.5px; font-weight: 800; letter-spacing: 2px;
+  color: #8a6d1a; background: rgba(198, 161, 74, .14); border: 1px solid rgba(198, 161, 74, .32);
+}
+.taste-cases { list-style: none; margin: 0; padding: 0; }
+.taste-cases li {
+  display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px; align-items: baseline;
+  gap: 8px; padding: 5px 0; border-top: 1px dashed rgba(15, 23, 42, .1); font-size: 12px;
+}
+.taste-cases li b { font-family: var(--mono); font-size: 12.5px; text-align: right; }
+.taste-case-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .taste { margin-top: 14px; padding: 0; }
+  .taste-reward { padding: 14px 14px 15px; }
+  .taste-head .deriv-reward-title { font-size: 16px; }
+  .taste-row, .taste-cases li { grid-template-columns: minmax(0, 1fr) 54px 54px; }
 }
 
 /* 글 상세 — 밝은 종이 배경에 맞춘 금색 카드 (3초 결론 바로 아래) */

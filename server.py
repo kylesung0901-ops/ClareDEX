@@ -1930,6 +1930,113 @@ def _ssr_deriv_insight(tier: str, summary: dict, insight: dict | None,
         '바로 열리고, 이 화면으로 돌아옵니다.</p></article>')
 
 
+# ---------------------------------------------------------------- v75 첫 화면 잠금 맛보기
+# 외부 유입자가 메인 피드만 보고 나가는 문제 — 히어로 직후에서 '같은 유형 과거 공시 1일·3일
+# 실제 등락'을 잠근 채로 먼저 보여 준다. 비회원 응답에는 수치를 싣지 않는다(0바이트 원칙).
+TASTE_CASES_TTL_SECONDS = 1800
+_TASTE_CASES_CACHE: dict[str, tuple[float, list[dict]]] = {}
+
+
+def taste_reference_post(posts: list[dict]) -> dict | None:
+    """잠금 맛보기의 기준 글 — 최근 72시간 S/A, 없으면 가장 최근 글."""
+    for post in posts:
+        if _ssr_importance(post) in ("S", "A") and _ssr_is_recent(post.get("verified_at"), 72):
+            return post
+    return posts[0] if posts else None
+
+
+def taste_cases_for(post: dict | None, tier: str) -> list[dict]:
+    """회원에게만 과거 사례를 계산한다(30분 캐시). 실패하면 빈 목록."""
+    if not post or tier == p2.GUEST:
+        return []
+    key = str(post.get("id") or "")
+    if not key:
+        return []
+    now = time.time()
+    hit = _TASTE_CASES_CACHE.get(key)
+    if hit and now - hit[0] < TASTE_CASES_TTL_SECONDS:
+        return hit[1]
+    try:
+        with db.session() as conn:
+            candidates = [dict(p) for p in db.list_posts(conn, limit=300)]
+        cases = history_insights.build_cases(post, candidates, limit=3)
+    except Exception as exc:  # noqa: BLE001 — 사례가 없어도 첫 화면은 뜬다
+        print(f"[taste] 과거 사례 계산 실패: {exc}")
+        cases = []
+    _TASTE_CASES_CACHE[key] = (now, cases)
+    return cases
+
+
+def _taste_share_label(post: dict) -> str:
+    """기준 글의 공개 정보만 — 등급 태그와 제목(본문 수치는 넣지 않는다)."""
+    grade = _ssr_importance(post)
+    title = str(post.get("title") or "").strip()
+    if len(title) > 46:
+        title = title[:45].rstrip() + "…"
+    return f"[{grade}] {title}" if title else "[속보] 오늘 확인된 공식 원문"
+
+
+def _ssr_taste_card(tier: str, post: dict | None, cases: list[dict]) -> str:
+    """히어로 직후 잠금 맛보기 — 비회원은 흐림만, 회원은 실제 1일·3일 등락."""
+    title = "방금 뜬 공시, 같은 유형 과거 공시는 1일·3일 뒤 어떻게 움직였나"
+    reference = _taste_share_label(post) if post else "오늘 확인된 공식 원문"
+    head = (
+        '<div class="taste-head">'
+        '<p class="deriv-reward-kicker"><span class="deriv-lock-dot" aria-hidden="true"></span>'
+        '잠금 맛보기 · 휴대폰 인증 10초</p>'
+        f'<h2 class="deriv-reward-title" id="tasteTitle">{_ssr_esc(title)}</h2>'
+        f'<p class="deriv-reward-teaser">{_ssr_esc(reference)} · 같은 유형 과거 공시의 '
+        '발표일 종가 대비 1일·3일 실제 흐름</p>'
+        '</div>'
+    )
+    if tier != p2.GUEST and cases:
+        rows = []
+        for case in cases[:3]:
+            asset = str(case.get("asset") or "")
+            if case.get("proxy"):
+                asset = f"시장 대표 · {asset}"
+            rows.append(
+                '<li>'
+                f'<span class="taste-case-what"><span class="ppc-case-date">'
+                f'{_ssr_esc(str(case.get("date") or ""))}</span> {_ssr_esc(asset)}</span>'
+                f'{_pct_span(case.get("d1"))}{_pct_span(case.get("d3"))}'
+                '</li>')
+        return (
+            '<article class="deriv-reward taste-reward is-open" id="tasteReward" data-locked="0">'
+            + head
+            + '<div class="taste-table">'
+            '<p class="taste-row taste-row-head"><span>과거 사례</span><span>1일</span>'
+            '<span>3일</span></p>'
+            '<ol class="taste-cases">' + "".join(rows) + '</ol></div>'
+            '<a class="btn btn-ghost deriv-reward-cta" href="/#position" data-cta="taste_position">'
+            '내 포지션 핵심포인트도 함께 보기 →</a>'
+            '<p class="deriv-reward-note">근거: 발표일(KST) 종가 대비 1일·3일 · 주가 일봉이 없는 '
+            '종목은 같은 시장 지수로 표시 · 과거 사례이며 미래를 예측하지 않습니다.</p>'
+            '</article>')
+    if tier != p2.GUEST:
+        return (
+            '<article class="deriv-reward taste-reward" id="tasteReward" data-locked="0">'
+            + head
+            + '<p class="deriv-reward-note">같은 유형의 과거 공시가 아직 3건 미만입니다. 쌓이는 대로 '
+            '이 자리에 1일·3일 실제 흐름이 열립니다. 임의 사례는 넣지 않습니다.</p>'
+            '</article>')
+    return (
+        '<article class="deriv-reward taste-reward is-locked" id="tasteReward" data-locked="1">'
+        + head
+        + '<div class="taste-table" aria-hidden="true">'
+        '<p class="taste-row taste-row-head"><span>과거 사례</span><span>1일</span><span>3일</span></p>'
+        + "".join(
+            '<p class="taste-row"><span class="taste-case-what">사례 %d</span>'
+            '<span class="taste-locked">•••</span><span class="taste-locked">•••</span></p>' % (i + 1)
+            for i in range(3))
+        + '</div>'
+        + _signup_link({"from": "taste", "next": "/#taste"},
+                       "휴대폰 인증(10초)으로 1일·3일 실제 등락 열기 →", "early_taste")
+        + '<p class="deriv-reward-note">번호 + 인증번호 6자리면 끝 — 이 화면으로 돌아와 바로 '
+        '열립니다. 내 포지션 핵심포인트 8개도 함께 열리고, 과거 사례이며 미래를 예측하지 '
+        '않습니다.</p></article>')
+
+
 def _ssr_post_past_cases(tier: str, post: dict, cases: list[dict]) -> str:
     """글 상세의 '같은 유형 과거 사례' 카드 — 비회원 응답에는 사례 수치가 없다."""
     post_id = int(post.get("id") or 0)
@@ -2674,7 +2781,7 @@ def _current_kimp(preload: dict) -> float | None:
 
 
 def render_home_html(source: str, preload: dict, insight: dict | None = None,
-                     kimp: float | None = None) -> str:
+                     kimp: float | None = None, taste_cases: list[dict] | None = None) -> str:
     """public/index.html 을 첫 데이터로 채워 돌려준다 (블록은 <!--ssr:name--> … <!--/ssr:name-->)."""
     posts = preload.get("posts") or []
     stats = preload.get("stats") or {}
@@ -2723,6 +2830,8 @@ def render_home_html(source: str, preload: dict, insight: dict | None = None,
             str(preload.get("tier") or p2.GUEST),
             history_insights.market_insight_summary(insight, _current_fng(preload)),
             insight, kimp),
+        "taste": _ssr_taste_card(str(preload.get("tier") or p2.GUEST),
+                                 taste_reference_post(posts), taste_cases or []),
         "preload": ("<script>window.__CLAREDEX_PRELOAD__ = "
                     + _js_json(preload) + ";</script>"),
     }
@@ -3875,8 +3984,10 @@ class Handler(BaseHTTPRequestHandler):
                 tier = p2.tier_of(self._member_user(conn))
             preload = build_home_preload(tier)
             insight = history_insights.market_insight()
+            taste_post = taste_reference_post(preload.get("posts") or [])
             html = render_home_html(path.read_text(encoding="utf-8"), preload,
-                                    insight=insight, kimp=_current_kimp(preload))
+                                    insight=insight, kimp=_current_kimp(preload),
+                                    taste_cases=taste_cases_for(taste_post, tier))
         except Exception as exc:  # noqa: BLE001 — 프리로드가 깨져도 원본 HTML 로 내려보낸다
             print(f"[home] 프리로드 실패: {exc}")
             self._send_file(path)
@@ -5420,6 +5531,19 @@ class Handler(BaseHTTPRequestHandler):
             # 웹 푸시(Service Worker + PushManager) — 브라우저가 구독할 때 쓰는 VAPID 공개키
             self._handle_push_public_key()
             return
+        if route == "/api/ebook":
+            # v75 — 가입 완료 화면이 깨진 404 링크를 내보내지 않게 파일 상태만 알린다.
+            ebook = config.PUBLIC_DIR / "ebook.pdf"
+            available = ebook.is_file() and ebook.stat().st_size > 0
+            payload = {"ok": True, "available": available, "url": "/ebook.pdf" if available else None,
+                       "note": ("전자책 파일이 등록되었습니다." if available else
+                                "전자책 파일 등록 대기 중 · 등록 즉시 안내드립니다.")}
+            if available:
+                payload["size"] = ebook.stat().st_size
+                payload["updated_at"] = config.fmt_kst(
+                    datetime.fromtimestamp(ebook.stat().st_mtime, config.KST), "%Y-%m-%d %H:%M")
+            self._send_json(payload, 200)
+            return
         if route == "/api/health":
             # 운영 숫자(회원·글·초안 수)는 공개하지 않는다 — 살아 있음만 알린다.
             self._send_json({"ok": True, "time": config.iso_kst()})
@@ -6790,7 +6914,8 @@ def run_missed_event_scan(now: datetime | None = None) -> dict:
     dart_rows = None
     dart_note = "건너뜀"
     try:
-        rows = collector.fetch_dart_api(limit=20) or collector.fetch_dart_rss(limit=40)
+        rows = (collector.fetch_dart_api(limit=20)
+                or collector.fetch_dart_rss(limit=40, timeout=8))
         if rows:
             dart_rows = rows
             dart_note = f"{len(rows)}건 확인"

@@ -33,13 +33,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261207v74">
-<script src="assets/track.js?v=20261207v74" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261208v75">
+<script src="assets/track.js?v=20261208v75" defer></script>
 <!--ssr:preload--><script>window.__CLAREDEX_PRELOAD__ = window.__CLAREDEX_PRELOAD__ || null;</script><!--/ssr:preload-->
-<script src="assets/push.js?v=20261207v74" defer></script>
+<script src="assets/push.js?v=20261208v75" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
-<script src="assets/app.js?v=20261207v74" defer></script>
-<script src="assets/position.js?v=20261207v74" defer></script>
+<script src="assets/app.js?v=20261208v75" defer></script>
+<script src="assets/position.js?v=20261208v75" defer></script>
 
 <!-- 구조화 데이터: 검색엔진이 사이트·운영 주체를 정확히 읽게 한다 -->
 <script type="application/ld+json">
@@ -126,6 +126,27 @@
 
       <!-- 오늘 실제 속보 증거 1건 — 오늘 확인된 글이 없으면 [예시] 배지를 단다 -->
       <div class="hero-proof" id="heroProof"><!--ssr:hero-proof--><p class="hero-proof-top"><span class="hero-proof-live"><span class="live-dot" aria-hidden="true"></span>오늘 확인된 속보</span><span class="aha-sample" id="heroProofSample">[예시]</span></p><h2 class="hero-proof-title">[예시] 오늘 확인된 속보가 이 자리에 표시됩니다</h2><p class="hero-proof-body">원문 출처와 확인 시각(KST)이 확인된 글만 올립니다.</p><p class="hero-proof-foot"><span>출처·확인 시각은 원문 확인 후 표시</span><a href="#breaking">최신 속보 보기 →</a></p><!--/ssr:hero-proof--></div>
+
+      <!-- v75 잠금 맛보기 — 히어로 안, CTA·증거 카드 바로 아래. 피드로 내려가기 전에
+           '같은 유형 과거 공시 1일·3일'을 잠근 채로 먼저 본다(비회원 응답에 수치 없음). -->
+  <section class="taste" id="taste" aria-labelledby="tasteTitle"><!--ssr:taste-->
+    <article class="deriv-reward taste-reward is-locked" id="tasteReward" data-locked="1">
+      <div class="taste-head">
+        <p class="deriv-reward-kicker"><span class="deriv-lock-dot" aria-hidden="true"></span>잠금 맛보기 · 휴대폰 인증 10초</p>
+        <h2 class="deriv-reward-title" id="tasteTitle">방금 뜬 공시, 같은 유형 과거 공시는 1일·3일 뒤 어떻게 움직였나</h2>
+        <p class="deriv-reward-teaser">오늘 확인된 공식 원문 · 같은 유형 과거 공시의 발표일 종가 대비 1일·3일 실제 흐름</p>
+      </div>
+      <div class="taste-table" aria-hidden="true">
+        <p class="taste-row taste-row-head"><span>과거 사례</span><span>1일</span><span>3일</span></p>
+        <p class="taste-row"><span class="taste-case-what">사례 1</span><span class="taste-locked">•••</span><span class="taste-locked">•••</span></p>
+        <p class="taste-row"><span class="taste-case-what">사례 2</span><span class="taste-locked">•••</span><span class="taste-locked">•••</span></p>
+        <p class="taste-row"><span class="taste-case-what">사례 3</span><span class="taste-locked">•••</span><span class="taste-locked">•••</span></p>
+      </div>
+      <a class="btn btn-gold deriv-reward-cta" href="/signup.html?from=taste&amp;next=%2F%23taste&amp;cta_id=early_taste" data-cta="early_taste">휴대폰 인증(10초)으로 1일·3일 실제 등락 열기 →</a>
+      <p class="deriv-reward-note">번호 + 인증번호 6자리면 끝 — 이 화면으로 돌아와 바로 열립니다. 내 포지션 핵심포인트 8개도 함께 열리고, 과거 사례이며 미래를 예측하지 않습니다.</p>
+    </article><!--/ssr:taste-->
+  </section>
+
     </div>
 
     <!-- 통합 라이브 폰 알림 미리보기 — 오늘 S등급 · 김프 +3% · 공포탐욕 10을 한 화면에서 -->
@@ -1021,7 +1042,7 @@
   </div>
 </div>
 
-<script src="assets/social.js?v=20261207v74"></script>
+<script src="assets/social.js?v=20261208v75"></script>
 <script>
 (function () {
   "use strict";

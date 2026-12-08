@@ -64,7 +64,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261207v74"
+VERIFY_ASSET_VERSION = "20261208v75"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -1060,8 +1060,9 @@ def server_checks(port: int) -> None:
               and "지금 건너뛰어도 가입됩니다" not in signup_html
               and "번호 없이 시작" not in signup_html and "번호 없이 가입" not in signup_html
               and "휴대폰 번호는 선택입니다" not in signup_html
-              and "가입하려면 인증번호 6자리 확인과 로그인 비밀번호 설정까지 마쳐야 합니다" in signup_html,
-              "가입 화면: 휴대폰 번호 입력·[인증번호 받기]가 접힘 없이 펼쳐진 필수 입력 (우회 문구 없음)")
+              and "인증번호는 5분간 유효합니다" in signup_html
+              and "가입하려면 인증번호 6자리 확인과 로그인 비밀번호 설정까지 마쳐야 합니다" not in signup_html,
+              "가입 화면: 휴대폰 번호 입력·[인증번호 받기]가 접힘 없이 펼쳐진 필수 입력 (우회 문구 없음 · v75 번호/인증 우선)")
         check("btn.disabled = !ready" in signup_html
               and "휴대폰 인증을 먼저 완료해 주세요" in signup_html
               and "phone: phone," in signup_html
@@ -3505,9 +3506,14 @@ def sns_autopilot_checks() -> None:
                   "토큰 미설정 → no_credentials 안전 종료 (상태 미변경)", no_cred.get("summary", ""))
 
             calls: list[str] = []
+            replies: list[str] = []
 
             class _Stub:
                 def threads(self, text, **kwargs):
+                    # v75 — 본문 발행 뒤 답글 1줄(직행 CTA)이 같은 게시자로 한 번 더 나간다.
+                    if kwargs.get("reply_to"):
+                        replies.append(text)
+                        return {"ok": True, "status": "published", "post_id": "t2"}
                     calls.append("threads")
                     return {"ok": True, "status": "published", "post_id": "t1"}
 
@@ -3530,8 +3536,10 @@ def sns_autopilot_checks() -> None:
             finally:
                 sa.readiness = original_ready
             check(posted["status"] == "published" and calls == ["threads", "telegram"]
-                  and sa.load_state(state_path)["posted_keys"],
-                  "급속보 1건 → 텔레그램+쓰레드 발행 · 같은 사건 키 기록", f"{calls}")
+                  and sa.load_state(state_path)["posted_keys"]
+                  and len(replies) == 1 and "utm_source=threads" in replies[0],
+                  "급속보 1건 → 텔레그램+쓰레드 발행 · 같은 사건 키 기록 (본문 밖 CTA 답글 1줄)",
+                  f"{calls} · replies={len(replies)}")
         finally:
             if saved_media is None:
                 os.environ.pop("SNS_BREAKING_MEDIA_DIR", None)
@@ -4881,14 +4889,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261207v74' in index_html and 'app.js?v=20261207v74' in index_html
-          and 'track.js?v=20261207v74' in index_html
-          and 'push.js?v=20261207v74' in index_html
-          and 'style.css?v=20261207v74' in signup_html
-          and 'track.js?v=20261207v74' in signup_html
-          and 'push.js?v=20261207v74' in signup_html
-          and 'admin.css?v=20261207v74' in admin_html_cache
-          and 'app.js?v=20261207v74' in admin_html_cache,
+    check('style.css?v=20261208v75' in index_html and 'app.js?v=20261208v75' in index_html
+          and 'track.js?v=20261208v75' in index_html
+          and 'push.js?v=20261208v75' in index_html
+          and 'style.css?v=20261208v75' in signup_html
+          and 'track.js?v=20261208v75' in signup_html
+          and 'push.js?v=20261208v75' in signup_html
+          and 'admin.css?v=20261208v75' in admin_html_cache
+          and 'app.js?v=20261208v75' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v74 (push.js · social.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,

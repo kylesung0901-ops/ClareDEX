@@ -510,7 +510,8 @@ class SignupPagePhoneOtpContractTest(unittest.TestCase):
         self.assertNotIn('id="phoneOptBox"', self.html)
 
     def test_otp_flow_visible_from_start(self) -> None:
-        self.assertIn("가입하려면 인증번호 6자리 확인과 로그인 비밀번호 설정까지 마쳐야 합니다", self.html)
+        # v75 — 첫 화면은 번호·인증번호만. 비밀번호는 인증번호 확인 뒤 STEP 2로 열린다.
+        self.assertIn("인증번호는 5분간 유효합니다", self.html)
         self.assertIn('id="sendSmsBtn"', self.html)
         self.assertIn('id="verifySmsBtn"', self.html)
         self.assertIn("인증번호 6자리", self.html)

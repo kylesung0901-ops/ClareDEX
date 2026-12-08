@@ -48,6 +48,52 @@
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 전 `.env` 3줄 추가 후 `docker compose up -d`(재시작) 필요 — 환경변수는 재시작 때 읽힌다.
 
+---
+
+## 회원 유입·가입 전환 3종 — v75 · 2026-12-08 KST
+
+### 0. 배경 — 들어온 사람이 가입할 이유를 첫 화면에서 못 봤다
+어드민 14일 숫자: 순방문자 16명(67세션) 중 12명(60세션)은 대표님·테스트(직접 접속), 외부 유입은 쓰레드 2·네이버 블로그 1·인스타 1·텔레그램 1. 가입 화면에 온 17세션 중 11세션이 **전화번호 입력 전**에 나갔고, 인증번호 발송 전 이탈은 83.3%였다. 원인은 두 가지로 좁혔다 — (1) 메인은 로그인 없이 다 보여 '가입할 이유'가 피드 아래에 없었다, (2) 가입 첫 화면에 비밀번호 부담이 섞여 번호 입력 전에 멈췄다.
+
+### 1. 메인 히어로 안 잠금 맛보기 (`#tasteReward`)
+| 자리 | 내용 |
+|---|---|
+| 위치 | 히어로 왼쪽 열, CTA·오늘 확인 속보 카드 **바로 아래**(모바일 390px 첫 화면 553px 지점) |
+| 비회원 | 같은 유형 과거 공시 3건의 1일·3일 자리를 `•••` 잠금 알약으로만 — 응답 본문에 수치·날짜 0바이트 |
+| 회원 | 실제 사례 날짜·자산·1일·3일 등락(`_ssr_taste_card`, 30분 캐시) |
+| CTA | `휴대폰 인증(10초)으로 1일·3일 실제 등락 열기 →` · `/signup.html?from=taste&next=/%23taste&cta_id=early_taste` |
+
+### 2. 가입 첫 화면 번호·인증 우선 (`public/signup.html`)
+- STEP 1에서 비밀번호 문구를 걷어내고 `인증번호는 5분간 유효합니다 · 광고 전화 0건`만 남겼다. 인증번호를 보내면 번호 칸이 접히고(`.is-sent`), 확인이 끝나면 마스킹된 번호 한 줄(`010-****-5678` + 번호 변경)만 남긴 뒤 **STEP 2 · 로그인 비밀번호**가 열린다(`.is-verified`). 390×844에서 번호·발송·인증번호·비밀번호·가입 버튼 모두 스크롤 없이 보인다.
+- `public/ebook.pdf`가 없을 때: `/api/ebook`이 `available:false`를 주고, 완료 카드는 `전자책 파일 등록 대기 중 · 등록 즉시 가입하신 번호로 안내드립니다` + 버튼 `등록 대기 중`으로 바뀐다. 클릭 시 HEAD 재확인 — 404 화면을 열지 않는다.
+
+### 3. SNS·블로그 직행 CTA (본문 도배 없이)
+| 채널 | 방식 | 링크 |
+|---|---|---|
+| 쓰레드 | 본문 발행 뒤 **답글 1줄**(`reply_to_id`) | `/p/{id}` 또는 `/signup.html` + `utm_source=threads&utm_medium=social&utm_campaign=breaking` |
+| 텔레그램 | 본문은 그대로, **인라인 버튼** 1개(`reply_markup`) | `utm_source=telegram` |
+| 네이버 블로그 | 글 하단 CTA **1줄**로 압축(제목 `클레어덱스에서 더 깊이 보기` 유지) | `/p/{id}?utm_source=naver_blog&utm_medium=social&utm_campaign=p{id}` |
+
+설정: `SNS_DIRECT_CTA=0|off` 면 답글·버튼을 끄고, `SNS_DIRECT_CTA_TARGET=signup|position|post` 로 목적지를 고른다(기본: 글 번호가 있으면 그 글, 없으면 가입 화면).
+
+### 4. 에셋 버전
+`?v=20261208v75` — index·signup·post·briefing·admin 콘솔까지 같은 값.
+
+### 5. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest tests -q` | **1000 passed**, 20 subtests (신규 `tests/test_v75_funnel.py` 26건 포함, PR #91 글로벌 미러 24건 포함) |
+| `python3 verify.py` | **826/826 통과** |
+| `python3 -m pytest tests/security -q` | **35 passed** (보안 수정 6건·0바이트 블러 원칙 그대로) |
+| 실측 스크린샷 | `/workspace/downloads/claredex-funnel-v75/` — 390px·1440px 첫 화면, 맛보기 카드, 가입 STEP 1/발송 후/STEP 2/완료(전자책 대기) |
+| 부수 수정 | 관리자 `missed-events/scan`의 DART RSS 대기 20s→8s(점검 응답 40.8s→29.5s), `docs`의 금지어 표기 정리 |
+
+### 6. 배포
+VPS 수동: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+확인: 라이브 `/` HTML에서 `tasteReward`와 `v=20261208v75`, `/api/ebook` 응답 `available:false`.
+
+---
+
 ## 커뮤니티·투표·댓글·종목 광장 — 고객이 머무는 자리 만들기 · 2026-12-07 KST — v74
 
 ### 0. 배경 — 속보는 읽고 나가는데, 남을 자리가 없었다
