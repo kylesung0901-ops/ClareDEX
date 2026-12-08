@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261208v75">
+<link rel="stylesheet" href="admin.css?v=20261208v76">
 </head>
 <body>
 
@@ -393,9 +393,9 @@
           <div class="table-scroll">
             <table class="data">
               <thead>
-                <tr><th>이메일</th><th>이름</th><th>연락처</th><th>본인인증</th><th>마케팅 동의</th><th>관심자산</th><th>가입경로</th><th>가입일</th><th>상태</th></tr>
+                <tr><th>이메일</th><th>이름</th><th>연락처</th><th>본인인증</th><th>마케팅 동의</th><th>관심자산</th><th>가입경로</th><th>유입 출처</th><th>가입일</th><th>상태</th></tr>
               </thead>
-              <tbody id="userRows"><tr><td colspan="9" class="loading">회원 목록을 불러오는 중…</td></tr></tbody>
+              <tbody id="userRows"><tr><td colspan="10" class="loading">회원 목록을 불러오는 중…</td></tr></tbody>
             </table>
           </div>
           <div class="pager" id="userPager"></div>
@@ -892,6 +892,30 @@
           </div>
         </div>
 
+        <!-- v76 — 광고 전환 추적(메타 픽셀) -->
+        <div class="panel" id="adsPanel">
+          <div class="panel-head">
+            <h3>광고 전환 추적 (메타 픽셀)</h3>
+            <span class="badge muted" id="pixelBadge"><span class="pip"></span>꺼짐</span>
+          </div>
+          <p class="hint">
+            메타 광고관리자의 <b>데이터 소스 → 픽셀 ID</b>(숫자 15~16자리)를 넣으면
+            <code>/</code> · <code>/signup.html</code> · <code>/p/&lt;id&gt;</code> · <code>/briefing.html</code> 에
+            기본 코드와 <b>PageView</b> 가 자동으로 들어갑니다. 비우면 외부 스크립트를 한 줄도 넣지 않습니다.
+            가입 화면은 <b>ViewContent → InitiateCheckout → CompleteRegistration·Lead</b> 를,
+            문의 폼은 <b>Lead</b> 를 같은 픽셀로 보냅니다.
+          </p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
+            <input class="input" id="pixelId" type="text" inputmode="numeric" autocomplete="off"
+                   maxlength="20" placeholder="예: 1234567890123456"
+                   aria-label="메타 픽셀 ID (숫자)" style="max-width:260px;font-family:var(--mono)">
+            <button class="btn btn-primary" type="button" id="pixelSave">광고 픽셀 저장</button>
+            <button class="btn btn-sm" type="button" id="pixelClear">끄기</button>
+          </div>
+          <div class="login-err" id="pixelErr" role="alert"></div>
+          <p class="hint" id="pixelState" style="margin-top:8px">—</p>
+        </div>
+
         <div class="panel" id="totpPanel">
           <div class="panel-head">
             <h3>2단계 인증 (인증 앱)</h3>
@@ -981,6 +1005,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261208v75"></script>
+<script src="app.js?v=20261208v76"></script>
 </body>
 </html>

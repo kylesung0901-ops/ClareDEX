@@ -183,6 +183,7 @@
     quality: null,
     leads: { items: [], kind: "", status: "", q: "", counts: {}, loaded: false },
     editorial: null,
+    ads: null,
     drafts: [],
     draft: null,
     draftTab: "preview",
@@ -238,7 +239,7 @@
     else if (name === "system") { loadSystem(); loadMissedEvents(); }
     else if (name === "alerts") loadAlertsOps();
     else if (name === "blog") loadDrafts();
-    else if (name === "security") loadSecurity();
+    else if (name === "security") { loadSecurity(); loadAds(); }
   }
 
   window.addEventListener("hashchange", () => {
@@ -834,9 +835,22 @@
     sel.value = current && Array.from(sel.options).some((o) => o.value === current) ? current : "all";
   }
 
+  /* v76 — 어느 광고·캠페인으로 가입했는가. 첫 유입만 저장되므로 없으면 '미기록'으로 정직하게 표시. */
+  function utmCell(u) {
+    const src = String(u.utm_source || "").trim();
+    const camp = String(u.utm_campaign || "").trim();
+    if (!src && !camp) return '<span class="cell-sub">미기록</span>';
+    const sub = [u.utm_medium ? String(u.utm_medium).trim() : "", camp ? "· " + camp : ""]
+      .filter(Boolean).join(" ");
+    const title = [u.utm_source, u.utm_medium, u.utm_campaign, u.utm_content, u.referrer]
+      .filter(Boolean).join(" / ");
+    return `<span class="badge navy" title="${esc(title)}">${esc(src || "캠페인")}</span>`
+      + (sub ? `<div class="cell-sub">${esc(sub)}</div>` : "");
+  }
+
   async function loadUsers() {
     const p = state.users;
-    $("#userRows").innerHTML = '<tr><td colspan="9" class="loading">회원 목록을 불러오는 중…</td></tr>';
+    $("#userRows").innerHTML = '<tr><td colspan="10" class="loading">회원 목록을 불러오는 중…</td></tr>';
     const qs = new URLSearchParams({
       q: p.q, provider: p.provider, status: p.status,
       limit: String(p.limit), offset: String(p.offset)
@@ -845,7 +859,7 @@
     try { ({ data } = await api("admin/users?" + qs)); }
     catch (e) {
       if (isSoft(e)) return;
-      $("#userRows").innerHTML = `<tr><td colspan="9" class="empty-state">회원 목록을 불러오지 못했습니다.</td></tr>`;
+      $("#userRows").innerHTML = `<tr><td colspan="10" class="empty-state">회원 목록을 불러오지 못했습니다.</td></tr>`;
       return;
     }
     p.total = data.total || 0;
@@ -857,7 +871,7 @@
 
     const rows = $("#userRows");
     if (!p.items.length) {
-      rows.innerHTML = `<tr><td colspan="9"><div class="empty-state">
+      rows.innerHTML = `<tr><td colspan="10"><div class="empty-state">
         <b>${p.q || p.provider !== "all" || p.status !== "all" ? "조건에 맞는 회원이 없습니다" : "아직 가입한 회원이 없습니다"}</b>
         <p>${p.q || p.provider !== "all" || p.status !== "all" ? "검색어나 필터를 바꿔 보세요." : "회원가입 페이지(/signup.html)에서 가입하면 이 목록에 바로 저장됩니다."}</p>
       </div></td></tr>`;
@@ -876,6 +890,7 @@
             : '<span class="badge muted">미동의</span>'}</td>
           <td><div class="tag-list">${(u.watchlist || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("") || '<span class="cell-sub">미선택</span>'}</div></td>
           <td><span class="badge muted">${esc(PROVIDER_LABEL[u.provider] || u.provider || "이메일")}</span></td>
+          <td>${utmCell(u)}</td>
           <td class="num">${esc(fmtDate(u.created_at))}</td>
           <td><span class="badge ${u.status === "paused" ? "warn" : "ok"}"><span class="pip"></span>${u.status === "paused" ? "정지" : "활성"}</span></td>
         </tr>`).join("");
@@ -2448,6 +2463,73 @@
         </div>`).join("");
     }
   }
+
+  /* v76 — 메타 광고 픽셀 ID: 저장하면 공개 페이지에 바로 들어간다(서버 캐시 없음). */
+  async function loadAds() {
+    let data;
+    try { ({ data } = await api("admin/settings")); }
+    catch (e) {
+      if (isSoft(e)) return;
+      return;
+    }
+    state.ads = (data && data.ads) || null;
+    renderAds();
+  }
+
+  function renderAds() {
+    const ads = state.ads || {};
+    const on = !!ads.meta_pixel_enabled;
+    const badge = $("#pixelBadge");
+    if (badge) {
+      badge.className = "badge " + (on ? "ok" : "muted");
+      badge.innerHTML = `<span class="pip"></span>${on ? "켜짐" : "꺼짐"}`;
+    }
+    const input = $("#pixelId");
+    if (input && document.activeElement !== input) input.value = ads.meta_pixel_id || "";
+    const stateEl = $("#pixelState");
+    if (stateEl) {
+      if (!ads.meta_pixel_enabled) {
+        stateEl.textContent = ads.meta_pixel_source === "env"
+          ? "지금은 .env META_PIXEL_ID 값으로 동작 중입니다. 여기에 저장하면 이 값이 우선합니다."
+          : "아직 픽셀이 꺼져 있습니다 — 공개 페이지에 외부 스크립트가 들어가지 않습니다.";
+      } else {
+        const from = ads.meta_pixel_source === "env" ? ".env META_PIXEL_ID" : "어드민 저장값";
+        stateEl.textContent = `동작 중 · ${from} · ${(ads.pages || []).join(" · ")} 에 PageView 전송`;
+      }
+    }
+  }
+
+  async function saveAds(value) {
+    const err = $("#pixelErr");
+    const btn = $("#pixelSave");
+    if (err) err.textContent = "";
+    if (btn) { btn.disabled = true; btn.textContent = "저장 중…"; }
+    try {
+      const { data } = await api("admin/settings", postJSON({ meta_pixel_id: value }));
+      state.ads = (data && data.ads) || null;
+      renderAds();
+      toast(data.message || "저장했습니다.", "ok");
+    } catch (e) {
+      if (isSoft(e)) return;
+      const d = e.data || {};
+      if (err) err.textContent = d.error || e.message || "저장하지 못했습니다.";
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "광고 픽셀 저장"; }
+    }
+  }
+
+  const pixelSaveEl = $("#pixelSave");
+  if (pixelSaveEl) pixelSaveEl.addEventListener("click", () => saveAds(String(($("#pixelId") || {}).value || "").trim()));
+  const pixelClearEl = $("#pixelClear");
+  if (pixelClearEl) pixelClearEl.addEventListener("click", () => {
+    const input = $("#pixelId");
+    if (input) input.value = "";
+    saveAds("");
+  });
+  const pixelIdEl = $("#pixelId");
+  if (pixelIdEl) pixelIdEl.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); saveAds(String(pixelIdEl.value || "").trim()); }
+  });
 
   /* P0-6: 활성 세션 목록 + 즉시 취소 */
   function renderSessions(data) {

@@ -1510,7 +1510,10 @@ def _member_json(user: dict, rule: dict | None) -> dict:
 ADMIN_USER_FIELDS = ("id", "email", "name", "provider", "watchlist", "created_at", "status",
                      "phone", "email_verified", "phone_verified", "marketing_agreed",
                      "marketing_agreed_at", "nickname", "sms_enabled", "alert_threshold",
-                     "delivery_mode", "briefing_subscribed", "plan", "alerts_enabled")
+                     "delivery_mode", "briefing_subscribed", "plan", "alerts_enabled",
+                     # v76 — 광고 유입 출처(어느 캠페인으로 가입했는가)
+                     "utm_source", "utm_medium", "utm_campaign", "utm_content", "referrer",
+                     "attribution_at")
 
 # 회원 본인에게 돌려줘도 되는 항목만. 비밀번호 해시·캘린더 구독 토큰·텔레그램 chat id·
 #   세션 지문은 여기 없다 — 어떤 응답에도 실리지 않는다.
@@ -1743,6 +1746,98 @@ def _hero_line_warning(text: object, warning: str | None = None) -> str | None:
     return (warning + " " if warning else "") + (
         f"히어로 메인 카피 {long_at[0]}번째 줄이 {HERO_LINE_MAX_CHARS}자를 넘습니다 — "
         f"모바일 360px에서 두 줄을 유지하려면 줄마다 {HERO_LINE_MAX_CHARS}자 이내로 줄여 주세요.")
+
+
+# ------------------------------------------------------------ v76 메타 광고 전환 추적
+# 메타 픽셀은 **운영 설정에 ID가 있을 때만** 공개 페이지에 들어간다(미설정 시 외부 스크립트 0줄).
+#   · 우선순위: site_settings.meta_pixel_id → .env META_PIXEL_ID
+#   · 숫자 ID만 받는다(15~16자리). 그 밖의 값은 설정에 저장되지 않는다.
+META_PIXEL_PAGES = ("index.html", "signup.html", "briefing.html", "post.html")
+META_PIXEL_ID_RE = re.compile(r"^\d{5,20}$")
+META_PIXEL_MARK = "connect.facebook.net/en_US/fbevents.js"
+
+
+def meta_pixel_id() -> str:
+    """지금 공개 페이지에 넣을 메타 픽셀 ID(없으면 빈 문자열)."""
+    stored = ""
+    try:
+        with db.session() as conn:
+            stored = str(db.get_settings(conn).get("meta_pixel_id") or "").strip()
+    except Exception as exc:  # noqa: BLE001 — 설정 조회 실패가 페이지를 막지 않는다
+        print(f"[pixel] 설정 조회 실패: {exc}")
+        stored = ""
+    env_value = str(os.environ.get("META_PIXEL_ID") or "").strip()
+    value = stored or env_value
+    return value if META_PIXEL_ID_RE.match(value) else ""
+
+
+def meta_pixel_source() -> str:
+    """픽셀 ID 출처 — settings(어드민 저장) · env(.env META_PIXEL_ID) · none."""
+    try:
+        with db.session() as conn:
+            stored = str(db.get_settings(conn).get("meta_pixel_id") or "").strip()
+    except Exception:  # noqa: BLE001
+        stored = ""
+    if stored and META_PIXEL_ID_RE.match(stored):
+        return "settings"
+    if META_PIXEL_ID_RE.match(str(os.environ.get("META_PIXEL_ID") or "").strip()):
+        return "env"
+    return "none"
+
+
+def meta_pixel_snippet(pixel_id: str) -> str:
+    """메타 픽셀 기본 코드 + PageView. ID는 숫자만 받으므로 그대로 따옴표에 넣는다."""
+    pid = str(pixel_id)
+    if not META_PIXEL_ID_RE.match(pid):
+        return ""
+    return (
+        "\n<!-- v76 메타 픽셀 (운영 설정에서 자동 주입 · 미설정이면 출력되지 않는다) -->\n"
+        "<script>\n"
+        "!function(f,b,e,v,n,t,s)\n"
+        "{if(f.fbq)return;n=f.fbq=function(){n.callMethod?\n"
+        "n.callMethod.apply(n,arguments):n.queue.push(arguments)};\n"
+        "if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';\n"
+        "n.queue=[];t=b.createElement(e);t.async=!0;\n"
+        "t.src=v;s=b.getElementsByTagName(e)[0];\n"
+        "s.parentNode.insertBefore(t,s)}(window,document,'script',\n"
+        "'https://connect.facebook.net/en_US/fbevents.js');\n"
+        f"fbq('init', '{pid}');\n"
+        "fbq('track', 'PageView');\n"
+        "</script>\n"
+        f'<noscript><img height="1" width="1" style="display:none" alt="" '
+        f'src="https://www.facebook.com/tr?id={pid}&amp;ev=PageView&amp;noscript=1"></noscript>\n'
+    )
+
+
+def inject_meta_pixel(html: str, pixel_id: str | None = None) -> str:
+    """공개 HTML 한 장에 픽셀을 넣는다 — 이미 있으면 그대로, 설정이 없으면 손대지 않는다."""
+    if not html or META_PIXEL_MARK in html:
+        return html
+    pid = meta_pixel_id() if pixel_id is None else str(pixel_id or "")
+    snippet = meta_pixel_snippet(pid)
+    if not snippet:
+        return html
+    idx = html.find("</head>")
+    if idx == -1:
+        idx = html.find("</HEAD>")
+    if idx != -1:
+        return html[:idx] + snippet + html[idx:]
+    return html + snippet
+
+
+def _ads_settings_payload() -> dict:
+    """어드민 '보안·설정'의 광고 전환 추적 칸 — 실제로 페이지에 들어가는 값 그대로."""
+    pid = meta_pixel_id()
+    return {
+        "ads": {
+            "meta_pixel_id": pid,
+            "meta_pixel_source": meta_pixel_source(),
+            "meta_pixel_enabled": bool(pid),
+            "pages": ["/", "/signup.html", "/p/<id>", "/briefing.html"],
+            "pages_files": list(META_PIXEL_PAGES),
+            "env_fallback": "META_PIXEL_ID",
+        }
+    }
 
 
 def _editorial_settings() -> dict:
@@ -3557,9 +3652,12 @@ class Handler(BaseHTTPRequestHandler):
     #   CSP 는 인라인 스크립트가 많은 화면을 깨지 않도록 우선 Report-Only 로 관측만 한다.
     CSP_REPORT_ONLY = (
         "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
-        "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline' https://connect.facebook.net; "
+        "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: https:; media-src 'self'; font-src 'self' data:; "
-        "connect-src 'self'; form-action 'self'"
+        # v76 메타 픽셀(fbevents.js)이 보내는 이벤트 수집 주소
+        "connect-src 'self' https://connect.facebook.net https://www.facebook.com; "
+        "form-action 'self'"
     )
 
     def version_string(self) -> str:
@@ -3988,6 +4086,8 @@ class Handler(BaseHTTPRequestHandler):
             html = render_home_html(path.read_text(encoding="utf-8"), preload,
                                     insight=insight, kimp=_current_kimp(preload),
                                     taste_cases=taste_cases_for(taste_post, tier))
+            # v76 — 운영 설정에 메타 픽셀 ID가 있으면 첫 HTML에 PageView를 심는다.
+            html = inject_meta_pixel(html)
         except Exception as exc:  # noqa: BLE001 — 프리로드가 깨져도 원본 HTML 로 내려보낸다
             print(f"[home] 프리로드 실패: {exc}")
             self._send_file(path)
@@ -4042,6 +4142,7 @@ class Handler(BaseHTTPRequestHandler):
                           if tier != p2.GUEST else [])
             html = build_post_page(post, related=related, tier=tier, past_cases=past_cases,
                                    community=community, member_name=member_name)
+            html = inject_meta_pixel(html)
         except Exception as exc:  # noqa: BLE001 — 템플릿이 깨져도 글 주소가 500 으로 죽지 않게
             print(f"[post] 렌더링 실패: {exc}")
             self._send_json({"ok": False, "error": "글 화면을 만들지 못했습니다."}, 500)
@@ -4068,6 +4169,12 @@ class Handler(BaseHTTPRequestHandler):
         import mimetypes
 
         data = path.read_bytes()
+        # v76 — 공개 페이지에만 메타 픽셀을 주입한다(관리자 콘솔·오프라인 껍데기 제외).
+        if path.suffix == ".html" and path.name in META_PIXEL_PAGES:
+            try:
+                data = inject_meta_pixel(data.decode("utf-8")).encode("utf-8")
+            except UnicodeDecodeError:
+                pass
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         if path.suffix == ".html":
             ctype = "text/html; charset=utf-8"
@@ -5144,6 +5251,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send_json({"ok": True, **_editorial_settings()})
             return
+        if route == "/api/admin/settings":
+            # v76 — 광고 전환 추적 설정. 저장된 값이 아니라 **지금 페이지에 실제로 들어가는 값**을 돌려준다.
+            if not self._require_admin():
+                return
+            self._send_json({"ok": True, **_ads_settings_payload()})
+            return
         if route == "/api/admin/quality":
             # 글 품질 · 운영 경고 패널
             if not self._require_admin():
@@ -5200,7 +5313,10 @@ class Handler(BaseHTTPRequestHandler):
                 rows = db.list_users(conn, q=q or None, provider=provider, status=status,
                                      limit=10000, offset=0)
             headers = ["이메일", "이름", "연락처", "이메일 인증", "휴대폰 인증",
-                       "마케팅 동의", "마케팅 동의일시", "가입경로", "관심자산", "가입일", "상태"]
+                       "마케팅 동의", "마케팅 동의일시", "가입경로", "관심자산",
+                       # v76 — 광고 효율(어느 캠페인이 가입을 만들었나)은 이 세 칸으로 본다.
+                       "유입출처(utm_source)", "매체(utm_medium)", "유입캠페인(utm_campaign)",
+                       "유입콘텐츠(utm_content)", "첫 유입 주소", "가입일", "상태"]
             lines = [",".join(_csv_cell(h) for h in headers)]
             for u in rows:
                 lines.append(",".join(_csv_cell(v) for v in (
@@ -5210,10 +5326,13 @@ class Handler(BaseHTTPRequestHandler):
                     "동의" if u.get("marketing_agreed") else "미동의",
                     (u.get("marketing_agreed_at") or "") if u.get("marketing_agreed") else "",
                     u.get("provider") or "", " ".join(u.get("watchlist") or []),
+                    u.get("utm_source") or "", u.get("utm_medium") or "",
+                    u.get("utm_campaign") or "", u.get("utm_content") or "",
+                    u.get("referrer") or "",
                     u.get("created_at") or "",
                     "정지" if u.get("status") == "paused" else "활성",
                 )))
-            audit("members_csv", f"{len(rows)}건 · 연락처 전체 포함 · 마케팅 동의/일시 포함 · "
+            audit("members_csv", f"{len(rows)}건 · 연락처 전체 포함 · 마케팅 동의/일시 · 유입 출처 포함 · "
                   f"세션토큰·비밀번호 해시 제외", self._client_ip())
             body = ("\ufeff" + "\r\n".join(lines)).encode("utf-8")
             self.send_response(200)
@@ -5920,6 +6039,13 @@ class Handler(BaseHTTPRequestHandler):
                              "message": "비밀번호를 변경했습니다. 컨테이너를 재시작해도 유지됩니다."})
             return
 
+        # ------------------------------------------------ v76 광고 전환 추적 설정
+        if route == "/api/admin/settings":
+            if not self._require_admin():
+                return
+            self._handle_ads_settings_save(body)
+            return
+
         # ------------------------------------------------ 어드민 2단계 인증 (TOTP · RFC 6238)
         if route == "/api/admin/totp/setup":
             # 시크릿 발급만 한다 — 6자리 코드로 확인(activate)해야 실제로 켜진다.
@@ -6359,6 +6485,15 @@ class Handler(BaseHTTPRequestHandler):
             provider = ((str(raw_provider).strip().lower() if raw_provider is not None else "")
                         or ("email" if email else "phone"))
             watchlist = body.get("watchlist") or []
+            # v76 광고 유입 출처 — 가입 화면이 URL·세션 저장소에서 모아 보낸 값.
+            #   DB 에는 **처음 가입한 순간의 유입만** 남긴다(재방문이 캠페인을 덮지 않음 · db.upsert_user).
+            attribution = {
+                "utm_source": body.get("utm_source"),
+                "utm_medium": body.get("utm_medium"),
+                "utm_campaign": body.get("utm_campaign"),
+                "utm_content": body.get("utm_content"),
+                "referrer": body.get("referrer"),
+            }
             # 지표 조건 알림(선택): {metric, operator, threshold, label?} — 무료 회원 1인당 활성 1개
             raw_alert = body.get("alert_rule")
             alert_rule = None
@@ -6475,7 +6610,7 @@ class Handler(BaseHTTPRequestHandler):
                 user = db.upsert_user(
                     conn, email=email, name=name, provider=provider, watchlist=effective,
                     phone=phone, email_verified=(True if email_ok else None), phone_verified=True,
-                    marketing_agreed=marketing_agreed,
+                    marketing_agreed=marketing_agreed, attribution=attribution,
                 )
                 if alert_rule:
                     saved_alert = db.upsert_user_alert_rule(
@@ -6772,6 +6907,34 @@ class Handler(BaseHTTPRequestHandler):
               + (f" · 메모 {str(lead.get('note') or '')[:40]}" if note is not None else ""),
               self._client_ip())
         self._send_json({"ok": True, "lead": lead, "counts": counts})
+
+    # ------------------------------------------------ v76: 광고 전환 추적 설정
+    def _handle_ads_settings_save(self, body: dict) -> None:
+        """POST /api/admin/settings — 메타 픽셀 ID 저장(숫자만 · 빈 값은 해제).
+
+        저장 직후 공개 페이지에 반영된다(서버 캐시 없음 — 설정을 읽는 대로 주입).
+        """
+        if "meta_pixel_id" not in body:
+            self._send_json({"ok": False, "error": "저장할 항목(meta_pixel_id)이 필요합니다."}, 400)
+            return
+        raw = str(body.get("meta_pixel_id") or "").strip()
+        if raw and not META_PIXEL_ID_RE.match(raw):
+            self._send_json({
+                "ok": False, "code": "invalid_pixel_id",
+                "error": "메타 픽셀 ID는 숫자만 5~20자리로 넣어 주세요. (예: 1234567890123456)",
+            }, 400)
+            return
+        with db.session() as conn:
+            db.set_settings(conn, {"meta_pixel_id": raw},
+                            updated_by=f"admin@{self._client_ip()}")
+        audit("ads_settings", f"meta_pixel_id={'설정 ' + raw if raw else '해제(빈 값)'}"
+              + (" · .env META_PIXEL_ID 로 대체" if not raw else ""), self._client_ip())
+        payload = _ads_settings_payload()
+        self._send_json({"ok": True,
+                         "message": ("메타 픽셀을 켰습니다. 공개 페이지에 바로 반영됩니다."
+                                     if payload["ads"]["meta_pixel_enabled"]
+                                     else "메타 픽셀을 껐습니다. 공개 페이지에서 스크립트를 빼습니다."),
+                         **payload})
 
     def _handle_editorial_patch(self, body: dict) -> None:
         """PATCH /api/admin/editorial — 히어로 카피·오늘의 한 장 저장(즉시 첫 HTML 반영)."""

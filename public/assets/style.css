@@ -4699,3 +4699,33 @@ h1, h2, h3 { font-weight: 800; }
   .post-comments .comment-submit { width: 100%; padding: 10px 16px; }
 }
 .post-comments .comment-as .link-button { color: var(--ink-2); text-decoration: underline; }
+
+/* ==========================================================================
+   v76 · 메타 광고 유입 — 인앱 브라우저 안내 · 전자책 개정판 줄 · 동의 혜택 한 줄
+   (인스타·페북 안에서 열린 가입 완료 화면이 '알림이 왜 안 켜지는지'를 숨기지 않게)
+   ========================================================================== */
+.inapp-card {
+  margin: 0 0 14px; padding: 13px 15px; border-radius: 12px;
+  background: linear-gradient(180deg, #f4f7fb, #eaf0f8);
+  border: 1px solid #cfdced;
+}
+.inapp-head { margin: 0; font-size: 13px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
+.inapp-body { margin: 5px 0 0; font-size: 12px; line-height: 1.65; color: var(--muted); }
+.inapp-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.inapp-actions .btn { flex: none; }
+.inapp-fine { margin: 8px 0 0; font-size: 11px; line-height: 1.55; color: var(--faint); }
+.inapp-note {
+  margin: 6px 0 10px; padding: 9px 11px; border-radius: 9px;
+  background: #fff7e6; border: 1px solid #f0dcae;
+  font-size: 11.5px; line-height: 1.6; color: #7a5a12;
+}
+.ebook-card .ebook-fine { color: var(--faint); font-size: 11px; }
+.consent-benefit {
+  margin: 12px 0 0; padding: 10px 12px; border-radius: 9px;
+  background: #fdf8ea; border: 1px solid #eee0bd;
+  font-size: 12.5px; line-height: 1.7; color: var(--ink-2);
+}
+@media (max-width: 560px) {
+  .inapp-actions .btn { width: 100%; }
+  .consent-benefit { font-size: 12px; }
+}
