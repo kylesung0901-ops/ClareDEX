@@ -479,6 +479,7 @@ class HttpTest(unittest.TestCase):
         cls.port = _free_port()
         cls.base = f"http://127.0.0.1:{cls.port}"
         env = dict(os.environ)
+        env["ADMIN_PASSWORD"] = "permalink-test-password"
         env["CLAREDEX_DB_PATH"] = str(cls.db_path)
         cls.proc = subprocess.Popen(
             [sys.executable, "server.py", "--port", str(cls.port), "--host", "127.0.0.1"],

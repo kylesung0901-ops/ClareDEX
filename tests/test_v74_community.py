@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sqlite3
 import subprocess
@@ -364,7 +365,8 @@ class CommunityHttpTest(unittest.TestCase):
         cls.base = f"http://127.0.0.1:{cls.port}"
         cls.proc = subprocess.Popen(
             [sys.executable, "server.py", "--port", str(cls.port), "--host", "127.0.0.1"],
-            cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=str(ROOT),
+            env=dict(os.environ, ADMIN_PASSWORD='claredex-admin-2026'), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         cls.ready = False
         for _ in range(160):

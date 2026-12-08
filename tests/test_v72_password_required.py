@@ -101,7 +101,7 @@ class _ServerCase(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.port = _free_port()
         cls.base = f"http://127.0.0.1:{cls.port}"
-        env = dict(os.environ, CLAREDEX_EVENT_REMINDERS="0", CLAREDEX_ALERT_OPS="0",
+        env = dict(os.environ, ADMIN_PASSWORD="v72-test-password", CLAREDEX_EVENT_REMINDERS="0", CLAREDEX_ALERT_OPS="0",
                    CLAREDEX_STATS_FETCH="0")
         cls.proc = subprocess.Popen(
             [sys.executable, "server.py", "--port", str(cls.port), "--host", "127.0.0.1"],

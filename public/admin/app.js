@@ -1809,7 +1809,7 @@
       ["최근 실행 트리거", last.trigger ? (last.trigger === "admin" ? "관리자 콘솔" : String(last.trigger)) : "—"],
       ["실행 단계", "collector.py → naver_drafts.py → naver_publish.py"],
       ["관리자 세션", security ? `${Math.round((security.session_ttl || 0) / 3600)}시간 · HttpOnly` : "—"],
-      ["비밀번호 저장", security && security.auth ? (security.auth.storage === "file" ? "admin_auth.json 해시" : security.auth.storage === "env" ? "환경변수 초기값" : "개발용 기본값") : "—"],
+      ["비밀번호 저장", security && security.auth ? (security.auth.storage === "file" ? "admin_auth.json 해시" : security.auth.storage === "env" ? "환경변수 초기값" : "미설정") : "—"],
       ["API 보호", "미로그인 401"]
     ];
     $("#systemInfo").innerHTML = info.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
@@ -2415,7 +2415,7 @@
     const auth = data.auth || {};
     const storage = auth.storage === "file" ? "해시 파일 (data/admin_auth.json)"
       : auth.storage === "env" ? "환경변수 초기값 (.env)"
-      : "개발용 기본값 ⚠";
+      : "미설정 ⚠";
     const rows = [
       ["비밀번호", storage],
       ["마지막 변경", auth.updated_at ? fmtDate(auth.updated_at) : "변경 기록 없음"],
@@ -2433,8 +2433,8 @@
     renderTwoFactor(data.two_factor || {});
     $("#securityStamp").textContent = auth.updated_at ? `변경 ${rel(auth.updated_at)}` : "초기 비밀번호 사용 중";
     const badge = $("#securityBadge");
-    badge.className = "badge " + (auth.storage === "default" ? "warn" : "ok");
-    badge.innerHTML = `<span class="pip"></span>${auth.storage === "default" ? "기본 비밀번호" : "보호됨"}`;
+    badge.className = "badge " + (auth.storage === "default" || auth.storage === "unset" ? "warn" : "ok");
+    badge.innerHTML = `<span class="pip"></span>${auth.storage === "default" || auth.storage === "unset" ? "비밀번호 미설정" : "보호됨"}`;
 
     const list = $("#auditList");
     if (!data.audit || !data.audit.length) {
@@ -2705,7 +2705,7 @@
     appView.hidden = false;
     try {
       const { data } = await api("admin/session");
-      const sourceLabel = data.password_source === "file" ? "해시 파일" : data.password_source === "env" ? "환경변수 초기값" : "기본값";
+      const sourceLabel = data.password_source === "file" ? "해시 파일" : data.password_source === "env" ? "환경변수 초기값" : "미설정";
       $("#sideAuth").textContent = `비밀번호 ${sourceLabel} · 세션 ${ttlLabel(data.expires_in || 2592000)} (30일 sliding)`;
     } catch (e) { /* 세션 표시는 부가 정보 */ }
 
