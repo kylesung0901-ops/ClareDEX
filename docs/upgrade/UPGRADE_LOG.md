@@ -5,7 +5,7 @@
 
 ---
 
-## 글로벌(영어) 텔레그램 미러 — 이미지는 그대로, 글만 영어로 · 2026-12-08 KST — PR #90
+## 글로벌(영어) 텔레그램 미러 — 이미지는 그대로, 글만 영어로 · 2026-12-08 KST — PR #91
 
 ### 1. 요청
 > "한국인들한테 보내는 클레어덱스 이미지+글을 해외용 글로벌 텔레그램에도 같이 보내줘. 이미지는 그대로 보내고 글만 영어로 번역해서."
@@ -33,9 +33,9 @@
 ### 4. 검증
 | 항목 | 결과 |
 |---|---|
-| `python3 -m pytest -q` | **899 passed**, 10 failed / 30 skipped — 실패 10건은 변경 전과 같은 환경 항목(naver_publish 7건 playwright 미설치 · p0_compliance·p2_admin 서버 HTTP · pwa_install 1건). 변경 전 12건 중 `test_pr53_wording` 은 이번에 해소 |
+| `python3 -m pytest -q` | **934 passed**, 10 failed / 30 skipped — 실패 10건은 변경 전과 같은 환경 항목(naver_publish 7건 playwright 미설치 · p0_compliance·p2_admin 서버 HTTP · pwa_install 1건). 변경 전 12건 중 `test_pr53_wording` 은 이번에 해소 |
 | 새 단위 테스트 | `tests/test_telegram_global_mirror.py` **24건 통과** — 번역(주입·Gemini 페이로드·OpenAI 폴백·한글 잔존 거부·이미 영어면 통과) · 같은 이미지(URL·파일 업로드·URL 실패 시 파일 재시도) · `message_thread_id` · 1024자 자름 · 미설정 · 번역 실패 · 미러 예외 · 한국어 발송 무영향 · 상태 표시 |
-| `python3 verify.py` | **714/736** — 실패 22건은 전부 빈 DB(수집 글 0건)에서 파생되는 글 목록·API 항목과 `index.html`·`signup.html` 인라인 JS 괄호 검사(이번 PR 이 손대지 않은 파일·데이터) |
+| `python3 verify.py` | **717/739** — 실패 22건은 전부 빈 DB(수집 글 0건)에서 파생되는 글 목록·API 항목과 `index.html`·`signup.html` 인라인 JS 괄호 검사(이번 PR 이 손대지 않은 파일·데이터) |
 | 새 verify 5-4 | **5/5 통과** |
 | 발송 페이로드 | `sendPhoto` `photo`=한국어와 **같은 URL** · `caption`=영어 번역문 · `message_thread_id`=4 · `/bot<토큰>/sendPhoto`(로그에는 `***`) |
 
@@ -44,7 +44,7 @@
 - 다음 급속보에서 같은 차트 이미지가 `t.me/claredex_global/4` 에 영어 캡션으로 한 장 더 올라오면 반영 완료.
 
 ### 6. 머지·배포
-- PR [#90](https://github.com/kylesung0901-ops/ClareDEX/pull/90) → `live-prod-snapshot` 머지 (2026-12-08 KST).
+- PR [#91](https://github.com/kylesung0901-ops/ClareDEX/pull/91) → `live-prod-snapshot` 머지 (2026-12-08 KST).
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 전 `.env` 3줄 추가 후 `docker compose up -d`(재시작) 필요 — 환경변수는 재시작 때 읽힌다.
 

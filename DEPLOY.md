@@ -160,7 +160,7 @@ CLAREDEX_TELEGRAM_WEBHOOK_SECRET=<임의의 긴 문자열>
 - 발송 이력은 `/admin` 의 **알림 발송 운영** 탭(`GET /api/admin/alerts-ops`)에서 봅니다. 남은 아침 묶음·실패·조용 시간 보류를 한 표에서 확인합니다.
 - 과거 반응 통계는 외부 캔들 API(바이낸스 공개 데이터 미러 → OKX → 업비트)를 씁니다. 서버가 오프라인이거나 외부 호출을 막으려면 `CLAREDEX_STATS_FETCH=0` 으로 캐시(`data/reaction_stats_cache.json`)만 쓰게 합니다.
 
-### 3-3. 글로벌(영어) 텔레그램 미러 — 같은 이미지 + 영어 글 (PR #90)
+### 3-3. 글로벌(영어) 텔레그램 미러 — 같은 이미지 + 영어 글 (PR #91)
 
 한국인용 텔레그램 채널(@Clare_PerpDEX)로 급속보 이미지+글이 **나간 뒤**, 같은 글을 영어로 번역해
 같은 이미지와 함께 해외용 그룹(`t.me/claredex_global`, 봇 `@ClareDEXGlobal_bot`)에 한 번 더 올립니다.
