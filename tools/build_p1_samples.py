@@ -29,7 +29,7 @@ import content  # noqa: E402
 import macro_results  # noqa: E402
 import server  # noqa: E402
 
-UA = {"User-Agent": "ClareDEX/1.0 (AdminContact@claredex.com)"}
+UA = {"User-Agent": "ClareDEX/1.0 (claredex.com@gmail.com)"}
 
 
 def fetch_text(url: str, timeout: int = 25) -> str:

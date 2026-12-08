@@ -14,7 +14,7 @@
      (비밀번호 없이 만들어진 구회원도 재설정 1회로 들어올 수 있다.)
   5) 화면: signup.html 1단계 안에 인증 직후 펼치는 비밀번호(필수) · '나중에 설정 · 선택' 제거,
      index.html 로그인 모달은 비밀번호 필수이며 OTP 로그인 경로가 없다.
-  6) 에셋 버전 ?v=20261208v77.
+  6) 에셋 버전 ?v=20261209v78.
 
 실행:
     python3 -m pytest tests/test_v72_password_required.py -q
@@ -337,8 +337,8 @@ class SignupPasswordMarkupTest(unittest.TestCase):
         for name in ("index.html", "signup.html", "briefing.html", "post.html"):
             text = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
             self.assertNotIn("20261207v71", text, name)
-        self.assertIn("style.css?v=20261208v77", self.html)
-        self.assertIn("app.js?v=20261208v77", self.index)
+        self.assertIn("style.css?v=20261209v78", self.html)
+        self.assertIn("app.js?v=20261209v78", self.index)
 
 
 class SignupPasswordBrowserTest(_ServerCase):

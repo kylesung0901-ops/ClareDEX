@@ -80,7 +80,7 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 | 소스 | 용도 | 비고 |
 |---|---|---|
 | 미 연준 보도자료 RSS | 경제 속보 | `federalreserve.gov/feeds/press_all.xml`, 최신 5건. 시장과 무관한 행사·수상 소식은 제외 |
-| SEC EDGAR submissions | 8-K·10-Q·10-K 공시 | `User-Agent: ClareDEX AdminContact@claredex.com` 필수, 종목 10개(애플·엔비디아·테슬라·마이크로소프트·아마존·알파벳·메타·AMD·코인베이스·마이크로스트래티지) 각 최신 2건. CIK 는 `company_tickers.json`·`submissions/CIK*.json` 으로 확인한 값 |
+| SEC EDGAR submissions | 8-K·10-Q·10-K 공시 | `User-Agent: ClareDEX claredex.com@gmail.com` 필수, 종목 10개(애플·엔비디아·테슬라·마이크로소프트·아마존·알파벳·메타·AMD·코인베이스·마이크로스트래티지) 각 최신 2건. CIK 는 `company_tickers.json`·`submissions/CIK*.json` 으로 확인한 값 |
 | 한국은행 보도자료 RSS | 국내 경제 속보 | `bok.or.kr/portal/bbs/B0000552/news.rss`, 최신 5건. 채용·입찰·경제교육 항목은 제외 |
 | 미 BEA RSS | 미국 성장·물가 | `apps.bea.gov/rss/rss.xml`, 최신 5건. GDP·개인소득·PCE·무역수지 중심, 여가·문화·해외직접투자 통계는 제외 |
 | 미 노동부 RSS | 미국 고용·물가·실업수당 | `dol.gov/rss/releases.xml`, 최신 2건. 주간 실업수당·CPI·PPI·고용상황 등 지표만 받고 개별 사업장 단속 보도자료는 제외 |
@@ -130,6 +130,8 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 |---|---|---|
 | GET | `/` | 메인 (티커·히어로·오늘의 한 장·카운트다운·속보 타임라인·컴플라이언스 푸터) |
 | GET | `/signup.html`, `/signup` | 가치 먼저 · 휴대폰 1단계 가입 퍼널 (관심자산 → 3초 브리핑 → 휴대폰 OTP) |
+| GET | `/terms.html`, `/terms` | **v78** 이용약관 — 운영사 주식회사 웨일파트너스 · 서비스 내용 · 투자 정보 고지(투자자문·투자일임·종목 추천·수익 보장 아님) · 금지행위 · 지식재산권 · 면책 · 준거법 · 사업자 정보/문의 |
+| GET | `/privacy.html`, `/privacy` | **v78** 개인정보처리방침 — 수집 항목(휴대폰 번호·인증 기록·IP·쿠키/세션·UTM·푸시 구독·문의) · 이용 목적 · 보유 기간 · 제3자 제공/처리위탁(솔라피·호스팅·푸시·광고 측정) · 이용자 권리 · 쿠키 거부 · 보호책임자 |
 | GET | `/admin` | **302 → `/admin/`** (상대경로 자산이 `/admin.css` 로 풀려 빈 화면이 되지 않도록 슬래시로 넘김) |
 | GET | `/admin/` | 운영자 전용 관리자 콘솔 (미로그인 시 로그인 게이트, `noindex`·`no-store`) |
 | GET | `/admin/admin.css`, `/admin/app.js` | 콘솔 전용 자산 |

@@ -16,7 +16,7 @@ import unittest
 import config
 import server
 
-V = "20261208v77"
+V = "20261209v78"
 
 
 def _css() -> str:
