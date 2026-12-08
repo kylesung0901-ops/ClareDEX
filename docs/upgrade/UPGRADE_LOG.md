@@ -131,6 +131,12 @@
 - 같은 봇을 회원용 단방향 알림(`CLAREDEX_TELEGRAM_ALERT_*`)에 쓰지 않는다 — 그 봇은 회원 DM 전용이다.
 - 웹훅이 걸린 봇은 `getUpdates` 가 비어 있을 수 있다. 그때는 채팅 ID를 직접 넣으면 된다.
 
+### 8. 머지·배포
+- PR [#98](https://github.com/kylesung0901-ops/ClareDEX/pull/98) → `live-prod-snapshot` 머지 커밋 **`6cdfff3`** (2026-12-09 01:51 KST).
+  Vercel 미리보기 체크 2건은 무료 플랜 배포 한도(`Deployment rate limited — retry in 24 hours`)로 실패했다 — 코드 문제가 아니고, 실제 사이트는 VPS 컨테이너에서 돈다.
+- VPS 수동: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 `/admin/#security` → **신규 가입 알림 (텔레그램)** 에서 토큰 연결(§4). `.env` 는 비워 두어도 된다.
+
 ---
 
 ## 휴대폰 자동 하이픈 · 전자책 '받기 요청' 1클릭 · 운영자 문의 알림 · 2026-12-08 KST — v77
