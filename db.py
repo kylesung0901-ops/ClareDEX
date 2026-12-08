@@ -4918,6 +4918,9 @@ SITE_SETTING_KEYS = (
     "today_source", "today_verified_at", "today_assets", "today_updated_at",
     # v76 — 광고 전환 추적: 메타 픽셀 ID(숫자). 비우면 픽셀을 넣지 않는다.
     "meta_pixel_id",
+    # v78 — 신규 가입 알림 텔레그램 연결(@kylesungplan_bot): 봇 토큰·chat id.
+    #   여기 저장하면 .env 를 고치거나 다시 빌드하지 않아도 바로 동작한다(비우면 해제).
+    "admin_alert_telegram_bot_token", "admin_alert_telegram_chat_id",
 )
 # 줄바꿈을 살려 저장하는 키 — 히어로 제목은 줄마다 첫 화면에서 한 줄로 떨어진다(PR #69).
 MULTILINE_SETTING_KEYS = ("hero_main",)

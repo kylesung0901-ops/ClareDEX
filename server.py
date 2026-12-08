@@ -65,6 +65,10 @@ public/ 정적 파일 + JSON API.
   DELETE /api/admin/comments/<id>    댓글 삭제(대댓글 포함) — /admin/ 댓글 관리 탭에서 호출
   POST /api/admin/collect            {trigger}     collector.py → naver_drafts.py 백그라운드 실행
   POST /api/admin/change-password    {current_password, new_password, confirm_password}
+  GET  /api/admin/telegram           신규 가입 텔레그램 알림 연결 상태 (봇 토큰은 마스킹)
+  POST /api/admin/telegram           {bot_token, chat_id} | {clear:true}  봇 연결 저장·해제 (/admin/#security)
+  POST /api/admin/telegram/test      지금 설정으로 테스트 알림 1통 (실패 사유를 그대로 돌려준다)
+  POST /api/admin/telegram/discover  getUpdates 로 내 chat id 후보 조회 (봇에게 /start 후)
 
 공개 참여 API 스팸 방지 (IP 기준 60초 슬라이딩 윈도우)
   POST /api/posts/<id>/comments      댓글 5건/60초 초과 → 429 {code: rate_limited}
@@ -1075,59 +1079,299 @@ def _my_alert_json(log: dict) -> dict:
 
 
 # ---------------------------------------------------------------- 운영자 텔레그램 알림
-# 가입 즉시 운영자 개인 봇(@kylesungplan_bot)으로 한 통을 보낸다.
-# · ADMIN_TELEGRAM_BOT_TOKEN 과 ADMIN_TELEGRAM_CHAT_ID 가 둘 다 있을 때만 보낸다.
-#   (공개 채널용 TELEGRAM_CHANNEL_ID 와 섞이지 않도록 chat id 는 전용 값만 본다)
+# 고객이 **가입(=전화번호 등록)을 마치는 순간** 운영자 개인 봇(@kylesungplan_bot)으로 한 통을 보낸다.
+# · 연결 우선순위: 어드민 저장값(/admin/#security) → ADMIN_ALERT_TELEGRAM_* → ADMIN_TELEGRAM_*
+#   → TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID. 봇 토큰과 chat id 가 **둘 다** 있어야 보낸다.
+#   (공개 채널용 TELEGRAM_CHANNEL_ID 는 개인 알림에 쓰지 않는다 — 공개 채널로 잘못 나가지 않게)
 # · 발송은 데몬 스레드에서 하고 응답을 기다리지 않는다 — 가입 응답 속도·성공률에 영향을 주지 않는다.
+# · 봇 토큰은 화면·API·오류 문구 어디에도 원문으로 나가지 않는다(마스킹).
 ADMIN_TELEGRAM_API = "https://api.telegram.org"
 ADMIN_TELEGRAM_TIMEOUT = 5.0
+ADMIN_TELEGRAM_BOT_USERNAME = "@kylesungplan_bot"
+ADMIN_TELEGRAM_ADMIN_URL = "https://www.claredex.com/admin/#members"
+# 어드민 '보안·설정'에서 저장하는 키 — VPS 를 다시 빌드하지 않아도 그 자리에서 연결·검증한다.
+ADMIN_ALERT_SETTING_TOKEN = "admin_alert_telegram_bot_token"
+ADMIN_ALERT_SETTING_CHAT = "admin_alert_telegram_chat_id"
+ADMIN_ALERT_ENV_PAIRS = (
+    ("ADMIN_ALERT_TELEGRAM_BOT_TOKEN", "ADMIN_ALERT_TELEGRAM_CHAT_ID"),
+    ("ADMIN_TELEGRAM_BOT_TOKEN", "ADMIN_TELEGRAM_CHAT_ID"),
+    ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"),
+)
+# `123456789:AAH…` 형태만 받는다 — 오타로 조용히 안 오는 일을 막는다.
+TELEGRAM_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,}$")
+TELEGRAM_CHAT_RE = re.compile(r"^(-?\d{5,20}|@[A-Za-z][A-Za-z0-9_]{3,31})$")
+
+
+def _telegram_api_base() -> str:
+    """sendMessage/getUpdates 주소 — 테스트는 로컬 스텁을 가리킨다(기본 api.telegram.org)."""
+    base = str(os.environ.get("ADMIN_ALERT_TELEGRAM_API_BASE") or "").strip()
+    return (base or ADMIN_TELEGRAM_API).rstrip("/")
+
+
+def admin_alert_saved_settings() -> dict[str, str]:
+    """어드민에서 저장한 봇 토큰·chat id — 없거나 DB 를 못 읽으면 빈 값."""
+    try:
+        with db.session() as conn:
+            stored = db.get_settings(conn)
+    except Exception as exc:  # noqa: BLE001 — 설정 조회 실패가 알림·가입을 막지 않는다
+        print(f"[telegram] 알림 설정 조회 실패: {exc}")
+        return {"bot_token": "", "chat_id": ""}
+    return {"bot_token": str(stored.get(ADMIN_ALERT_SETTING_TOKEN) or "").strip(),
+            "chat_id": str(stored.get(ADMIN_ALERT_SETTING_CHAT) or "").strip()}
+
+
+def mask_telegram_token(token: str | None) -> str:
+    """봇 토큰 마스킹 — 앞 bot id 와 끝 4자만 남긴다. 화면·API 응답에 원문을 싣지 않는다."""
+    raw = str(token or "").strip()
+    if not raw:
+        return ""
+    head, sep, tail = raw.partition(":")
+    if not sep:
+        return "•" * 8
+    return f"{head}:{'•' * 8}{tail[-4:] if len(tail) > 4 else ''}"
+
+
+def admin_telegram_config() -> dict:
+    """지금 알림에 쓸 설정 — {token, chat_id, source, keys}. 둘 중 하나라도 비면 source='none'."""
+    saved = admin_alert_saved_settings()
+    token = saved["bot_token"]
+    chat_id = saved["chat_id"]
+    keys = [key for key, value in ((ADMIN_ALERT_SETTING_TOKEN, token),
+                                   (ADMIN_ALERT_SETTING_CHAT, chat_id)) if value]
+    for token_key, chat_key in ADMIN_ALERT_ENV_PAIRS:
+        if not token:
+            token = str(os.environ.get(token_key) or "").strip()
+            if token:
+                keys.append(token_key)
+        if not chat_id:
+            chat_id = str(os.environ.get(chat_key) or "").strip()
+            if chat_id:
+                keys.append(chat_key)
+        if token and chat_id:
+            break
+    if not token or not chat_id:
+        return {"token": token, "chat_id": chat_id, "source": "none", "keys": keys}
+    from_saved = bool(saved["bot_token"] and saved["chat_id"]
+                      and token == saved["bot_token"] and chat_id == saved["chat_id"])
+    return {"token": token, "chat_id": chat_id,
+            "source": "settings" if from_saved else "env", "keys": keys}
 
 
 def admin_telegram_target() -> tuple[str, str] | None:
     """운영자 알림용 (봇 토큰, chat id). 설정이 하나라도 비면 None — 발송하지 않는다."""
-    token = (os.environ.get("ADMIN_TELEGRAM_BOT_TOKEN")
-             or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
-    chat_id = (os.environ.get("ADMIN_TELEGRAM_CHAT_ID") or "").strip()
-    if not token or not chat_id:
+    cfg = admin_telegram_config()
+    if cfg["source"] == "none":
         return None
-    return token, chat_id
+    return cfg["token"], cfg["chat_id"]
+
+
+def _alert_time_label(value: str | None = None) -> str:
+    """알림 시각 표기 — `2026-12-09 01:20 KST`. 이미 사람이 읽는 형식이면 그대로 둔다."""
+    raw = str(value or "").strip() or config.iso_kst()
+    # ISO 8601(`2026-12-09T01:20:00+09:00`)만 손본다 — '2026-12-01 01:00 KST' 처럼
+    # 이미 사람이 읽는 값은 KST 글자에 T 가 들어 있다고 잘라내면 안 된다.
+    if not re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", raw):
+        return raw
+    try:
+        moment = datetime.fromisoformat(raw)
+    except ValueError:
+        return raw.replace("T", " ")[:16]
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(timezone(timedelta(hours=9)))
+    return moment.strftime("%Y-%m-%d %H:%M") + " KST"
+
+
+def signup_attribution_text(attribution: dict | None) -> str:
+    """유입 출처 한 줄 — utm_source · medium · campaign · content 순서, 없으면 '직접 유입'."""
+    data = attribution or {}
+    parts = [str(data.get(key) or "").strip()
+             for key in ("utm_source", "utm_medium", "utm_campaign", "utm_content")]
+    parts = [part for part in parts if part]
+    return " · ".join(parts) if parts else "직접 유입"
+
+
+def _signup_attribution(user: dict | None, fallback: dict | None = None) -> dict:
+    """알림에 적을 유입 출처 — DB 에 남은 첫 유입을 우선하고, 없으면 이번 요청 값을 쓴다."""
+    keys = ("utm_source", "utm_medium", "utm_campaign", "utm_content")
+    stored = {key: str((user or {}).get(key) or "").strip() for key in keys}
+    if any(stored.values()):
+        return stored
+    return {key: str((fallback or {}).get(key) or "").strip() for key in keys}
+
+
+def signup_alert_kind(existing: dict | None) -> str | None:
+    """알림을 보낼 시점인지 — 새 회원('signup') · 번호를 처음 붙이는 회원('phone') · 아니면 None.
+
+    같은 회원의 재로그인·설정 저장(관심자산 변경 등)에는 다시 보내지 않는다.
+    """
+    if existing is None:
+        return "signup"
+    if not str((existing or {}).get("phone") or "").strip():
+        return "phone"
+    return None
 
 
 def admin_signup_text(*, name: str | None = None, phone: str | None = None,
                       email: str | None = None, assets: list | None = None,
-                      alert_summary: str | None = None, at: str | None = None) -> str:
-    """신규 가입 알림 본문 — 값이 없으면 '-' 로 둔다."""
+                      alert_summary: str | None = None, at: str | None = None,
+                      marketing_agreed: bool | None = None,
+                      attribution: dict | None = None,
+                      kind: str = "signup") -> str:
+    """가입·전화번호 등록 알림 본문 — 값이 없으면 '-' 로 둔다.
+
+    kind: 'signup'(새 회원) · 'phone'(기존 회원이 번호를 처음 붙임)
+    """
     asset_text = ", ".join(str(a) for a in (assets or []) if str(a or "").strip()) or "-"
+    title = ("📱 [클레어덱스 전화번호 등록]" if str(kind or "").strip() == "phone"
+             else "🎉 [클레어덱스 신규 가입]")
     return "\n".join([
-        "🎉 [클레어덱스 신규 가입]",
-        f"· 성함/닉네임: {name or '-'}",
+        title,
         f"· 휴대폰: {phone or '-'}",
+        f"· 마케팅 동의: {'동의' if marketing_agreed else '미동의'}",
+        f"· 유입: {signup_attribution_text(attribution)}",
+        f"· 시각: {_alert_time_label(at)}",
+        f"· 성함/닉네임: {name or '-'}",
         f"· 이메일: {email or '-'}",
         f"· 관심자산: {asset_text}",
         f"· 비상벨: {alert_summary or '-'}",
-        f"· 시각: {at or config.iso_kst()}",
+        f"→ {ADMIN_TELEGRAM_ADMIN_URL}",
     ])
+
+
+def _redact_telegram(text: str, token: str) -> str:
+    """오류 문구에 섞여 나온 봇 토큰을 지운다 — 요청 URL 경로에 토큰이 들어간다."""
+    raw = str(text or "")
+    if token:
+        raw = raw.replace(token, mask_telegram_token(token))
+    return raw
+
+
+def _telegram_api_call(token: str, method: str, payload: dict | None = None, *,
+                       http_method: str = "POST",
+                       timeout: float = ADMIN_TELEGRAM_TIMEOUT) -> dict:
+    """Telegram Bot API 한 번 — 실패해도 예외를 밖으로 던지지 않고 {ok, error} 로 돌려준다."""
+    token = str(token or "").strip()
+    if not token:
+        return {"ok": False, "skipped": True, "reason": "not_configured"}
+    url = f"{_telegram_api_base()}/bot{token}/{method}"
+    data = None
+    headers: dict[str, str] = {}
+    if http_method == "POST":
+        data = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, headers=headers, method=http_method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
+            body = json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = str(json.loads(exc.read().decode("utf-8") or "{}").get("description") or "")
+        except Exception:  # noqa: BLE001 — 본문이 JSON 이 아니어도 상태 코드로 알린다
+            detail = ""
+        return {"ok": False, "status": exc.code,
+                "error": _redact_telegram(detail or str(exc), token)[:200]}
+    except Exception as exc:  # noqa: BLE001 — 알림 실패는 가입 흐름을 막지 않는다
+        return {"ok": False, "error": _redact_telegram(str(exc), token)[:200]}
+    if not isinstance(body, dict):
+        return {"ok": False, "error": "텔레그램 응답을 이해하지 못했습니다."}
+    if not body.get("ok"):
+        return {"ok": False,
+                "error": _redact_telegram(str(body.get("description") or "telegram error"), token)[:200]}
+    result = body.get("result")
+    return {"ok": True,
+            "message_id": result.get("message_id") if isinstance(result, dict) else None,
+            "result": result}
 
 
 def _send_admin_telegram(text: str) -> dict:
     """Telegram sendMessage 한 번. 실패해도 예외를 밖으로 던지지 않는다."""
-    target = admin_telegram_target()
-    if not target:
+    cfg = admin_telegram_config()
+    if cfg["source"] == "none":
         return {"ok": False, "skipped": True, "reason": "not_configured"}
-    token, chat_id = target
-    body = json.dumps({"chat_id": chat_id, "text": text,
-                       "disable_web_page_preview": True}, ensure_ascii=False).encode("utf-8")
-    request = urllib.request.Request(
-        f"{ADMIN_TELEGRAM_API}/bot{token}/sendMessage", data=body,
-        headers={"Content-Type": "application/json"}, method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=ADMIN_TELEGRAM_TIMEOUT) as resp:
-            payload = json.loads(resp.read().decode("utf-8") or "{}")
-    except Exception as exc:  # noqa: BLE001 — 알림 실패는 가입 흐름을 막지 않는다
-        return {"ok": False, "error": str(exc)[:200]}
-    return {"ok": bool(payload.get("ok")),
-            "message_id": (payload.get("result") or {}).get("message_id")}
+    return _telegram_api_call(cfg["token"], "sendMessage",
+                              {"chat_id": cfg["chat_id"], "text": text,
+                               "disable_web_page_preview": True})
+
+
+def send_admin_telegram_test() -> dict:
+    """어드민 '테스트 알림 보내기' — 지금 설정 그대로 한 통(응답을 기다린다)."""
+    cfg = admin_telegram_config()
+    if cfg["source"] == "none":
+        return {"ok": False, "code": "not_configured",
+                "error": "봇 토큰과 채팅 ID를 모두 넣고 저장한 뒤 테스트해 주세요."}
+    text = "\n".join([
+        "✅ [클레어덱스 운영자 알림 테스트]",
+        f"· 이 알림이 오면 신규 가입 알림도 {ADMIN_TELEGRAM_BOT_USERNAME} 로 옵니다.",
+        f"· 연결: {'어드민 저장값' if cfg['source'] == 'settings' else '.env 값'}",
+        f"· 시각: {_alert_time_label()}",
+        f"→ {ADMIN_TELEGRAM_ADMIN_URL}",
+    ])
+    result = _telegram_api_call(cfg["token"], "sendMessage",
+                                {"chat_id": cfg["chat_id"], "text": text,
+                                 "disable_web_page_preview": True})
+    if not result.get("ok"):
+        # 텔레그램이 주는 사유는 영어다 — 화면에서 바로 읽을 수 있게 한국어 머리를 붙인다.
+        result["error"] = (f"텔레그램이 보내지 못했습니다: "
+                           f"{result.get('error') or '사유를 받지 못했습니다'}")
+    return dict(result, source=cfg["source"])
+
+
+def telegram_chat_candidates(token: str | None = None) -> dict:
+    """getUpdates 로 봇과 대화한 chat id 후보를 모은다 — 어드민 '내 채팅 ID 가져오기'."""
+    token = str(token or "").strip()
+    if not token:
+        return {"ok": False, "code": "token_required",
+                "error": "봇 토큰을 먼저 넣어 주세요."}
+    raw = _telegram_api_call(token, "getUpdates", None, http_method="GET")
+    if not raw.get("ok"):
+        return {"ok": False, "code": "telegram_error",
+                "error": ("텔레그램에 물어보지 못했습니다: "
+                          + str(raw.get("error") or "연결 실패"))}
+    updates = raw.get("result") or []
+    chats: list[dict] = []
+    seen: set[str] = set()
+    for update in updates if isinstance(updates, list) else []:
+        if not isinstance(update, dict):
+            continue
+        for key in ("message", "edited_message", "channel_post", "my_chat_member"):
+            node = update.get(key)
+            chat = node.get("chat") if isinstance(node, dict) else None
+            if not isinstance(chat, dict) or chat.get("id") is None:
+                continue
+            chat_id = str(chat.get("id"))
+            if chat_id in seen:
+                continue
+            seen.add(chat_id)
+            title = (str(chat.get("title") or "").strip()
+                     or " ".join(str(part).strip() for part in (chat.get("first_name"),
+                                                                chat.get("last_name"))
+                                 if str(part or "").strip())
+                     or str(chat.get("username") or "").strip())
+            chats.append({"id": chat_id, "type": str(chat.get("type") or ""),
+                          "title": title, "username": str(chat.get("username") or "")})
+    message = ("찾았습니다. 채팅 ID 칸에 넣고 저장하세요." if chats
+               else f"{ADMIN_TELEGRAM_BOT_USERNAME} 에게 /start 를 보낸 뒤 다시 눌러 주세요.")
+    return {"ok": True, "chats": chats, "message": message}
+
+
+def admin_telegram_payload() -> dict:
+    """어드민 '보안·설정'의 운영자 텔레그램 칸 — 토큰은 마스킹해서만 내보낸다."""
+    cfg = admin_telegram_config()
+    return {
+        "telegram": {
+            "configured": cfg["source"] != "none",
+            "source": cfg["source"],
+            "keys": cfg["keys"],
+            "bot_token_set": bool(cfg["token"]),
+            "bot_token_masked": mask_telegram_token(cfg["token"]),
+            "chat_id": cfg["chat_id"],
+            "bot_username": ADMIN_TELEGRAM_BOT_USERNAME,
+            "admin_url": ADMIN_TELEGRAM_ADMIN_URL,
+            "timeout_seconds": ADMIN_TELEGRAM_TIMEOUT,
+            "env_keys": [key for pair in ADMIN_ALERT_ENV_PAIRS for key in pair],
+        }
+    }
 
 
 def notify_admin_new_ip(ip: str, user_agent: str = "") -> threading.Thread | None:
@@ -1152,7 +1396,7 @@ def notify_admin_new_ip(ip: str, user_agent: str = "") -> threading.Thread | Non
 
 
 def notify_admin_signup(**fields) -> threading.Thread | None:
-    """가입 알림을 백그라운드로 보낸다. 설정이 없으면 스레드도 만들지 않는다."""
+    """가입·전화번호 등록 알림을 백그라운드로 보낸다. 설정이 없으면 스레드도 만들지 않는다."""
     if admin_telegram_target() is None:
         return None
     text = admin_signup_text(**fields)
@@ -5345,6 +5589,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send_json({"ok": True, **_ads_settings_payload()})
             return
+        if route == "/api/admin/telegram":
+            # v78 — 신규 가입 알림(@kylesungplan_bot) 연결 상태. 봇 토큰은 마스킹해서만 내보낸다.
+            if not self._require_admin():
+                return
+            self._send_json({"ok": True, **admin_telegram_payload()})
+            return
         if route == "/api/admin/quality":
             # 글 품질 · 운영 경고 패널
             if not self._require_admin():
@@ -6187,6 +6437,23 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_ads_settings_save(body)
             return
 
+        # ------------------------------------------------ v78 신규 가입 텔레그램 알림 연결
+        if route == "/api/admin/telegram":
+            if not self._require_admin():
+                return
+            self._handle_admin_telegram_save(body)
+            return
+        if route == "/api/admin/telegram/test":
+            if not self._require_admin():
+                return
+            self._handle_admin_telegram_test()
+            return
+        if route == "/api/admin/telegram/discover":
+            if not self._require_admin():
+                return
+            self._handle_admin_telegram_discover(body)
+            return
+
         # ------------------------------------------------ 어드민 2단계 인증 (TOTP · RFC 6238)
         if route == "/api/admin/totp/setup":
             # 시크릿 발급만 한다 — 6자리 코드로 확인(activate)해야 실제로 켜진다.
@@ -6746,6 +7013,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
             with db.session() as conn:
                 existing = (db.get_user(conn, email) if email else None) or db.get_user_by_phone(conn, phone)
+                # 알림은 **처음 만든 계정**(signup)과 **번호를 처음 붙이는 계정**(phone)에서만 한 통 —
+                #   같은 회원의 재로그인·설정 저장(관심자산 변경)에는 다시 보내지 않는다.
+                alert_kind = signup_alert_kind(existing)
                 # 이미 가입한 회원을 다시 진행할 때 빈 목록으로 기존 관심자산을 지우지 않는다.
                 effective = watchlist if (watchlist or not existing) else None
                 user = db.upsert_user(
@@ -6765,14 +7035,18 @@ class Handler(BaseHTTPRequestHandler):
                 if password:
                     db.set_user_password(conn, phone, password)
                     user = db.get_user_by_phone(conn, phone) or user
-            # 신규 가입 알림 — 운영자 텔레그램(설정된 경우에만, 응답을 기다리지 않음)
-            notify_admin_signup(
-                name=(user.get("name") if user else None) or name,
-                phone=phone,
-                email=(user.get("email") if user else None) or email,
-                assets=(user.get("watchlist") if user else None) or (watchlist or []),
-                alert_summary=_alert_summary_text(saved_alert),
-            )
+            # 신규 가입·전화번호 등록 알림 — 운영자 텔레그램(설정된 경우에만, 응답을 기다리지 않음)
+            if alert_kind:
+                notify_admin_signup(
+                    kind=alert_kind,
+                    name=(user.get("name") if user else None) or name,
+                    phone=phone,
+                    email=(user.get("email") if user else None) or email,
+                    assets=(user.get("watchlist") if user else None) or (watchlist or []),
+                    alert_summary=_alert_summary_text(saved_alert),
+                    marketing_agreed=bool((user or {}).get("marketing_agreed")),
+                    attribution=_signup_attribution(user, attribution),
+                )
             # 이 기기에서는 30일 동안 로그인 상태 유지 (쿠키 + 화면용 회원 정보)
             token = make_member_token(int(user["id"]))
             self._send_json({"ok": True, "user": _public_user_json(user),
@@ -7076,6 +7350,92 @@ class Handler(BaseHTTPRequestHandler):
                                      if payload["ads"]["meta_pixel_enabled"]
                                      else "메타 픽셀을 껐습니다. 공개 페이지에서 스크립트를 빼습니다."),
                          **payload})
+
+    # ------------------------------------------------ v78 신규 가입 텔레그램 알림 연결
+    def _handle_admin_telegram_save(self, body: dict) -> None:
+        """POST /api/admin/telegram — 봇 토큰·chat id 저장(빈 값은 '연결 해제').
+
+        토큰은 저장 뒤에도 화면·API 에 원문으로 나가지 않는다. 봇 토큰 칸이 비어 있으면
+        **이미 저장된 토큰을 그대로 쓰고** 채팅 ID 만 바꿀 수 있다.
+        """
+        saved = admin_alert_saved_settings()
+        if str(body.get("clear") or "").strip().lower() in ("1", "true", "yes", "on"):
+            with db.session() as conn:
+                db.set_settings(conn, {ADMIN_ALERT_SETTING_TOKEN: "", ADMIN_ALERT_SETTING_CHAT: ""},
+                                updated_by=f"admin@{self._client_ip()}")
+            audit("telegram_alert_settings", "연결 해제(빈 값)", self._client_ip())
+            payload = admin_telegram_payload()
+            self._send_json({"ok": True, "message": "저장한 봇 토큰·채팅 ID를 지웠습니다."
+                             + (" .env 값이 있으면 그것으로 계속 동작합니다."
+                                if payload["telegram"]["configured"] else ""),
+                             **payload})
+            return
+
+        raw_token = str(body.get("bot_token") or "").strip()
+        chat_id = str(body.get("chat_id") or "").strip()
+        # 화면에 보이는 마스킹 값을 그대로 저장하지 않는다 — 채팅 ID 만 바꾸는 경우다.
+        if "•" in raw_token:
+            raw_token = ""
+        token = raw_token or saved["bot_token"]
+        if not token:
+            self._send_json({"ok": False, "code": "token_required",
+                             "error": "봇 토큰을 먼저 넣어 주세요. BotFather 에서 받은 값을 그대로 붙이면 됩니다."}, 400)
+            return
+        if not TELEGRAM_TOKEN_RE.match(token):
+            self._send_json({"ok": False, "code": "invalid_token",
+                             "error": "봇 토큰 형식이 아닙니다. `123456789:AA…` 처럼 숫자:문자열 전체를 붙여넣어 주세요."}, 400)
+            return
+        if not chat_id:
+            self._send_json({"ok": False, "code": "chat_required",
+                             "error": "채팅 ID가 필요합니다. '내 채팅 ID 가져오기'를 누르면 자동으로 찾습니다."}, 400)
+            return
+        if not TELEGRAM_CHAT_RE.match(chat_id):
+            self._send_json({"ok": False, "code": "invalid_chat_id",
+                             "error": "채팅 ID는 숫자(예: 123456789 · -1001234567890) 또는 @채널 아이디로 넣어 주세요."}, 400)
+            return
+        with db.session() as conn:
+            db.set_settings(conn, {ADMIN_ALERT_SETTING_TOKEN: token,
+                                   ADMIN_ALERT_SETTING_CHAT: chat_id},
+                            updated_by=f"admin@{self._client_ip()}")
+        audit("telegram_alert_settings",
+              f"token={mask_telegram_token(token)} · chat_id={chat_id}", self._client_ip())
+        payload = admin_telegram_payload()
+        self._send_json({"ok": True,
+                         "message": ("저장했습니다. '테스트 알림 보내기'로 확인해 보세요. "
+                                     "VPS 를 다시 빌드하지 않아도 바로 동작합니다."),
+                         **payload})
+
+    def _handle_admin_telegram_test(self) -> None:
+        """POST /api/admin/telegram/test — 지금 설정으로 테스트 알림 한 통(기다려서 결과를 돌려준다)."""
+        result = send_admin_telegram_test()
+        if result.get("code") == "not_configured":
+            self._send_json({"ok": False, "code": "not_configured",
+                             "error": result.get("error"), **admin_telegram_payload()}, 400)
+            return
+        audit("telegram_alert_test",
+              "성공" if result.get("ok") else f"실패: {str(result.get('error') or '')[:80]}",
+              self._client_ip())
+        if not result.get("ok"):
+            # 텔레그램이 돌려준 사유(잘못된 토큰·chat id·차단)를 그대로 화면에 보인다.
+            self._send_json({"ok": False, "code": "send_failed",
+                             "error": result.get("error") or "텔레그램에 보내지 못했습니다.",
+                             "source": result.get("source")}, 400)
+            return
+        self._send_json({"ok": True, "source": result.get("source"),
+                         "message": "테스트 알림을 보냈습니다. 텔레그램에서 확인해 주세요."})
+
+    def _handle_admin_telegram_discover(self, body: dict) -> None:
+        """POST /api/admin/telegram/discover — getUpdates 로 내 chat id 후보를 찾아 준다."""
+        raw_token = str(body.get("bot_token") or "").strip()
+        if "•" in raw_token:
+            raw_token = ""
+        token = raw_token or admin_telegram_config()["token"]
+        result = telegram_chat_candidates(token)
+        if not result.get("ok"):
+            self._send_json({"ok": False, "code": result.get("code") or "discover_failed",
+                             "error": result.get("error") or "채팅 ID를 찾지 못했습니다."}, 400)
+            return
+        self._send_json(result)
 
     def _handle_editorial_patch(self, body: dict) -> None:
         """PATCH /api/admin/editorial — 히어로 카피·오늘의 한 장 저장(즉시 첫 HTML 반영)."""

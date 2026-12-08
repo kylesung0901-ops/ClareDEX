@@ -2653,13 +2653,37 @@ def engagement_checks(base: str) -> None:
     else:
         check(True, "실제 문자 발송 모드 — 비밀번호 재설정은 코드 미노출로 건너뜀")
 
-    # ---------- 운영자 텔레그램 알림 (가입 즉시 · 설정된 경우에만)
-    env_keys = ("ADMIN_TELEGRAM_BOT_TOKEN", "ADMIN_TELEGRAM_CHAT_ID")
+    # ---------- 운영자 텔레그램 알림 (가입·전화번호 등록 즉시 · 설정된 경우에만)
+    env_keys = ("ADMIN_ALERT_TELEGRAM_BOT_TOKEN", "ADMIN_ALERT_TELEGRAM_CHAT_ID",
+                "ADMIN_TELEGRAM_BOT_TOKEN", "ADMIN_TELEGRAM_CHAT_ID",
+                "TELEGRAM_CHAT_ID", "ADMIN_ALERT_TELEGRAM_API_BASE")
     saved_env = {key: os.environ.pop(key, None) for key in env_keys}
+    # 어드민 저장값이 남아 있어도 이 검사는 env 만 본다(임시 DB 가 아니라 운영 DB 를 읽을 수 있다).
+    no_saved = lambda: {"bot_token": "", "chat_id": ""}  # noqa: E731
     try:
-        check(server.admin_telegram_target() is None
-              and server.notify_admin_signup(phone="010-1111-2222") is None,
-              "텔레그램 미설정 → 가입 알림을 보내지 않는다")
+        with mock.patch.object(server, "admin_alert_saved_settings", no_saved):
+            check(server.admin_telegram_target() is None
+                  and server.notify_admin_signup(phone="010-1111-2222") is None,
+                  "텔레그램 미설정 → 가입 알림을 보내지 않는다")
+
+        text = server.admin_signup_text(phone="010-1234-5678", marketing_agreed=True,
+                                        attribution={"utm_source": "instagram", "utm_medium": "cpc"},
+                                        at="2026-12-09T01:05:00+09:00")
+        check("클레어덱스 신규 가입" in text and "010-1234-5678" in text
+              and "마케팅 동의: 동의" in text and "유입: instagram · cpc" in text
+              and "2026-12-09 01:05 KST" in text and "https://www.claredex.com/admin/#members" in text,
+              "가입 알림 본문: 제목·연락처·마케팅 동의·유입 출처·시각(KST)·어드민 링크")
+        plain = server.admin_signup_text(phone="010-0000-0000")
+        check("마케팅 동의: 미동의" in plain and "유입: 직접 유입" in plain,
+              "동의·유입이 없으면 '미동의' · '직접 유입' 으로 적는다(값을 지어내지 않는다)")
+        check(server.signup_alert_kind(None) == "signup"
+              and server.signup_alert_kind({"phone": ""}) == "phone"
+              and server.signup_alert_kind({"phone": "010-1234-5678"}) is None,
+              "알림 시점: 신규 가입·전화번호 최초 등록에만(재로그인·설정 저장 제외)")
+        masked = server.mask_telegram_token("123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw")
+        check("AAHdq" not in masked and masked.startswith("123456789:"),
+              "봇 토큰은 어드민 API·화면에 원문으로 나가지 않는다(마스킹)")
+
         sent: list[str] = []
         done = threading.Event()
 
@@ -2668,22 +2692,39 @@ def engagement_checks(base: str) -> None:
             done.set()
             return {"ok": True}
 
-        os.environ["ADMIN_TELEGRAM_BOT_TOKEN"] = "verify-token"
-        os.environ["ADMIN_TELEGRAM_CHAT_ID"] = "-1001234567890"
-        with mock.patch.object(server, "_send_admin_telegram", _fake_send):
+        os.environ["ADMIN_ALERT_TELEGRAM_BOT_TOKEN"] = "verify-token"
+        os.environ["ADMIN_ALERT_TELEGRAM_CHAT_ID"] = "-1001234567890"
+        with mock.patch.object(server, "admin_alert_saved_settings", no_saved), \
+                mock.patch.object(server, "_send_admin_telegram", _fake_send):
+            prefix = dict(bot_token="verify-token", chat_id="-1001234567890")
+            cfg = server.admin_telegram_config()
             thread = server.notify_admin_signup(name="검증회원", phone="010-9876-1234",
-                                                email=None, assets=["BTC"], alert_summary="김프 +3.0% 이상")
+                                                email=None, assets=["BTC"], alert_summary="김프 +3.0% 이상",
+                                                marketing_agreed=True, kind="signup",
+                                                attribution={"utm_source": "threads"})
             fired = bool(thread) and done.wait(5)
+        check(cfg["source"] == "env" and cfg["token"] == prefix["bot_token"],
+              "연결: ADMIN_ALERT_TELEGRAM_* 환경변수로 동작")
         check(fired and len(sent) == 1 and "클레어덱스 신규 가입" in sent[0]
-              and "010-9876-1234" in sent[0] and "김프 +3.0% 이상" in sent[0],
-              "가입 알림: 데몬 스레드로 텔레그램 1통(성함·번호·관심자산·비상벨)", str(sent[:1])[:120])
+              and "010-9876-1234" in sent[0] and "김프 +3.0% 이상" in sent[0]
+              and "유입: threads" in sent[0],
+              "가입 알림: 데몬 스레드로 텔레그램 1통(번호·관심자산·비상벨·유입)", str(sent[:1])[:120])
         check("notify_admin_signup(" in __import__("inspect").getsource(server)
               and "notify_admin_signup(" in __import__("inspect").getsource(server.Handler.do_POST),
               "/api/signup 처리에서 가입 알림을 호출")
-        os.environ.pop("ADMIN_TELEGRAM_CHAT_ID", None)
-        check(server.admin_telegram_target() is None
-              and server.notify_admin_signup(phone="010-1111-2222") is None,
-              "ADMIN_TELEGRAM_CHAT_ID 가 없으면 공개 채널로도 보내지 않는다")
+
+        # 기존 이름(ADMIN_TELEGRAM_*)도 그대로 동작한다 — ADMIN_ALERT_* 가 없을 때의 fallback.
+        os.environ.pop("ADMIN_ALERT_TELEGRAM_BOT_TOKEN", None)
+        os.environ.pop("ADMIN_ALERT_TELEGRAM_CHAT_ID", None)
+        os.environ["ADMIN_TELEGRAM_BOT_TOKEN"] = "verify-token"
+        os.environ["ADMIN_TELEGRAM_CHAT_ID"] = "-1001234567890"
+        with mock.patch.object(server, "admin_alert_saved_settings", no_saved):
+            check(server.admin_telegram_target() == ("verify-token", "-1001234567890"),
+                  "기존 ADMIN_TELEGRAM_* 이름도 fallback 으로 동작")
+            os.environ.pop("ADMIN_TELEGRAM_CHAT_ID", None)
+            check(server.admin_telegram_target() is None
+                  and server.notify_admin_signup(phone="010-1111-2222") is None,
+                  "chat id 가 없으면 공개 채널로도 보내지 않는다")
     finally:
         for key, value in saved_env.items():
             if value is None:

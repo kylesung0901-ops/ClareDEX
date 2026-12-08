@@ -571,7 +571,8 @@ class CommunityHttpTest(unittest.TestCase):
         self.assertIn(f"social.js?v={ASSET_VERSION}",
                       (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8"))
         console = (config.PUBLIC_DIR / "admin" / "console.html").read_text(encoding="utf-8")
-        self.assertIn(f"app.js?v={ASSET_VERSION}", console)
+        # v78 — 관리자 콘솔 스크립트는 신규 가입 텔레그램 알림 칸이 붙어 따로 올렸다.
+        self.assertIn("app.js?v=20261209v78", console)
 
 
 # ---------------------------------------------------------------- 문구·구조
