@@ -33,9 +33,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261208v76">
-<script src="assets/track.js?v=20261208v76" defer></script>
-<script src="assets/push.js?v=20261208v76" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261208v77">
+<script src="assets/track.js?v=20261208v77" defer></script>
+<script src="assets/push.js?v=20261208v77" defer></script>
+<script src="assets/phone-format.js?v=20261208v77" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
 </head>
 <body class="sg-page">
@@ -155,17 +156,17 @@
                   <a class="btn btn-gold btn-sm" id="inappOpen" href="https://www.claredex.com/signup.html" data-cta="signup_inapp_open" target="_blank" rel="noopener">크롬·사파리로 열기</a>
                   <button class="btn btn-dark btn-sm" type="button" id="inappCopy">주소 복사</button>
                 </div>
-                <p class="inapp-fine" id="inappState">전자책은 아래 카드에서 바로 열 수 있습니다.</p>
+                <p class="inapp-fine" id="inappState">전자책 안내는 아래 카드에서 확인하세요.</p>
               </div>
 
               <div class="ebook-card" id="ebookCard">
-                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261208v76" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
+                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261208v77" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
                 <div>
                   <b>🎁 「실전 매매 바로 적용 매매법」 전자책 — 가입하면 바로</b>
-                  <span id="ebookState">가입이 끝났습니다. 준비된 전자책을 바로 열어 보세요.</span>
+                  <span id="ebookState">가입하신 번호로 담당자가 순차 발송해 드립니다</span>
                   <span class="ebook-fine">마케팅에 동의하시면 개정판이 나올 때 가장 먼저 알려 드립니다.</span>
                 </div>
-                <button class="btn btn-dark btn-sm" type="button" id="ebookDownload">전자책 열기</button>
+                <button class="btn btn-dark btn-sm" type="button" id="ebookDownload">전자책 받기 요청</button>
               </div>
 
               <div class="reserved-card">
@@ -429,7 +430,7 @@
   <section class="sg-section sg-ebook" id="ebook">
     <div class="sg-wrap sg-ebook-inner">
       <div class="sg-ebook-art">
-        <img src="assets/ebook-cover.png?v=20261208v76" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
+        <img src="assets/ebook-cover.png?v=20261208v77" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
       </div>
       <div class="sg-ebook-copy">
         <p class="sg-eyebrow">FREE E-BOOK · 회원 전용</p>
@@ -2048,11 +2049,16 @@
   const ebookCtaEl = $("#ebookCta");
   if (ebookCtaEl) ebookCtaEl.addEventListener("click", () => goToPhoneOrEbook("signup_ebook_to_phone"));
 
-  /* 전자책 — 실제 PDF 가 public/ebook.pdf 에 올라오면 그대로 열리고, 아직 없으면 안내만 한다(404 화면을 보여 주지 않는다). */
+  /* 전자책 — 실제 PDF 가 public/ebook.pdf 에 있으면 바로 열고, 없으면 '받기 요청' 한 번으로
+     운영자가 가입 번호로 순차 발송한다(v77). 없는 파일을 '열기'로 약속하지 않는다. */
   const EBOOK_SRC = "/ebook.pdf";
   const ebookBtnEl = $("#ebookDownload");
-  /* v75 — 가입 완료 전에 파일 등록 여부를 먼저 확인해, 없는 파일을 '열기'로 약속하지 않는다. */
-  let ebookPending = false;
+  let ebookPending = false;      /* true = 파일 없음 → 받기 요청 모드 */
+  let ebookRequested = false;    /* 이 화면에서 이미 요청을 접수했다 */
+  const EBOOK_LABEL_OPEN = "전자책 열기";
+  const EBOOK_LABEL_REQUEST = "전자책 받기 요청";
+  const EBOOK_STATE_SENT = "가입하신 번호로 담당자가 순차 발송해 드립니다";
+
   async function refreshEbookState() {
     const state = $("#ebookState");
     if (!state || !ebookBtnEl) return;
@@ -2066,17 +2072,68 @@
       return;
     }
     if (ebookPending) {
-      state.textContent = "전자책 파일 등록 대기 중 · 등록 즉시 가입하신 번호로 안내드립니다";
-      ebookBtnEl.textContent = "등록 대기 중";
+      if (ebookRequested) return;
+      state.textContent = EBOOK_STATE_SENT;
+      ebookBtnEl.textContent = EBOOK_LABEL_REQUEST;
+      ebookBtnEl.disabled = false;
       ebookBtnEl.dataset.pending = "1";
     } else {
       state.textContent = "가입이 끝났습니다. 준비된 전자책을 바로 열어 보세요.";
-      ebookBtnEl.textContent = "전자책 열기";
+      ebookBtnEl.textContent = EBOOK_LABEL_OPEN;
+      ebookBtnEl.disabled = false;
       delete ebookBtnEl.dataset.pending;
     }
   }
+
+  /* 받기 요청 — 가입하며 이미 받은 번호·이름·유입 출처를 그대로 보낸다(다시 적지 않는다). */
+  async function requestEbook() {
+    const state = $("#ebookState");
+    const phoneInput = $("#phone");
+    const phoneDigits = flow.phone || digits(phoneInput ? phoneInput.value : "");
+    if (!phoneDigits) {
+      if (state) state.textContent = "가입하신 번호를 확인하지 못했습니다. 새로고침한 뒤 다시 눌러 주세요.";
+      return;
+    }
+    ebookBtnEl.disabled = true;
+    ebookBtnEl.textContent = "보내는 중…";
+    try {
+      const attr = acquisition();
+      const who = nameValue();
+      const res = await fetch("/api/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "ebook_request",
+          phone: phoneDigits,
+          interest: "전자책 · 실전 매매 바로 적용 매매법",
+          note: ("「실전 매매 바로 적용 매매법」 전자책 발송 요청" + (who ? " · " + who : "")).slice(0, 300),
+          cta_id: "signup_ebook_request",
+          utm_source: (attr && attr.utm_source) || ""
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "요청을 보내지 못했습니다.");
+      ebookRequested = true;
+      if (state) {
+        state.textContent = data.duplicate
+          ? "이미 접수된 요청입니다 · 가입하신 번호로 순차 발송해 드립니다"
+          : "접수 완료 · 가입하신 번호로 순차 발송해 드립니다";
+      }
+      ebookBtnEl.textContent = "접수 완료";
+      ebookBtnEl.disabled = true;
+      trackCta("cta_click", "signup_ebook_request");
+      cdxPixel("Lead", { content_name: "전자책 발송 요청", content_category: "ebook" });
+      cdxPixelCustom("EbookRequested", { content_name: "전자책 발송 요청" });
+    } catch (err) {
+      if (state) state.textContent = err.message || "요청을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.";
+      ebookBtnEl.disabled = false;
+      ebookBtnEl.textContent = EBOOK_LABEL_REQUEST;
+    }
+  }
+
   if (ebookBtnEl) refreshEbookState();
   if (ebookBtnEl) ebookBtnEl.addEventListener("click", async () => {
+    if (ebookPending) { await requestEbook(); return; }
     const state = $("#ebookState");
     trackCta("cta_click", "signup_ebook_download");
     ebookBtnEl.disabled = true;
@@ -2089,10 +2146,11 @@
       if (state) state.textContent = "전자책을 새 창에서 열었습니다. 휴대폰에서는 PDF 뷰어로 바로 열립니다.";
     } catch (e) {
       ebookPending = true;
-      if (state) state.textContent = "전자책 파일 등록 대기 중 · 등록 즉시 가입하신 번호로 안내드립니다. 급하시면 아래 고객지원으로 문의해 주세요.";
+      if (state) state.textContent = EBOOK_STATE_SENT + ". 급하시면 아래 고객지원으로 문의해 주세요.";
     } finally {
       ebookBtnEl.disabled = false;
-      ebookBtnEl.textContent = ebookPending ? "등록 대기 중" : "전자책 열기";
+      ebookBtnEl.textContent = ebookPending ? EBOOK_LABEL_REQUEST : EBOOK_LABEL_OPEN;
+      if (ebookPending) ebookBtnEl.dataset.pending = "1";
     }
   });
 

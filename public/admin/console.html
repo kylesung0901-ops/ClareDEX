@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css?v=20261208v76">
+<link rel="stylesheet" href="admin.css?v=20261208v77">
 </head>
 <body>
 
@@ -561,23 +561,27 @@
         <div class="page-head">
           <div>
             <h2>문의 · Pro 리드</h2>
-            <p>가입 전에 남긴 신호입니다. Pro 대기 신청(번호)과 1:1 문의(텔레그램·이메일)를 채널·유입·보고 있던 글로 함께 봅니다.</p>
+            <p>가입 전에 남긴 신호입니다. 전자책 요청(번호)·Pro 대기 신청(번호)·1:1 문의(텔레그램·이메일)를 채널·유입·보고 있던 글로 함께 봅니다.</p>
           </div>
           <div class="page-actions">
             <span class="badge navy" id="leadTotal">—</span>
             <span class="badge warn" id="leadWaiting">대기 —</span>
+            <button class="btn btn-sm" type="button" id="leadPushEnable">이 기기에서 문의 푸시 알림 켜기</button>
+            <span class="result" id="leadPushState">—</span>
           </div>
         </div>
 
         <div class="toolbar">
           <select class="select" id="leadKind" aria-label="채널 필터">
             <option value="">채널 전체</option>
+            <option value="ebook_request">전자책 요청</option>
             <option value="pro_waitlist">Pro 대기 신청</option>
             <option value="inquiry">1:1 문의</option>
           </select>
           <select class="select" id="leadStatus" aria-label="상태 필터">
             <option value="">상태 전체</option>
             <option value="waiting">대기</option>
+            <option value="sent">발송완료</option>
             <option value="replied">답변함</option>
             <option value="done">완료</option>
           </select>
@@ -595,7 +599,7 @@
             </table>
           </div>
         </div>
-        <p class="hint">상태를 바꾸거나 메모를 적고 <b>저장</b>을 누르면 바로 반영됩니다. 번호는 Pro 대기 신청에만 필수이고, 문의는 텔레그램·이메일만 남길 수 있습니다.</p>
+        <p class="hint">상태를 바꾸거나 메모를 적고 <b>저장</b>을 누르면 바로 반영됩니다. 전자책 요청은 <b>대기 → 발송완료</b>로 바꿔 두면 접수 목록에서 한눈에 남은 건만 보입니다. 번호는 전자책 요청·Pro 대기 신청에 필수이고, 문의는 텔레그램·이메일만 남길 수 있습니다.</p>
       </section>
 
       <!-- ------------------------------------------------------------ 카피 · 오늘의 한 장 -->
@@ -1005,6 +1009,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=20261208v76"></script>
+<script src="app.js?v=20261208v77"></script>
 </body>
 </html>

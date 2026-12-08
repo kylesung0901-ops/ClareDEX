@@ -423,6 +423,23 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 CREATE INDEX IF NOT EXISTS idx_push_active  ON push_subscriptions(active);
 CREATE INDEX IF NOT EXISTS idx_push_phone   ON push_subscriptions(user_phone);
 
+-- 운영자(대표) 기기 푸시 구독 (v77).
+-- 새 문의·전자책 발송 요청이 접수되면 등록된 운영자 기기로 바로 알림을 보낸다.
+-- 회원 구독(push_subscriptions)과 분리한다 — 회원 알림 대상·발송 규칙과 섞이지 않게.
+CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    endpoint     TEXT NOT NULL UNIQUE,
+    p256dh       TEXT NOT NULL,
+    auth         TEXT NOT NULL,
+    label        TEXT,
+    user_agent   TEXT,
+    active       INTEGER NOT NULL DEFAULT 1,
+    created_at   TEXT NOT NULL,
+    last_sent_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_push_active ON admin_push_subscriptions(active);
+
 -- 리드 · 문의 (PR #36).
 -- 가입 전에 남기는 신호를 사실대로 모은다: Pro 대기 신청(pro_waitlist) · 1:1 문의(inquiry).
 -- 전화번호는 필수가 아니다(텔레그램·이메일 문의는 contact 만 남긴다). 상태는 운영자가 손으로 바꾼다.
@@ -4677,16 +4694,106 @@ def count_push_subscriptions(conn: sqlite3.Connection, active_only: bool = False
     return int(conn.execute(sql).fetchone()[0])
 
 
+# ------------------------------------------------------------ 운영자 기기 푸시 구독 (v77)
+PUSH_ENDPOINT_MAX = 1000
+
+
+def _admin_push_row(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    item = dict(row)
+    item["active"] = bool(int(item.get("active") or 0))
+    return item
+
+
+def save_admin_push_subscription(
+    conn: sqlite3.Connection,
+    endpoint: str,
+    p256dh: str,
+    auth: str,
+    label: str | None = None,
+    user_agent: str | None = None,
+    when: str | None = None,
+) -> dict[str, Any]:
+    """운영자 기기 구독 저장 — 같은 endpoint 는 키만 갱신하고 다시 활성화한다."""
+    endpoint = str(endpoint or "").strip()
+    p256dh = str(p256dh or "").strip()
+    auth = str(auth or "").strip()
+    if not endpoint or not p256dh or not auth:
+        raise ValueError("구독 정보(endpoint·p256dh·auth)가 필요합니다.")
+    if len(endpoint) > PUSH_ENDPOINT_MAX:
+        raise ValueError("구독 주소가 너무 깁니다.")
+    conn.execute(
+        """INSERT INTO admin_push_subscriptions
+               (endpoint, p256dh, auth, label, user_agent, active, created_at)
+           VALUES (?, ?, ?, ?, ?, 1, ?)
+           ON CONFLICT(endpoint) DO UPDATE SET
+               p256dh     = excluded.p256dh,
+               auth       = excluded.auth,
+               label      = COALESCE(excluded.label, admin_push_subscriptions.label),
+               user_agent = COALESCE(excluded.user_agent, admin_push_subscriptions.user_agent),
+               active     = 1""",
+        (endpoint, p256dh, auth,
+         (str(label or "").strip()[:60] or None),
+         (str(user_agent or "").strip()[:200] or None),
+         when or config.iso_kst()),
+    )
+    conn.commit()
+    saved = get_admin_push_subscription(conn, endpoint)
+    if saved is None:  # pragma: no cover — 방금 넣었으므로 정상적으로는 나오지 않는다
+        raise ValueError("구독을 저장하지 못했습니다.")
+    return saved
+
+
+def get_admin_push_subscription(conn: sqlite3.Connection,
+                                endpoint: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT * FROM admin_push_subscriptions WHERE endpoint = ?", (str(endpoint or "").strip(),)
+    ).fetchone()
+    return _admin_push_row(row)
+
+
+def list_admin_push_subscriptions(conn: sqlite3.Connection,
+                                  active_only: bool = True) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM admin_push_subscriptions"
+    if active_only:
+        sql += " WHERE active = 1"
+    sql += " ORDER BY id DESC"
+    return [_admin_push_row(r) for r in conn.execute(sql).fetchall() if r is not None]  # type: ignore[misc]
+
+
+def count_admin_push_subscriptions(conn: sqlite3.Connection, active_only: bool = True) -> int:
+    sql = "SELECT COUNT(*) FROM admin_push_subscriptions" + (" WHERE active = 1" if active_only else "")
+    return int(conn.execute(sql).fetchone()[0])
+
+
+def deactivate_admin_push_subscription(conn: sqlite3.Connection, endpoint: str) -> int:
+    cur = conn.execute(
+        "UPDATE admin_push_subscriptions SET active = 0 WHERE endpoint = ? AND active = 1",
+        (str(endpoint or "").strip(),),
+    )
+    conn.commit()
+    return int(cur.rowcount or 0)
+
+
+def mark_admin_push_sent(conn: sqlite3.Connection, endpoint: str, when: str | None = None) -> None:
+    conn.execute(
+        "UPDATE admin_push_subscriptions SET last_sent_at = ? WHERE endpoint = ?",
+        (when or config.iso_kst(), str(endpoint or "").strip()),
+    )
+    conn.commit()
+
+
 # ---------------------------------------------------------------------------
 # 리드 · 문의 (PR #36)
 # 가입하지 않은 사람이 남기는 신호를 버리지 않고 DB 에 남긴다.
 # - pro_waitlist: Pro 대기 신청 (번호를 남긴 사람만)
 # - inquiry: 1:1 문의 · 국내주식 종목 요청 등 (번호·텔레그램·이메일 중 하나)
 # ---------------------------------------------------------------------------
-LEAD_KINDS = ("pro_waitlist", "inquiry")
-LEAD_STATUSES = ("waiting", "replied", "done")
-LEAD_LABELS = {"pro_waitlist": "Pro 대기 신청", "inquiry": "1:1 문의"}
-LEAD_STATUS_LABELS = {"waiting": "대기", "replied": "답변함", "done": "완료"}
+LEAD_KINDS = ("pro_waitlist", "inquiry", "ebook_request")
+LEAD_STATUSES = ("waiting", "sent", "replied", "done")
+LEAD_LABELS = {"pro_waitlist": "Pro 대기 신청", "inquiry": "1:1 문의", "ebook_request": "전자책 요청"}
+LEAD_STATUS_LABELS = {"waiting": "대기", "sent": "발송완료", "replied": "답변함", "done": "완료"}
 LEAD_PHONE_MAX = 20
 LEAD_TEXT_MAX = 120
 LEAD_NOTE_MAX = 300
@@ -4747,6 +4854,21 @@ def add_lead(
     conn.commit()
     row = conn.execute("SELECT * FROM leads WHERE id = ?", (cur.lastrowid,)).fetchone()
     return _lead_row(row) or {}
+
+
+def find_waiting_lead(conn: sqlite3.Connection, *, kind: str, phone: str | None) -> dict[str, Any] | None:
+    """같은 번호의 '대기' 리드 1건 — 전자책 요청을 여러 번 눌러도 새 행을 쌓지 않는다.
+
+    운영자가 '발송완료'로 바꾸면 대기 행이 사라지므로, 그 뒤의 새 요청은 새 리드로 접수된다.
+    """
+    if not phone:
+        return None
+    row = conn.execute(
+        "SELECT * FROM leads WHERE kind = ? AND phone = ? AND status = 'waiting'"
+        " ORDER BY id DESC LIMIT 1",
+        (str(kind or "").strip(), str(phone or "").strip()),
+    ).fetchone()
+    return _lead_row(row)
 
 
 def get_lead(conn: sqlite3.Connection, lead_id: int) -> dict[str, Any] | None:

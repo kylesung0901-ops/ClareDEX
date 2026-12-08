@@ -102,8 +102,8 @@ class StoryLandingMarkupTest(unittest.TestCase):
         self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
 
     def test_assets_bumped_to_v72(self) -> None:
-        self.assertIn("style.css?v=20261208v76", self.html)
-        self.assertIn("track.js?v=20261208v76", self.html)
+        self.assertIn("style.css?v=20261208v77", self.html)
+        self.assertIn("track.js?v=20261208v77", self.html)
         self.assertNotIn("20261207v71", self.html)
         self.assertNotIn("20261207v70", self.html)
 
@@ -132,7 +132,7 @@ class EbookLeadMagnetTest(unittest.TestCase):
         self.assertGreater(cover.stat().st_size, 50_000, "표지 이미지가 너무 작습니다(저해상도 의심)")
         head = cover.read_bytes()[:8]
         self.assertEqual(head, b"\x89PNG\r\n\x1a\n")
-        self.assertIn('ebook-cover.png?v=20261208v76', self.html)
+        self.assertIn('ebook-cover.png?v=20261208v77', self.html)
 
     def test_ebook_story_section(self) -> None:
         self.assertIn('id="ebook"', self.html)
@@ -146,7 +146,7 @@ class EbookLeadMagnetTest(unittest.TestCase):
     def test_ebook_delivery_on_step_two(self) -> None:
         self.assertIn('id="ebookCard"', self.html)
         self.assertIn('id="ebookDownload"', self.html)
-        self.assertIn("전자책 파일 등록 대기 중", self.html)
+        self.assertIn("가입하신 번호로 담당자가 순차 발송해 드립니다", self.html)
         self.assertIn('fetch(EBOOK_SRC, { method: "HEAD", cache: "no-store" })', self.html)
         self.assertIn('fetch("/api/ebook", { cache: "no-store" })', self.html)
         # 2단계(가입 완료) 화면 안에 있어야 한다
