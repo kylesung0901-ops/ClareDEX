@@ -3,31 +3,56 @@
 
 # 비밀값 — 절대 커밋하지 않습니다
 .env
+.env.*
+# 예시 파일은 이름만 담고 있어 커밋한다(값은 비어 있다)
+!.env.example
+
+# 키·인증서·서비스 계정 JSON
+*.key
+*.pem
+*.p12
+*.pfx
+service-account*.json
+*serviceAccount*.json
+*service_account*.json
+credentials*.json
+client_secret*.json
+
+# 쿠키·세션·브라우저 저장소 상태
+cookies*.txt
+*cookie*.json
+naver_state.json
+*storage_state*.json
+auth_state*.json
+
+# 업로드·임시 폴더와 로그
+/uploads/
+/tmp/
+*.log
+logs/
+
+# DB 파일
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 
 # 수집 원본 DB · 캐시 · 검증 리포트 (공개 저장소에 올리지 않음)
 /data/
 
+# 백업
+backups/
+
 # 파이썬
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.venv/
+venv/
 
 # OS
 .DS_Store
-
-.env
-.env.*
-backups/
-data/*.db
-__pycache__/
-*.pyc
-
-.env
-.env.*
-backups/
-data/*.db
-__pycache__/
-*.pyc
-data/
 
 # GIPHY 밈 클립은 런타임 캐시 — 서버가 처음 렌더할 때 자동으로 받는다 (용량·3자 저작권)
 /assets/memes/giphy_cache/

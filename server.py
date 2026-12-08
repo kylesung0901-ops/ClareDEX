@@ -522,8 +522,14 @@ def audit(action: str, detail: str = "", ip: str = "") -> None:
 
 
 def _csv_cell(value: object) -> str:
-    """CSV 한 칸 — 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다(RFC 4180)."""
+    """CSV 한 칸 — 쉼표·따옴표·줄바꿈은 RFC 4180 로 감싸고, 수식 인젝션은 무력화한다.
+
+    회원이 이름을 `=HYPERLINK(...)` 로 저장하면 운영자가 Excel 에서 열 때 실행된다.
+    `= + - @` 와 탭·캐리지리턴으로 시작하는 값 앞에 작은따옴표를 붙여 글자로 만든다.
+    """
     text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        text = "'" + text
     if any(ch in text for ch in (",", '"', "\n", "\r")):
         return '"' + text.replace('"', '""') + '"'
     return text
@@ -3435,6 +3441,53 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "ClareDEXv2/0.1"
     protocol_version = "HTTP/1.1"
 
+    # 서버 배변에서 파이썬 버전을 밀어낸다(운영 스택 노출 최소화).
+    sys_version = ""
+
+    # 응답 헤더 기본값 — 모든 응답(JSON·HTML·정적 파일·리다이렉트)에 붙는다.
+    #   CSP 는 인라인 스크립트가 많은 화면을 깨지 않도록 우선 Report-Only 로 관측만 한다.
+    CSP_REPORT_ONLY = (
+        "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
+        "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https:; media-src 'self'; font-src 'self' data:; "
+        "connect-src 'self'; form-action 'self'"
+    )
+
+    def version_string(self) -> str:
+        return self.server_version
+
+    def _security_headers(self) -> list[tuple[str, str]]:
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        headers = [
+            ("X-Content-Type-Options", "nosniff"),
+            ("X-Frame-Options", "DENY"),
+            ("Referrer-Policy", "strict-origin-when-cross-origin"),
+            ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), "
+                                   "usb=(), interest-cohort=()"),
+            ("Content-Security-Policy-Report-Only", self.CSP_REPORT_ONLY),
+        ]
+        if proto == "https":
+            headers.append(("Strict-Transport-Security", "max-age=31536000; includeSubDomains"))
+        return headers
+
+    def send_header(self, keyword, value) -> None:  # noqa: A003 — 표준 라이브러리 시그니처
+        names = getattr(self, "_sent_header_names", None)
+        if names is None:
+            names = self._sent_header_names = set()
+        key = str(keyword).lower()
+        # Set-Cookie 는 여러 개를 보내는 것이 정상이다(관리자·회원·투표자 쿠키).
+        if key in names and key != "set-cookie":
+            return
+        names.add(key)
+        super().send_header(keyword, value)
+
+    def send_response(self, code, message=None) -> None:  # noqa: A003
+        # 요청 단위로 헤더 중복 추적을 새로 시작하고, 공통 보안 헤더를 먼저 넣는다.
+        self._sent_header_names = set()
+        super().send_response(code, message)
+        for name, value in self._security_headers():
+            self.send_header(name, value)
+
     # ------------------------------------------------------------ helpers
     # 응답 압축 (P0 성능): Accept-Encoding: gzip 이면 HTML·JSON·CSS·JS·XML 을 압축해 보낸다.
     # 이미 압축된 자산(이미지·영상)은 건드리지 않고, Range 스트리밍(_send_media)도 그대로 둔다.
@@ -4201,7 +4254,10 @@ class Handler(BaseHTTPRequestHandler):
         text = fmt % args
         text = re.sub(r"/api/position/(?:card/)?[A-Za-z0-9_-]{16,64}",
                       "/api/position/[token]", text)
+        # 개인정보·비밀값 마스킹 — token(캘린더 구독)·phone·q(검색어)·email·code.
         text = re.sub(r"([?&])(diag|next)=[^&\s\"]*", r"\1\2=[redacted]", text)
+        text = re.sub(r"([?&])(token|phone|q|email|code|signature|sig|key)=[^&\s\"]*",
+                      r"\1\2=[redacted]", text)
         print(f"[web] {self.address_string()} {text}")
 
     def _read_json_body(self, max_bytes: int = 200_000) -> dict | None:
