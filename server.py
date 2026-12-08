@@ -248,6 +248,71 @@ ENGAGEMENT_RATE_MESSAGE = "잠시 후 다시 시도해 주세요."
 _engagement_rate_lock = threading.Lock()
 _engagement_rate_hits: dict[str, dict[str, list[float]]] = {}  # 종류 → ip → 요청 시각
 
+# ---------------------------------------------------------------- OTP 발송 상한
+# SMS OTP 는 건당 요금이 나간다. 번호를 바꿔 가며 호출하면 대상별 제한(30초·10분 6회)만으로는
+#   솔라피 요금이 그대로 청구된다 → IP·전역(10분)·일일 상한을 둔다(2026-12-08 보안 수정).
+try:
+    OTP_SEND_IP_MAX = max(1, int(os.environ.get("CLAREDEX_OTP_IP_MAX") or 20))
+except ValueError:
+    OTP_SEND_IP_MAX = 20
+try:
+    OTP_SEND_GLOBAL_MAX = max(1, int(os.environ.get("CLAREDEX_OTP_GLOBAL_MAX") or 100))
+except ValueError:
+    OTP_SEND_GLOBAL_MAX = 100
+try:
+    OTP_SEND_DAILY_MAX = max(1, int(os.environ.get("CLAREDEX_OTP_DAILY_MAX") or 500))
+except ValueError:
+    OTP_SEND_DAILY_MAX = 500
+OTP_SEND_IP_WINDOW = 600.0
+_otp_send_lock = threading.Lock()
+_otp_send_by_ip: dict[str, list[float]] = {}
+_otp_send_global: list[float] = []
+_otp_send_day: dict[str, object] = {"date": "", "count": 0}
+
+
+def otp_send_status(ip: str) -> tuple[bool, int]:
+    """(한도 초과 여부, 남은 대기 초) — 아직 기록하지 않는다."""
+    now = time.time()
+    today = config.iso_kst()[:10]
+    with _otp_send_lock:
+        hits = [t for t in _otp_send_by_ip.get(ip, []) if now - t < OTP_SEND_IP_WINDOW]
+        if hits:
+            _otp_send_by_ip[ip] = hits
+        else:
+            _otp_send_by_ip.pop(ip, None)
+        if len(hits) >= OTP_SEND_IP_MAX:
+            return True, max(1, int(OTP_SEND_IP_WINDOW - (now - hits[0])))
+        recent = [t for t in _otp_send_global if now - t < OTP_SEND_IP_WINDOW]
+        _otp_send_global[:] = recent
+        if len(recent) >= OTP_SEND_GLOBAL_MAX:
+            return True, max(1, int(OTP_SEND_IP_WINDOW - (now - recent[0])))
+        if _otp_send_day.get("date") != today:
+            _otp_send_day.clear()
+            _otp_send_day.update({"date": today, "count": 0})
+        if int(_otp_send_day.get("count") or 0) >= OTP_SEND_DAILY_MAX:
+            return True, 3600
+    return False, 0
+
+
+def otp_send_record(ip: str) -> None:
+    now = time.time()
+    today = config.iso_kst()[:10]
+    with _otp_send_lock:
+        _otp_send_by_ip.setdefault(ip, []).append(now)
+        _otp_send_global.append(now)
+        if _otp_send_day.get("date") != today:
+            _otp_send_day.clear()
+            _otp_send_day.update({"date": today, "count": 0})
+        _otp_send_day["count"] = int(_otp_send_day.get("count") or 0) + 1
+
+
+def reset_otp_send_limits() -> None:
+    """검증·테스트에서 카운터를 비운다."""
+    with _otp_send_lock:
+        _otp_send_by_ip.clear()
+        _otp_send_global.clear()
+        _otp_send_day.clear()
+
 
 def engagement_rate_status(kind: str, ip: str) -> tuple[bool, int]:
     """(제한 초과 여부, 남은 대기 초). 아직 요청을 기록하지 않는다."""
@@ -1204,11 +1269,45 @@ DISCUSSION_PRESETS: tuple[str, ...] = (
 )
 # 닉네임을 바꾸지 않은 회원에게는 '투자자·0000' 형태의 고정 익명 이름을 보여 준다.
 
+# 1인 1표 식별 쿠키 — 서버가 발급·서명한다. 본문/쿼리의 token 은 더 이상 신원이 아니다.
+VOTER_COOKIE = "claredex_voter"
+VOTER_COOKIE_TTL = 365 * 24 * 3600
+
+
+def make_voter_token(value: str | None = None) -> str:
+    """서명된 투표자 쿠키 — 클라이언트가 값을 바꿀 수 없다."""
+    raw = (value or "").strip() or secrets.token_hex(16)
+    sig = hmac.new(session_secret(), f"voter.{raw}".encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    return f"v1.{raw}.{sig}"
+
+
+def read_voter_token(token: str | None) -> str | None:
+    """쿠키 값 → 서명이 맞는 내부 값. 아니면 None."""
+    parts = str(token or "").strip().split(".")
+    if len(parts) != 3 or parts[0] != "v1" or not parts[1]:
+        return None
+    expected = hmac.new(session_secret(), f"voter.{parts[1]}".encode("utf-8"),
+                        hashlib.sha256).hexdigest()[:32]
+    if not hmac.compare_digest(expected, parts[2]):
+        return None
+    return parts[1]
+
+
+def anonymous_voter_seed(ip: str, user_agent: str | None = None) -> str:
+    """쿠키가 없을 때 쓰는 고정 신원(IP + UA + KST 날짜). 쿠키를 지워도 표가 늘지 않는다."""
+    raw = f"{ip}|ua:{(user_agent or '')[:120]}|{config.iso_kst()[:10]}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
 def voter_key_for(ip: str, token: str | None, user_agent: str | None = None) -> str:
-    """1인 1표 식별자 — 브라우저 토큰 + IP(토큰이 없으면 IP + 기기). 원문은 저장하지 않는다."""
-    token = str(token or "").strip()[:64]
-    raw = f"{ip}|{token}" if token else f"{ip}|ua:{(user_agent or '')[:120]}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
+    """1인 1표 식별자 — 서버 발급 쿠키(서명 검증) 기준. 원문은 저장하지 않는다.
+
+    쿠키가 없거나 서명이 틀리면 (IP + UA + KST 날짜) 로 고정한다. 예전처럼 요청 본문
+    token 을 매번 바꿔 새 표를 만드는 것이 불가능하고, 쿠키를 지우고 다시 받아도
+    같은 날·같은 기기에서는 같은 신원이 된다(2026-12-08 보안 수정).
+    """
+    internal = read_voter_token(token) or anonymous_voter_seed(ip, user_agent)
+    return hashlib.sha256(f"voter:{internal}".encode("utf-8")).hexdigest()[:40]
 
 
 def _decorate_community_items(conn, items: list[dict]) -> list[dict]:
@@ -3991,6 +4090,26 @@ class Handler(BaseHTTPRequestHandler):
                 return value
         return None
 
+    def _voter_cookie(self, token: str | None) -> str:
+        """1인 1표 식별 쿠키 — 서버가 서명해 발급한다(HttpOnly)."""
+        parts = [f"{VOTER_COOKIE}={token}", "Path=/", "HttpOnly", "SameSite=Lax",
+                 f"Max-Age={VOTER_COOKIE_TTL}"]
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        if proto == "https":
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _voter_identity(self) -> tuple[str, str | None]:
+        """(투표자 키, 새로 발급할 쿠키 또는 None). 본문 token 은 쓰지 않는다."""
+        current = self._cookie_value(VOTER_COOKIE)
+        if read_voter_token(current):
+            return voter_key_for(self._client_ip(), current, self.headers.get("User-Agent")), None
+        # 쿠키가 없으면 (IP+UA+날짜) 고정값을 서명해 발급한다 — 쿠키를 지워도 같은 신원.
+        seed = anonymous_voter_seed(self._client_ip(), self.headers.get("User-Agent"))
+        issued = make_voter_token(seed)
+        return (voter_key_for(self._client_ip(), issued, self.headers.get("User-Agent")),
+                self._voter_cookie(issued))
+
     def _member_user(self, conn):
         """쿠키(서명·30일)로 로그인한 회원을 찾는다. 없으면 None."""
         token = self._cookie_value(MEMBER_COOKIE)
@@ -4119,6 +4238,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "code": "invalid_purpose",
                                  "error": "인증번호는 가입(signup)과 비밀번호 재설정(reset)에만 보낼 수 있습니다."}, 400)
                 return
+        if route in ("/api/auth/send-email-otp", "/api/auth/send-sms-otp", "/api/auth/send-otp"):
+            # 문자·메일 발송은 요금이 나간다 — IP·전역·일일 상한을 먼저 본다.
+            limited, retry_after = otp_send_status(self._client_ip())
+            if limited:
+                self._send_json({"ok": False, "code": "rate_limited",
+                                 "error": "인증번호 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+                                 "retry_after": retry_after}, 429,
+                                headers={"Retry-After": str(retry_after)})
+                return
+            otp_send_record(self._client_ip())
         if route == "/api/auth/send-email-otp":
             result = authflow.issue(authflow.CHANNEL_EMAIL, email)
         elif route == "/api/auth/verify-email-otp":
@@ -4610,14 +4739,14 @@ class Handler(BaseHTTPRequestHandler):
         engagement_post_id = _post_id_from_route(route, "/engagement")
         if engagement_post_id is not None:
             # 상세 모달·글 페이지: 반응 집계 + 1초 관점 투표 + 댓글·대댓글 한 번에
-            voter = (qs.get("token") or [""])[0]
-            key = voter_key_for(self._client_ip(), voter)
+            key, voter_cookie = self._voter_identity()
             with db.session() as conn:
                 if not db.post_exists(conn, engagement_post_id):
                     self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
                     return
                 payload = _community_payload(conn, engagement_post_id, key)
-            self._send_json({"ok": True, **payload}, 200)
+            self._send_json({"ok": True, **payload}, 200,
+                            cookies=[voter_cookie] if voter_cookie else None)
             return
         past_cases_route = re.fullmatch(r"/api/posts/(\d{1,12})/past-cases", route)
         if past_cases_route:
@@ -5407,8 +5536,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "code": "invalid_choice",
                                  "error": "긍정 요인·신중·관망·단기 변동 중 하나를 골라 주세요."}, 400)
                 return
-            key = voter_key_for(self._client_ip(), body.get("token"),
-                                self.headers.get("User-Agent"))
+            key, voter_cookie = self._voter_identity()
             with db.session() as conn:
                 if not db.post_exists(conn, vote_post_id):
                     self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
@@ -5426,7 +5554,8 @@ class Handler(BaseHTTPRequestHandler):
                              "changed": result.get("previous") not in (None, choice),
                              "vote": {**vote, "question": question,
                                       "official": bool(str(post.get("discussion_question") or "").strip())}
-                             }, 201 if result.get("created") else 200)
+                             }, 201 if result.get("created") else 200,
+                            cookies=[voter_cookie] if voter_cookie else None)
             return
 
         # ---------------------------------------------------- 종목별 한줄 광장 (v74)
@@ -5488,12 +5617,11 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     self._send_json({"ok": False, "code": "invalid_comment", "error": str(exc)}, 400)
                     return
-                payload = _community_payload(
-                    conn, comment_post_id,
-                    voter_key_for(self._client_ip(), body.get("token"),
-                                  self.headers.get("User-Agent")))
+                voter_key, voter_cookie = self._voter_identity()
+                payload = _community_payload(conn, comment_post_id, voter_key)
             engagement_rate_record("comments", self._client_ip())
-            self._send_json({"ok": True, **payload}, 201)
+            self._send_json({"ok": True, **payload}, 201,
+                            cookies=[voter_cookie] if voter_cookie else None)
             return
 
         if route == "/api/admin/login":
