@@ -49,7 +49,8 @@
 
 ### 4. 서버·화면 연결
 `server.py` GET 라우트에 `/terms`·`/terms/`·`/terms.html`, `/privacy`·`/privacy/`·`/privacy.html` 추가(로그인 없이 200).
-가입 화면의 동의 모달 문의처에 `개인정보처리방침 전문 보기` 링크. 두 문서는 메인과 같은 헤더·푸터·
+가입 화면의 동의 모달 문의처에 `개인정보처리방침 전문 보기` 링크, 가입 버튼 아래 한 줄
+`가입하면 이용약관과 개인정보처리방침에 동의한 것으로 봅니다`(두 문서 링크). 두 문서는 메인과 같은 헤더·푸터·
 다크/라이트 톤을 쓰고, 법률 문서용 `legal-*` 스타일(목차·표·고지 박스)을 `style.css` 에 추가했다.
 
 ### 5. 에셋 버전
@@ -58,8 +59,8 @@
 ### 6. 검증
 | 항목 | 결과 |
 |---|---|
-| `python3 -m pytest tests -q` | **1074 passed**, 30 subtests (신규 `tests/test_v78_legal_footer.py` **26건**) |
-| `python3 verify.py` | **895/895 통과** (v78 블록 **21건**: 약관·방침 라우트·사업자 푸터·옛 주소 0건·문서 문구) |
+| `python3 -m pytest tests -q` | **1075 passed**, 30 subtests (신규 `tests/test_v78_legal_footer.py` **27건**) |
+| `python3 verify.py` | **896/896 통과** (v78 블록 **22건**: 약관·방침 라우트·사업자 푸터·동의 고지·옛 주소 0건·문서 문구) |
 | `python3 -m pytest tests/security -q` | **35 passed** |
 
 ---

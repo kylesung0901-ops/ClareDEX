@@ -956,6 +956,9 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
 .field .err.ok { color: #2f6b4a; }
 .field input[readonly] { background: var(--paper-2); color: var(--muted); }
 .auth-fine { font-size: 11px; color: var(--muted); line-height: 1.75; margin: 14px 0 0; }
+/* 가입 = 이용약관·개인정보처리방침 동의 (v78) — 버튼 바로 아래 한 줄 */
+.auth-legal { margin: 10px 0 0; }
+.auth-legal a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 .auth-aside-note {
   margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line);
   font-size: 11px; color: var(--faint); line-height: 1.7;
@@ -4334,6 +4337,8 @@ h1, h2, h3 { font-weight: 800; }
 .sg-form-dark .btn-view { background: transparent; border-color: rgba(255, 255, 255, .2); color: rgba(240, 243, 250, .7); }
 .sg-form-dark .btn-view:hover { border-color: rgba(242, 201, 76, .7); color: #f6d06a; }
 .sg-form-dark .auth-fine { color: rgba(233, 237, 246, .46); }
+.sg-form-dark .auth-legal { color: rgba(233, 237, 246, .58); }
+.sg-form-dark .auth-legal a { color: #f2d387; }
 .sg-form-dark .verified-pill { color: #93d8ae; }
 .sg-form-dark .otp-box { background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .12); color: rgba(240, 243, 250, .8); }
 .sg-form-dark .otp-box b { color: #f2d387; }

@@ -146,6 +146,17 @@ class BusinessFooterTest(unittest.TestCase):
         self.assertIn('href="/privacy.html"', signup)
         self.assertNotIn("AdminContact", signup)
 
+    def test_signup_states_terms_agreement(self) -> None:
+        """가입 버튼 아래 한 줄 — 가입하면 약관·방침에 동의한 것으로 본다(약관규제법 제3조 고지)."""
+        signup = _static("signup.html")
+        start = signup.find("가입하면")
+        self.assertGreater(start, 0, "가입 화면에 약관 동의 고지가 없습니다")
+        line = signup[start:signup.find("</p>", start)]
+        self.assertIn("이용약관", line)
+        self.assertIn("개인정보처리방침", line)
+        self.assertIn('href="/terms.html"', line)
+        self.assertIn('href="/privacy.html"', line)
+
 
 # --------------------------------------------------------------------------- 3) 문서 내용
 class TermsContentTest(unittest.TestCase):
