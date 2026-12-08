@@ -6,8 +6,10 @@
   · 이메일은 SMTP 또는 Resend, 문자는 Solapi·Aligo·CoolSMS 를 .env 자격증명이 있을 때만 쓴다.
   · 문자(SMS)는 **본인인증 번호(OTP) 전용**이다. 속보·비상벨·일정·시세 같은 회원 알림은
     문자로 보내지 않는다(웹 푸시 push_service · 설정된 경우 텔레그램 사본만). send_sms 는 issue() 만 부른다.
-  · 자격증명이 없으면 "보냈다"고 말하지 않는다. delivery_mode="unconfigured" 와 함께
-    화면에서 확인할 수 있는 테스트용 인증번호(preview_code)를 돌려주고 그 사실을 문구로 알린다.
+  · 자격증명이 없으면 "보냈다"고 말하지 않는다. delivery_mode="unconfigured" 를 돌려주고,
+    개발·테스트 플래그(CLAREDEX_ALLOW_PREVIEW_CODE=1)가 있을 때만 화면용 인증번호
+    (preview_code)를 함께 준다. 운영에서 기본값은 꺼짐이다 — 이메일 미설정 상태로
+    아무 주소나 "인증됨"으로 만들 수 없게 하기 위해서다.
   · 이메일은 선택이다. 휴대폰 번호 1개만 인증해도 /api/signup 이 회원을 만들고,
     이메일을 함께 쓰는 기존 흐름(이메일+휴대폰 인증)도 그대로 동작한다.
 """
@@ -344,6 +346,12 @@ def sms_text(code: str) -> str:
     return f"[{config.BRAND}] 인증번호 [{code}] {OTP_TTL // 60}분 안에 입력해 주세요."
 
 
+def preview_codes_allowed() -> bool:
+    """발송 채널 미설정 시 preview_code 를 응답에 실어도 되는가(개발·테스트 전용)."""
+    return (os.environ.get("CLAREDEX_ALLOW_PREVIEW_CODE") or "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
 def issue(channel: str, target: str, email: str | None = None) -> dict:
     """인증번호 발급 + 발송. 실패해도 예외 대신 사유가 담긴 dict 를 돌려준다."""
     if channel not in CHANNELS:
@@ -407,7 +415,19 @@ def issue(channel: str, target: str, email: str | None = None) -> dict:
         "retry_after": OTP_RESEND_SECONDS,
     }
     if mode == "unconfigured":
-        # 실제로 보내지 못했다. 화면에서 확인할 수 있게 테스트용 코드를 함께 돌려준다.
+        # 실제로 보내지 못했다. 개발·테스트 플래그가 있을 때만 화면용 코드를 돌려준다.
+        if not preview_codes_allowed():
+            return {
+                "ok": False,
+                "code": "delivery_unconfigured",
+                "delivery_mode": mode,
+                "sent": False,
+                "channel": channel,
+                "target": masked_email(target) if channel == CHANNEL_EMAIL else masked_phone(target),
+                "error": ("인증번호 발송 수단이 설정되지 않았습니다. "
+                          + ("이메일" if channel == CHANNEL_EMAIL else "문자")
+                          + " 발송을 설정한 뒤 다시 시도해 주세요."),
+            }
         payload["preview_code"] = code
         payload["delivery_note"] = (
             "발송 채널이 설정되지 않아 실제 "
