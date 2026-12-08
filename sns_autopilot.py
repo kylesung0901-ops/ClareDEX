@@ -36,6 +36,7 @@ import config
 import ig_reels_publish
 import sns_breaking
 import sns_studio
+import telegram_global
 
 THREADS_GRAPH = "https://graph.threads.net/v1.0"
 TELEGRAM_API = "https://api.telegram.org"
@@ -376,10 +377,13 @@ def publish_threads(text: str, *, token: str | None = None, user_id: str | None 
 
 def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None = None,
                      opener: ig_reels_publish.Opener | None = None,
-                     photo_url: str | None = None) -> dict:
+                     photo_url: str | None = None, photo_path: str | None = None) -> dict:
     """텔레그램 채널 게시. 토큰·채널 ID 가 없으면 skipped.
 
     `photo_url`(공개 이미지 URL) 이 있으면 sendPhoto 로 사진+캡션을 한 번에 올린다.
+    한국어 발송이 성공하면 **같은 이미지 + 영어 번역 글**을 글로벌 채널에도 미러링한다
+    (`telegram_global.mirror`). 미러 결과는 `global` 키에 담기고, 그 실패는 이 함수의
+    `ok`·`status` 를 바꾸지 않는다 — 한국어 발송이 이미 나갔기 때문이다.
     """
     token = (token if token is not None else os.environ.get("TELEGRAM_BOT_TOKEN", "")).strip()
     chat_id = (chat_id if chat_id is not None else os.environ.get("TELEGRAM_CHANNEL_ID", "")).strip()
@@ -404,9 +408,23 @@ def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None
         return {"ok": False, "status": "error", "reason": "telegram_failed", "error": description,
                 "method": method}
     message = response.get("result") or {}
-    return {"ok": True, "status": "published", "message_id": message.get("message_id"),
-            "chat": (message.get("chat") or {}).get("username") or chat_id,
-            "photo": bool(photo_url), "method": method}
+    result = {"ok": True, "status": "published", "message_id": message.get("message_id"),
+              "chat": (message.get("chat") or {}).get("username") or chat_id,
+              "photo": bool(photo_url), "method": method}
+    # 해외용 글로벌 텔레그램(영어) 미러 — 설정이 없으면 스스로 skip 하고 아무 것도 하지 않는다.
+    result["global"] = _mirror_global(text, photo_url=photo_url, photo_path=photo_path)
+    return result
+
+
+def _mirror_global(text: str, *, photo_url: str | None = None,
+                   photo_path: str | None = None) -> dict:
+    """글로벌 미러 — 어떤 예외도 한국어 발송 결과로 퍼지지 않게 여기서 닫는다."""
+    try:
+        return telegram_global.mirror(text, photo_url=photo_url, photo_path=photo_path)
+    except Exception as exc:  # noqa: BLE001 — 이미 나간 한국어 발송을 되돌리지 않는다
+        log(f"글로벌 미러 실패: {exc}")
+        return {"ok": False, "status": "skipped", "reason": "mirror_error",
+                "error": f"{type(exc).__name__}: {exc}"[:200]}
 
 
 # ----------------------------------------------------------------------- 잠금
@@ -453,7 +471,7 @@ class _FileLock:
 
 def _result_brief(result: dict) -> dict:
     keys = ("ok", "status", "reason", "error", "post_id", "message_id", "media_id",
-            "permalink", "creation_id", "missing", "video_url", "path", "attempts")
+            "permalink", "creation_id", "missing", "video_url", "path", "attempts", "global")
     brief = {k: result.get(k) for k in keys if result.get(k) not in (None, "", [], {})}
     return brief
 
@@ -689,7 +707,12 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
 
         if ready["telegram"]["ready"]:
             try:
-                kwargs = {"photo_url": image_url} if image_url else {}
+                # 글로벌 미러가 공개 URL 로 실패하면 같은 PNG 파일을 올릴 수 있게 경로도 넘긴다.
+                kwargs = {}
+                if image_url:
+                    kwargs["photo_url"] = image_url
+                if (visual.get("path") or "") and image_url:
+                    kwargs["photo_path"] = visual["path"]
                 results["telegram"] = publishers["telegram"](content["telegram"]["text"], **kwargs)
             except TypeError:
                 results["telegram"] = publishers["telegram"](content["telegram"]["text"])
@@ -763,6 +786,7 @@ def status(now: datetime | None = None, state_path: str | Path | None = None) ->
         "recent_meme_assets": (state.get("recent_meme_assets") or [])[-8:],
         "schedule": _schedule_status(),
         "channels": ready,
+        "global_mirror": telegram_global.status(),
         "instagram": ig_reels_publish.check_setup(),
         "reels_dir": str(config.REELS_MEDIA_DIR),
         "public_base_url": config.PUBLIC_BASE_URL,
@@ -789,6 +813,13 @@ def _print_status(info: dict) -> None:
         state = (info.get("channels") or {}).get(channel) or {}
         print(f"  {label:<4} " + ("준비됨" if state.get("ready")
                                   else "미설정: " + ", ".join(state.get("missing") or [])))
+    mirror = info.get("global_mirror") or {}
+    if mirror.get("configured"):
+        topic = f" · 토픽 {mirror['thread_id']}" if mirror.get("thread_id") else ""
+        translator = mirror.get("translator") or "번역기 없음"
+        print(f"  글로벌  활성 {mirror.get('chat_id')}{topic} · {translator}")
+    else:
+        print("  글로벌  미설정 (TELEGRAM_GLOBAL_BOT_TOKEN 없음)")
     if info.get("posted_keys"):
         print("최근 사건 키: " + ", ".join(info["posted_keys"][-4:]))
 

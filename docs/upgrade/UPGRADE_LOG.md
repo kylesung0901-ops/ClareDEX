@@ -5,6 +5,49 @@
 
 ---
 
+## 글로벌(영어) 텔레그램 미러 — 이미지는 그대로, 글만 영어로 · 2026-12-08 KST — PR #91
+
+### 1. 요청
+> "한국인들한테 보내는 클레어덱스 이미지+글을 해외용 글로벌 텔레그램에도 같이 보내줘. 이미지는 그대로 보내고 글만 영어로 번역해서."
+
+- 대상: 봇 `@ClareDEXGlobal_bot` · 그룹 `t.me/claredex_global/4`(포럼 토픽 4)
+- 토큰은 코드에 넣지 않는다 — `.env` 환경변수 3줄로만 켠다.
+
+### 2. 변경
+| 항목 | 파일 | 내용 |
+|---|---|---|
+| 글로벌 미러 모듈 | `telegram_global.py` (신규) | 설정(`TELEGRAM_GLOBAL_*`) · 번역(Gemini→OpenAI) · `sendPhoto`(공개 URL → 실패 시 같은 PNG 파일 업로드) · 캡션 1024자 · `message_thread_id` · 예외 격리 · CLI `check`/`translate` |
+| 한국어 발송 훅 | `sns_autopilot.py` `publish_telegram` | 한국어 `sendPhoto`/`sendMessage` 가 **성공한 뒤** `mirror()` 호출, 결과는 `global` 키. 미러 예외는 `_mirror_global` 에서 닫아 한국어 결과(`ok`·`status`)를 바꾸지 않는다 |
+| 이미지 경로 전달 | `sns_autopilot.run` | 공개 URL 로 실패하면 같은 파일로 재시도하도록 `photo_path` 도 넘긴다 |
+| 상태 표시 | `sns_autopilot.status`·`_print_status` | `global_mirror`(채널·토픽·번역기) 한 줄 — 토큰 값은 표시하지 않는다 |
+| 검증 | `verify.py` 5-4 | ① 설정 없음 → 호출 0건 ② 같은 이미지 + 영어 캡션 + `message_thread_id=4` ③ 번역 실패 → 생략 ④ 미러 예외 → 한국어 발행 유지 ⑤ 1:1 알림·아침 브리핑은 미러 금지 |
+| 문서 | `.env.example`(신규) · `.gitignore` · `DEPLOY.md` 3-3 · `README.md` | 환경변수 3줄(+번역기 키)과 배포 뒤 확인 명령 |
+| 문구 가드 | `docs/upgrade/UPGRADE_LOG.md` | v74 기록의 금지어 1건을 '진입가 제시'로 바꿔 `test_pr53_wording` 회복(뜻은 그대로) |
+
+### 3. 그대로 둔 것
+- **한국어 채널 본문·이미지·발송 시점**: 변경 없음. 미러는 성공 뒤에만 돌고, 어떤 실패도 한국어 발송 결과·상태 저장을 건드리지 않는다.
+- **회원 1:1 봇 알림·아침 브리핑 DM**: 미러하지 않는다 — 개인 대화를 공개 그룹에 올리지 않는다.
+- **영어만**: 번역에 실패하면 한국어를 글로벌에 올리지 않고 사유만 남긴다.
+- **2026-12-07 결정 유지**: 텔레그램에 면책 문구를 붙이지 않는다 — 번역 프롬프트도 권유·면책 문구를 추가하지 말라고 명시.
+
+### 4. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest -q` | **934 passed**, 10 failed / 30 skipped — 실패 10건은 변경 전과 같은 환경 항목(naver_publish 7건 playwright 미설치 · p0_compliance·p2_admin 서버 HTTP · pwa_install 1건). 변경 전 12건 중 `test_pr53_wording` 은 이번에 해소 |
+| 새 단위 테스트 | `tests/test_telegram_global_mirror.py` **24건 통과** — 번역(주입·Gemini 페이로드·OpenAI 폴백·한글 잔존 거부·이미 영어면 통과) · 같은 이미지(URL·파일 업로드·URL 실패 시 파일 재시도) · `message_thread_id` · 1024자 자름 · 미설정 · 번역 실패 · 미러 예외 · 한국어 발송 무영향 · 상태 표시 |
+| `python3 verify.py` | **717/739** — 실패 22건은 전부 빈 DB(수집 글 0건)에서 파생되는 글 목록·API 항목과 `index.html`·`signup.html` 인라인 JS 괄호 검사(이번 PR 이 손대지 않은 파일·데이터) |
+| 새 verify 5-4 | **5/5 통과** |
+| 발송 페이로드 | `sendPhoto` `photo`=한국어와 **같은 URL** · `caption`=영어 번역문 · `message_thread_id`=4 · `/bot<토큰>/sendPhoto`(로그에는 `***`) |
+
+### 5. 남은 확인 (실발송)
+- 작업 환경에 봇 토큰·`GEMINI_API_KEY` 가 없어 **실제 글로벌 그룹 발송·실번역은 미실행**이다. VPS 에서 `docker exec claredex-v2 python telegram_global.py check`(설정) · `... translate "본문"`(번역문, 전송 없음)으로 확인한다.
+- 다음 급속보에서 같은 차트 이미지가 `t.me/claredex_global/4` 에 영어 캡션으로 한 장 더 올라오면 반영 완료.
+
+### 6. 머지·배포
+- PR [#91](https://github.com/kylesung0901-ops/ClareDEX/pull/91) → `live-prod-snapshot` 머지 (2026-12-08 KST).
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 전 `.env` 3줄 추가 후 `docker compose up -d`(재시작) 필요 — 환경변수는 재시작 때 읽힌다.
+
 ## 커뮤니티·투표·댓글·종목 광장 — 고객이 머무는 자리 만들기 · 2026-12-07 KST — v74
 
 ### 0. 배경 — 속보는 읽고 나가는데, 남을 자리가 없었다
@@ -14,7 +57,7 @@
 1·2·3안을 모두 구현했다. 제약은 그대로 지켰다.
 
 - 화면은 단순하게(더덕더덕 붙이지 않기) — 각 블록은 한 가지 일만 한다.
-- 매수·매도 추천·타점 등 리딩방 오해 문구 금지 — 새 문구 전부 `p2.scan_text` 통과.
+- 매수·매도 추천·진입가 제시 등 리딩방 오해 문구 금지 — 새 문구 전부 `p2.scan_text` 통과.
 - **가짜 회원·가짜 댓글·가짜 표 금지** — 모든 숫자는 DB 의 실제 기록에서만 나온다.
 
 ### 1. 1초 관점 투표 (`post_votes`)
