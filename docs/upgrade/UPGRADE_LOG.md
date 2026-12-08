@@ -44,7 +44,7 @@
 - 다음 급속보에서 같은 차트 이미지가 `t.me/claredex_global/4` 에 영어 캡션으로 한 장 더 올라오면 반영 완료.
 
 ### 6. 머지·배포
-- PR [#91](https://github.com/kylesung0901-ops/ClareDEX/pull/91) → `live-prod-snapshot` 머지 (2026-12-08 KST).
+- PR [#91](https://github.com/kylesung0901-ops/ClareDEX/pull/91) → `live-prod-snapshot` 머지 커밋 **`bb79c7d`** (2026-12-08 20:06 KST). Vercel 체크 3건 통과.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 전 `.env` 3줄 추가 후 `docker compose up -d`(재시작) 필요 — 환경변수는 재시작 때 읽힌다.
 
