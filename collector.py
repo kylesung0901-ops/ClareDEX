@@ -531,9 +531,13 @@ def parse_dart_rss(xml_text: str, limit: int = DART_RSS_ITEM_LIMIT) -> list[dict
     return items
 
 
-def fetch_dart_rss(limit: int = DART_RSS_ITEM_LIMIT) -> list[dict]:
-    """금감원 DART '오늘의 공시' RSS — 제목이 '(시장)회사 - 공시명' 형태로 들어온다."""
-    raw = http_get(config.DART_RSS_URL, headers={"Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8"})
+def fetch_dart_rss(limit: int = DART_RSS_ITEM_LIMIT, timeout: int | None = None) -> list[dict]:
+    """금감원 DART '오늘의 공시' RSS — 제목이 '(시장)회사 - 공시명' 형태로 들어온다.
+
+    `timeout` 은 관리자 화면의 즉시 점검처럼 응답이 길어지면 안 되는 곳에서 짧게 넘긴다.
+    """
+    raw = http_get(config.DART_RSS_URL, headers={"Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8"},
+                   timeout=timeout or config.HTTP_TIMEOUT)
     items = parse_dart_rss(decode_html(raw), limit=limit)
     log(f"[DART] 오늘의 공시 RSS {len(items)}건 수신")
     return items

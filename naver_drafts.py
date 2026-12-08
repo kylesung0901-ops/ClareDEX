@@ -282,8 +282,10 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
         f"<p {P}>{telegram_cta}</p>"
         f'<p {LINK_P}><a href="{config.TELEGRAM_URL}" target="_blank" rel="noopener">텔레그램 속보 채널 열기 ↗</a></p>'
         f"<h2 {H2}>클레어덱스에서 더 깊이 보기</h2>"
-        f"<p {P}>{web_cta}</p>"
-        f'<p {LINK_P}><a href="{web_link}" target="_blank" rel="noopener">클레어덱스 인사이트에서 더 보기 ↗</a></p>'
+        # v75 — 하단 직행 CTA 1줄: 이 글의 과거 사례(1일·3일)와 내 포지션 핵심포인트로 바로 넘긴다.
+        f'<p {P}>{web_cta} <a href="{web_link}" target="_blank" rel="noopener" '
+        'style="font-weight:700;color:#8a6d1a;text-decoration:underline;">'
+        '이 속보의 1일·3일 실제 흐름 보기 →</a></p>'
         f"{content.COMPLIANCE_HTML}"
         "</div>"
     )
@@ -309,10 +311,8 @@ def build_draft(post: dict, recent: list[dict]) -> dict:
             "",
             config.TELEGRAM_URL,
             "",
-            "[클레어덱스 더 깊은 인사이트]",
-            web_cta,
-            "",
-            web_link,
+            "[클레어덱스에서 더 깊이 보기]",
+            f"{web_cta} {web_link}",
             "",
             *config.LEGAL_NOTICES,
             config.DISCLAIMER,

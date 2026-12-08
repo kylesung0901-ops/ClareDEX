@@ -37,6 +37,7 @@ import ig_reels_publish
 import sns_breaking
 import sns_studio
 import telegram_global
+import utm
 
 THREADS_GRAPH = "https://graph.threads.net/v1.0"
 TELEGRAM_API = "https://api.telegram.org"
@@ -299,6 +300,47 @@ def generate_reel(issue: dict | None, market: dict | None, day, *,
 
 
 # -------------------------------------------------------------------- 채널 게시
+# v75 — 본문은 건드리지 않고 '답글·인라인 버튼' 1줄로만 사이트 유입을 만든다.
+#   사용자 지시(2026-12-04): 본문에 주소를 도배하지 않는다. 링크는 본문 밖에서 1번.
+CTA_TARGETS = {
+    "signup": ("/signup.html", "차트 캡처 1장으로 내 포지션 진단 · 무료 전자책"),
+    "position": ("/#position", "차트 캡처 1장으로 내 포지션 진단"),
+    "post": ("/", "방금 뜬 속보의 과거 사례 1일·3일 보기"),
+}
+
+
+def cta_enabled() -> bool:
+    """설정 SNS_DIRECT_CTA=0·off 면 답글·버튼을 붙이지 않는다(기본 켜짐)."""
+    raw = os.environ.get("SNS_DIRECT_CTA")
+    if raw is None:
+        return True
+    return str(raw).strip().lower() not in ("0", "false", "off", "no")
+
+
+def direct_cta(channel: str, signal: dict | None = None) -> dict | None:
+    """채널별 직행 CTA 한 줄 — utm_source·utm_medium 을 붙인 우리 사이트 주소.
+
+    SNS_DIRECT_CTA_TARGET=signup|position|post 로 목적지를 고른다(기본: 글 번호가 있으면 그 글,
+    없으면 가입 화면). 설정이 꺼져 있으면 None.
+    """
+    if not cta_enabled():
+        return None
+    signal = signal or {}
+    post_id = str(signal.get("post_id") or (signal.get("post") or {}).get("id") or "").strip()
+    target = str(os.environ.get("SNS_DIRECT_CTA_TARGET") or "").strip().lower()
+    if target not in CTA_TARGETS:
+        target = "post" if post_id.isdigit() else "signup"
+    path, label = CTA_TARGETS[target]
+    if target == "post" and post_id.isdigit():
+        path = f"/p/{post_id}"
+    try:
+        url = utm.site_link(utm.source_for(channel), path, campaign="breaking")
+    except Exception as exc:  # noqa: BLE001 — 링크를 못 만들면 CTA 만 뺀다
+        log(f"직행 CTA 링크 생성 실패: {exc}")
+        return None
+    return {"text": label, "label": label, "url": url, "target": target}
+
+
 def readiness() -> dict:
     """발행에 필요한 환경변수가 준비됐는지(값은 노출하지 않는다)."""
     result = {}
@@ -323,10 +365,12 @@ def _missing_channels() -> list[str]:
 def publish_threads(text: str, *, token: str | None = None, user_id: str | None = None,
                     opener: ig_reels_publish.Opener | None = None,
                     sleep: Callable[[float], None] = time.sleep,
-                    attempts: int = 3, image_url: str | None = None) -> dict:
+                    attempts: int = 3, image_url: str | None = None,
+                    reply_to: str | None = None) -> dict:
     """Threads 게시(컨테이너 생성 → 게시). 토큰이 없으면 skipped.
 
     `image_url`(공개 URL) 을 주면 media_type=IMAGE 로 사진·차트와 글을 함께 올린다.
+    `reply_to`(게시물 id) 를 주면 그 글의 답글로 올린다 — CTA 1줄을 본문과 분리한다.
     """
     token = (token if token is not None else os.environ.get("THREADS_ACCESS_TOKEN", "")).strip()
     if not token:
@@ -346,6 +390,8 @@ def publish_threads(text: str, *, token: str | None = None, user_id: str | None 
             params.update({"media_type": "IMAGE", "image_url": image_url})
         else:
             params["media_type"] = "TEXT"
+        if reply_to:
+            params["reply_to_id"] = str(reply_to)
         creation = opener("POST", f"{THREADS_GRAPH}/{uid}/threads", params)
         creation_id = str(creation.get("id") or "")
         if not creation_id:
@@ -367,7 +413,8 @@ def publish_threads(text: str, *, token: str | None = None, user_id: str | None 
             return {"ok": bool(post_id), "status": "published" if post_id else "error",
                     "reason": "" if post_id else "publish_failed", "creation_id": creation_id,
                     "post_id": post_id or None, "attempts": attempt,
-                    "media_type": params["media_type"], "image_url": image_url or None}
+                    "media_type": params["media_type"], "image_url": image_url or None,
+                    "reply_to": str(reply_to) if reply_to else None}
         return {"ok": False, "status": "error", "reason": "publish_failed", "error": last_error}
     except Exception as exc:  # noqa: BLE001
         payload = exc.as_dict() if isinstance(exc, ig_reels_publish.GraphError) else {}
@@ -377,13 +424,15 @@ def publish_threads(text: str, *, token: str | None = None, user_id: str | None 
 
 def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None = None,
                      opener: ig_reels_publish.Opener | None = None,
-                     photo_url: str | None = None, photo_path: str | None = None) -> dict:
+                     photo_url: str | None = None, photo_path: str | None = None,
+                     button: dict | None = None) -> dict:
     """텔레그램 채널 게시. 토큰·채널 ID 가 없으면 skipped.
 
     `photo_url`(공개 이미지 URL) 이 있으면 sendPhoto 로 사진+캡션을 한 번에 올린다.
     한국어 발송이 성공하면 **같은 이미지 + 영어 번역 글**을 글로벌 채널에도 미러링한다
     (`telegram_global.mirror`). 미러 결과는 `global` 키에 담기고, 그 실패는 이 함수의
     `ok`·`status` 를 바꾸지 않는다 — 한국어 발송이 이미 나갔기 때문이다.
+    `button`({"text", "url"}) 이 있으면 본문에 주소를 쓰지 않고 인라인 버튼으로만 링크한다.
     """
     token = (token if token is not None else os.environ.get("TELEGRAM_BOT_TOKEN", "")).strip()
     chat_id = (chat_id if chat_id is not None else os.environ.get("TELEGRAM_CHANNEL_ID", "")).strip()
@@ -399,6 +448,10 @@ def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None
     else:
         method, payload = "sendMessage", {"chat_id": chat_id, "text": text,
                                          "disable_web_page_preview": "false"}
+    if button and str(button.get("url") or "").strip():
+        payload["reply_markup"] = json.dumps({
+            "inline_keyboard": [[{"text": str(button.get("text") or "자세히 보기"),
+                                  "url": str(button["url"])}]]}, ensure_ascii=False)
     try:
         response = opener("POST", f"{TELEGRAM_API}/bot{token}/{method}", payload)
     except Exception as exc:  # noqa: BLE001
@@ -667,6 +720,9 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
 
     if dry_run:
         result.update({"status": "dry_run", "summary": "dry-run — 네트워크·상태 변경 없음"})
+        preview = {ch: direct_cta(ch, signal) for ch in ("threads", "telegram")}
+        if any(preview.values()):
+            result["cta_preview"] = {k: v for k, v in preview.items() if v}
         if with_video:
             video = generate_reel(signal, bundle, day, out_dir=video_dir or config.REELS_MEDIA_DIR,
                                   stem=reel_stem(now), copy=content)
@@ -691,6 +747,7 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         publishers.update(publish_map or {})
         image_url = visual.get("public_url") or ""
         results: dict[str, dict] = {}
+        ctas: dict[str, dict] = {}
 
         if ready["threads"]["ready"]:
             try:
@@ -701,6 +758,17 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
             except Exception as exc:  # noqa: BLE001
                 results["threads"] = {"ok": False, "status": "error", "error": str(exc)}
             log(f"쓰레드: {results['threads'].get('status')} {results['threads'].get('error') or ''}".strip())
+            # v75 — 본문은 그대로 두고, 답글 1줄로 직행 CTA(utm)를 붙인다.
+            cta = direct_cta("threads", signal)
+            if cta and results["threads"].get("ok") and results["threads"].get("post_id"):
+                try:
+                    reply = publishers["threads"](f"{cta['text']} → {cta['url']}",
+                                                  reply_to=results["threads"]["post_id"])
+                    ctas["threads"] = _result_brief(reply)
+                    log(f"쓰레드 답글 CTA: {reply.get('status')} {cta['url']}")
+                except Exception as exc:  # noqa: BLE001 — CTA 실패는 발행을 되돌리지 않는다
+                    ctas["threads"] = {"ok": False, "status": "error", "error": str(exc)}
+                    log(f"쓰레드 답글 CTA 실패: {exc}")
         else:
             results["threads"] = {"ok": False, "status": "skipped", "reason": "missing_credentials",
                                   "missing": ready["threads"]["missing"]}
@@ -713,6 +781,10 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
                     kwargs["photo_url"] = image_url
                 if (visual.get("path") or "") and image_url:
                     kwargs["photo_path"] = visual["path"]
+                # v75 — 본문은 그대로, 인라인 버튼 1개로만 사이트 유입을 만든다.
+                cta = direct_cta("telegram", signal)
+                if cta:
+                    kwargs["button"] = {"text": cta["label"], "url": cta["url"]}
                 results["telegram"] = publishers["telegram"](content["telegram"]["text"], **kwargs)
             except TypeError:
                 results["telegram"] = publishers["telegram"](content["telegram"]["text"])
@@ -732,6 +804,8 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         results.update(reel_results)
         result["video"] = video_meta
         result["channels"] = {k: _result_brief(v) for k, v in results.items()}
+        if ctas:
+            result["cta"] = ctas
         result["summary"] = _summary(results)
         if _published_any(results):
             state = normalize_state(load_state(path), now)
