@@ -68,6 +68,10 @@
 - `public/ebook.pdf` 를 나중에 올리면 카드는 자동으로 `전자책 열기` 로 돌아간다(코드 수정 불필요).
 - 전자책 구역의 판매 문구 `가입 완료 즉시 열람 가능` 은 이번 범위 밖이라 그대로 두었다 — 직접 발송이면 `가입 후 번호로 발송` 으로 바꾸는 편이 정확하다.
 
+### 8. 머지·배포
+- PR [#94](https://github.com/kylesung0901-ops/ClareDEX/pull/94) → `live-prod-snapshot` 머지 커밋 **`e43dbed`** (2026-12-08 23:47 KST). Vercel 체크 3건 통과.
+- VPS 수동: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+
 ---
 
 ## 메타 광고 전환·픽셀·유입 출처 — 광고비가 어느 캠페인에서 가입을 만들었는지 · 2026-12-08 KST — v76
