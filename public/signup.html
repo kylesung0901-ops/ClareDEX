@@ -33,9 +33,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261208v75">
-<script src="assets/track.js?v=20261208v75" defer></script>
-<script src="assets/push.js?v=20261208v75" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261208v76">
+<script src="assets/track.js?v=20261208v76" defer></script>
+<script src="assets/push.js?v=20261208v76" defer></script>
 <script src="assets/install.js?v=20261204v56" defer></script>
 </head>
 <body class="sg-page">
@@ -128,7 +128,7 @@
                 <label for="marketing"><input type="checkbox" id="marketing" name="marketing"> 마케팅 활용 동의 <span class="consent-opt">선택</span></label>
                 <button class="btn-view" type="button" id="viewConsent" aria-haspopup="dialog">[보기]</button>
               </div>
-              <p class="consent-why" id="consentWhy">선택 · 미동의해도 가입·알림은 그대로 · 동의 시 S등급 급변·내 종목 요약 외 이벤트 소식도 받습니다</p>
+              <p class="consent-why" id="consentWhy">선택 · 미동의해도 가입·알림은 그대로 · 동의하면 <b>전자책 개정판</b>·<b>S등급 급변 3줄 요약</b>·<b>주간 정리</b>를 먼저 받습니다</p>
 
               <button class="btn btn-gold btn-block" type="submit" id="signupBtn" hidden style="margin-top:14px">가입 완료 · 비상벨 켜기</button>
               <p class="auth-fine">앱 설치 없이 웹 푸시로 받으며, 원할 때 언제든 바로 끌 수 있습니다.</p>
@@ -146,11 +146,24 @@
 
               <a class="btn btn-gold btn-block setup-return" id="returnToPost" href="/" hidden>보던 속보로 돌아가기 →</a>
 
+              <!-- v76 — 인스타·페북 인앱 브라우저에서는 웹 푸시가 켜지지 않는다. 숨기지 않고 길을 준다. -->
+              <div class="inapp-card" id="inappGuide" hidden>
+                <p class="inapp-head">인스타·페이스북 안에서 열려 알림만 켜지지 않습니다</p>
+                <p class="inapp-body">가입과 전자책은 그대로 받습니다. 잠금화면 알림(웹 푸시)은 이 앱 안에서는 막혀 있어서,
+                  크롬·사파리로 열면 1초면 켜집니다. 아래 버튼으로 이 화면을 그대로 넘기세요.</p>
+                <div class="inapp-actions">
+                  <a class="btn btn-gold btn-sm" id="inappOpen" href="https://www.claredex.com/signup.html" data-cta="signup_inapp_open" target="_blank" rel="noopener">크롬·사파리로 열기</a>
+                  <button class="btn btn-dark btn-sm" type="button" id="inappCopy">주소 복사</button>
+                </div>
+                <p class="inapp-fine" id="inappState">전자책은 아래 카드에서 바로 열 수 있습니다.</p>
+              </div>
+
               <div class="ebook-card" id="ebookCard">
-                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261208v75" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
+                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261208v76" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
                 <div>
-                  <b>🎁 「실전 매매 바로 적용 매매법」 전자책 받기</b>
+                  <b>🎁 「실전 매매 바로 적용 매매법」 전자책 — 가입하면 바로</b>
                   <span id="ebookState">가입이 끝났습니다. 준비된 전자책을 바로 열어 보세요.</span>
+                  <span class="ebook-fine">마케팅에 동의하시면 개정판이 나올 때 가장 먼저 알려 드립니다.</span>
                 </div>
                 <button class="btn btn-dark btn-sm" type="button" id="ebookDownload">전자책 열기</button>
               </div>
@@ -190,6 +203,7 @@
               <!-- ② 이 기기 푸시 -->
               <div class="setup-block" id="pushBlock">
                 <p class="setup-step"><b>② 이 기기 푸시</b><span>한 번만 켜면 잠금화면으로 옵니다</span></p>
+                <p class="inapp-note" id="pushInappNote" hidden>인스타·페이스북 안에서는 브라우저 알림을 켤 수 없습니다 — 위 안내대로 크롬·사파리에서 열면 바로 켜집니다.</p>
                 <h3 class="alarm-title">잠든 사이 내 종목 S등급 기습 공시,<br>3초 결론으로 깨워드립니다</h3>
                 <p class="alarm-sub">커뮤니티·뉴스가 돌기 전, 내가 정한 기준선만 조용히 짚어드립니다.</p>
 
@@ -415,7 +429,7 @@
   <section class="sg-section sg-ebook" id="ebook">
     <div class="sg-wrap sg-ebook-inner">
       <div class="sg-ebook-art">
-        <img src="assets/ebook-cover.png?v=20261208v75" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
+        <img src="assets/ebook-cover.png?v=20261208v76" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
       </div>
       <div class="sg-ebook-copy">
         <p class="sg-eyebrow">FREE E-BOOK · 회원 전용</p>
@@ -536,6 +550,8 @@
     <div class="modal-body">
       <p>클레어덱스(이하 "회사")는 아래와 같이 광고성 정보 전송 및 마케팅 활용을 위해 개인정보를 수집·이용하고, 일부 업무를 위해 제3자에게 제공합니다. 본 동의는 <b>선택 사항</b>이며, 동의하지 않으셔도 회원가입과 속보·브리핑 수신에는 제한이 없습니다.</p>
 
+      <p class="consent-benefit"><b>동의하시면 받는 것</b> · 「실전 매매 바로 적용 매매법」 <b>전자책 개정판</b> 알림 · <b>S등급 급변 3줄 요약</b> · <b>주간 시장 정리</b>. 가입·속보 수신은 동의와 무관하게 그대로입니다.</p>
+
       <h4>1. 수집·이용 항목</h4>
       <ul>
         <li>필수(가입 시): 휴대폰 번호</li>
@@ -627,6 +643,42 @@
   function trackCta(name, label) {
     try { if (window.ClareDEXTrack && window.ClareDEXTrack.cta) window.ClareDEXTrack.cta(name, label || CTA_ID); } catch (e) { /* noop */ }
   }
+
+  /* ---------------------------------------------- v76 메타 광고 전환 추적
+     픽셀이 설정되지 않았으면 fbq 가 없다 — 모든 호출은 조용히 넘어간다(가입을 막지 않는다). */
+  function cdxPixel(eventName, params, options) {
+    try {
+      if (typeof window.fbq !== "function") return;
+      window.fbq("track", eventName, params || {}, options || {});
+    } catch (e) { /* 픽셀 오류는 화면에 알리지 않는다 */ }
+  }
+  function cdxPixelCustom(eventName, params) {
+    try {
+      if (typeof window.fbq !== "function") return;
+      window.fbq("trackCustom", eventName, params || {});
+    } catch (e) { /* noop */ }
+  }
+
+  /* 유입 출처(utm_*·referrer) — 처음 들어온 캠페인을 가입 요청에 함께 보낸다.
+     순서: 이 탭의 최초 유입(track.js attribution) → 지금 주소의 utm → 비어 있으면 그냥 빈 값. */
+  function acquisition() {
+    const out = { utm_source: "", utm_medium: "", utm_campaign: "", utm_content: "", referrer: "" };
+    let attr = null;
+    try { attr = (window.ClareDEXTrack && window.ClareDEXTrack.attribution) ? window.ClareDEXTrack.attribution() : null; } catch (e) { attr = null; }
+    Object.keys(out).forEach((k) => { out[k] = String((attr && attr[k]) || ""); });
+    try {
+      const q = new URLSearchParams(location.search);
+      ["utm_source", "utm_medium", "utm_campaign", "utm_content"].forEach((k) => {
+        if (!out[k]) out[k] = String(q.get(k) || "");
+      });
+    } catch (e) { /* 구형 브라우저 */ }
+    if (!out.referrer) out.referrer = String(document.referrer || "");
+    Object.keys(out).forEach((k) => { out[k] = out[k].slice(0, k === "referrer" ? 300 : 80); });
+    return out;
+  }
+
+  /* 전자책·가입 랜딩에 도착 — 광고 최적화의 첫 신호 */
+  cdxPixel("ViewContent", { content_name: "클레어덱스 가입 · 전자책", content_category: "signup" });
 
   /* 글 페이지에서 넘어온 복귀 주소(next) — 가입이 끝나면 그 속보로 돌아간다.
      사이트 안 주소만 허용한다(//evil.com·http://…·줄바꿈은 버린다). */
@@ -1230,6 +1282,9 @@
       if (!data.sent) toast("발송 채널이 설정되지 않아 테스트용 인증번호를 표시했습니다.");
       /* 인증번호 발송 성공 — 가입창에서 '발송 전 이탈'과 '입력 전 이탈'을 가른다 */
       try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage("signup_otp_sent", { once: true }); } catch (e) { /* noop */ }
+      /* v76 퍼널 이벤트 — 인증번호까지 받은 사람은 가입 의도가 분명한 구간이다. */
+      cdxPixel("InitiateCheckout", { content_name: "휴대폰 인증 시작", content_category: "signup" });
+      cdxPixelCustom("OtpRequested", { content_name: "인증번호 발송" });
     } catch (err) {
       if (err.network) flow.previewMode = true;
       handleSendError(err, "#sendSmsBtn", "#phoneErr");
@@ -1589,6 +1644,8 @@
       $("#password").focus(); return;
     }
     const payload = {
+      /* v76 — 어느 광고·캠페인으로 왔는지 서버가 회원에 남긴다(첫 가입 때만) */
+      ...acquisition(),
       phone: phone,
       name: name || undefined,
       email: email || undefined,
@@ -1692,6 +1749,8 @@
       $("#password").focus(); return;
     }
     const payload = {
+      /* v76 — 첫 요청이 네트워크로 실패했을 때도 설정 저장 요청에 유입 출처가 살아 있게 */
+      ...acquisition(),
       phone: phone,
       name: name || undefined,
       email: email || undefined,
@@ -1819,6 +1878,19 @@
       } catch (e) { /* noop */ }
     }
     const list = (user && user.watchlist && user.watchlist.length ? user.watchlist : payload.watchlist) || [];
+    /* v76 광고 전환 — 가입 완료(/api/signup 200). 실제 서버 가입에만 보낸다(미리보기 제외).
+       마케팅 동의 여부는 파라미터로만 실어 보내고, 이벤트 종류는 동의와 무관하게 같은 가치로 잡는다. */
+    if (!flow.previewMode) {
+      const agreed = !!($("#marketing") && $("#marketing").checked);
+      cdxPixel("CompleteRegistration", {
+        content_name: "클레어덱스 무료 가입",
+        content_category: CTA_ID ? "cta:" + CTA_ID : "signup",
+        status: true,
+        marketing_consent: agreed ? "agreed" : "declined",
+        watchlist_count: list.length
+      });
+      cdxPixel("Lead", { content_name: "클레어덱스 무료 가입", content_category: "signup" });
+    }
     /* 이미 저장된 회원(재방문·번호 로그인)이면 그 관심자산을 2단계 격자에 그대로 표시한다 */
     if (list.length) {
       list.forEach((k) => selected.add(k));
@@ -1914,6 +1986,43 @@
     if ($("#alertPanelBox")) $("#alertPanelBox").open = true;
     applyPreset(ALERT_PARAM);
   }
+
+  /* ---------------------------------------- v76 인스타·페북 인앱 브라우저 대응
+     FBAN·FBAV·FB_IAB·Instagram 웹뷰에서는 브라우저 알림(웹 푸시)이 켜지지 않는다.
+     가입 완료 화면에서 숨기지 않고, 전자책 + 크롬·사파리로 여는 길을 같이 보여 준다. */
+  const IN_APP = /FBAN|FBAV|FB_IAB|Instagram/i.test(String(navigator.userAgent || ""));
+  function setupInAppGuide() {
+    if (!IN_APP) return;
+    const card = $("#inappGuide");
+    if (card) card.hidden = false;
+    const note = $("#pushInappNote");
+    if (note) note.hidden = false;
+    const link = $("#inappOpen");
+    if (link) {
+      const host = "www.claredex.com" + location.pathname + location.search;
+      const web = "https://" + host;
+      const ios = /iPhone|iPad|iPod/i.test(String(navigator.userAgent || ""));
+      if (ios) {
+        link.href = "x-safari-" + web;  /* iOS — 사파리로 열기 */
+      } else {
+        link.href = "intent://" + host + "#Intent;scheme=https;package=com.android.chrome;"
+          + "S.browser_fallback_url=" + encodeURIComponent(web) + ";end";
+      }
+    }
+  }
+  setupInAppGuide();
+  const inappCopyEl = $("#inappCopy");
+  if (inappCopyEl) inappCopyEl.addEventListener("click", async () => {
+    const url = "https://www.claredex.com" + location.pathname + location.search;
+    const state = $("#inappState");
+    try {
+      await navigator.clipboard.writeText(url);
+      if (state) state.textContent = "주소를 복사했습니다. 크롬·사파리 주소창에 붙여넣으면 알림까지 켤 수 있습니다.";
+      inappCopyEl.textContent = "복사됨";
+    } catch (e) {
+      if (state) state.textContent = "주소: " + url;
+    }
+  });
 
   /* ------------------------------------------------- v71: 최종 CTA · 문의 폼 · 전자책 */
   /* 최종 CTA/전자책 CTA — 상단 번호 입력란으로 부드럽게 올라가 포커스를 준다(새 페이지 이동 없음).
@@ -2026,6 +2135,8 @@
       contactEl.value = "";
       bodyEl.value = "";
       trackCta("cta_click", "signup_inquiry_submit");
+      /* v76 — 문의(리드)도 같은 픽셀로 보낸다. 가입 Lead와 구분되는 content_category. */
+      cdxPixel("Lead", { content_name: "가입 화면 문의", content_category: "inquiry" });
     } catch (err) {
       stateEl.className = "sg-inquiry-state is-err";
       stateEl.textContent = (err && err.message) ? err.message : "문의를 접수하지 못했습니다. 잠시 후 다시 시도해 주세요.";

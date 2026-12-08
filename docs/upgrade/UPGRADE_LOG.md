@@ -5,6 +5,69 @@
 
 ---
 
+## 메타 광고 전환·픽셀·유입 출처 — 광고비가 어느 캠페인에서 가입을 만들었는지 · 2026-12-08 KST — v76
+
+### 0. 배경
+메타(인스타·페이스북) 광고를 실제로 집행하려면 세 가지가 필요했다.
+(1) 광고관리자가 **전환(가입)을 최적화 신호로** 볼 수 있게 픽셀·이벤트를 심는 것,
+(2) 광고로 들어온 회원이 **어느 캠페인에서 왔는지** DB·CSV에 남는 것,
+(3) 인스타·페북 **인앱 브라우저**에서 웹 푸시가 안 켜질 때 가입이 끊기지 않게 안내하는 것.
+전에는 (1)(2)가 없었고(픽셀 0줄, 회원 표에 유입 출처 없음), (3)은 인앱 브라우저에서도 "푸시 켜기" 버튼만 보여 줬다.
+
+### 1. 메타 픽셀 동적 연동 (`server.py` · `db.py`)
+| 항목 | 내용 |
+|---|---|
+| 설정 위치 | `site_settings.meta_pixel_id` (`.env META_PIXEL_ID` 대체) — 숫자 5~20자리만 |
+| 주입 범위 | `/` · `/signup.html` · `/p/<id>` · `/briefing.html` 의 `</head>` 직전 1회. **미설정이면 0줄**, 관리자 콘솔·오프라인 껍데기에는 넣지 않는다 |
+| 픽셀 코드 | 표준 기본 코드(`connect.facebook.net/en_US/fbevents.js`) + `fbq('init', ID)` + `fbq('track','PageView')` + `<noscript>` 이미지 |
+| CSP | `Content-Security-Policy-Report-Only` 의 `script-src` 에 `connect.facebook.net`, `connect-src` 에 `connect.facebook.net`·`www.facebook.com` 추가 |
+| 어드민 API | `GET /api/admin/settings` → 지금 페이지에 실제로 들어가는 값(출처 `settings`/`env`/`none`) · `POST /api/admin/settings {meta_pixel_id}` — 숫자가 아니면 400 `invalid_pixel_id`, 빈 값은 끄기, 저장 즉시 반영(캐시 없음) |
+
+### 2. 가입 퍼널 이벤트 (`public/signup.html`)
+| 시점 | 이벤트 | 파라미터 |
+|---|---|---|
+| 페이지 진입 | `ViewContent` | `content_name=클레어덱스 가입 · 전자책`, `content_category=signup` |
+| 인증번호 발송 성공 | `InitiateCheckout` + 커스텀 `OtpRequested` | `content_name=휴대폰 인증 시작` |
+| 가입 완료(`/api/signup` 201) | `CompleteRegistration` + `Lead` | `content_name`, `content_category`(cta_id), `status=true`, `marketing_consent=agreed/declined`, `watchlist_count` |
+| 문의 접수(`/api/leads`) | `Lead` | `content_category=inquiry` |
+
+픽셀이 없으면 `fbq` 자체가 없어 호출은 조용히 넘어간다(`typeof window.fbq !== "function"` 가드). 실제 브라우저에서 네트워크를 막고 확인한 큐: `PageView → ViewContent → InitiateCheckout → OtpRequested → CompleteRegistration → Lead`.
+
+### 3. 회원별 광고 유입 출처 (`db.py` · `server.py` · 어드민)
+- `users` 에 `utm_source` · `utm_medium` · `utm_campaign` · `utm_content` · `referrer` · `attribution_at` 추가(마이그레이션은 `PRAGMA table_info` 확인 후 `ALTER TABLE` — 기존 회원은 NULL).
+- `assets/track.js` 가 `utm_content` 까지 읽고, **이 기기의 첫 유입을 `localStorage(claredex_first_touch)`** 에 한 번만 박아 둔다(탭을 닫았다 다시 와도 광고 출처 유지). 가입 화면은 `acquisition()` 으로 URL → 탭 → 기기 순으로 모아 `/api/signup` 에 함께 보낸다.
+- `db.upsert_user(attribution=…)` 는 **출처가 비어 있는 회원만** 채운다 — 재방문·설정 저장이 첫 캠페인을 덮지 않는다(광고 효율 집계 보존).
+- 어드민 `#members` 에 `유입 출처` 열(`facebook` + `paid_social · claredex_signup_v76`), CSV 에 `유입출처(utm_source)`·`매체`·`유입캠페인`·`유입콘텐츠`·`첫 유입 주소` 열.
+
+### 4. 인앱 브라우저(인스타·페이스북) 대응
+- `navigator.userAgent` 의 `FBAN|FBAV|FB_IAB|Instagram` 을 감지하면 **가입 완료 화면**에 안내 카드를 띄운다 — "인스타·페이스북 안에서 열려 알림만 켜지지 않습니다" + `크롬·사파리로 열기`(Android `intent://…package=com.android.chrome`, iOS `x-safari-https://` — **utm 을 그대로 실어** 캠페인 귀속 유지) + `주소 복사`.
+- ② 이 기기 푸시 블록에도 한 줄 안내를 붙인다. 웹 푸시 CTA 를 숨기지는 않는다(인앱이라도 홈 화면 추가 뒤에는 동작).
+
+### 5. 전자책·마케팅 동의 문구 (선택 동의 원칙 유지)
+- 동의 1줄: `선택 · 미동의해도 가입·알림은 그대로 · 동의하면 전자책 개정판·S등급 급변 3줄 요약·주간 정리를 먼저 받습니다`
+- 동의 전문 상단에 `동의하시면 받는 것` 박스(전자책 개정판 알림 · S등급 급변 3줄 요약 · 주간 시장 정리).
+- 전자책 카드: `전자책 — 가입하면 바로` + `마케팅에 동의하시면 개정판이 나올 때 가장 먼저 알려 드립니다.`
+- **사전 체크 없음 · 미동의도 가입 가능** 그대로(`test_p0_signup_security` 통과).
+
+### 6. 에셋 버전
+`?v=20261208v76` — index·signup·post·briefing·admin 콘솔(`verify.py` 버전 계약·기존 테스트 10개 파일의 단언 포함).
+
+### 7. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest tests -q` | **1019 passed**, 20 subtests (신규 `tests/test_v76_meta_ads.py` **19건** 포함) |
+| `python3 verify.py` | **852/852 통과** (v76 블록 26건: 미설정 0줄 · 401 · 400 · 주입 4면 · 콘솔 제외 · users 열 6 · CSV · 회원 API · 퍼널 이벤트 · 인앱 안내 · 동의 원칙 · 문구 · 끄기) |
+| `python3 tests/security/*` | 6파일 **35건 OK** (PR #90 보안 수정·0바이트 블러·솔라피 OTP 필수 계약 그대로) |
+| 실측 스크린샷 | `/workspace/downloads/claredex-v76/` — 인앱 안내 카드(모바일), 가입 STEP 1/발송 후/완료/전자책, PC 동의 전문, 어드민 광고 패널·회원 목록 유입 열 |
+| 브라우저 실측 | 인앱 UA에서 안내 카드 노출·`intent://` 링크에 utm 유지 · 일반 크롬에서는 숨김 · 390px 가로 넘침 0 · 페이지 오류 0 · 픽셀 큐 6개 이벤트 · 픽셀 미설정 시 `fbq undefined` + 가입 정상 |
+
+### 8. 남은 확인
+- **전자책 파일**: `public/ebook.pdf` 가 아직 없다 — 광고에서 "전자책 즉시"를 약속하면 가입 완료 화면은 정직하게 `등록 대기 중`을 보여 준다. 광고 집행 전에 파일 등록이 필요하다.
+- VPS `.env`에 `META_PIXEL_ID` 를 **넣을 필요 없다** — 어드민 `#security` 화면에서 저장하는 값이 우선한다(둘 다 있으면 어드민 값).
+
+---
+
+
 ## 글로벌(영어) 텔레그램 미러 — 이미지는 그대로, 글만 영어로 · 2026-12-08 KST — PR #91
 
 ### 1. 요청

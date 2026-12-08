@@ -15,6 +15,7 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -64,7 +65,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261208v75"
+VERIFY_ASSET_VERSION = "20261208v76"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -4889,15 +4890,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261208v75' in index_html and 'app.js?v=20261208v75' in index_html
-          and 'track.js?v=20261208v75' in index_html
-          and 'push.js?v=20261208v75' in index_html
-          and 'style.css?v=20261208v75' in signup_html
-          and 'track.js?v=20261208v75' in signup_html
-          and 'push.js?v=20261208v75' in signup_html
-          and 'admin.css?v=20261208v75' in admin_html_cache
-          and 'app.js?v=20261208v75' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v74 (push.js · social.js 포함)")
+    check('style.css?v=20261208v76' in index_html and 'app.js?v=20261208v76' in index_html
+          and 'track.js?v=20261208v76' in index_html
+          and 'push.js?v=20261208v76' in index_html
+          and 'style.css?v=20261208v76' in signup_html
+          and 'track.js?v=20261208v76' in signup_html
+          and 'push.js?v=20261208v76' in signup_html
+          and 'admin.css?v=20261208v76' in admin_html_cache
+          and 'app.js?v=20261208v76' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v76 (push.js · social.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
@@ -5583,6 +5584,155 @@ def locked_reward_checks(port: int) -> None:
         _stop()
 
 
+def meta_ads_checks(port: int) -> None:
+    """v76 — 메타 광고 전환·픽셀·유입 출처.
+
+    확인하는 것: 픽셀은 설정 전 0줄 / 숫자 ID 저장 뒤 공개 4면에 head 1회 / 관리자 콘솔엔 없음 ·
+    잘못된 ID는 400 · 회원 유입 출처(utm)가 DB·CSV에 남는다 · 가입 화면 퍼널 이벤트·인앱 안내.
+    """
+    print("\n── v76 메타 광고 전환·픽셀·유입 출처 ─────────────────────")
+    import p2
+    import tempfile
+
+    pixel_id = "1234567890123456"
+    tmp = Path(tempfile.mkdtemp(prefix="claredex-v76-"))
+    base = f"http://127.0.0.1:{port}"
+    env = {**os.environ,
+           "CLAREDEX_DB_PATH": str(tmp / "claredex.db"),
+           "CLAREDEX_ADMIN_AUTH_FILE": str(tmp / "admin_auth.json"),
+           "CLAREDEX_ADMIN_AUDIT_FILE": str(tmp / "admin_audit.jsonl"),
+           "CLAREDEX_ADMIN_TOTP_FILE": str(tmp / "admin_totp.json"),
+           "CLAREDEX_MARKET_CACHE": str(tmp / "market_cache.json"),
+           "CLAREDEX_HISTORY_CACHE": str(tmp / "history_insights.json"),
+           "CLAREDEX_HISTORY_INSIGHTS": "0",
+           "CLAREDEX_STATS_FETCH": "0", "CLAREDEX_EVENT_REMINDERS": "0",
+           "CLAREDEX_ALERT_OPS": "0", "ADMIN_PASSWORD": VERIFY_ADMIN_PASSWORD}
+    env.pop("META_PIXEL_ID", None)
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--host", "127.0.0.1"],
+        cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+    )
+
+    def _stop() -> None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+    try:
+        ready = False
+        for _ in range(120):
+            if proc.poll() is not None:
+                break
+            try:
+                status, _, _ = http(base + "/api/health", timeout=2)
+                if status == 200:
+                    ready = True
+                    break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.25)
+        if not check(ready, "v76 서버 기동 (임시 DB)"):
+            _stop()
+            return
+
+        # ---------- 1) 미설정땐 외부 스크립트 0줄
+        for path in ("/", "/signup.html", "/briefing.html"):
+            status, _, raw = http(base + path)
+            html = raw.decode("utf-8", "replace")
+            check(status == 200 and "connect.facebook.net" not in html,
+                  f"v76 픽셀 미설정: {path} 에 외부 스크립트 없음", f"HTTP {status}")
+
+        # ---------- 2) 어드민 설정 API
+        status, _, _ = http(base + "/api/admin/settings")
+        check(status == 401, "v76 픽셀 설정 조회: 비로그인 401", f"HTTP {status}")
+        status, headers, raw = http(base + "/api/admin/login", "POST",
+                                    {"password": VERIFY_ADMIN_PASSWORD})
+        cookie = (headers.get("Set-Cookie") or "").split(";")[0]
+        check(status == 200 and bool(cookie), "v76 운영자 로그인", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/settings", "POST",
+                              {"meta_pixel_id": "abc<script>"}, cookie=cookie)
+        check(status == 400 and json.loads(raw.decode("utf-8")) .get("code") == "invalid_pixel_id",
+              "v76 픽셀 ID: 숫자가 아니면 400", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/settings", "POST",
+                              {"meta_pixel_id": pixel_id}, cookie=cookie)
+        payload = json.loads(raw.decode("utf-8")) if status == 200 else {}
+        check(status == 200 and payload.get("ads", {}).get("meta_pixel_enabled") is True,
+              "v76 픽셀 ID 저장", f"source={payload.get('ads', {}).get('meta_pixel_source')}")
+
+        # ---------- 3) 공개 4면 주입 · 관리자 콘솔 제외
+        for path in ("/", "/signup.html", "/briefing.html"):
+            status, _, raw = http(base + path)
+            html = raw.decode("utf-8", "replace")
+            check(status == 200 and html.count("connect.facebook.net") == 1
+                  and f"fbq('init', '{pixel_id}')" in html and "fbq('track', 'PageView')" in html
+                  and html.find("connect.facebook.net") < html.find("</head>"),
+                  f"v76 픽셀 주입: {path} head 1회 + PageView", f"HTTP {status}")
+        status, _, raw = http(base + "/admin/console.html", cookie=cookie)
+        check(status == 200 and "connect.facebook.net" not in raw.decode("utf-8", "replace"),
+              "v76 픽셀: 관리자 콘솔에는 넣지 않음", f"HTTP {status}")
+
+        # ---------- 4) 회원 유입 출처 — DB 열·CSV 열
+        conn = sqlite3.connect(tmp / "claredex.db")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+        for column in ("utm_source", "utm_medium", "utm_campaign", "utm_content",
+                       "referrer", "attribution_at"):
+            check(column in cols, f"v76 users.{column} 열 존재")
+        conn.execute(
+            "INSERT INTO users (phone, provider, watchlist, created_at, phone_verified,"
+            " utm_source, utm_medium, utm_campaign, referrer, attribution_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("010-9999-7600", "phone", "[\"BTC\"]", config.iso_kst(), 1,
+             "facebook", "paid_social", "claredex_signup_v76", "https://l.facebook.com/",
+             config.iso_kst()),
+        )
+        conn.commit()
+        conn.close()
+        status, _, raw = http(base + "/api/admin/export/members.csv", cookie=cookie)
+        text = raw.decode("utf-8", "replace") if status == 200 else ""
+        check(status == 200 and "유입출처(utm_source)" in text and "유입캠페인(utm_campaign)" in text
+              and "facebook" in text and "claredex_signup_v76" in text,
+              "v76 회원 CSV: 유입 출처·캠페인 열과 값", f"HTTP {status}")
+        status, _, raw = http(base + "/api/admin/users?q=010-9999-7600", cookie=cookie)
+        items = (json.loads(raw.decode("utf-8")) or {}).get("items") if status == 200 else []
+        check(bool(items) and items[0].get("utm_campaign") == "claredex_signup_v76",
+              "v76 회원 목록 API: utm_campaign 노출", f"HTTP {status}")
+
+        # ---------- 5) 가입 화면 퍼널 이벤트 · 인앱 안내 · 동의 원칙
+        status, _, raw = http(base + "/signup.html")
+        html = raw.decode("utf-8", "replace")
+        check(all(f'"{event}"' in html for event in
+                  ("ViewContent", "InitiateCheckout", "CompleteRegistration", "Lead")),
+              "v76 가입 화면: ViewContent·InitiateCheckout·CompleteRegistration·Lead")
+        check('id="inappGuide"' in html and "FBAN|FBAV|FB_IAB|Instagram" in html
+              and "intent://" in html and "크롬·사파리" in html,
+              "v76 인앱 브라우저(인스타·페북): 알림 안내 + 크롬·사파리로 열기")
+        check('id="marketing" name="marketing">' in html and "동의는 선택 사항입니다" in html,
+              "v76 마케팅 동의: 사전 체크 없음 · 선택 문구 유지")
+        check("전자책 개정판" in html and "S등급 급변 3줄 요약" in html and "주간 정리" in html,
+              "v76 동의 혜택 문구: 전자책 개정판·S등급 급변 요약·주간 정리")
+
+        # ---------- 6) 새 문구 준법 점검
+        findings = []
+        for text in ("동의하면 전자책 개정판·S등급 급변 3줄 요약·주간 정리를 먼저 받습니다",
+                     "가입과 전자책은 그대로 받습니다. 잠금화면 알림(웹 푸시)은 이 앱 안에서는 막혀 있어서",
+                     "마케팅에 동의하시면 개정판이 나올 때 가장 먼저 알려 드립니다."):
+            findings.extend(p2.scan_text(text))
+        check(not findings, "v76 신규 문구: 금지어 0건", str(findings))
+
+        # ---------- 7) 끄기 — 저장을 지우면 스크립트도 사라진다
+        status, _, raw = http(base + "/api/admin/settings", "POST", {"meta_pixel_id": ""},
+                              cookie=cookie)
+        status2, _, raw2 = http(base + "/signup.html")
+        check(status == 200 and "connect.facebook.net" not in raw2.decode("utf-8", "replace"),
+              "v76 픽셀 끄기: 빈 값 저장 시 공개 페이지에서 제거", f"HTTP {status}")
+    finally:
+        _stop()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)
@@ -5608,6 +5758,7 @@ def main() -> int:
     p2_checks(port)
     locked_reward_checks(port)
     position_checks(port)
+    meta_ads_checks(port)
     static_checks()
 
     passed = sum(1 for ok, _, _ in RESULTS if ok)

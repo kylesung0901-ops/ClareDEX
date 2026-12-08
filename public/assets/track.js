@@ -16,6 +16,7 @@
   var VID_KEY = "claredex_visitor_id";
   var SESS_KEY = "claredex_session";
   var ATTR_KEY = "claredex_attribution";
+  var FIRST_KEY = "claredex_first_touch";
   var SESSION_TTL_MS = 30 * 60 * 1000;
   var ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
 
@@ -79,15 +80,29 @@
     var saved = null;
     try { saved = raw ? JSON.parse(raw) : null; } catch (e) { saved = null; }
     if (saved && typeof saved === "object" && typeof saved.referrer === "string") return saved;
+    /* v76 — 이 기기의 첫 유입(localStorage)은 지우지 않는다. 탭을 닫았다 광고로 다시 들어와도
+       가입 시점에 '어느 캠페인이 데려왔는지'를 그대로 보낼 수 있게. */
+    var first = null;
+    try { first = JSON.parse(read(LS, FIRST_KEY) || "null"); } catch (e) { first = null; }
+    if (!first || typeof first !== "object") first = {};
     var params = null;
     try { params = new URLSearchParams(location.search); } catch (e) { params = null; }
-    var pick = function (key) { try { return (params && params.get(key)) || ""; } catch (e) { return ""; } };
+    var pick = function (key) {
+      var fromUrl = "";
+      try { fromUrl = (params && params.get(key)) || ""; } catch (e) { fromUrl = ""; }
+      return String(fromUrl || first[key] || "");
+    };
     saved = {
-      referrer: document.referrer || "",
+      referrer: String(document.referrer || first.referrer || ""),
       utm_source: pick("utm_source"),
       utm_medium: pick("utm_medium"),
-      utm_campaign: pick("utm_campaign")
+      utm_campaign: pick("utm_campaign"),
+      utm_content: pick("utm_content")
     };
+    /* 첫 유입은 한 번만 박아 둔다 — 나중에 들어온 링크가 원래 캠페인을 덮지 않는다. */
+    if (!read(LS, FIRST_KEY) && (saved.utm_source || saved.utm_campaign)) {
+      write(LS, FIRST_KEY, JSON.stringify(saved));
+    }
     /* 가입 화면으로 넘어가도 원래 유입이 남도록 탭 저장소에 고정한다(최초 유입 기준). */
     write(SS, ATTR_KEY, JSON.stringify(saved));
     return saved;

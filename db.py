@@ -80,7 +80,14 @@ CREATE TABLE IF NOT EXISTS users (
     quiet_start       TEXT NOT NULL DEFAULT '22:00',
     quiet_end         TEXT NOT NULL DEFAULT '07:00',
     telegram_chat_id  TEXT,
-    briefing_subscribed INTEGER NOT NULL DEFAULT 0
+    briefing_subscribed INTEGER NOT NULL DEFAULT 0,
+    -- v76 광고 유입: 이 회원이 어느 캠페인으로 왔는지(가입 시점 첫 유입만 남긴다).
+    utm_source        TEXT,
+    utm_medium        TEXT,
+    utm_campaign      TEXT,
+    utm_content       TEXT,
+    referrer          TEXT,
+    attribution_at    TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
@@ -591,6 +598,18 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
         ):
             if column not in user_cols:
                 conn.execute(ddl)
+        # v76 광고 유입 출처 — 기존 회원은 NULL(모른다)로 두고 새 가입부터 채운다.
+        for column, ddl in (
+            ("utm_source", "ALTER TABLE users ADD COLUMN utm_source TEXT"),
+            ("utm_medium", "ALTER TABLE users ADD COLUMN utm_medium TEXT"),
+            ("utm_campaign", "ALTER TABLE users ADD COLUMN utm_campaign TEXT"),
+            ("utm_content", "ALTER TABLE users ADD COLUMN utm_content TEXT"),
+            ("referrer", "ALTER TABLE users ADD COLUMN referrer TEXT"),
+            ("attribution_at", "ALTER TABLE users ADD COLUMN attribution_at TEXT"),
+        ):
+            if column not in user_cols:
+                conn.execute(ddl)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_users_utm ON users(utm_source)")
         # S/A등급 속보 문자(PR #24): 같은 alert_logs 표에 글 단위 이력을 함께 쌓는다.
         # 기존 지표 조건 알림 기록은 그대로 두고 두 컬럼만 더한다(post_id 가 NULL 이면 기존 기록).
         alert_cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_logs)")}
@@ -803,7 +822,13 @@ def _make_users_email_nullable(conn: sqlite3.Connection) -> None:
                password_updated_at TEXT,
                nickname        TEXT,
                sms_enabled     INTEGER NOT NULL DEFAULT 1,
-               alert_threshold TEXT NOT NULL DEFAULT 'S_only'
+               alert_threshold TEXT NOT NULL DEFAULT 'S_only',
+               utm_source      TEXT,
+               utm_medium      TEXT,
+               utm_campaign    TEXT,
+               utm_content     TEXT,
+               referrer        TEXT,
+               attribution_at  TEXT
            )"""
     )
     conn.execute(f"INSERT INTO users ({quoted}) SELECT {quoted} FROM users_legacy")
@@ -1513,6 +1538,25 @@ def list_drafts(conn: sqlite3.Connection, limit: int | None = None) -> list[dict
     return out
 
 
+def _clean_attribution(raw: dict | None) -> dict[str, str] | None:
+    """v76 유입 출처 정리 — 값이 하나도 없으면 None(빈 행을 저장하지 않는다).
+
+    utm_* 는 80자· 참조 주소는 300자로 자르고 줄바꿈을 지운다(로그·CSV 오염 방지).
+    """
+    if not isinstance(raw, dict):
+        return None
+    out = {
+        "utm_source": _clean_text(raw.get("utm_source"), 80),
+        "utm_medium": _clean_text(raw.get("utm_medium"), 80),
+        "utm_campaign": _clean_text(raw.get("utm_campaign"), 80),
+        "utm_content": _clean_text(raw.get("utm_content"), 80),
+        "referrer": _clean_text(raw.get("referrer"), 300),
+    }
+    if not any(out.values()):
+        return None
+    return out
+
+
 def upsert_user(
     conn: sqlite3.Connection,
     email: str | None,
@@ -1525,11 +1569,16 @@ def upsert_user(
     phone_verified: bool | None = None,
     marketing_agreed: bool | None = None,
     marketing_agreed_at: str | None = None,
+    attribution: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """회원을 만들거나 갱신한다.
 
     휴대폰 단독 가입을 위해 email 은 None 일 수 있다. 같은 이메일이 있으면 그 회원을,
     이메일이 없으면 같은 휴대폰 번호의 회원을 갱신해 중복 회원을 만들지 않는다.
+
+    v76 — attribution(utm_source·utm_medium·utm_campaign·utm_content·referrer)은
+    **처음 가입한 순간의 유입만** 남긴다. 이미 출처가 있는 회원의 재방문·설정 저장이
+    나중에 들어온 값으로 덮어쓰지 않는다(광고 효율 집계가 흔들리지 않게).
     """
     email = (email or "").strip().lower() or None
     phone = (phone or "").strip() or None
@@ -1537,6 +1586,7 @@ def upsert_user(
     agreed_at = None
     if marketing_agreed:
         agreed_at = marketing_agreed_at or config.iso_kst()
+    attr = _clean_attribution(attribution)
     row = None
     if email:
         row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
@@ -1581,6 +1631,12 @@ def upsert_user(
                 params.append(agreed_at)
             elif not marketing_agreed:
                 sets.append("marketing_agreed_at = NULL")
+        # 첫 유입 출처가 비어 있는 회원만 채운다 — 재방문이 원래 캠페인을 덮지 않는다.
+        if attr and not str(row["utm_source"] if "utm_source" in row.keys() else "").strip():
+            sets.extend(["utm_source = ?", "utm_medium = ?", "utm_campaign = ?",
+                         "utm_content = ?", "referrer = ?", "attribution_at = ?"])
+            params.extend([attr["utm_source"], attr["utm_medium"], attr["utm_campaign"],
+                           attr["utm_content"], attr["referrer"], config.iso_kst()])
         if sets:
             params.append(row["id"])
             conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = ?", params)
@@ -1589,8 +1645,9 @@ def upsert_user(
     cur = conn.execute(
         """INSERT INTO users
                (email, name, provider, watchlist, created_at,
-                phone, email_verified, phone_verified, marketing_agreed, marketing_agreed_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                phone, email_verified, phone_verified, marketing_agreed, marketing_agreed_at,
+                utm_source, utm_medium, utm_campaign, utm_content, referrer, attribution_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             email,
             name,
@@ -1602,6 +1659,12 @@ def upsert_user(
             1 if phone_verified else 0,
             1 if marketing_agreed else 0,
             agreed_at,
+            attr["utm_source"] if attr else None,
+            attr["utm_medium"] if attr else None,
+            attr["utm_campaign"] if attr else None,
+            attr["utm_content"] if attr else None,
+            attr["referrer"] if attr else None,
+            config.iso_kst() if attr else None,
         ),
     )
     conn.commit()
@@ -4731,6 +4794,8 @@ SITE_SETTING_KEYS = (
     "hero_main", "hero_sub",
     "today_enabled", "today_title", "today_conclusion",
     "today_source", "today_verified_at", "today_assets", "today_updated_at",
+    # v76 — 광고 전환 추적: 메타 픽셀 ID(숫자). 비우면 픽셀을 넣지 않는다.
+    "meta_pixel_id",
 )
 # 줄바꿈을 살려 저장하는 키 — 히어로 제목은 줄마다 첫 화면에서 한 줄로 떨어진다(PR #69).
 MULTILINE_SETTING_KEYS = ("hero_main",)
