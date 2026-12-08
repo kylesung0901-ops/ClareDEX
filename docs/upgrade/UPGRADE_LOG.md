@@ -65,6 +65,12 @@
 - **전자책 파일**: `public/ebook.pdf` 가 아직 없다 — 광고에서 "전자책 즉시"를 약속하면 가입 완료 화면은 정직하게 `등록 대기 중`을 보여 준다. 광고 집행 전에 파일 등록이 필요하다.
 - VPS `.env`에 `META_PIXEL_ID` 를 **넣을 필요 없다** — 어드민 `#security` 화면에서 저장하는 값이 우선한다(둘 다 있으면 어드민 값).
 
+### 9. 머지·배포
+- PR [#93](https://github.com/kylesung0901-ops/ClareDEX/pull/93) → `live-prod-snapshot` 머지 커밋 **`6246b6d`** (2026-12-08 22:42 KST). Vercel 체크 3건 통과.
+- VPS 수동: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인: ① `/admin/#security` 에 `광고 전환 추적 (메타 픽셀)` 패널이 보이는지 ② 픽셀 ID 저장 뒤 라이브 `/signup.html` HTML 에 `fbq('init',` 이 한 번 들어가는지 ③ 어드민 `#members` 에 `유입 출처` 열.
+- 메타 광고관리자 > 이벤트 관리자에서 `PageView`·`ViewContent`·`InitiateCheckout`·`CompleteRegistration`·`Lead` 가 보이면 연동 완료(광고 심사 전 이벤트 테스트도 가능).
+
 ---
 
 
