@@ -2038,9 +2038,19 @@ def server_checks(port: int) -> None:
 
         status, _, raw = http(base + "/api/watchlist", "POST",
                               {"email": email, "watchlist": ["BTC", "ETH", "나스닥", "NVDA", "AAPL", "연준·금리"]})
+        check(status == 401,
+              "세션 없는 POST /api/watchlist → 401 (번호만으로 남의 관심자산을 바꿀 수 없다)",
+              f"HTTP {status}")
+        status, _, raw = http(base + "/api/watchlist", "POST",
+                              {"watchlist": ["BTC", "ETH", "나스닥", "NVDA", "AAPL", "연준·금리"]},
+                              cookie=member_cookie)
         wl = json.loads(raw)
         check(status == 200 and wl.get("ok") and len(wl["user"]["watchlist"]) == 6,
-              "POST /api/watchlist → 200 저장 (AAPL·연준·금리 포함)", f"HTTP {status} · {wl.get('user', {}).get('watchlist')}")
+              "본인 세션으로 POST /api/watchlist → 200 저장 (AAPL·연준·금리 포함)",
+              f"HTTP {status} · {wl.get('user', {}).get('watchlist')}")
+        check("password_hash" not in raw.decode("utf-8", "replace")
+              and "calendar_token" not in raw.decode("utf-8", "replace"),
+              "POST /api/watchlist 응답에 password_hash·calendar_token 없음", "민감 필드 0건")
 
         status, _, raw = http(base + "/api/signup", "POST",
                               {"email": email, "name": "코인덕후", "phone": phone, "provider": "email", "watchlist": []})
@@ -2202,9 +2212,10 @@ def server_checks(port: int) -> None:
             check(True, "실제 문자 발송 모드 — 인증번호 검증은 코드 미노출로 건너뜀")
 
         solo_watch = ["BTC", "삼성전자", "SK하이닉스", "TSLA", "연준·금리"]
-        status, _, raw = http(base + "/api/signup", "POST",
+        status, solo_headers, raw = http(base + "/api/signup", "POST",
                               {"phone": solo_phone, "name": "휴대폰족", "watchlist": solo_watch,
                                "password": "verify-solo-pass"})
+        solo_cookie = (solo_headers.get("Set-Cookie") or "").split(";")[0]
         solo = json.loads(raw)
         check(status == 201 and solo.get("ok"),
               "이메일 없이(성함만) POST /api/signup → 201", f"HTTP {status}")
@@ -2219,9 +2230,12 @@ def server_checks(port: int) -> None:
 
         status, _, raw = http(base + "/api/watchlist", "POST",
                               {"phone": solo_phone, "watchlist": ["BTC", "NVDA"]})
+        check(status == 401, "번호만으로 남의 관심자산 변경 → 401 (IDOR 차단)", f"HTTP {status}")
+        status, _, raw = http(base + "/api/watchlist", "POST",
+                              {"watchlist": ["BTC", "NVDA"]}, cookie=solo_cookie)
         solo_wl = json.loads(raw)
         check(status == 200 and solo_wl.get("user", {}).get("watchlist") == ["BTC", "NVDA"],
-              "이메일 없는 회원도 POST /api/watchlist (휴대폰 기준) → 200", f"HTTP {status}")
+              "이메일 없는 회원도 본인 세션으로 POST /api/watchlist → 200", f"HTTP {status}")
 
         status, _, raw = http(base + "/api/admin/users?q=" + urllib.parse.quote(solo_phone), cookie=admin_cookie)
         found = json.loads(raw)
