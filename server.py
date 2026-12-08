@@ -239,6 +239,7 @@ ENGAGEMENT_RATE_LIMITS: dict[str, tuple[int, float]] = {
     "push_test": (5, 60.0),        # 60초에 테스트 푸시 5회 — 같은 기기를 반복해서 찌르지 않게
     "leads": (5, 600.0),           # 10분에 리드 5건 — Pro 대기·문의 폼 도배를 막는다
     "position": (6, 600.0),        # 10분에 포지션 진단 6건 — 비전 호출 비용·도배를 막는다
+    "account_lookup": (20, 300.0),  # 5분에 번호 가입 여부 조회 20회 — 회원 명부 수집(열거)을 늦춘다
 }
 ENGAGEMENT_RATE_MESSAGE = "잠시 후 다시 시도해 주세요."
 _engagement_rate_lock = threading.Lock()
@@ -1399,6 +1400,26 @@ ADMIN_USER_FIELDS = ("id", "email", "name", "provider", "watchlist", "created_at
                      "phone", "email_verified", "phone_verified", "marketing_agreed",
                      "marketing_agreed_at", "nickname", "sms_enabled", "alert_threshold",
                      "delivery_mode", "briefing_subscribed", "plan", "alerts_enabled")
+
+# 회원 본인에게 돌려줘도 되는 항목만. 비밀번호 해시·캘린더 구독 토큰·텔레그램 chat id·
+#   세션 지문은 여기 없다 — 어떤 응답에도 실리지 않는다.
+PUBLIC_USER_FIELDS = ("id", "email", "name", "nickname", "provider", "phone", "created_at",
+                      "status", "email_verified", "phone_verified", "marketing_agreed",
+                      "marketing_agreed_at", "briefing_subscribed")
+
+
+def _public_user_json(user: dict | None) -> dict:
+    """가입·관심종목 응답용 회원 객체 — `SELECT *` 를 그대로 내보내지 않는다."""
+    user = user or {}
+    out = {key: user.get(key) for key in PUBLIC_USER_FIELDS}
+    assets = user.get("watchlist") or []
+    if isinstance(assets, str):
+        try:
+            assets = json.loads(assets)
+        except Exception:  # noqa: BLE001
+            assets = []
+    out["watchlist"] = list(assets)
+    return out
 
 
 def _admin_user_json(user: dict) -> dict:
@@ -4727,6 +4748,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "member": False, "signed_in": False,
                                  "member_info": None}, 200)
                 return
+            # 번호 대입으로 회원 명부를 수집하지 못하게 IP 기준 한도를 둔다.
+            if self._engagement_limited("account_lookup"):
+                return
+            engagement_rate_record("account_lookup", self._client_ip())
             with db.session() as conn:
                 exists = bool(db.get_user_by_phone(conn, phone))
             self._send_json({"ok": True, "member": exists, "signed_in": False,
@@ -6152,7 +6177,8 @@ class Handler(BaseHTTPRequestHandler):
             )
             # 이 기기에서는 30일 동안 로그인 상태 유지 (쿠키 + 화면용 회원 정보)
             token = make_member_token(int(user["id"]))
-            self._send_json({"ok": True, "user": user, "member": _member_json(user, saved_alert),
+            self._send_json({"ok": True, "user": _public_user_json(user),
+                             "member": _member_json(user, saved_alert),
                              "session": {"days": MEMBER_SESSION_DAYS},
                              "alert_rule": _alert_rule_json(saved_alert),
                              # 휴대폰 인증번호 확인을 마친 회원만 가입되므로 항상 True 다(화면 호환용).
@@ -6162,15 +6188,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if route == "/api/watchlist":
-            email = str(body.get("email", "") or "").strip().lower() or None
-            phone = authflow.normalize_phone(body.get("phone"))
+            # 2026-12-08 보안: 번호만 알면 남의 관심종목을 덮어쓰고 `SELECT *`(해시·토큰 포함)를
+            #   돌려주던 경로였다. 이제 본인 세션 쿠키가 있어야만, 본인 목록만 바꿀 수 있다.
             watchlist = body.get("watchlist")
-            if not email and not phone:
-                self._send_json({"ok": False, "error": "이메일 또는 휴대폰 번호가 필요합니다."}, 400)
-                return
-            if email and not EMAIL_RE.match(email):
-                self._send_json({"ok": False, "error": "이메일 형식을 확인해 주세요."}, 400)
-                return
             if not isinstance(watchlist, list):
                 self._send_json({"ok": False, "error": "watchlist 는 배열이어야 합니다."}, 400)
                 return
@@ -6179,12 +6199,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "지원하지 않는 관심자산입니다.", "unknown": unknown}, 400)
                 return
             with db.session() as conn:
-                user = (db.get_user(conn, email) if email else None) or db.get_user_by_phone(conn, phone)
-                if not user:
-                    self._send_json({"ok": False, "error": "가입된 회원이 아닙니다."}, 404)
+                member = self._member_user(conn)
+                if not member:
+                    self._send_json({"ok": False, "code": "login_required",
+                                     "error": "로그인한 회원만 관심자산을 바꿀 수 있습니다.",
+                                     "login": "/?login=1"}, 401)
                     return
-                user = db.set_watchlist_by_id(conn, int(user["id"]), watchlist)
-            self._send_json({"ok": True, "user": user})
+                user = db.set_watchlist_by_id(conn, int(member["id"]), watchlist)
+            self._send_json({"ok": True, "user": _public_user_json(user or member)})
             return
 
         if route == "/api/me/watchlist/toggle":
