@@ -4645,7 +4645,7 @@ class Handler(BaseHTTPRequestHandler):
         if str(user.get("status") or "active") != "active":
             self._send_json(
                 {"ok": False, "code": "inactive_member",
-                 "error": "이용이 정지된 계정입니다. 문의: AdminContact@claredex.com"},
+                 "error": "이용이 정지된 계정입니다. 문의: claredex.com@gmail.com"},
                 403,
             )
             return None
@@ -5781,6 +5781,14 @@ class Handler(BaseHTTPRequestHandler):
         if route in ("/briefing", "/briefing/"):
             # 아침 브리핑 · 주간 리포트 · 과거 반응 · 복기 (PR #44) — 로그인 없이도 열린다.
             self._send_file(config.PUBLIC_DIR / "briefing.html")
+            return
+        if route in ("/terms", "/terms/", "/terms.html"):
+            # 이용약관 (v78) — 주식회사 웨일파트너스 사업자 정보·투자 정보 고지 포함. 로그인 없이 열린다.
+            self._send_file(config.PUBLIC_DIR / "terms.html")
+            return
+        if route in ("/privacy", "/privacy/", "/privacy.html"):
+            # 개인정보처리방침 (v78) — 수집 항목·보유 기간·위탁 현황. 로그인 없이 열린다.
+            self._send_file(config.PUBLIC_DIR / "privacy.html")
             return
         if route in ("/admin", "/admin/index.html"):
             # 상대 경로(admin.css · app.js)가 /admin.css 로 풀려 빈 화면이 되지 않게 슬래시로 넘긴다.

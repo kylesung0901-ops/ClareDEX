@@ -68,7 +68,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261208v77"
+VERIFY_ASSET_VERSION = "20261209v78"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -4893,15 +4893,15 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261208v77' in index_html and 'app.js?v=20261208v77' in index_html
-          and 'track.js?v=20261208v77' in index_html
-          and 'push.js?v=20261208v77' in index_html
-          and 'style.css?v=20261208v77' in signup_html
-          and 'track.js?v=20261208v77' in signup_html
-          and 'push.js?v=20261208v77' in signup_html
-          and 'admin.css?v=20261208v77' in admin_html_cache
-          and 'app.js?v=20261208v77' in admin_html_cache,
-          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v77 (push.js · social.js · phone-format.js 포함)")
+    check('style.css?v=20261209v78' in index_html and 'app.js?v=20261209v78' in index_html
+          and 'track.js?v=20261209v78' in index_html
+          and 'push.js?v=20261209v78' in index_html
+          and 'style.css?v=20261209v78' in signup_html
+          and 'track.js?v=20261209v78' in signup_html
+          and 'push.js?v=20261209v78' in signup_html
+          and 'admin.css?v=20261209v78' in admin_html_cache
+          and 'app.js?v=20261209v78' in admin_html_cache,
+          "캐시 갱신: 메인·가입·관리자 자산 쿼리 v78 (push.js · social.js · phone-format.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
           "스타일: 내 알림 설정 다크 글라스 모달 · 새 속보 금색 알약")
@@ -5797,7 +5797,7 @@ def v77_checks(port: int) -> None:
         for path in ("/signup.html", "/"):
             status, _, raw = http(base + path)
             html = raw.decode("utf-8", "replace")
-            check(status == 200 and 'phone-format.js?v=20261208v77' in html
+            check(status == 200 and 'phone-format.js?v=20261209v78' in html
                   and '<script src="assets/phone-format.js' in html,
                   f"v77 {path}: phone-format.js v77 로드", f"HTTP {status}")
 
@@ -5895,6 +5895,127 @@ def v77_checks(port: int) -> None:
         _stop()
 
 
+def v78_checks(port: int) -> None:
+    """v78 — 사업자 푸터 · 이용약관 · 개인정보처리방침.
+
+    확인하는 것: 모든 공개 화면의 하단 푸터가 같은 사업자 정보(상호·대표·사업자등록번호·
+    법인등록번호·주소·문의 메일)를 보여 준다 · /terms·/terms.html·/privacy·/privacy.html 이
+    로그인 없이 열린다 · 두 문서에 투자 정보 고지·수집 항목·위탁·이용자 권리가 들어 있다 ·
+    옛 문의 주소(AdminContact@)는 어디에도 없다.
+    """
+    print("\n─ v78 사업자 푸터 · 이용약관 · 개인정보처리방침 ───────────")
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="claredex-v78-"))
+    base = f"http://127.0.0.1:{port}"
+    env = {**os.environ,
+           "CLAREDEX_DB_PATH": str(tmp / "claredex.db"),
+           "CLAREDEX_ADMIN_AUTH_FILE": str(tmp / "admin_auth.json"),
+           "CLAREDEX_ADMIN_AUDIT_FILE": str(tmp / "admin_audit.jsonl"),
+           "CLAREDEX_ADMIN_TOTP_FILE": str(tmp / "admin_totp.json"),
+           "CLAREDEX_MARKET_CACHE": str(tmp / "market_cache.json"),
+           "CLAREDEX_HISTORY_CACHE": str(tmp / "history_insights.json"),
+           "CLAREDEX_HISTORY_INSIGHTS": "0",
+           "CLAREDEX_STATS_FETCH": "0", "CLAREDEX_EVENT_REMINDERS": "0",
+           "CLAREDEX_ALERT_OPS": "0", "ADMIN_PASSWORD": VERIFY_ADMIN_PASSWORD}
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--host", "127.0.0.1"],
+        cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+    )
+
+    def _stop() -> None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+    try:
+        ready = False
+        for _ in range(120):
+            if proc.poll() is not None:
+                break
+            try:
+                status, _, _ = http(base + "/api/health", timeout=2)
+                if status == 200:
+                    ready = True
+                    break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.25)
+        if not check(ready, "v78 서버 기동 (임시 DB)"):
+            _stop()
+            return
+
+        # ---------- 1) 이용약관 — 로그인 없이 열린다
+        for path in ("/terms", "/terms.html"):
+            status, headers, raw = http(base + path)
+            html = raw.decode("utf-8", "replace")
+            check(status == 200 and "<title>이용약관 | 클레어덱스</title>" in html
+                  and "text/html" in str(headers.get("Content-Type") or ""),
+                  f"v78 {path}: 이용약관 200 · HTML", f"HTTP {status}")
+            check("주식회사 웨일파트너스" in html and "883-86-02824" in html
+                  and "131111-0698232" in html and "claredex.com@gmail.com" in html,
+                  f"v78 {path}: 사업자 정보(상호·등록번호·문의)", f"HTTP {status}")
+
+        # ---------- 2) 개인정보처리방침 — 로그인 없이 열린다
+        for path in ("/privacy", "/privacy.html"):
+            status, headers, raw = http(base + path)
+            html = raw.decode("utf-8", "replace")
+            check(status == 200 and "<title>개인정보처리방침 | 클레어덱스</title>" in html,
+                  f"v78 {path}: 개인정보처리방침 200 · HTML", f"HTTP {status}")
+            check("개인정보 보호책임자" in html and "성민성" in html
+                  and "웹 푸시 구독 정보" in html and "솔라피" in html,
+                  f"v78 {path}: 수집 항목·책임자·위탁", f"HTTP {status}")
+
+        # ---------- 3) 공개 화면 하단 푸터 — 같은 사업자 정보
+        status, _, raw = http(base + "/")
+        index_html = raw.decode("utf-8", "replace")
+        status, _, raw = http(base + "/signup.html")
+        signup_html = raw.decode("utf-8", "replace")
+        status, _, raw = http(base + "/briefing.html")
+        briefing_html = raw.decode("utf-8", "replace")
+        for name, html in (("/", index_html), ("/signup.html", signup_html),
+                           ("/briefing.html", briefing_html)):
+            footer_start = html.find('<footer class="site-footer">')
+            footer = html[footer_start:html.find("</footer>", footer_start)]
+            check(footer_start > 0 and "주식회사 웨일파트너스" in footer
+                  and "대표 성민성" in footer and "883-86-02824" in footer
+                  and "131111-0698232" in footer and "느티로 22" in footer
+                  and "claredex.com@gmail.com" in footer,
+                  f"v78 {name}: 하단 푸터 사업자 정보")
+            check('href="/terms.html"' in footer and 'href="/privacy.html"' in footer,
+                  f"v78 {name}: 푸터 이용약관·개인정보처리방침 링크")
+
+        # ---------- 4) 글 화면 템플릿·가입 동의 모달
+        post_tpl = (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8")
+        post_footer = post_tpl[post_tpl.find('<footer class="site-footer">'):]
+        check("883-86-02824" in post_footer and 'href="/terms.html"' in post_footer
+              and 'href="/privacy.html"' in post_footer,
+              "v78 post.html: 글 화면 푸터도 같은 사업자 정보")
+        check("개인정보처리방침 전문 보기" in signup_html and 'href="/privacy.html"' in signup_html,
+              "v78 가입 화면: 동의 모달에서 개인정보처리방침 전문 보기")
+
+        # ---------- 5) 옛 문의 주소 0건 · 문서 문구
+        check("AdminContact" not in index_html and "AdminContact" not in signup_html
+              and "AdminContact" not in post_tpl and "AdminContact" not in briefing_html,
+              "v78 공개 화면: 옛 문의 주소(AdminContact@) 0건")
+        terms = (config.PUBLIC_DIR / "terms.html").read_text(encoding="utf-8")
+        privacy = (config.PUBLIC_DIR / "privacy.html").read_text(encoding="utf-8")
+        check("투자일임" in terms and "수익을 보장하지 않으며" in terms
+              and "대한민국 법령" in terms and "2026년 12월 9일" in terms,
+              "v78 이용약관: 투자 정보 고지·준거법·시행일")
+        check('style.css?v=20261209v78' in terms and 'style.css?v=20261209v78' in privacy,
+              "v78 약관·방침: 에셋 버전 v78")
+        check("접속 IP" in privacy and "UTM" in privacy and "쿠키 저장을 거부" in privacy
+              and "회원 탈퇴" in privacy,
+              "v78 개인정보처리방침: 자동 수집·쿠키 거부·보유 기간")
+    finally:
+        _stop()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)
@@ -5922,6 +6043,7 @@ def main() -> int:
     position_checks(port)
     meta_ads_checks(port)
     v77_checks(port)
+    v78_checks(port)
     static_checks()
 
     passed = sum(1 for ok, _, _ in RESULTS if ok)

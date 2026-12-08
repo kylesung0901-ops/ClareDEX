@@ -76,8 +76,8 @@ BINANCE_ARTICLE_URL = "https://www.binance.com/en/support/announcement/detail/{c
 # 시장 영향이 큰 공지만 고르는 카탈로그: 신규 상장 / 상장폐지 / 점검·네트워크
 BINANCE_NOTICE_CATALOGS = (48, 161, 157)
 
-SEC_USER_AGENT = "ClareDEX AdminContact@claredex.com"
-HTTP_USER_AGENT = "ClareDEX/1.0 (AdminContact@claredex.com)"
+SEC_USER_AGENT = "ClareDEX claredex.com@gmail.com"
+HTTP_USER_AGENT = "ClareDEX/1.0 (claredex.com@gmail.com)"
 HTTP_TIMEOUT = 12
 
 # 관심자산 (회원 온보딩 / API 검증)

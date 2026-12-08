@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 import config
 
-DEFAULT_SUBJECT = "mailto:AdminContact@claredex.com"
+DEFAULT_SUBJECT = "mailto:claredex.com@gmail.com"
 PUSH_ICON = "/images/og-claredex.png"
 PUSH_TTL_SECONDS = 600
 PUSH_TIMEOUT_SECONDS = 10

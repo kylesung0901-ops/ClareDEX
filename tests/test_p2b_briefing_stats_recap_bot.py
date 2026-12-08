@@ -542,7 +542,7 @@ class StaticMarkupTest(unittest.TestCase):
                        "미래를 예측하지 않습니다", "아침 브리핑 받기",
                        "실시간", "하루 한 번", "조용 시간", "텔레그램 연결"):
             self.assertIn(needle, html, needle)
-        self.assertIn("assets/track.js?v=20261208v77", html)
+        self.assertIn("assets/track.js?v=20261209v78", html)
 
     def test_home_and_signup_and_admin(self) -> None:
         home = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
