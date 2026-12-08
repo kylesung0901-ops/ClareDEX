@@ -64,7 +64,7 @@ class SignupAboveFoldTest(unittest.TestCase):
 
         cls.port = _free_port()
         cls.base = f"http://127.0.0.1:{cls.port}"
-        env = dict(os.environ, CLAREDEX_EVENT_REMINDERS="0", CLAREDEX_ALERT_OPS="0",
+        env = dict(os.environ, ADMIN_PASSWORD="above-fold-test-password", CLAREDEX_EVENT_REMINDERS="0", CLAREDEX_ALERT_OPS="0",
                    CLAREDEX_STATS_FETCH="0")
         cls.proc = subprocess.Popen(
             [sys.executable, "server.py", "--port", str(cls.port), "--host", "127.0.0.1"],

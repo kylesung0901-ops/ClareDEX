@@ -50,13 +50,13 @@ python3 verify.py             # 4) 자체 검증 (임시 포트로 서버를 띄
 
 `/admin/` 은 **운영자 전용 관리자 콘솔**이며 로그인 게이트 뒤에 있습니다.
 
-- **최초 비밀번호**: `ADMIN_PASSWORD` 환경변수(또는 `.env`). 없으면 개발용 기본값 `claredex-admin-2026` 으로 동작하고 기동 시 경고를 남깁니다.
+- **최초 비밀번호**: `ADMIN_PASSWORD` 환경변수(또는 `.env`). 코드에 기본값은 **없습니다**. `ADMIN_PASSWORD` 도 `data/admin_auth.json` 도 없으면 기동할 때마다 `secrets.token_urlsafe(16)` 임의 비밀번호를 **한 번만** 만들어 `data/admin_auth.json` 에 해시로 저장하고, 그 값을 **기동 로그에 1회만** 표시합니다(로그를 보관·공유하지 마세요).
 - **변경**: 로그인 후 **보안 · 설정 → 비밀번호 변경**. 현재 비밀번호를 확인한 뒤 새 비밀번호를 `data/admin_auth.json` 에 **PBKDF2-HMAC-SHA256 + salt(240,000회)** 해시로 저장합니다(권한 0600). 이 파일은 docker 볼륨(`./data:/app/data`)에 있어 **컨테이너를 재시작해도 유지**되며, 파일이 있으면 `ADMIN_PASSWORD` 보다 우선합니다.
-- **복구**: 비밀번호를 잊었으면 서버에서 `data/admin_auth.json` 을 지우고 컨테이너를 재시작하면 `.env` 의 `ADMIN_PASSWORD` 로 돌아갑니다.
+- **복구**: 비밀번호를 잊었으면 서버에서 `data/admin_auth.json` 을 지우고 컨테이너를 재시작하면 `.env` 의 `ADMIN_PASSWORD` 로 돌아갑니다. `ADMIN_PASSWORD` 도 없으면 새 임의 비밀번호가 발급되어 기동 로그에 1회 표시됩니다.
 - **2단계 인증(선택)**: 로그인 후 **보안 · 설정 → 2단계 인증**에서 `2FA 켜기` → 인증 앱(Google Authenticator · 1Password 등)에 **수동 키 32자** 또는 `otpauth://` URI를 등록 → 앱의 **6자리 코드**를 넣고 `2FA 활성화`. 표준 TOTP(RFC 6238 · SHA1 · 30초 · ±1칸)이며 **외부 패키지 없이 표준 라이브러리만** 씁니다. **켜지 않은 기본 상태에서는 기존 비밀번호 로그인과 100% 똑같이 동작**하고, 켜면 `/api/admin/login` 이 비밀번호 + 6자리 코드를 함께 요구합니다(`totp_required`). 시크릿은 `data/admin_totp.json`(0600)에 저장됩니다.
 - **2FA 복구**: 인증 앱을 잃어버렸으면 서버에서 `data/admin_totp.json` 을 지우고 컨테이너를 재시작하면 2FA 가 꺼진 상태(비밀번호만)로 돌아갑니다. 다른 사람이 시크릿을 복사하지 않았는지 확인한 뒤 다시 켜세요.
 - 세션은 무작위 토큰이며 `HttpOnly; SameSite=Lax` 쿠키(**30일**, HTTPS 에서 `Secure`)로 전달됩니다. 토큰은 `data/claredex.db` 의 `admin_sessions` 테이블에 **sha256 지문으로만** 저장되어 **컨테이너 재빌드·재시작에도 로그인이 유지**됩니다(v73). 콘솔을 쓰면 1시간에 한 번 만료가 30일 뒤로 다시 밀리고(sliding renewal) 쿠키도 함께 갱신됩니다. 로그아웃하면 DB 에서 즉시 지워지고, 비밀번호를 바꾸면 현재 기기를 뺀 나머지 세션은 즉시 종료됩니다.
-- 같은 IP에서 5분에 10회 이상 틀리면 잠시 `429` 로 차단합니다.
+- 같은 IP에서 5분에 10회 이상 틀리면 잠시 `429` 로 차단합니다. IP 를 바꿔 가며 퍼붓는 시도는 **전역(계정) 잠금**이 따로 막습니다 — 15분에 20회 실패하면 5분부터 시작해 최대 1시간까지 지수적으로 잠깁니다. 클라이언트 IP 는 신뢰 프록시(Traefik)가 붙인 `X-Forwarded-For` 오른쪽 홉만 쓰므로 헤더 위조로 잠금을 피할 수 없습니다(`CLAREDEX_TRUSTED_PROXIES`·`CLAREDEX_TRUSTED_PROXY_HOPS` 로 조정).
 - `/api/admin/*` 와 `/api/naver-drafts` 는 모두 세션을 검사해 미로그인 시 `401` 을 돌려주고, 상태를 바꾸는 POST 는 같은 출처(Origin)만 허용합니다.
 
 ### 관리자 콘솔 구성

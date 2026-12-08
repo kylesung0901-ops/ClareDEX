@@ -102,6 +102,7 @@ class AlertsApiWordingTest(unittest.TestCase):
         cls.port = _free_port()
         cls.base = f"http://127.0.0.1:{cls.port}"
         env = dict(os.environ)
+        env["ADMIN_PASSWORD"] = "wording-test-password"
         env.update({
             "CLAREDEX_DB_PATH": str(Path(cls.tmp.name) / "pr53.db"),
             "CLAREDEX_EVENT_REMINDERS": "0",

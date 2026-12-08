@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -403,7 +404,8 @@ class HttpGzipTest(unittest.TestCase):
         cls.base = f"http://127.0.0.1:{cls.port}"
         cls.proc = subprocess.Popen(
             [sys.executable, "server.py", "--port", str(cls.port), "--host", "127.0.0.1"],
-            cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=str(ROOT),
+            env=dict(os.environ, ADMIN_PASSWORD='compliance-test-password'), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         cls.ready = False
         for _ in range(120):

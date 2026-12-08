@@ -67,8 +67,9 @@ public/ 정적 파일 + JSON API.
 
 운영자 인증
   · 비밀번호 해시는 data/admin_auth.json (컨테이너 /app/data/admin_auth.json · 마운트 볼륨) 에
-    PBKDF2-HMAC-SHA256 + salt 로 저장됩니다. 파일이 있으면 그것이 최우선이고, 없을 때만
-    환경변수 ADMIN_PASSWORD (또는 .env), 그것도 없을 때만 개발용 기본값을 씁니다.
+    PBKDF2-HMAC-SHA256 + salt 로 저장됩니다. 파일이 있으면 그것이 최우선이고, 없을 때는
+    환경변수 ADMIN_PASSWORD (또는 .env)를 쓰며, 둘 다 없으면 기동 때 임의 비밀번호를 만들어
+    이 파일에 저장하고 기동 로그에 1회만 표시합니다(하드코딩 기본값 없음).
   · /api/admin/change-password 는 해시 파일을 원자적으로 교체하므로 컨테이너를 재시작해도 유지됩니다.
   · 세션은 무작위 토큰 + HttpOnly·SameSite=Lax 쿠키이고, DB(data/claredex.db · 마운트 볼륨)의
     admin_sessions 테이블에 sha256 지문으로 저장합니다. 30일 유효하며, 사용할 때마다(1시간 간격)
@@ -82,6 +83,7 @@ import base64
 import gzip
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -139,14 +141,91 @@ ADMIN_SESSION_TTL = 30 * 24 * 3600  # 30일 (쿠키 Max-Age 도 같은 값)
 ADMIN_SESSION_RENEW_INTERVAL = 3600.0
 # last_seen 갱신도 매 요청마다 쓰지 않고 이 간격으로만 (관리자 콘솔 폴링이 DB 를 두드리지 않게).
 ADMIN_SESSION_TOUCH_INTERVAL = 60.0
-DEV_ADMIN_PASSWORD = "claredex-admin-2026"  # .env.example · README 에 문서화된 개발용 기본값
+# 하드코딩 기본 비밀번호는 없다. ADMIN_PASSWORD 도 admin_auth.json 도 없으면
+# 기동 시 secrets.token_urlsafe(16) 로 임의 비밀번호를 한 번 만들어 해시 파일에 저장한다.
 ADMIN_LOGIN_MAX_FAILS = 10  # 같은 IP 기준
 ADMIN_LOGIN_WINDOW = 300.0  # 4xx 실패 누적 구간(초)
+# IP 를 바꿔 가며 시도하는 무차별 대입은 위 IP 제한을 그대로 통과한다.
+#   → IP 와 무관한 전역(계정) 실패 카운터로 일정 횟수를 넘기면 잠시 잠근다(지수 증가).
+ADMIN_LOGIN_GLOBAL_MAX_FAILS = 20
+ADMIN_LOGIN_GLOBAL_WINDOW = 900.0
+ADMIN_LOCK_BASE_SECONDS = 300.0
+ADMIN_LOCK_MAX_SECONDS = 3600.0
 
 _admin_lock = threading.Lock()
 # P0-6: 세션마다 IP·기기·발급/마지막 사용 시각을 남긴다 — 이제 DB(admin_sessions)에 남긴다.
 _admin_known_ips: set[str] = set()  # 새 IP 로그인 알림 판단용(최근 성공 로그인 IP)
 _admin_login_fails: dict[str, list[float]] = {}  # client ip → 실패 시각 목록
+_admin_login_global_fails: list[float] = []  # IP 무관 실패 시각(계정 잠금용)
+_admin_lock_until: float = 0.0
+_admin_lock_level: int = 0
+
+# ---------------------------------------------------------------- 신뢰 프록시
+# Traefik(운영) · 로컬 검증(127.0.0.1)만 신뢰한다. 클라이언트가 직접 붙은 경우
+#   (peer 가 공인 IP)에는 X-Forwarded-For 를 절대 믿지 않는다 — 헤더 회전으로
+#   레이트리밋·잠금을 우회하던 구멍을 막는다.
+# CLAREDEX_TRUSTED_PROXIES 에 쉼표로 IP/CIDR 을 넣으면 그 목록만 신뢰한다.
+# CLAREDEX_TRUSTED_PROXY_HOPS 는 신뢰 프록시가 덧붙인 홉 수(기본 1 · Traefik 한 대).
+def _parse_trusted_proxies(raw: str) -> list:
+    out = []
+    for item in str(raw or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            out.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            continue
+    return out
+
+
+TRUSTED_PROXIES = _parse_trusted_proxies(os.environ.get("CLAREDEX_TRUSTED_PROXIES", ""))
+try:
+    TRUSTED_PROXY_HOPS = max(0, int(os.environ.get("CLAREDEX_TRUSTED_PROXY_HOPS") or 1))
+except ValueError:
+    TRUSTED_PROXY_HOPS = 1
+
+
+def _ip_or_none(value: str | None):
+    try:
+        return ipaddress.ip_address(str(value or "").strip())
+    except ValueError:
+        return None
+
+
+def is_trusted_proxy(peer: str) -> bool:
+    """바로 앞에 붙은 peer 가 신뢰하는 리버스 프록시인가."""
+    ip = _ip_or_none(peer)
+    if ip is None:
+        return False
+    if TRUSTED_PROXIES:
+        return any(ip in net for net in TRUSTED_PROXIES)
+    # 기본값: 루프백·사설 대역(도커 브리지 172.16/12 포함)만 프록시로 본다.
+    return bool(ip.is_loopback or ip.is_private or ip.is_link_local)
+
+
+def resolve_client_ip(peer: str, forwarded_for: str | None = None,
+                      real_ip: str | None = None, hops: int | None = None) -> str:
+    """신뢰 프록시 뒤에서 실제 클라이언트 IP 를 고른다.
+
+    · peer 가 신뢰 프록시가 아니면 peer 그대로(헤더 무시)
+    · X-Forwarded-For 는 **오른쪽(프록시가 붙인) 홉**만 본다 — 왼쪽 값은 클라이언트가 넣을 수 있다
+    · 형식이 깨진 값은 버리고 peer 로 돌아간다
+    """
+    peer = str(peer or "").strip()
+    limit = TRUSTED_PROXY_HOPS if hops is None else max(0, int(hops))
+    if limit <= 0 or not is_trusted_proxy(peer):
+        return peer
+    chain = [part.strip() for part in str(forwarded_for or "").split(",") if part.strip()]
+    if len(chain) >= limit:
+        candidate = chain[-limit]
+        if _ip_or_none(candidate):
+            return candidate
+        return peer
+    real = _ip_or_none(real_ip)
+    if real is not None:
+        return str(real)
+    return peer
 
 # ---------------------------------------------------------------- 스팸 방지 (댓글·반응)
 # IP 기준 슬라이딩 윈도우. 저장까지 끝난 요청만 센다(형식 오류는 세지 않는다).
@@ -220,8 +299,8 @@ _audit_lock = threading.Lock()
 
 
 def _fallback_admin_password() -> str:
-    """해시 파일이 아직 없을 때 쓰는 초기 비밀번호 (환경변수 → 개발 기본값)."""
-    return (os.environ.get("ADMIN_PASSWORD") or "").strip() or DEV_ADMIN_PASSWORD
+    """해시 파일이 아직 없을 때 쓰는 초기 비밀번호 — 환경변수뿐이다(하드코딩 기본값 없음)."""
+    return (os.environ.get("ADMIN_PASSWORD") or "").strip()
 
 
 def admin_password() -> str:
@@ -230,7 +309,30 @@ def admin_password() -> str:
 
 
 def admin_password_is_default() -> bool:
-    return not (os.environ.get("ADMIN_PASSWORD") or "").strip()
+    """초기 비밀번호가 환경변수로도 설정되지 않은 상태(인증 불가)."""
+    return not bool(_fallback_admin_password())
+
+
+def bootstrap_admin_password() -> str | None:
+    """해시 파일도 ADMIN_PASSWORD 도 없을 때 최초 1회 임의 비밀번호를 만들어 저장한다.
+
+    반환값은 방금 만든 평문 비밀번호(기동 로그 1회 안내용). 이미 자격 증명이 있으면 None.
+    운영 데이터(admin_auth.json)가 있으면 절대 건드리지 않는다.
+    """
+    if _read_admin_auth(force=True) is not None:
+        return None
+    if _fallback_admin_password():
+        return None
+    # 테스트 하네스 전용: 임의 값을 쓰면 로그인 재현이 어려우므로 고정값을 허용한다.
+    #   운영에서는 이 변수를 설정하지 않는다(.env.example 에도 넣지 않는다).
+    test_password = (os.environ.get("CLAREDEX_TEST_ADMIN_PASSWORD") or "").strip()
+    password = test_password or secrets.token_urlsafe(16)
+    try:
+        set_admin_password(password, updated_by="bootstrap")
+    except OSError as exc:  # noqa: BLE001 — 파일을 못 쓰면 인증 불가 상태로 두고 알린다
+        print(f"[admin] 초기 비밀번호를 저장하지 못했습니다: {exc}")
+        return None
+    return password if not test_password else None
 
 
 def _read_admin_auth(force: bool = False) -> dict | None:
@@ -257,10 +359,10 @@ def _read_admin_auth(force: bool = False) -> dict | None:
 
 
 def admin_password_source() -> str:
-    """file(변경된 해시 파일) · env(.env/환경변수) · default(개발용)."""
+    """file(해시 파일) · env(.env/환경변수) · unset(둘 다 없음 — 로그인 불가)."""
     if _read_admin_auth() is not None:
         return "file"
-    return "env" if not admin_password_is_default() else "default"
+    return "env" if not admin_password_is_default() else "unset"
 
 
 def admin_auth_info() -> dict:
@@ -277,7 +379,7 @@ def admin_auth_info() -> dict:
 
 
 def verify_admin_password(password: str) -> bool:
-    """해시 파일 우선, 없으면 환경변수/개발 기본값과 비교 (타이밍 세이프)."""
+    """해시 파일 우선, 없으면 환경변수와 비교 (타이밍 세이프). 기본값은 없다."""
     if not password:
         return False
     record = _read_admin_auth()
@@ -291,8 +393,11 @@ def verify_admin_password(password: str) -> bool:
             return hmac.compare_digest(digest, expected)
         except Exception:  # noqa: BLE001
             return False
+    fallback = _fallback_admin_password()
+    if not fallback:
+        return False
     # 비밀번호에 한글이 올 수 있으므로 바이트로 비교한다.
-    return hmac.compare_digest(password.encode("utf-8"), _fallback_admin_password().encode("utf-8"))
+    return hmac.compare_digest(password.encode("utf-8"), fallback.encode("utf-8"))
 
 
 def _make_auth_record(password: str, updated_by: str) -> dict:
@@ -1002,10 +1107,14 @@ MEMBER_SESSION_DAYS = 30
 MEMBER_SESSION_TTL = MEMBER_SESSION_DAYS * 24 * 3600
 MEMBER_LOGIN_MAX_FAILS = 10
 MEMBER_LOGIN_WINDOW = 300
+# 계정(전화번호) 기준 잠금 — IP 를 바꿔 가며 남의 번호를 대입하는 것을 막는다.
+MEMBER_LOGIN_PHONE_MAX_FAILS = 10
+MEMBER_LOGIN_PHONE_WINDOW = 900.0
 # 내 알림 설정(PR #21): 관심종목 상한·닉네임 길이
 MEMBER_WATCHLIST_MAX = 10
 MEMBER_NICKNAME_MAX = 20
 _member_login_fails: dict[str, list[float]] = {}
+_member_login_phone_fails: dict[str, list[float]] = {}
 _member_login_lock = threading.Lock()
 
 
@@ -3825,9 +3934,12 @@ class Handler(BaseHTTPRequestHandler):
         return "; ".join(parts)
 
     def _client_ip(self) -> str:
-        """리버스 프록시 뒤에서도 운영자 한 명이 전체를 잠그지 않도록 XFF 첫 홉을 우선한다."""
-        forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        return forwarded or self.client_address[0]
+        """신뢰 프록시 뒤에서 실제 클라이언트 IP — X-Forwarded-For 왼쪽 값은 믿지 않는다."""
+        return resolve_client_ip(
+            self.client_address[0],
+            self.headers.get("X-Forwarded-For"),
+            self.headers.get("X-Real-IP"),
+        )
 
     def _member_cookie(self, token: str | None) -> str:
         """30일 유지되는 회원 세션 쿠키(HttpOnly · SameSite=Lax)."""
@@ -3855,27 +3967,45 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return db.get_user_by_id(conn, user_id)
 
-    def _member_blocked(self) -> bool:
-        """비밀번호 시도 횟수 제한(IP 기준) — 문자 비용은 없지만 무작위 대입은 막는다."""
+    def _member_blocked(self, phone: str | None = None) -> bool:
+        """비밀번호 시도 횟수 제한(IP + 전화번호) — 문자 비용은 없지만 무작위 대입은 막는다."""
         ip = self._client_ip()
         now = time.time()
+        key = str(phone or "").strip()
         with _member_login_lock:
             hits = [t for t in _member_login_fails.get(ip, []) if now - t < MEMBER_LOGIN_WINDOW]
             _member_login_fails[ip] = hits
-            return len(hits) >= MEMBER_LOGIN_MAX_FAILS
+            if len(hits) >= MEMBER_LOGIN_MAX_FAILS:
+                return True
+            if key:
+                phone_hits = [t for t in _member_login_phone_fails.get(key, [])
+                              if now - t < MEMBER_LOGIN_PHONE_WINDOW]
+                _member_login_phone_fails[key] = phone_hits
+                return len(phone_hits) >= MEMBER_LOGIN_PHONE_MAX_FAILS
+            return False
     
-    def _record_member_fail(self) -> None:
+    def _record_member_fail(self, phone: str | None = None) -> None:
+        key = str(phone or "").strip()
         with _member_login_lock:
-            _member_login_fails.setdefault(self._client_ip(), []).append(time.time())
+            ip = self._client_ip()
+            _member_login_fails.setdefault(ip, []).append(time.time())
+            if key:
+                _member_login_phone_fails.setdefault(key, []).append(time.time())
     
-    def _clear_member_fails(self) -> None:
+    def _clear_member_fails(self, phone: str | None = None) -> None:
+        key = str(phone or "").strip()
         with _member_login_lock:
             _member_login_fails.pop(self._client_ip(), None)
+            if key:
+                _member_login_phone_fails.pop(key, None)
 
     def _login_blocked(self) -> bool:
+        """IP 기준 + 전역(계정) 기준 잠금 — IP 를 회전해도 막힌다."""
         ip = self._client_ip()
         now = time.time()
         with _admin_lock:
+            if now < _admin_lock_until:
+                return True
             hits = [t for t in _admin_login_fails.get(ip, []) if now - t < ADMIN_LOGIN_WINDOW]
             if hits:
                 _admin_login_fails[ip] = hits
@@ -3883,17 +4013,37 @@ class Handler(BaseHTTPRequestHandler):
                 _admin_login_fails.pop(ip, None)
             return len(hits) >= ADMIN_LOGIN_MAX_FAILS
 
+    def _login_retry_after(self) -> int:
+        with _admin_lock:
+            return max(0, int(round(_admin_lock_until - time.time()))) if _admin_lock_until else 0
+
     def _record_login_fail(self) -> None:
         ip = self._client_ip()
         now = time.time()
+        global _admin_lock_until, _admin_lock_level
         with _admin_lock:
             hits = [t for t in _admin_login_fails.get(ip, []) if now - t < ADMIN_LOGIN_WINDOW]
             hits.append(now)
             _admin_login_fails[ip] = hits
+            # 전역 실패 — 같은 순간 여러 IP 로 퍼붓는 시도도 여기서 누적된다.
+            recent = [t for t in _admin_login_global_fails if now - t < ADMIN_LOGIN_GLOBAL_WINDOW]
+            recent.append(now)
+            _admin_login_global_fails[:] = recent
+            if len(recent) >= ADMIN_LOGIN_GLOBAL_MAX_FAILS:
+                _admin_lock_level += 1
+                wait = min(ADMIN_LOCK_BASE_SECONDS * (2 ** (_admin_lock_level - 1)),
+                           ADMIN_LOCK_MAX_SECONDS)
+                _admin_lock_until = now + wait
+                _admin_login_global_fails.clear()
+                _admin_login_fails.clear()
+                audit("login_locked", f"전역 잠금 {int(wait)}초 · 레벨 {_admin_lock_level}", ip)
 
     def _clear_login_fails(self) -> None:
+        global _admin_lock_level
         with _admin_lock:
-            _admin_login_fails.pop(self._client_ip(), None)
+            _admin_login_fails.clear()
+            _admin_login_global_fails.clear()
+            _admin_lock_level = 0
 
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
         # 5회차 — 진단 토큰은 접근 로그에도 남기지 않는다(토큰만으로 무료 결과 조회 가능).
@@ -5312,8 +5462,11 @@ class Handler(BaseHTTPRequestHandler):
 
         if route == "/api/admin/login":
             if self._login_blocked():
+                retry = self._login_retry_after()
                 self._send_json({"ok": False,
-                                 "error": "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."}, 429)
+                                 "error": "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+                                 "retry_after": retry}, 429,
+                                headers={"Retry-After": str(retry or 60)})
                 return
             password = str(body.get("password") or "")
             if not password or not verify_admin_password(password):
@@ -5738,7 +5891,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "code": "password_required",
                                  "error": "비밀번호를 입력해 주세요."}, 400)
                 return
-            if self._member_blocked():
+            if self._member_blocked(phone):
                 self._send_json({"ok": False, "code": "too_many",
                                  "error": "로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요."}, 429)
                 return
@@ -5746,7 +5899,7 @@ class Handler(BaseHTTPRequestHandler):
                 user = db.get_user_by_phone(conn, phone)
                 rule = db.get_active_alert_rule(conn, phone) if user else None
             if not user:
-                self._record_member_fail()
+                self._record_member_fail(phone)
                 self._send_json({"ok": False, "code": "not_member",
                                  "error": "가입된 번호가 없습니다. 무료 가입을 먼저 진행해 주세요."}, 404)
                 return
@@ -5758,11 +5911,11 @@ class Handler(BaseHTTPRequestHandler):
                                  "member": {"name": user.get("name"), "phone": phone}}, 409)
                 return
             if not db.verify_password(password, user.get("password_hash")):
-                self._record_member_fail()
+                self._record_member_fail(phone)
                 self._send_json({"ok": False, "code": "bad_password",
                                  "error": "비밀번호가 일치하지 않습니다."}, 401)
                 return
-            self._clear_member_fails()
+            self._clear_member_fails(phone)
             token = make_member_token(int(user["id"]))
             member = _member_json(user, rule)
             self._send_json({"ok": True, "member": member,
@@ -6505,10 +6658,17 @@ def warm_history_insights() -> threading.Thread:
 
 
 def serve(port: int = 8000, host: str = "0.0.0.0") -> ThreadingHTTPServer:
+    generated = bootstrap_admin_password()
+    if generated:
+        print("[admin] 최초 기동 — 임의의 관리자 비밀번호를 만들어 "
+              f"{ADMIN_AUTH_PATH} 에 해시로 저장했습니다.", flush=True)
+        print(f"[admin] 초기 비밀번호: {generated}", flush=True)
+        print("[admin] 위 값은 이 기동 로그에만 1회 표시됩니다. 로그인 후 "
+              "/admin/ 보안·설정에서 바로 바꾸고 2단차 인증을 켜세요.", flush=True)
     source = admin_password_source()
-    if source == "default":
-        print("[admin] ⚠ ADMIN_PASSWORD 가 설정되지 않아 개발용 기본 비밀번호를 사용합니다. "
-              "운영 배포 전에 /admin/ 보안 탭에서 비밀번호를 변경하세요.")
+    if source == "unset":
+        print("[admin] ⚠ 관리자 비밀번호가 설정되지 않았습니다 — /admin/ 로그인이 불가능합니다. "
+              "ADMIN_PASSWORD 환경변수를 설정하거나 data/admin_auth.json 을 복구하세요.")
     elif source == "env":
         print("[admin] 초기 비밀번호: 환경변수 ADMIN_PASSWORD 사용 중 "
               "(/admin/ 보안 탭에서 변경하면 data/admin_auth.json 해시가 우선합니다)")

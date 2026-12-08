@@ -541,6 +541,7 @@ class HttpTest(unittest.TestCase):
         cls.port = _free_port()
         cls.base = f"http://127.0.0.1:{cls.port}"
         env = dict(os.environ)
+        env["ADMIN_PASSWORD"] = "g2-test-password"
         env["CLAREDEX_DB_PATH"] = str(cls.db_path)
         env["CLAREDEX_SESSION_SECRET"] = cls.secret
         env["CLAREDEX_MARKET_CACHE"] = str(Path(cls.tmp.name) / "market_cache.json")
