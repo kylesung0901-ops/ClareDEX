@@ -1186,9 +1186,18 @@ def list_posts(
         like = f"%{q}%"
         params.extend([like, like, like, like])
     sql += " ORDER BY COALESCE(published_at, verified_at) DESC, id DESC"
-    if limit:
+    # limit 하한 — SQLite 는 음수 LIMIT 을 "제한 없음"으로 해석한다(전체 행 반환).
+    #   0·음수·비정상 값은 1건으로 막는다(2026-12-08 보안 수정).
+    #   None 은 내부 호출의 "전체"를 뜻하므로 예전과 같이 LIMIT 없이 돌린다.
+    if limit is not None:
+        try:
+            limit_value = int(limit)
+        except (TypeError, ValueError):
+            limit_value = 1
+        if limit_value < 1:
+            limit_value = 1
         sql += " LIMIT ?"
-        params.append(int(limit))
+        params.append(limit_value)
         if offset:
             sql += " OFFSET ?"
             params.append(int(offset))

@@ -133,6 +133,9 @@ _ticker_cache_at = 0.0
 _ticker_saved_at = 0.0
 # 실패 폴백 캐시는 30초에 한 번만 디스크에 쓴다(3초마다 JSON 쓰기 방지).
 TICKER_SAVE_EVERY = 20.0
+# SQLite INTEGER 는 부호 있는 64비트다. 이보다 큰 정수를 그대로 넘기면
+#   OverflowError 가 나 /p/<거대한 수> 가 502 로 죽는다(2026-12-08 보안 수정).
+SQLITE_INT_MAX = 2 ** 63 - 1
 
 # ---------------------------------------------------------------- 운영자 인증
 ADMIN_COOKIE = "claredex_admin"
@@ -1170,9 +1173,12 @@ def read_member_token(token: str | None) -> int | None:
 
 
 def _post_id_from_route(route: str, suffix: str) -> int | None:
-    """'/api/posts/12/comments' → 12"""
+    """'/api/posts/12/comments' → 12 (SQLite 범위를 넘으면 None)"""
     match = re.fullmatch(rf"/api/posts/(\d+){re.escape(suffix)}", route)
-    return int(match.group(1)) if match else None
+    if not match:
+        return None
+    value = int(match.group(1))
+    return value if 0 < value <= SQLITE_INT_MAX else None
 
 
 def _engagement_json(conn, post_id: int) -> dict:
@@ -2879,16 +2885,21 @@ POST_COMPLIANCE = (" · ".join(config.LEGAL_NOTICES) + " " + config.DISCLAIMER
 
 
 def post_route_id(route: str) -> int | None:
-    """`/p/123` · `/p/123-제목` → 123. 아니면 None."""
+    """`/p/123` · `/p/123-제목` → 123. 아니면 None (SQLite 범위 밖 정수도 None → 404)."""
     match = POST_ROUTE_RE.match(str(route or ""))
-    return int(match.group(1)) if match else None
+    if not match:
+        return None
+    value = int(match.group(1))
+    return value if 0 < value <= SQLITE_INT_MAX else None
 
 
 def load_public_post(post_id: int) -> dict | None:
     """공개(published) 글만 돌려준다 — 없거나 비공개·초안이면 None(404)."""
     try:
         post_id = int(post_id)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if post_id <= 0 or post_id > SQLITE_INT_MAX:
         return None
     with db.session() as conn:
         post = db.get_post(conn, post_id)
@@ -4573,7 +4584,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "topic 형식이 올바르지 않습니다."}, 400)
                 return
             try:
-                limit = min(int((qs.get("limit") or ["50"])[0]), 200)
+                limit = max(1, min(int((qs.get("limit") or ["50"])[0]), 200))
             except ValueError:
                 limit = 50
             with db.session() as conn:
