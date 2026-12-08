@@ -3574,6 +3574,82 @@ def sns_autopilot_checks() -> None:
               f"{ig_base} · {fb_base} · {override_base}")
 
 
+def global_telegram_checks() -> None:
+    print("\n── 5-4. 글로벌(영어) 텔레그램 미러 — 같은 이미지 · 영어 글 · 토픽 4 ─────")
+    import sns_autopilot as sa
+    import telegram_global as tg
+
+    keys = ("TELEGRAM_GLOBAL_BOT_TOKEN", "TELEGRAM_GLOBAL_CHAT_ID",
+            "TELEGRAM_GLOBAL_THREAD_ID", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY")
+    saved_env = {key: os.environ.get(key) for key in keys}
+    saved_translate, saved_post, saved_mirror = (tg.translate_to_english, tg.post_json, tg.mirror)
+    korean = "🔴 비트코인 -8.53% 급락\n지금 69,045,000원 · 17:52 기준"
+    english = "🔴 Bitcoin plunges -8.53%\nNow KRW 69,045,000 · as of 17:52"
+    photo = "https://www.claredex.com/media/breaking/verify.png"
+    try:
+        for key in keys:
+            os.environ.pop(key, None)
+        calls: list[str] = []
+        tg.post_json = lambda url, payload, timeout=0: calls.append(url) or {"ok": True}
+        skipped = tg.mirror(korean, photo_url=photo)
+        check(skipped["reason"] == "not_configured" and not calls,
+              "글로벌 설정 없음 → 미러 생략 · 네트워크 호출 0건", str(skipped.get("reason")))
+
+        os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "verify-token"
+        os.environ["TELEGRAM_GLOBAL_CHAT_ID"] = "@claredex_global"
+        os.environ["TELEGRAM_GLOBAL_THREAD_ID"] = "4"
+        sent: dict = {}
+
+        def _fake_post(url, payload, timeout=0):
+            sent.update({"url": url, "payload": payload})
+            return {"ok": True, "result": {"message_id": 1}}
+
+        tg.post_json = _fake_post
+        tg.translate_to_english = lambda text, **kwargs: {"ok": True, "text": english,
+                                                         "provider": "verify"}
+        result = tg.mirror(korean, photo_url=photo)
+        check(result.get("ok") and sent.get("payload", {}).get("photo") == photo
+              and sent["payload"].get("caption") == english
+              and sent["payload"].get("chat_id") == "@claredex_global"
+              and sent["payload"].get("message_thread_id") == 4
+              and sent["url"].endswith("/sendPhoto"),
+              "같은 이미지 + 영어 캡션 + message_thread_id=4 로 글로벌 발송",
+              str(sent.get("url", "")).replace("verify-token", "***"))
+
+        sent.clear()
+        tg.translate_to_english = lambda text, **kwargs: {"ok": False, "error": "korean_remaining"}
+        blocked = tg.mirror(korean, photo_url=photo)
+        check(blocked["reason"] == "translate_failed" and not sent,
+              "번역 실패 → 글로벌 생략 (한국어를 해외 채널에 올리지 않는다)"
+              , str(blocked.get("reason")))
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("verify boom")
+
+        tg.mirror = _boom
+
+        def _opener(method, url, params=None, **kwargs):
+            return {"ok": True, "result": {"message_id": 5}}
+
+        posted = sa.publish_telegram(korean, token="t", chat_id="@c", opener=_opener,
+                                    photo_url=photo)
+        check(posted.get("ok") and posted.get("status") == "published"
+              and (posted.get("global") or {}).get("reason") == "mirror_error",
+              "미러 예외가 한국어 채널 발행 결과를 바꾸지 않는다",
+              str((posted.get("global") or {}).get("reason")))
+
+        alerts_src = (config.BASE_DIR / "telegram_alerts.py").read_text(encoding="utf-8")
+        check("telegram_global" not in alerts_src,
+              "회원 1:1 봇 알림·아침 브리핑은 미러하지 않는다 (개인 대화 보호)")
+    finally:
+        tg.translate_to_english, tg.post_json, tg.mirror = saved_translate, saved_post, saved_mirror
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def realtime_source_checks() -> None:
     print("\n── 6. 실시간 수집 확장 — SEC 종목·공식 RSS·급변 속보 ──────")
     import content  # noqa: E402
@@ -5514,6 +5590,7 @@ def main() -> int:
     alert_engine_checks()
     breaking_news_checks()
     sns_autopilot_checks()
+    global_telegram_checks()
     insights_checks()
     realtime_source_checks()
     if args.live_sources:

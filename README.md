@@ -326,9 +326,11 @@ python3 sns_breaking.py sample --out /tmp/x   # 샘플 본문·이미지 생성(
 | 쓰레드 | `THREADS_ACCESS_TOKEN` (+ 선택 `THREADS_USER_ID`) | `graph.threads.net/v1.0` 컨테이너 생성 → `threads_publish` (본문 480자 이내) |
 | 텔레그램 | `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHANNEL_ID` | `sendMessage` (속보 헤드라인 + 오늘 포맷 본문 + 전문 링크) |
 | 인스타 릴스 | `INSTAGRAM_ACCESS_TOKEN` + `IG_USER_ID` | `sns_studio.generate_reels_video` 로 MP4 생성 → Graph API 컨테이너 → 상태 폴링 → `media_publish` |
+| 텔레그램 글로벌(영어) | `TELEGRAM_GLOBAL_BOT_TOKEN` (+ `TELEGRAM_GLOBAL_CHAT_ID` 기본 `@claredex_global` · `TELEGRAM_GLOBAL_THREAD_ID` 예 `4`) | 한국어 채널 발송이 **성공한 뒤** 같은 이미지를 `sendPhoto` 로, 캡션만 영어 번역해 해외 그룹에 한 번 더 (PR #90). 번역기 키(`GEMINI_API_KEY`/`OPENAI_API_KEY`)가 없거나 번역이 실패하면 그 글은 글로벌에 나가지 않고 한국어 발송은 그대로다 |
 
 - 인스타 릴스 MP4 는 `public/media/reels/reels_{YYYYMMDD}_{HHMM}.mp4` 로 저장되고 `https://www.claredex.com/media/reels/{파일}.mp4` 로 공개된다 (Meta 가 `video_url` 로 직접 내려받는다). `server.py` 가 이 경로에 **Range(206) · `video/mp4`** 로 응답한다.- `CLAREDEX_PUBLIC_BASE_URL` 기본값은 `https://www.claredex.com` 이다. localhost 면 Meta 가 영상을 받을 수 없으므로 업로드하지 않고 `not_public_base_url` 로 알린다.
 - 토큰이 없으면 크래시하지 않고 dry-run 결과(빠진 환경변수·다음에 할 일)만 돌려준다.
+- **글로벌 텔레그램 미러 (PR #90)** — 한국인용 채널 글을 `telegram_global.mirror` 가 영어로 바꿔 해외 그룹에 같은 이미지로 한 번 더 올린다. 한국어 발송이 실패했거나 `TELEGRAM_GLOBAL_BOT_TOKEN` 이 비면 아무 것도 하지 않고, 미러 실패는 한국어 발송 결과(`ok`·`status`)를 바꾸지 않는다. 회원 1:1 봇 알림·아침 브리핑 DM 은 **미러하지 않는다**(개인 대화 보호). 확인: `python3 telegram_global.py check` · `python3 sns_autopilot.py status`(글로벌 줄) · `python3 telegram_global.py translate "본문"`(전송 없이 번역만).
 - Graph API 호스트는 토큰 접두어로 자동 선택된다 (`ig_reels_publish.graph_base`).
   - `IGAAO…` 처럼 **IG 로 시작하는 토큰**(Meta 의 `Instagram 로그인이 포함된 API 설정`에서 발급) → `https://graph.instagram.com/v21.0`
   - `EAA…` (Facebook 로그인 방식) → `https://graph.facebook.com/v21.0`

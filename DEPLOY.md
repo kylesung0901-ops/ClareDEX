@@ -160,7 +160,40 @@ CLAREDEX_TELEGRAM_WEBHOOK_SECRET=<임의의 긴 문자열>
 - 발송 이력은 `/admin` 의 **알림 발송 운영** 탭(`GET /api/admin/alerts-ops`)에서 봅니다. 남은 아침 묶음·실패·조용 시간 보류를 한 표에서 확인합니다.
 - 과거 반응 통계는 외부 캔들 API(바이낸스 공개 데이터 미러 → OKX → 업비트)를 씁니다. 서버가 오프라인이거나 외부 호출을 막으려면 `CLAREDEX_STATS_FETCH=0` 으로 캐시(`data/reaction_stats_cache.json`)만 쓰게 합니다.
 
-## 3-3. Vercel 프리뷰 (선택 · 검토용)
+### 3-3. 글로벌(영어) 텔레그램 미러 — 같은 이미지 + 영어 글 (PR #90)
+
+한국인용 텔레그램 채널(@Clare_PerpDEX)로 급속보 이미지+글이 **나간 뒤**, 같은 글을 영어로 번역해
+같은 이미지와 함께 해외용 그룹(`t.me/claredex_global`, 봇 `@ClareDEXGlobal_bot`)에 한 번 더 올립니다.
+한국어 발송이 실패했거나 아래 값이 비어 있으면 글로벌 쪽은 아무 것도 하지 않습니다(한국어 발송 무영향).
+
+```env
+# 글로벌(영어) 텔레그램 미러 — 봇 토큰이 없으면 미러 전체가 꺼진다
+TELEGRAM_GLOBAL_BOT_TOKEN=<@ClareDEXGlobal_bot 토큰>
+TELEGRAM_GLOBAL_CHAT_ID=@claredex_global
+# 그룹 포럼 토픽 — t.me/claredex_global/4 → 4 (비우면 그룹 기본 토픽)
+TELEGRAM_GLOBAL_THREAD_ID=4
+```
+
+- 번역기는 이미지 생성에 쓰는 `GEMINI_API_KEY`(또는 `GOOGLE_API_KEY`)를 쓰고, 없으면 `OPENAI_API_KEY`,
+  둘 다 없으면 번역을 건너뜁니다 — **번역에 실패하면 한국어를 글로벌에 올리지 않고** 사유만 남깁니다.
+- 이미지는 한국어 발송과 **같은 공개 URL**을 `sendPhoto` 로 넘기고, 그 URL 로 실패하면 같은 PNG 파일을
+  직접 업로드(multipart)해 한 번 더 시도합니다. 캡션은 1024자에서 단어 경계로 자릅니다.
+- 회원 1:1 봇 알림·아침 브리핑 DM 은 미러하지 않습니다(개인 대화를 공개 그룹에 올리지 않음).
+
+확인(배포 뒤):
+
+```bash
+docker exec claredex-v2 python telegram_global.py check
+#   → 활성/미설정 · 채널 · 토픽 · 번역기 (토큰 값은 표시하지 않음)
+docker exec claredex-v2 python sns_autopilot.py status
+#   → 글로벌  활성 @claredex_global · 토픽 4 · gemini  ← 한 줄이 붙는다
+docker exec claredex-v2 python telegram_global.py translate "🔴 비트코인 -8.53% 급락"
+#   → 영어 번역문만 출력 (전송하지 않음 — 문장 톤 확인용)
+```
+
+실제 확인은 다음 급속보 때: 같은 차트 이미지가 글로벌 그룹 토픽 4 에 영어 캡션으로 한 장 더 올라오면 반영 완료입니다.
+
+## 3-4. Vercel 프리뷰 (선택 · 검토용)
 
 `live-prod-snapshot` 브랜치는 GitHub 연동으로 Vercel 프리뷰도 함께 만든다. 이 앱은 Python 서버라
 Vercel에서 빌드할 것이 없으므로, 저장소 루트의 `vercel.json`이 **빌드 단계를 건너뛰고 `public/`을 그대로 서빙**한다
