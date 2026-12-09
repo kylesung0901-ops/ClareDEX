@@ -1450,6 +1450,6 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 화면 | `downloads/claredex-v83/` — `signup-utm07-mobile.png` · `signup-preview-mobile.png` · `home-gate-mobile.png` · `home-hero-desktop.png` (+ `default-mobile/desktop`, `utm07-desktop`, `home-detail-guest/member-mobile`) |
 
 ### 4. 머지·배포
-- PR [#105](https://github.com/kylesung0901-ops/ClareDEX/pull/105) → `live-prod-snapshot` 머지 커밋 **`__MERGE_SHA__`** (2026-12-09 KST).
+- PR [#105](https://github.com/kylesung0901-ops/ClareDEX/pull/105) → `live-prod-snapshot` 머지 커밋 **`963c1cf`** (2026-12-09 18:30 KST).
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: `https://www.claredex.com/signup.html?utm_content=07_%EC%9C%A0%EC%83%81%EC%A6%9D%EC%9E%90_CB%EA%B3%B5%EC%8B%9C%EC%95%8C%EB%A6%BC` 첫 줄이 `DART 접수 순간 내 폰으로` · 홈 상단에 텔레그램 버튼 없음 · 비로그인 홈 카드 `확인 포인트`가 블러.
