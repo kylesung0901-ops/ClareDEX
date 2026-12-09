@@ -376,7 +376,7 @@ class PersonalizationMarkupTest(unittest.TestCase):
             for prop in ("og:title", "og:description", "og:type", "og:url", "og:site_name", "og:image"):
                 self.assertTrue(self._meta(html, "property", prop), f"{label}: {prop} 없음")
             self.assertEqual(self._meta(html, "property", "og:image"),
-                             "https://www.claredex.com/assets/og-claredex.png?v=20261209v84")
+                             "https://www.claredex.com/assets/og-claredex.png?v=20261209v85")
             self.assertEqual(self._meta(html, "property", "og:image:width"), "1200")
             self.assertEqual(self._meta(html, "property", "og:image:height"), "630")
             self.assertEqual(self._meta(html, "name", "twitter:card"), "summary_large_image")

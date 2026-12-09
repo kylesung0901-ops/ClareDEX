@@ -8,7 +8,7 @@
      실제 서비스 내용(원문 요약·지표/일정·포지션 진단·웹 푸시·전자책·커뮤니티)과
      실제 수집 항목(휴대폰 번호·인증 기록·IP·쿠키/세션·UTM·푸시 구독·문의)에 맞는다.
   3) 옛 문의 주소(AdminContact@claredex.com)는 화면·서버·설정 어디에도 남지 않는다.
-  4) 에셋 버전은 ?v=20261209v84.
+  4) 에셋 버전은 ?v=20261209v85.
 
 실행:
     python3 -m pytest tests/test_v78_legal_footer.py -q      (레포 루트에서)
@@ -30,7 +30,7 @@ import config  # noqa: E402
 
 import harness  # noqa: E402  (임시 DB·실제 서버 프로세스)
 
-ASSET_VERSION = "20261209v84"
+ASSET_VERSION = "20261209v85"
 PUBLIC_PAGES = ("index.html", "signup.html", "briefing.html", "post.html")
 LEGAL_PAGES = ("terms.html", "privacy.html")
 ALL_PAGES = PUBLIC_PAGES + LEGAL_PAGES
@@ -146,16 +146,15 @@ class BusinessFooterTest(unittest.TestCase):
         self.assertIn('href="/privacy.html"', signup)
         self.assertNotIn("AdminContact", signup)
 
-    def test_signup_states_terms_agreement(self) -> None:
-        """가입 버튼 아래 한 줄 — 가입하면 약관·방침에 동의한 것으로 본다(약관규제법 제3조 고지)."""
+    def test_signup_removes_duplicate_terms_line(self) -> None:
+        """v85 — 가입 버튼 아래 약관 동의 고지는 지웠다(푸터·[보기] 모달과 중복).
+        약관·방침으로 가는 길은 푸터와 동의 모달에 그대로 남아 있다."""
         signup = _static("signup.html")
-        start = signup.find("가입하면")
-        self.assertGreater(start, 0, "가입 화면에 약관 동의 고지가 없습니다")
-        line = signup[start:signup.find("</p>", start)]
-        self.assertIn("이용약관", line)
-        self.assertIn("개인정보처리방침", line)
-        self.assertIn('href="/terms.html"', line)
-        self.assertIn('href="/privacy.html"', line)
+        self.assertNotIn("동의한 것으로 봅니다", signup)
+        self.assertNotIn("auth-legal", signup)
+        self.assertIn('href="/terms.html"', signup)
+        self.assertIn('href="/privacy.html"', signup)
+        self.assertIn("개인정보처리방침 전문 보기", signup)
 
 
 # --------------------------------------------------------------------------- 3) 문서 내용

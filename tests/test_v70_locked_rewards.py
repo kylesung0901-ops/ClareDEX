@@ -212,8 +212,10 @@ class CopyTest(unittest.TestCase):
 
     def test_signup_has_marketing_line_and_entry_contexts(self) -> None:
         html = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
-        self.assertIn("consent-why", html)
-        self.assertIn("전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며", html)
+        # v85 — 장황한 부연 줄(consent-why)은 카드에서 걱지고 상세는 [보기] 모달로 일원화했다.
+        self.assertIn("consent-plain", html)
+        self.assertNotIn("consent-why", html)
+        self.assertIn("전자책 발송 및 핵심 안내 수신 동의", html)
         self.assertIn("DERIVATIVES · 10초 인증 · FREE", html)
         self.assertIn("POST · 10초 인증 · FREE", html)
         self.assertIn("파생지표 과거 사례 바로 열기", html)
@@ -221,7 +223,7 @@ class CopyTest(unittest.TestCase):
     def test_assets_bumped_to_v70(self) -> None:
         for name in ("index.html", "post.html", "signup.html", "briefing.html"):
             html = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
-            self.assertIn("20261209v84", html, name)
+            self.assertIn("20261209v85", html, name)
             self.assertNotIn("20261207v69", html, name)
 
     def test_new_copy_passes_compliance(self) -> None:

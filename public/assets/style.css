@@ -4028,7 +4028,19 @@ h1, h2, h3 { font-weight: 800; }
 }
 .consent-line label { line-height: 1.45; }
 .consent-line.is-missing { border-color: rgba(255, 155, 155, .78); box-shadow: 0 0 0 2px rgba(255, 155, 155, .14); }
-#marketingErr { margin: 5px 0 0 12px; font-size: 11.5px; line-height: 1.5; color: var(--signal); min-height: 0; }
+/* v85 — 수신 동의 줄은 카드 맨 아래, 푸시 안내 문구(11px)와 같은 글자 크기로. 강조 박스·배경 없음 */
+.consent-plain {
+  margin: 5px 0 0; padding: 0; background: none; border: 0; border-radius: 0;
+  flex-wrap: wrap; align-items: center; row-gap: 3px;
+}
+.consent-plain label { font-size: 11px; line-height: 1.6; color: var(--muted); gap: 6px; }
+.consent-plain input[type="checkbox"] { width: 13px; height: 13px; flex: none; accent-color: #f2c94c; }
+.consent-plain .consent-req { font-size: 9px; padding: 0 5px; }
+.consent-plain .btn-view { padding: 1px 8px; font-size: 10.5px; line-height: 1.5; }
+.consent-plain.is-auto input[type="checkbox"] { animation: consent-pop .5s ease-out; }
+@keyframes consent-pop { 0% { transform: scale(1); } 40% { transform: scale(1.4); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .consent-plain.is-auto input[type="checkbox"] { animation: none; } }
+#marketingErr { margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--signal); min-height: 0; }
 #marketingErr:empty { display: none; }
 #marketingErr.ok { color: #2f6b4a; }
 .fast-step .auth-fine { margin-top: 12px; }
@@ -4213,11 +4225,7 @@ h1, h2, h3 { font-weight: 800; }
   .post-past-cases .post-h2 { font-size: 16px; }
 }
 
-/* 가입 첫 화면 — 마케팅 활용 동의 1줄 안내 (v70) */
-.consent-why {
-  margin: -2px 0 10px; padding-left: 24px;
-  font-size: 11px; line-height: 1.55; color: #7a7f88; letter-spacing: -0.005em;
-}
+/* 가입 첫 화면 — 마케팅 활용 동의 1줄 안내 (v70 → v85 제거: 상세는 [보기] 모달) */
 
 /* ==========================================================================
    2026-12-07 v71 — 가입 페이지: 다크 프리미엄 히어로 + 3단 스토리텔링 랜딩
@@ -4314,8 +4322,10 @@ h1, h2, h3 { font-weight: 800; }
 .sg-form-dark .fast-note { color: rgba(233, 237, 246, .5); }
 .sg-form-dark .consent { background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .12); }
 .sg-form-dark .consent-line label { color: rgba(240, 243, 250, .82); }
-.sg-form-dark .consent-why { color: rgba(233, 237, 246, .5); }
-.sg-form-dark .consent-req { color: #f6d06a; background: rgba(242, 201, 76, .14); border-color: rgba(242, 201, 76, .5); }
+.sg-form-dark .consent-plain, .sg-form-dark .consent.consent-plain { background: none; border: 0; }
+.sg-form-dark .consent-plain label { color: rgba(233, 237, 246, .62); }
+.sg-form-dark .consent-plain.is-missing label { color: #ffb3b3; }
+.sg-form-dark .consent-plain .consent-req { color: #f6d06a; background: rgba(242, 201, 76, .14); border-color: rgba(242, 201, 76, .5); }
 .sg-form-dark #marketingErr { color: #ff9b9b; }
 .sg-form-dark #marketingErr.ok { color: #8fd6ab; }
 .sg-form-dark .btn-view { background: transparent; border-color: rgba(255, 255, 255, .2); color: rgba(240, 243, 250, .7); }

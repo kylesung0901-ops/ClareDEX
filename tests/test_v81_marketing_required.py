@@ -15,7 +15,7 @@
      어드민 회원 목록/CSV 에 '동의'로 즉시 보인다.
   4) '광고 전화 0건'처럼 수신 동의와 모순되는 문구는 가입 화면에 없다(수신 거부 약속으로 교체).
   5) 2단계 전자책 카드는 이중 동의 체크 없이 기존 1클릭 '전자책 받기 요청' 그대로다.
-  6) 에셋 버전은 ?v=20261209v84.
+  6) 에셋 버전은 ?v=20261209v85.
 
 실행:
     python3 -m pytest tests/test_v81_marketing_required.py -q
@@ -44,7 +44,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8110-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v81"
-ASSET_VERSION = "20261209v84"
+ASSET_VERSION = "20261209v85"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -165,8 +165,9 @@ class SignupMarkupTest(unittest.TestCase):
     def test_consent_row_is_required_with_soft_benefit_copy(self) -> None:
         self.assertIn("전자책 발송 및 핵심 안내 수신 동의", self.html)
         self.assertIn('<span class="consent-req">필수</span>', self.html)
-        self.assertIn("전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며, "
-                      "원할 때 언제든 수신 거부하실 수 있습니다", self.html)
+        # v85 — 장황한 혜택 부연 줄은 화면에서 걷어냈다(상세는 [보기] 모달). 필수성은 ‘필수’ 표기와 가드가 지킨다.
+        self.assertNotIn("consent-why", self.html)
+        self.assertIn("전자책·핵심 안내를 받기 위한 필수 동의입니다", self.html)
         self.assertNotIn("마케팅 활용 동의 <span class=\"consent-opt\">선택</span>", self.html)
         self.assertIn(".consent-req {", self.css)
 
@@ -351,43 +352,52 @@ class _BrowserCase(_ServerCase):
                                        has_touch=True, user_agent=ANDROID_UA)
         return ctx, ctx.new_page()
 
-    def test_mobile_blocks_sms_until_consent_then_completes(self) -> None:
+    def test_mobile_auto_checks_consent_and_completes_without_extra_clicks(self) -> None:
+        """v85 — 번호가 들어오면 동의가 자동으로 켜지고, 6자리가 차면 [확인] 없이 가입까지 끝난다.
+
+        동의를 손으로 끈 경우만 발송·가입이 막힌다(v81 가드 유지).
+        """
         ctx, page = self._mobile_page()
         sms_calls: list[str] = []
         page.on("request", lambda req: sms_calls.append(req.url)
                 if "/api/auth/send-sms-otp" in req.url else None)
         try:
             page.goto(self.base + "/signup.html", wait_until="domcontentloaded")
-            page.fill("#phone", "010-8110-2001")
-            page.click("#sendSmsBtn")
-            page.wait_for_timeout(500)
+            self.assertFalse(page.is_checked("#marketing"), "처음에는 체크되어 있지 않다")
 
-            self.assertEqual(sms_calls, [], "동의 체크 전에는 문자 발송 요청이 나가면 안 된다")
+            page.fill("#phone", "010-8110-2001")
+            page.wait_for_timeout(150)
+            self.assertTrue(page.is_checked("#marketing"),
+                            "번호가 들어오는 순간 전자책·핵심 안내 동의가 자동으로 체크된다")
+            page.screenshot(path=str(SHOT_DIR / "consent-autochecked-mobile.png"))
+
+            # 손으로 끄면 그 선택을 존중한다 — 번호를 다시 고쳐도 되살리지 않고 발송을 막는다
+            page.uncheck("#marketing")
+            page.fill("#phone", "010-8110-2002")
+            page.click("#sendSmsBtn")
+            page.wait_for_timeout(400)
+            self.assertEqual(sms_calls, [], "동의를 끈 채로는 문자 발송 요청이 나가면 안 된다")
             self.assertTrue(page.is_visible("#marketingErr"))
-            err = page.inner_text("#marketingErr")
-            self.assertIn("체크", err)
-            self.assertIn("언제든 수신 거부", err)
+            self.assertIn("체크", page.inner_text("#marketingErr"))
             has_missing = page.evaluate("document.querySelector('#marketingConsentRow').classList.contains('is-missing')")
             self.assertTrue(has_missing, "동의 줄이 강조돼야 한다")
-            page.screenshot(path=str(SHOT_DIR / "consent-required-mobile.png"))
 
             page.check("#marketing")
-            page.wait_for_timeout(200)
+            page.wait_for_timeout(150)
             self.assertEqual(page.inner_text("#marketingErr"), "", "체크하면 안내가 사라져야 한다")
             page.click("#sendSmsBtn")
-            page.wait_for_timeout(800)
-            self.assertTrue(sms_calls, "동의 후에는 문자 발송 요청이 나가야 한다")
+            page.wait_for_selector("#smsDelivery .code", timeout=15000)
+            code = page.inner_text("#smsDelivery .code").strip()
             page.screenshot(path=str(SHOT_DIR / "consent-checked-mobile.png"))
 
-            code = page.inner_text(".otp-box .code").strip()
+            # [확인]을 누르지 않는다 — 6자리가 차면 스스로 확인하고 가입까지 간다
             page.fill("#smsCode", code)
-            page.click("#verifySmsBtn")
-            page.wait_for_selector("#stepSetup:not([hidden])", timeout=15000)
+            page.wait_for_selector("#stepSetup:not([hidden])", timeout=20000)
             self.assertFalse(page.is_hidden("#stepSetup"))
             self.assertTrue(page.is_visible("#ebookDownload"), "1클릭 전자책 요청 버튼은 그대로")
             page.screenshot(path=str(SHOT_DIR / "signup-complete-mobile.png"), full_page=False)
 
-            row = _row("010-8110-2001")
+            row = _row("010-8110-2002")
             self.assertIsNotNone(row)
             self.assertEqual(int(row["marketing_agreed"]), 1)
         finally:
