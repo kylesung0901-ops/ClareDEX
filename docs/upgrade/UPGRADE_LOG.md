@@ -1488,3 +1488,41 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#106](https://github.com/kylesung0901-ops/ClareDEX/pull/106) → `live-prod-snapshot` 머지 커밋 **`d02044d`** (2026-12-09 18:55 KST). 커밋 `55df613`.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: 홈에 `공개 속도 실측`·`Latency Ledger`·출처별 `5.x분` 행 없음 · 가입 신뢰 바가 `오늘 N건 공식 원문 실시간 포착 · 10초 휴대폰 간편 인증` · `/api/latency` 200 유지.
+
+## 가입 동의 줄 카드 하단 이동 · 번호 입력 자동 체크 · 6자리 자동 확인 v85 — 2026-12-09 KST — PR [#107](https://github.com/kylesung0901-ops/ClareDEX/pull/107)
+
+### 1. 요청
+> 가입 카드 캡처(`STEP 1 · 10초` · 동의 박스 · `가입하면 이용약관과 개인정보처리방침에 동의한 것으로 봅니다.` · `앱 설치 없이 웹 푸시로…`)를 보내며 —
+> "전자책 발송 및 핵심 안내 수신 동의 필수 [보기] 이 버튼 첨부한 해당 박스 가장 밑에 넣게 해 줘 / 이 글자가 해당 강조하는 박스는 없어도 되고 / `앱 설치 없이 웹 푸시로 받으며…` 위 글자 문구처럼 글자크기를 똑같이 해 주고 / 이 해당 글자 바로 밑에 … 이 문구가 있으면 돼 / 그리고 `가입하면 이용약관과 개인정보처리방침에 동의한 것으로 봅니다.` 이 문구는 삭제해줘 어차피 사업자 하단 푸터에 클릭하는 버튼 있잖아 중복으로 여기에 넣지마 / 그리고 인증번호 받기에 번호 누르면 번호가 들어가는 순간 … 자동으로 클릭하게 해 줘 / 그리고 인증번호 받고 바로 가입하게끔 마무리해 줘"
+
+### 2. 변경
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 동의 줄 위치 | `public/signup.html` | 인증번호 칸 아래(번호·인증번호 사이) → **가입 카드 맨 아래**. `앱 설치 없이 웹 푸시로 받으며…` 문단 **바로 밑**에 `#marketingConsentRow` |
+| 동의 줄 스타일 | `public/assets/style.css` | `border`+`background` 강조 박스 → **없음**(`consent-plain`: `background: none; border: 0; padding: 0`). 글자 크기는 `.auth-fine`(푸시 안내)과 같은 **11px** |
+| 장황한 부연 줄 | `public/signup.html` · `style.css` | `#consentWhy`("전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며…") **삭제**. 상세는 `[보기]` 모달 그대로 |
+| 중복 약관 줄 | `public/signup.html` | `가입하면 이용약관과 개인정보처리방침에 동의한 것으로 봅니다.` **삭제**(푸터·모달과 중복). 약관·방침 링크는 푸터·모달에 유지 |
+| 자동 체크 | `public/signup.html` JS | `#phone` input·blur 마다 `maybeAutoCheckConsent()` — 번호가 3자리(`010`) 들어오면 `#marketing` 자동 체크(금색 체크 펄스 1회). 사용자가 직접 해제하면 `consentOptOut` 으로 **되살리지 않음**. `[보기]` 모달의 `동의하고 닫기` 는 해제 상태를 푼다. `인증번호 받기` 직전 한 번 더 확인(브라우저 자동완성 대비) |
+| 자동 확인 | `public/signup.html` JS | `#smsCode` input 에서 숫자만 6자리로 정리, 6자리가 차면 **0.35초 뒤 `#verifySmsBtn` 클릭** → 기존 인증 리스너가 그대로 `doSignup()` 실행. 같은 값 재전송 방지(`smsAutoCode`), 지우면 초기화. Enter 로도 즉시 확인 |
+| 기존 가드 | `public/signup.html` | v81 `marketingOk()`·`requireMarketingConsent()` 가드 **유지** — 손으로 끈 사람은 여전히 문자 발송·가입이 막힌다 |
+| 에셋 버전 | HTML 9 · admin 2 · `server.py` · `verify.py` · 테스트 18 | `?v=20261209v84` → **`?v=20261209v85`** |
+| 테스트 | `tests/test_v85_signup_ux.py` (신규 11) | 카드 맨 아래 위치(푸시 문단 바로 밑, 그 사이 요소 0)·강조 박스 없음(computed `background`·`border`·`box-shadow`)·글자 크기 11px 일치·부연 줄/약관 줄 삭제·자동 체크·수동 해제 존중·6자리 자동 확인(확인 버튼 클릭 없이 가입 완료)·모바일 390×844·데스크톱 1280×860 |
+| 기존 테스트 정리 | `test_v81_marketing_required` · `test_v78_legal_footer` · `test_v70_locked_rewards` | 동의 전 차단 → **자동 체크 후 진행·수동 해제 시 차단** 계약으로 갱신, 약관 고지 줄 → 삭제+푸터·모달 링크 계약, `consent-why` → `consent-plain` 계약 |
+| 자체 검증 | `verify.py` | `consent-plain` 위치·`consent-why` 부재·중복 약관 줄 삭제 확인으로 뒤집음 |
+
+### 3. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest` (59파일, 6묶음) | **1,177 passed · 24 skipped · 1 failed** — 실패 1건은 샌드박스 DB 공개 글 0건(`/api/posts` 빈 배열)으로 v84와 동일한 환경 조건 |
+| `python3 -m pytest tests/security/ -q` | **35 passed** |
+| `tests/test_v85_signup_ux.py` | **11 passed** |
+| `python3 verify.py` | **809/829** (v84와 동일) — v85 항목 PASS: `가입 화면: 수신 동의 줄(강조 박스 없는 카드 하단)` · `v85 가입 화면: 중복 약관 동의 줄 삭제` · `v85 가입 화면: 동의 ‘필수’ 표시 · 번호 입력 시 자동 체크` |
+| 실측 값(390×844) | 동의 줄 `background: rgba(0,0,0,0)` · `border: 0px` · `box-shadow: none` · 라벨 11px = 푸시 문구 11px · 푸시 문단 아래 간격 5px · 카드 바닥까지 12px |
+| 가입 흐름 | 번호 입력 → 동의 자동 체크 → `인증번호 받기` → 6자리 입력만으로 **확인 버튼 없이** 가입 완료(`가입 완료 · 받을 알림만 고르면 끝`) · DB `marketing_agreed=1` |
+| 수동 해제 | 동의를 끄고 번호를 다시 넣어도 꺼진 채 유지, `인증번호 받기` 가 문자를 보내지 않고 안내 표시 |
+| 화면 | `downloads/claredex-v85/` — `signup-mobile-card-before.png` · `signup-mobile-card-autocheck.png` · `signup-mobile-otp.png` · `signup-mobile-complete.png` · `signup-desktop-card-before.png` · `signup-desktop-card-autocheck.png` · `signup-desktop-otp.png` · `signup-desktop-complete.png` |
+
+### 4. 머지·배포
+- PR [#107](https://github.com/kylesung0901-ops/ClareDEX/pull/107) → `live-prod-snapshot`.
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: `/signup.html` 카드 맨 아래에 강조 박스 없는 `전자책 발송 및 핵심 안내 수신 동의 (필수) [보기]` · `가입하면 … 동의한 것으로 봅니다` 없음 · 번호를 넣으면 체크가 자동으로 켜짐 · 6자리 입력 후 [확인] 없이 가입 완료.
