@@ -68,7 +68,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261209v85"
+VERIFY_ASSET_VERSION = "20261209v86"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -1098,8 +1098,8 @@ def server_checks(port: int) -> None:
               "v79 첫 화면: 실제 최신 속보 1건 + 전자책 표지·1장 미리보기(번호 입력 바로 위)")
         install_js = (config.PUBLIC_DIR / "assets" / "install.js").read_text(encoding="utf-8")
         check('if (/signup/i.test(String(location.pathname || ""))) return;' in install_js
-              and "install.js?v=20261209v85" in signup_html,
-              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261209v85)")
+              and "install.js?v=20261209v86" in signup_html,
+              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261209v86)")
         check("나중에 설정 · 선택" not in signup_html
               and "비워 두면 인증번호로 로그인" not in signup_html
               and "비밀번호는 선택" not in signup_html
@@ -1215,7 +1215,7 @@ def server_checks(port: int) -> None:
         check(status == 200 and headers.get("Content-Type") == "image/png", "GET /images/posts/1.png → 200 image/png")
 
         # PR #23 og:image — 공유 미리보기가 실제로 받아 가는 파일
-        status, headers, raw = http(base + "/assets/og-claredex.png?v=20261209v85")
+        status, headers, raw = http(base + "/assets/og-claredex.png?v=20261209v86")
         check(status == 200 and headers.get("Content-Type") == "image/png"
               and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) > 20_000,
               "GET /assets/og-claredex.png → 200 image/png (OG 공유 카드 · 메신저 미리보기)",
@@ -4958,14 +4958,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261209v85' in index_html and 'app.js?v=20261209v85' in index_html
-          and 'track.js?v=20261209v85' in index_html
-          and 'push.js?v=20261209v85' in index_html
-          and 'style.css?v=20261209v85' in signup_html
-          and 'track.js?v=20261209v85' in signup_html
-          and 'push.js?v=20261209v85' in signup_html
-          and 'admin.css?v=20261209v85' in admin_html_cache
-          and 'app.js?v=20261209v85' in admin_html_cache,
+    check('style.css?v=20261209v86' in index_html and 'app.js?v=20261209v86' in index_html
+          and 'track.js?v=20261209v86' in index_html
+          and 'push.js?v=20261209v86' in index_html
+          and 'style.css?v=20261209v86' in signup_html
+          and 'track.js?v=20261209v86' in signup_html
+          and 'push.js?v=20261209v86' in signup_html
+          and 'admin.css?v=20261209v86' in admin_html_cache
+          and 'app.js?v=20261209v86' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v78 (push.js · social.js · phone-format.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -5003,12 +5003,12 @@ def static_checks() -> None:
     check(all(f'property="{k}"' in signup_html for k in og_required)
           and 'name="twitter:card" content="summary_large_image"' in signup_html
           and 'name="twitter:image"' in signup_html
-          and 'https://www.claredex.com/assets/og-claredex.png?v=20261209v85' in signup_html,
+          and 'https://www.claredex.com/assets/og-claredex.png?v=20261209v86' in signup_html,
           "가입 화면: OpenGraph + Twitter summary_large_image 카드")
     check(all(f'property="{k}"' in index_html for k in og_required)
           and 'name="twitter:card" content="summary_large_image"' in index_html
           and 'name="twitter:image"' in index_html
-          and 'https://www.claredex.com/assets/og-claredex.png?v=20261209v85' in index_html,
+          and 'https://www.claredex.com/assets/og-claredex.png?v=20261209v86' in index_html,
           "메인: OpenGraph + Twitter summary_large_image 카드")
     check('id="dupPanel"' in admin_html and 'id="dupGroups"' in admin_html
           and "중복 글 정리" in admin_html,
@@ -5867,7 +5867,7 @@ def v77_checks(port: int) -> None:
         for path in ("/signup.html", "/"):
             status, _, raw = http(base + path)
             html = raw.decode("utf-8", "replace")
-            check(status == 200 and 'phone-format.js?v=20261209v85' in html
+            check(status == 200 and 'phone-format.js?v=20261209v86' in html
                   and '<script src="assets/phone-format.js' in html,
                   f"v77 {path}: phone-format.js v77 로드", f"HTTP {status}")
 
@@ -6080,7 +6080,7 @@ def v78_checks(port: int) -> None:
         check("투자일임" in terms and "수익을 보장하지 않으며" in terms
               and "대한민국 법령" in terms and "2026년 12월 9일" in terms,
               "v78 이용약관: 투자 정보 고지·준거법·시행일")
-        check('style.css?v=20261209v85' in terms and 'style.css?v=20261209v85' in privacy,
+        check('style.css?v=20261209v86' in terms and 'style.css?v=20261209v86' in privacy,
               "v78 약관·방침: 에셋 버전 v78")
         check("접속 IP" in privacy and "UTM" in privacy and "쿠키 저장을 거부" in privacy
               and "회원 탈퇴" in privacy,
@@ -6164,6 +6164,28 @@ def v81_checks(port: int) -> None:
               and "function autoCheckConsent()" in html
               and '$("#phone").addEventListener("input", maybeAutoCheckConsent)' in html,
               "v85 가입 화면: 동의 ‘필수’ 표시 · 번호 입력 시 자동 체크 · 장황한 부연 줄 제거", f"HTTP {status}")
+        # ---------- 1b) v86 — 네온 테두리 큰 제목 · 가치 배지 · 호버 플로팅 차트
+        hook_at = html.find('id="signupHookBanner"')
+        hook_end = html.find('class="field field-phone"')
+        phone_label_at = html.find('<label for="phone">휴대폰 번호</label>')
+        badge_at = html.find('class="vf-badge"')
+        check(0 < badge_at < hook_at < phone_label_at and hook_end > hook_at
+              and 'class="sg-hook-title"' in html[hook_at:hook_end],
+              "v86 가입 화면: STEP 배지 아래·휴대폰 번호 입력 바로 위 네온 훅 제목")
+        check("10초 가입하고" in html and "실시간 속보 · <b>전자책</b> 바로 받기" in html
+              and "남들 기사 보고 움직일 때" in html,
+              "v86 훅: 큰 제목 2줄 + 결핍 소구점 문구")
+        check("전자책 1~3장 무료" in html and "S등급 실시간 공시" in html,
+              "v86 훅: 가치 배지(전자책 1~3장 무료 · S등급 실시간 공시)")
+        style_src = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
+        check("sg-hook" in style_src and "border: 1.5px solid rgba(126, 240, 255" in style_src
+              and "@keyframes sgHookPulse" in style_src
+              and "prefers-reduced-motion: reduce" in style_src,
+              "v86 훅 스타일: 네온 테두리·펄스·모션 최소화 존중")
+        check('id="signupHookChart"' in html and "backdrop-filter" in style_src
+              and "requestAnimationFrame" in html and "sg-hook-mini" in html
+              and 'pointer-events: none' in style_src,
+              "v86 호버 차트: 커서 위 유리 카드 + 살아 있는 SVG 파형 + 터치용 미니 스파크라인")
         check("광고 전화" not in html,
               "v81 가입 화면: '광고 전화 0건' 문구 0건 (수신 동의와 모순되지 않게)")
         check("function requireMarketingConsent()" in html and "function marketingOk()" in html

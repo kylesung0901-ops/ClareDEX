@@ -17,7 +17,7 @@
   4) 홈 히어로의 '텔레그램 실시간 속보' 이탈 버튼은 없다(CTA는 내 종목 알림 하나). 푸터 링크는 유지.
   5) 포지션 진단의 잠금 CTA 문구는 '휴대폰 인증(10초)으로 내 포지션 진단 전체 열기'이고,
      세부 핵심포인트·체크리스트는 인증 후 열린다(로그인 회원은 전체).
-  6) v81(전자책·핵심 안내 수신 동의 필수) · v82(원형 로고·OG)는 그대로다. 에셋 버전은 ?v=20261209v85.
+  6) v81(전자책·핵심 안내 수신 동의 필수) · v82(원형 로고·OG)는 그대로다. 에셋 버전은 ?v=20261209v86.
 
 실행:
     python3 -m pytest tests/test_v83_conversion_upgrade.py -q
@@ -46,7 +46,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8330-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v83"
-ASSET_VERSION = "20261209v85"
+ASSET_VERSION = "20261209v86"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 SEED_HASHES = ("v83-ui-gate-1", "v83-ui-gate-2")

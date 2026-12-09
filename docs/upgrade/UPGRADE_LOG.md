@@ -1527,3 +1527,49 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 후속 다듬기 PR [#108](https://github.com/kylesung0901-ops/ClareDEX/pull/108) → 머지 커밋 **`ed04bc0`** (2026-12-09 22:40 KST): 박스 없는 동의 줄에 남던 `.is-missing` 빨간 그림자 제거(`box-shadow: none`), 미체크 안내 문구를 `전자책·핵심 안내 수신 동의(필수)에 체크해 주세요. 언제든 수신 거부하실 수 있습니다.` 로 축약.
 - 배포 뒤 확인 값: `/signup.html` 카드 맨 아래에 강조 박스 없는 `전자책 발송 및 핵심 안내 수신 동의 (필수) [보기]` · `가입하면 … 동의한 것으로 봅니다` 없음 · 번호를 넣으면 체크가 자동으로 켜짐 · 6자리 입력 후 [확인] 없이 가입 완료.
+
+## 가입 카드 네온사인 큰 제목 · 결핍 소구점 · 가치 배지 · 커서 위 플로팅 차트 v86 — 2026-12-09 KST — PR [#109](https://github.com/kylesung0901-ops/ClareDEX/pull/109)
+
+### 1. 요청
+> 가입 카드 캡처(`STEP 1 · 10초` / `번호 + 인증번호 6자리면 끝` / `휴대폰 번호`)를 보내며 —
+> "큰 제목 같은거 만들어줘. `가입하고 실시간 속보 및 전자책받기` 이러면서 제목을 살려줘. 그래야 바로 전화번호 넣고 욕심때문에 바로바로 가입하지. / 시선을 사로잡는 제목과 **소구점=결핍 포인트**를 제대로 잡는 문구로 제목을 눈에 띄는 색깔로 **네온싸인 테두리**도 넣어서 바로 만들어 주면 돼."
+
+추가 지시(같은 회차) —
+> ① **욕심의 값(가치 체감) 명시**: 배너 안에 "이걸 지금 가입해서 얻어가는 가치"가 체감되도록 가치 배지/서브 강조. 수익 보장 표현 금지.
+> ② **제목 호버 시 커서 위 반투명 '출렁이는 차트' 플로팅 팝오버**: `mousemove` 로 커서 바로 위에 유리 질감(`rgba(11,18,32,.78)` · `backdrop-filter: blur(10px)` · `pointer-events: none` · `position: fixed`) 카드가 따라다니고, 안에는 실제 SVG 차트가 위아래로 출렁인다(`prefers-reduced-motion` 존중). 모바일은 탭/미니 라이브 스파크라인. 데스크톱 동작을 Playwright로 캡처.
+
+### 2. 변경
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 네온 훅 배너 | `public/signup.html` | 없음 → `#signupHookBanner` 를 **`STEP 1 · 10초` 줄 바로 아래, `휴대폰 번호` 라벨 바로 위**에 배치 |
+| 큰 제목(2줄 고정) | `public/signup.html` | `10초 가입하고`(골드 네온) / `실시간 속보 · **전자책** 바로 받기`(화이트 코어 + 시안 네온, `전자책` 시안). 각 줄 `nowrap` → 390px에서도 정확히 2줄 |
+| 결핍 소구점 | `public/signup.html` | `남들 기사 보고 움직일 때, 원문 3초 결론과 전자책은 이미 내 폰에.` (11px) |
+| 가치 배지 | `public/signup.html` · `style.css` | `🎁 전자책 1~3장 무료`(골드) · `🔔 S등급 실시간 공시`(에메랄드) 두 칩. 금지어(목표가·호재/악재·보장·수익률·매수/매도) 0건 |
+| 네온 스타일 | `public/assets/style.css` | `border: 1.5px solid rgba(126,240,255,…)` + 4중 `box-shadow` 글로우 + 상단 네온 라인(`::before`) + `sgHookPulse` 4.4s 펄스. `prefers-reduced-motion` 이면 펄스 없음 |
+| 호버 플로팅 차트 | `public/signup.html` · `style.css` | `#signupHookChart`(문서 끝, `position: fixed` — 카드의 `backdrop-filter` 가 fixed 기준을 만들기 때문) · `mouseenter`/`mousemove` 로 커서 위 16px, 가로 중앙 정렬·화면 밖 클램프 · `mouseleave` 180ms 페이드아웃 |
+| 살아 있는 차트 | `public/signup.html` JS | SVG 파동(골드 `path` 46점) + 에메랄드 점선 추세 + 캔들 6개 + 끝점 펄스 도트를 `requestAnimationFrame` 으로 매 프레임 갱신. 카드가 보이거나 스파크라인이 화면에 들어올 때만 루프(백그라운드 탭·모션 최소화 시 정지) |
+| 터치 대응 | `public/signup.html` JS/CSS | 배너 우측 **미니 라이브 스파크라인**(56×20) 상시 표시 + `pointerup`(pointerType=touch) 탭 시 배너 위에 차트 3.2초 표시 |
+| 데스크톱 높이 조율 | `public/assets/style.css` | 세로 ≤920px 데스크톱에서 히어로·증거 블록·카드 여백을 1~8px씩 조여 `#phone`·`#sendSmsBtn` 이 첫 화면(1280×800·1440×900) 안에 남게 함. 1080p 이상은 기존 여백 유지 |
+| 모바일 조율 | `public/assets/style.css` | 카드 margin-top 16→12, step-head 14→11, 히어로 lead 10→8 — 390×844에서 배너 111px를 넣고도 `인증번호 받기` 버튼이 화면 안(796~844)에 남음 |
+| 에셋 버전 | HTML 7 · admin 2 · `server.py` · `verify.py` · 테스트 21 | `?v=20261209v85` → **`?v=20261209v86`** |
+| 테스트 | `tests/test_v86_signup_hook.py` (신규 11) | 위치·2줄 고정·금지어 0·가치 배지·네온/모션 계약·유리 카드 스타일·`fixed` 격리·rAF/포인터 계약 + 브라우저(390×844 · 1280×860): 2줄 상자·첫 화면 피트·호버 위치(커서 위 16px·가로 중앙)·파동 변화·커서 추적·이탈 시 숨김·터치 탭·모션 최소화 정지 |
+| 자체 검증 | `verify.py` | v86 항목 5개 추가: 배지 위치 · 2줄+결핍 문구 · 가치 배지 · 네온 테두리·펄스·모션 최소화 · 호버 차트·미니 스파크라인 |
+
+### 3. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest` (60파일, 6묶음) | **1,153 passed · 24 skipped · 1 failed** — 실패 1건은 샌드박스 DB 공개 글 0건(`/api/posts` 빈 배열)으로 v84·v85와 같은 환경 조건 |
+| `python3 -m pytest tests/security/ -q` | **35 passed** |
+| `tests/test_v86_signup_hook.py` | **11 passed** |
+| 기존 계약 유지 | `test_signup_above_fold_v69` **passed**(모바일 390×844 · 데스크톱 1440×900 스크롤 0) · `test_v83_conversion_upgrade::test_evidence_and_first_screen_fit` **passed**(390×844 · 1280×800) · `test_v85_signup_ux` **11 passed** |
+| `python3 verify.py` | **814/834** — 실패 20건 전부 빈 DB(글·초안) 항목. v86 5개 PASS |
+| 실측(390×844) | 배너 `576~687`(111px) · `#phone` `724~780` · `#sendSmsBtn` `796~844` · 스크롤 0 · 제목 각 줄 1줄 상자(넘침 0) |
+| 실측(1440×900 / 1280×800) | `#phone` `793~851` / `736~794`, `#sendSmsBtn` 동일 행, 스크롤 0 |
+| 호버 실측(1280×860) | 카드 208×113 · `position: fixed` · `rgba(11, 18, 32, 0.78)` · `blur(10px)` · `pointer-events: none` · 커서 위 16px · 가로 중앙 오차 0px · 260ms 간 `d` 값 변화(파동 실제 동작) · 이탈 420ms 뒤 `hidden` |
+| 터치 실측(390×844) | 탭 → 차트 표시·파동 변화, 3.4초 뒤 자동 닫힘 |
+| 화면 | `downloads/claredex-v86/` — `signup-mobile-first-screen.png` · `signup-mobile-card.png` · `signup-mobile-hook.png` · `signup-mobile-tap-chart.png` · `signup-desktop-card.png` · `signup-desktop-hover-chart.png` |
+
+### 4. 머지·배포
+- PR [#109](https://github.com/kylesung0901-ops/ClareDEX/pull/109) → `live-prod-snapshot` 머지 커밋 **`(아래 후속 기록)`** (2026-12-09 KST).
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: `/signup.html` 카드의 `STEP 1 · 10초` 아래에 시안 네온 테두리 2줄 제목 + 가치 배지, 배너에 마우스를 올리면 커서 위에 반투명 차트 카드가 따라오고, 모바일 배너 우측 스파크라인이 움직인다.
