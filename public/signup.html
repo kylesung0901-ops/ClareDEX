@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="클레어덱스">
 <title>내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" type="image/png" sizes="512x512" href="/assets/logo-circle.png?v=20261209v82">
+<link rel="icon" type="image/png" sizes="512x512" href="/assets/logo-circle.png?v=20261209v83">
 <meta name="description" content="DART·SEC·연준 원문 3초 결론, 같은 유형 과거 사례 3건의 1일·3일 실제 흐름, 내 포지션 핵심포인트·순서도, 잠든 사이 S등급 웹 푸시까지. 휴대폰 번호 하나로 10초 인증이면 바로 열립니다.">
 <meta name="robots" content="index, follow">
 <meta property="og:title" content="내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스">
@@ -20,7 +20,7 @@
 <meta property="og:url" content="https://www.claredex.com/signup.html">
 <meta property="og:site_name" content="클레어덱스">
 <meta property="og:locale" content="ko_KR">
-<meta property="og:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261209v82">
+<meta property="og:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261209v83">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -28,24 +28,24 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스">
 <meta name="twitter:description" content="원문 공시 3초 결론 · 과거 사례 1일·3일 실제 흐름 · 내 포지션 4단계 순서도 · 잠든 사이 S등급 웹 푸시.">
-<meta name="twitter:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261209v82">
+<meta name="twitter:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261209v83">
 <meta name="twitter:image:alt" content="클레어덱스 — 관심종목 공식 원문을 3초 안에, 야간 S등급 비상벨">
 <link rel="canonical" href="https://www.claredex.com/signup.html">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261209v82">
-<script src="assets/track.js?v=20261209v82" defer></script>
-<script src="assets/push.js?v=20261209v82" defer></script>
-<script src="assets/phone-format.js?v=20261209v82" defer></script>
-<script src="assets/install.js?v=20261209v82" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261209v83">
+<script src="assets/track.js?v=20261209v83" defer></script>
+<script src="assets/push.js?v=20261209v83" defer></script>
+<script src="assets/phone-format.js?v=20261209v83" defer></script>
+<script src="assets/install.js?v=20261209v83" defer></script>
 </head>
 <body class="sg-page">
 
 <header class="site-header">
   <div class="wrap header-inner">
     <a class="brand" href="./" aria-label="클레어덱스 홈">
-      <img class="brand-mark" src="/assets/logo-circle.png?v=20261209v82" alt="" width="28" height="28" decoding="async">
+      <img class="brand-mark" src="/assets/logo-circle.png?v=20261209v83" alt="" width="28" height="28" decoding="async">
       <span class="brand-name">CLAREDEX</span>
     </a>
     <nav class="main-nav" aria-label="주요 메뉴">
@@ -71,24 +71,52 @@
         <p class="lead" id="signupLead">기사가 나오기 전에, 공식 원문 3초 결론과 내 포지션 핵심포인트가 바로 열립니다.</p>
         <p class="req-note" id="requestNote" hidden></p>
 
-        <!-- v79 — 0초 신뢰: 실제 최신 속보 1건 + 전자책 핵심 맛보기 (번호 입력 바로 위) -->
-        <div class="sg-proof" aria-label="지금 올라온 실제 속보와 전자책 미리보기">
-          <div class="proof-row proof-live" id="sgLive">
+        <!-- v83 — 먼저 납득시키고 번호를 받는다: 실물 증거 3종을 번호 입력 바로 위에 고밀도로
+             ① 전자책 실제 1장 발췌(앞 2줄 선명 · 핵심 수치 3줄 블러) ② 최근 공시 유형의 과거 1일·3일
+             실제 흐름 구조(수치는 블러) ③ 오늘 수집 건수·원문 게시 실측 속도·SOLAPI 인증 신뢰 바.
+             숫자는 전부 /api/stats · /api/latency · /api/posts 실측만 쓰고, 없으면 숫자를 만들지 않는다. -->
+        <div class="sg-proof" aria-label="전자책 발췌, 최근 공시 과거 사례, 실시간 수집 현황">
+          <div class="proof-row proof-ebook" id="sgEbookPreview" data-focus="ebook">
+            <div class="proof-ebook-top">
+              <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261209v83" alt="실전 매매 바로 적용 매매법 표지" width="30" height="42" loading="lazy">
+              <div class="proof-ebook-copy">
+                <b>「실전 매매 바로 적용 매매법」 1장 핵심 발췌</b>
+                <span>공시 숫자로 급등 전조 읽기</span>
+              </div>
+              <span class="proof-ebook-tag">무료 PDF</span>
+            </div>
+            <div class="ev-excerpt">
+              <p class="ev-clear">공시 원문에서 <b>‘희석률·납입일·전환가액’</b>을 먼저 보는 이유</p>
+              <p class="ev-clear ev-clear-sub">세 숫자가 함께 움직이면, 그 뒤에 확인할 항목이 달라집니다.</p>
+              <div class="ev-blur" aria-hidden="true">
+                <span class="ev-blur-line">희석률 기준 <i>•••</i></span>
+                <span class="ev-blur-line">납입일까지 <i>•••</i></span>
+                <span class="ev-blur-line">전환가액 대비 <i>•••</i></span>
+              </div>
+              <p class="ev-lock"><span aria-hidden="true">🔒</span> 10초 인증 후 1~3장 전체 열람</p>
+            </div>
+          </div>
+
+          <div class="proof-row proof-live" id="sgLive" data-focus="live">
             <div class="proof-live-top">
-              <span class="proof-live-tag"><i aria-hidden="true"></i>실시간 속보</span>
+              <span class="proof-live-tag"><i aria-hidden="true"></i>최근 공시 · 과거 사례</span>
               <span class="proof-grade" id="sgLiveGrade" hidden></span>
               <span class="proof-live-time" id="sgLiveTime">불러오는 중…</span>
             </div>
             <p class="proof-live-title" id="sgLiveTitle">지금 올라온 공식 원문 속보를 가져오는 중…</p>
             <p class="proof-live-why" id="sgLiveWhy"><b>3초 결론</b> 원문 숫자와 확인 시각으로 정리해 보여 드립니다</p>
+            <p class="proof-case-line" id="sgCaseLine">
+              <span>발표일 종가 대비</span>
+              <b>1일 <i class="ev-mask">•••%</i></b>
+              <b>3일 <i class="ev-mask">•••%</i></b>
+              <em>번호 인증 후 바로 열기</em>
+            </p>
           </div>
-          <div class="proof-row proof-ebook">
-            <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261209v82" alt="실전 매매 바로 적용 매매법 표지" width="34" height="47" loading="lazy">
-            <div class="proof-ebook-copy">
-              <b>「실전 매매 바로 적용 매매법」</b>
-              <span>1장 · 공시 숫자로 급등 전조 읽기</span>
-            </div>
-            <span class="proof-ebook-tag">무료 PDF</span>
+
+          <div class="proof-trust" id="sgTrust" data-focus="trust" aria-live="polite">
+            <span class="trust-item" id="trustToday">오늘 공식 원문 포착 중</span>
+            <span class="trust-item" id="trustSpeed">발표→게시 실측 확인 중</span>
+            <span class="trust-item">SOLAPI 본인인증</span>
           </div>
         </div>
 
@@ -170,7 +198,7 @@
               </div>
 
               <div class="ebook-card" id="ebookCard">
-                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261209v82" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
+                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261209v83" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
                 <div>
                   <b>🎁 「실전 매매 바로 적용 매매법」 전자책 — 가입하면 바로</b>
                   <span id="ebookState">가입하신 번호로 담당자가 순차 발송해 드립니다</span>
@@ -440,7 +468,7 @@
   <section class="sg-section sg-ebook" id="ebook">
     <div class="sg-wrap sg-ebook-inner">
       <div class="sg-ebook-art">
-        <img src="assets/ebook-cover.png?v=20261209v82" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
+        <img src="assets/ebook-cover.png?v=20261209v83" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
       </div>
       <div class="sg-ebook-copy">
         <p class="sg-eyebrow">FREE E-BOOK · 회원 전용</p>
@@ -530,7 +558,7 @@
   <div class="col">
     <div class="footer-top">
       <a class="brand" href="./" aria-label="클레어덱스 홈">
-        <img class="brand-mark" src="/assets/logo-circle.png?v=20261209v82" alt="" width="28" height="28" decoding="async">
+        <img class="brand-mark" src="/assets/logo-circle.png?v=20261209v83" alt="" width="28" height="28" decoding="async">
         <span class="brand-name">CLAREDEX</span>
       </a>
       <p class="footer-line">정보의 출처부터, 판단의 근거까지.</p>
@@ -739,6 +767,108 @@
   const POST_CONTEXT = !POSITION_CONTEXT && !DERIV_CONTEXT
     && (FROM === "post" || /^\/p\/\d+/.test(NEXT_URL));
 
+  /* ---------------------------------------------- v83 광고 맞춤 랜딩 (메타 광고 10종)
+     메타 광고의 세트 이름이 utm_content({{ad.name}})로, 검색어가 utm_term 으로 들어온다.
+     그 값에 맞춰 첫 화면 배지·헤드라인(두 줄)·서브카피와 맛보기 카드 강조를 1:1로 바꾼다.
+     알파벳 대소 구분 없이, 부분 키워드로 매칭하고, 모르는 값이면 지금까지의 포지션/공시 안내를 그대로 둔다. */
+  const AD_LANDINGS = [
+    { key: "01_정보지체_원문먼저", match: ["정보지체", "원문먼저"],
+      badge: "공시 원문 · 기사보다 먼저 · 무료", focus: "live",
+      lead: "기사보다 원문 공시가 먼저입니다", hl: "기사 뜰 때면 이미 움직인 뒤",
+      sub: "DART·SEC 원문이 접수되는 순간 3초 결론으로 정리합니다. 기사로 확인할 때면 이미 움직인 뒤입니다." },
+    { key: "02_영어원문_3줄결론", match: ["영어원문", "3줄결론"],
+      badge: "영어 원문 3줄 결론 · 무료", focus: "ebook",
+      lead: "SEC·연준 영어 원문, 3줄 결론으로", hl: "새벽에 번역기 돌리지 마세요",
+      sub: "SEC 8-K·연준 성명을 영어 원문에서 바로 3줄로 정리합니다. 번역기를 돌리며 새벽을 새지 않아도 됩니다." },
+    { key: "03_새벽발표_아침브리핑", match: ["새벽발표", "아침브리핑"],
+      badge: "새벽 발표 · 아침 브리핑 · 무료", focus: "live",
+      lead: "새벽 FOMC·CPI, 아침 1분 브리핑으로", hl: "잠든 사이 놓친 발표 정리",
+      sub: "새벽에 나온 FOMC·CPI 결과를 아침 브리핑 한 장으로. 잠든 사이 놓친 발표를 숫자와 시각으로 정리합니다." },
+    { key: "04_포지션진단_차트1장", match: ["포지션진단", "차트1장"],
+      badge: "포지션 진단 · 위험 숫자 · 무료", focus: "case",
+      lead: "차트 1장으로 내 포지션 30초 진단", hl: "추천이 아니라 위험 숫자 진단",
+      sub: "차트 캡처 한 장이면 청산 거리·변동폭·확인 순서를 30초 안에 정리합니다. 방향 추천이 아닌 위험 숫자 진단입니다." },
+    { key: "05_기준부재_전자책", match: ["기준부재", "전자책"],
+      badge: "원문 기준 전자책 · 무료", focus: "ebook",
+      lead: "흔들리지 않는 원문 기준, 전자책 무료", hl: "가입 즉시 PDF 열람",
+      sub: "공시 원문에서 무엇을 먼저 볼지 정리한 「실전 매매 바로 적용 매매법」. 번호 인증 후 바로 열람합니다." },
+    { key: "06_찌라시_팩트만", match: ["찌라시", "팩트만"],
+      badge: "원문 팩트 3초 요약 · 무료", focus: "live",
+      lead: "제목 낚시 없이, 원문 팩트만 3초 요약", hl: "해석 뺀 숫자와 일정",
+      sub: "제목·찌라시 없이 원문 숫자와 일정만. 해석을 뺀 팩트를 확인 시각과 함께 보여드립니다." },
+    { key: "07_유상증자_CB공시알림", match: ["유상증자", "CB공시"],
+      badge: "유상증자·CB 즉시 알림 · 무료", focus: "live",
+      lead: "유상증자·CB·최대주주 변경 즉시 알림", hl: "DART 접수 순간 내 폰으로",
+      sub: "유상증자·CB·최대주주 변경 공시가 DART에 접수되는 순간 내 폰으로. 기사보다 원문이 먼저입니다." },
+    { key: "08_지표구간_과열과바닥", match: ["지표구간", "과열과바닥"],
+      badge: "과열·바닥 구간 확인 · 무료", focus: "case",
+      lead: "지금 과열일까 바닥일까, 내 구간 확인", hl: "김프·공포탐욕·펀딩비",
+      sub: "김프·공포탐욕·펀딩비로 지금이 과열 구간인지 바닥 구간인지 확인합니다. 방향 예측이 아닌 구간 확인입니다." },
+    { key: "09_급변동_원인요약", match: ["급변동", "원인요약"],
+      badge: "급변동 원인 요약 · 무료", focus: "live",
+      lead: "방금 왜 급등락했는지, 원인부터 확인", hl: "거래소 공지·공시 원문 요약",
+      sub: "방금 왜 급등락했는지 거래소 공지·공시 원문에서 원인을 먼저 확인합니다. 원인 없는 해석은 보태지 않습니다." },
+    { key: "10_체크리스트_3단계", match: ["체크리스트", "3단계"],
+      badge: "매매 전 3단계 체크 · 무료", focus: "ebook",
+      lead: "매매 전 딱 3단계, 공시·지표·포지션", hl: "기준 체크리스트 + 전자책",
+      sub: "공시·지표·포지션을 매매 전 3단계로 점검합니다. 기준 체크리스트와 전자책을 함께 받습니다." }
+  ];
+  function normalizeAdKey(raw) {
+    return String(raw || "").toLowerCase().replace(/[\s_\-·|/]+/g, "");
+  }
+  const AD_RAW = (function () {
+    try {
+      const q = new URLSearchParams(location.search);
+      return [q.get("utm_content"), q.get("utm_term")].filter(Boolean).join(" ");
+    } catch (e) { return ""; }
+  })();
+  const AD_LANDING = (function () {
+    const hay = normalizeAdKey(AD_RAW);
+    if (!hay) return null;
+    for (const ad of AD_LANDINGS) {
+      if (hay.indexOf(normalizeAdKey(ad.key)) !== -1) return ad;
+    }
+    for (const ad of AD_LANDINGS) {
+      for (const kw of ad.match) {
+        if (hay.indexOf(normalizeAdKey(kw)) !== -1) return ad;
+      }
+    }
+    return null;
+  })();
+  function applyAdLanding() {
+    if (!AD_LANDING) return false;
+    if (POSITION_CONTEXT || DERIV_CONTEXT || POST_CONTEXT) return false;
+    const title = $("#signupTitle");
+    const lead = $("#signupLead");
+    const eyebrow = $("#signupEyebrow");
+    if (eyebrow) eyebrow.textContent = AD_LANDING.badge;
+    if (title) {
+      title.classList.add("is-ad");
+      title.innerHTML = "";
+      const leadSpan = document.createElement("span");
+      leadSpan.className = "sg-h1-lead";
+      leadSpan.textContent = AD_LANDING.lead;
+      const hlSpan = document.createElement("span");
+      hlSpan.className = "sg-hl";
+      hlSpan.textContent = AD_LANDING.hl;
+      title.appendChild(leadSpan);
+      title.appendChild(document.createTextNode(" "));
+      title.appendChild(hlSpan);
+    }
+    if (lead) lead.textContent = AD_LANDING.sub;
+    document.title = `${AD_LANDING.hl} · 클레어덱스`;
+    const focus = AD_LANDING.focus === "case"
+      ? $("#sgCaseLine")
+      : document.querySelector(`.sg-proof [data-focus="${AD_LANDING.focus}"]`);
+    if (focus) focus.classList.add("is-focus");
+    try {
+      if (window.ClareDEXTrack && window.ClareDEXTrack.stage) {
+        window.ClareDEXTrack.stage("view_ad_landing", { title: AD_LANDING.key, once: true });
+      }
+    } catch (e) { /* noop */ }
+    return true;
+  }
+
   /* 첫 화면 제목·부제: 일반 진입 / 포지션 진단 진입 */
   function applyEntryCopy() {
     const title = $("#signupTitle");
@@ -768,6 +898,7 @@
     }
   }
   applyEntryCopy();
+  applyAdLanding();
 
   /* config.WATCHLIST_ASSETS 와 같은 목록 (수정 시 두 곳을 함께 바꾼다) */
   const ASSETS = [
@@ -1139,6 +1270,39 @@
       whyEl.innerHTML = "<b>3초 결론</b> 원문 숫자 · 확인 시각 · 같은 유형 과거 사례까지 한 화면에";
       if (timeEl) timeEl.textContent = "실시간";
       if (gradeEl) gradeEl.hidden = true;
+    }
+  }
+
+  /* --------------------------------------- v83 실시간 작동 신뢰 바
+     /api/stats 의 오늘 확인 건수와 /api/latency 의 발표→게시 중앙값만 쓴다.
+     값이 없거나 0이면 숫자를 만들지 않고 "포착 중 / 실측 공개"로 둔다(허수 금지). */
+  async function loadTrustBar() {
+    const todayEl = $("#trustToday");
+    const speedEl = $("#trustSpeed");
+    if (todayEl) {
+      try {
+        const stats = await getJSON("/api/stats", "data/stats.json");
+        const n = Number((stats && stats.today && stats.today.count) || 0);
+        todayEl.textContent = n > 0 ? `오늘 ${n}건 원문 포착` : "오늘 공식 원문 포착 중";
+        todayEl.title = n > 0 ? `오늘(KST) 확인한 공식 원문 ${n}건` : "오늘 확인한 공식 원문을 집계 중입니다";
+      } catch (e) {
+        todayEl.textContent = "공식 원문만 포착";
+      }
+    }
+    if (speedEl) {
+      try {
+        const res = await fetch("/api/latency", { cache: "no-store" });
+        const data = await res.json();
+        const minutes = data && data.ok ? Number(data.median_minutes) : NaN;
+        if (Number.isFinite(minutes) && minutes > 0) {
+          speedEl.textContent = `발표→게시 ${minutes}분`;
+          speedEl.title = `최근 공개 글 ${Number(data.sample) || ""}건의 원문 발표→게시 지연 중앙값(KST)`;
+        } else {
+          speedEl.textContent = "원문 게시 실측 공개";
+        }
+      } catch (e) {
+        speedEl.textContent = "원문 게시 실측 공개";
+      }
     }
   }
 
@@ -2024,6 +2188,7 @@
   renderWatch();
   loadContent();
   loadLiveProof();
+  loadTrustBar();
   renderAlertChips();
   /* 어느 CTA 로 들어온 방문인지 한 번 남긴다 — 가입 완료까지 같은 cta_id 를 달고 간다 */
   if (CTA_ID) trackCta("cta_click", "도착:" + CTA_ID);

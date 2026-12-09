@@ -245,10 +245,11 @@ class HeroCtaTest(unittest.TestCase):
         end = self.html.index("</section>", self.html.index('id="ahaPreview"'))
         return self.html[start:end + len("</section>")]
 
-    def test_hero_has_two_primary_ctas(self) -> None:
+    def test_hero_has_single_signup_cta(self) -> None:
+        # v83 — 텔레그램 이탈 버튼을 걷어내고 가입 CTA 하나로 모은다.
         hero = self._hero()
         self.assertEqual(hero.count('data-cta="hero_signup"'), 1)
-        self.assertEqual(hero.count('data-cta="hero_telegram"'), 1)
+        self.assertNotIn('data-cta="hero_telegram"', hero)
         self.assertNotIn('data-cta="hero_inquiry"', hero)
         self.assertNotIn('data-cta="hero_pro"', hero)
 

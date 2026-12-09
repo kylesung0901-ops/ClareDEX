@@ -4303,21 +4303,21 @@ h1, h2, h3 { font-weight: 800; }
   background: var(--gold); box-shadow: 0 0 8px rgba(242, 201, 76, .9);
 }
 .sg-hero h1 {
-  margin: 16px 0 0; font-family: var(--sans); font-weight: 800;
+  margin: 12px 0 0; font-family: var(--sans); font-weight: 800;
   font-size: clamp(30px, 3.1vw, 42px); line-height: 1.32; letter-spacing: -0.04em;
   color: #fbf8f0; text-wrap: balance; max-width: 14em;
 }
 .sg-h1-lead { white-space: nowrap; }
 .sg-hl { color: #f6d06a; }
 .sg-hero .lead {
-  margin: 14px 0 0; max-width: 30em; font-size: 15px; line-height: 1.75;
+  margin: 10px 0 0; max-width: 30em; font-size: 15px; line-height: 1.75;
   color: rgba(231, 236, 246, .76);
 }
 .sg-hero .req-note { margin-top: 12px; }
 
 /* 인증 카드 — 기본은 밝은 카드(가입 완료 뒤 설정 화면) */
 .sg-form-card {
-  position: relative; margin-top: 22px; max-width: 470px;
+  position: relative; margin-top: 14px; max-width: 470px;
   background: var(--card); border: 1px solid var(--line); border-radius: 16px;
   padding: 22px 22px 18px; color: var(--ink);
   box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 34px 64px -48px rgba(15, 23, 42, .6);
@@ -4852,7 +4852,7 @@ h1, h2, h3 { font-weight: 800; }
 }
 
 /* ------------------------------------- v79 가입 첫 화면 0초 신뢰 — 실제 속보 1건 · 전자책 1장 */
-.sg-proof { display: grid; gap: 7px; margin-top: 13px; max-width: 470px; }
+.sg-proof { display: grid; gap: 6px; margin-top: 9px; max-width: 470px; }
 .proof-row {
   border-radius: 12px; border: 1px solid rgba(242, 201, 76, .22);
   background: linear-gradient(180deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, .032));
@@ -4915,9 +4915,108 @@ h1, h2, h3 { font-weight: 800; }
 }
 .setup-pw-note b { color: var(--ink-2); font-weight: 700; }
 @media (max-width: 640px) {
-  .sg-proof { margin-top: 11px; gap: 6px; }
+  .sg-proof { margin-top: 8px; gap: 6px; }
   .proof-row { padding: 8px 10px 9px; }
   .proof-live-title { font-size: 12px; }
   .proof-live-why { font-size: 11px; -webkit-line-clamp: 2; }
 }
 .proof-ebook-thumb { outline: 1px solid rgba(255, 255, 255, .22); outline-offset: 0; background: #f7f3e8; }
+
+/* ===================================================== v83 실물 증거 3종 (가입 첫 화면)
+   ① 전자책 1장 발췌 — 앞 2줄 선명 · 핵심 수치 3줄 블러  ② 최근 공시 유형의 과거 1일·3일 구조(수치 블러)
+   ③ 오늘 수집 건수 · 원문 게시 실측 · SOLAPI 인증 신뢰 바. 번호 입력창을 너무 밀지 않게 고밀도로 둔다. */
+#sgEbookPreview {
+  display: block; padding: 6px 10px 7px;
+  border-color: rgba(242, 201, 76, .34);
+  background: linear-gradient(180deg, rgba(242, 201, 76, .13), rgba(242, 201, 76, .04));
+}
+.proof-ebook-top { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 9px; }
+#sgEbookPreview .proof-ebook-thumb { width: 30px; height: auto; }
+#sgEbookPreview .proof-ebook-copy b { font-size: 11px; }
+#sgEbookPreview .proof-ebook-copy span { font-size: 10px; }
+.ev-excerpt { margin-top: 5px; padding-top: 5px; border-top: 1px dashed rgba(242, 201, 76, .24); }
+.ev-clear { margin: 0; font-size: 10.8px; line-height: 1.38; color: #fbf8f0; letter-spacing: -0.01em; }
+.ev-clear b { color: #f6d06a; font-weight: 800; }
+.ev-clear-sub { margin-top: 0; font-size: 10px; line-height: 1.34; color: rgba(231, 236, 246, .68); }
+.ev-blur { margin-top: 3px; display: grid; gap: 0; }
+.ev-blur-line {
+  font-size: 9.2px; line-height: 1.24; color: rgba(231, 236, 246, .5);
+  filter: blur(3.2px); user-select: none; pointer-events: none;
+}
+.ev-blur-line i { font-style: normal; letter-spacing: 2px; color: #f6d06a; }
+.ev-lock {
+  margin: 4px 0 0; display: inline-flex; align-items: center; gap: 4px;
+  font-size: 9.5px; font-weight: 800; line-height: 1.3; color: #0b1120;
+  background: #f2c94c; border-radius: 999px; padding: 2px 8px;
+}
+.ev-lock span { font-size: 9px; }
+.proof-case-line {
+  margin: 5px 0 0; display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+  font-size: 10px; line-height: 1.4; color: rgba(231, 236, 246, .62);
+}
+.proof-case-line > span { color: rgba(231, 236, 246, .62); }
+.proof-case-line b { color: #fbf8f0; font-weight: 700; }
+.ev-mask { font-style: normal; color: #f6d06a; letter-spacing: 1px; filter: blur(2.4px); user-select: none; }
+.proof-case-line em { margin-left: auto; font-style: normal; font-size: 9.5px; font-weight: 700; color: #f6d06a; white-space: nowrap; }
+.proof-trust {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px;
+  padding: 0 2px; margin-top: -1px; font-size: 9.8px; line-height: 1.4; color: rgba(233, 237, 246, .68);
+}
+.trust-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.trust-item + .trust-item::before { content: "·"; color: rgba(242, 201, 76, .62); }
+#trustToday { color: #f6d06a; font-weight: 700; }
+/* 광고(UTM)별 맛보기 강조 — 어떤 광고로 왔든 그 약속과 같은 증거를 먼저 보게 한다 */
+.sg-proof [data-focus].is-focus {
+  box-shadow: 0 0 0 1px rgba(242, 201, 76, .8), 0 14px 28px -20px rgba(242, 201, 76, .75);
+}
+.proof-trust.is-focus #trustToday { text-shadow: 0 0 10px rgba(242, 201, 76, .65); }
+/* 광고 랜딩 헤드라인 — 기본보다 한 단계 작게, 두 줄 안팎으로 끊는다 */
+.sg-hero h1.is-ad { font-size: clamp(23px, 2.85vw, 36px); letter-spacing: -0.035em; }
+.sg-hero h1.is-ad .sg-h1-lead { white-space: normal; }
+.sg-hero h1.is-ad .sg-hl { display: block; margin-top: 2px; }
+@media (max-width: 640px) {
+  .sg-hero-inner { padding-top: 16px; }
+  .sg-hero h1 { font-size: 23px; line-height: 1.37; margin-top: 8px; }
+  .sg-hero .lead { font-size: 13px; line-height: 1.6; margin-top: 7px; }
+  .sg-proof { margin-top: 8px; gap: 6px; }
+  #sgEbookPreview { padding: 6px 10px 7px; }
+  .proof-live { padding: 7px 10px 8px; }
+  .proof-live-why { -webkit-line-clamp: 1; }
+  .proof-trust { font-size: 9.5px; gap: 1px 5px; color: rgba(233, 237, 246, .72); }
+  .ev-clear { font-size: 10.2px; line-height: 1.36; }
+  .ev-clear-sub { font-size: 9.6px; line-height: 1.32; }
+  .ev-blur-line { font-size: 8.8px; line-height: 1.2; }
+}
+@media (min-width: 900px) {
+  .sg-hero-inner { padding-top: 26px; padding-bottom: 48px; }
+  .sg-proof { max-width: 530px; }
+  .sg-hero h1.is-ad { line-height: 1.26; }
+}
+.proof-case-line.is-focus {
+  margin-left: -5px; margin-right: -5px; padding: 2px 5px; border-radius: 6px;
+  background: rgba(242, 201, 76, .14); box-shadow: inset 0 0 0 1px rgba(242, 201, 76, .38);
+}
+
+/* ===================================================== v83 홈 확인 포인트 게이트
+   비로그인: 앞 16자만 보이고 나머지는 블러 + 가입 CTA. 로그인 회원: 전부 선명. */
+.impact-line.impact-gate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.impact-line .impact-teaser { min-width: 0; color: #38445a; }
+.impact-line .impact-teaser i,
+.detail-impact .impact-teaser i {
+  font-style: normal; filter: blur(4.2px); opacity: .55;
+  user-select: none; pointer-events: none;
+}
+.impact-line .impact-unlock,
+.detail-impact .impact-unlock {
+  display: block; flex-basis: 100%; margin-top: 6px;
+  font-size: 12px; font-weight: 800; letter-spacing: -0.01em;
+  color: #8a5a06; text-decoration: none; border-bottom: 1px solid rgba(138, 90, 6, .35);
+  width: fit-content;
+}
+.impact-line .impact-unlock:hover { color: #6b4504; border-bottom-color: #6b4504; }
+.detail-impact .impact-unlock { color: #f6d06a; border-bottom-color: rgba(246, 208, 106, .42); }
+.detail-impact .impact-unlock:hover { color: #fff; border-bottom-color: rgba(255, 255, 255, .6); }
+@media (max-width: 640px) {
+  .impact-line.impact-gate { font-size: 12.5px; }
+  .impact-line .impact-unlock, .detail-impact .impact-unlock { font-size: 11.5px; }
+}
