@@ -778,6 +778,7 @@ def render_visual(signal: dict, *, now: datetime | None = None, out_path: str | 
     img.save(target, "PNG")
     return {"path": str(target), "size": list(size), "public_url": public_media_url(target),
             "stats": stats, "facts": facts, "kind": kind,
+            "lang": "ko",          # 그림 라벨·제목이 한국어 — 글로벌(영어) 채널에는 사진으로 못 간다
             "candles": len(candle_rows)}
 
 

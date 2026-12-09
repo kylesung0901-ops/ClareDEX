@@ -1,9 +1,19 @@
-"""글로벌(영어) 텔레그램 미러 — 해외용 그룹 채널에 **같은 이미지 + 영어로 번역한 글**.
+"""글로벌(영어) 텔레그램 미러 — 해외용 그룹 채널에는 **영어 글만**. 한글 이미지·한국 전용 지표는 보내지 않는다.
 
 사용자 요청(2026-12-08)
   "한국인들한테 보내는 클레어덱스 이미지+글을 해외용 글로벌 텔레그램에도 같이 보내줘.
    이미지는 그대로 보내고 글만 영어로 번역해서."
   대상: `@ClareDEXGlobal_bot` · 그룹 `t.me/claredex_global` 포럼 토픽 `4`
+
+수정(2026-12-10 — 2026-12-08 요청의 '이미지는 그대로'를 뒤집는다)
+  "지금 이것은 한글이미지인데 … 앞으로 한글로 된 이미지는 필터링해서 클레어덱스 글로벌에는 올리지마.
+   김치프리미엄은 한국만 아는것인데 … 이것은 영어로만 보는 해외권만 보는 텔레그램 채널이란 말이야"
+  · 한글 이미지: `photo_lang="en"` 으로 **영문임이 확인된 이미지만** 사진으로 올린다.
+    기본값(또는 `photo_lang="ko"`)은 한글 차트로 보고 사진을 떼고 영어 글만 올린다(사진은 어떤
+    경우에도 글로벌로 나가지 않는다) — 결과에 `photo_dropped: "korean_image_filtered"`.
+  · 한국 전용 지표(김치프리미엄·김프·Kimchi premium·kimp): 원문이든 번역문이든 있으면 그 글은
+    글로벌에 올리지 않고 건너뛴다 — `{"ok": False, "status": "skipped", "reason": "korea_only_topic_filtered"}`.
+  · 한국어 채널 발송(`publish_telegram` 의 `ok`·`status`)은 이 필터와 무관하게 그대로다.
 
 동작
   1) 한국어 채널 발송이 **성공한 뒤**에만 부른다(`sns_autopilot.publish_telegram`).
@@ -11,9 +21,9 @@
   2) 본문(사실 3~4줄)을 영어 금융·암호화폐 속보 톤으로 번역한다 — 숫자·퍼센트·통화·시각(KST)·
      줄 수·이모지는 그대로 두고, 매수·매도 권유나 면책 문구는 덧붙이지 않는다.
      번역기는 Gemini(`GEMINI_API_KEY` → `GOOGLE_API_KEY`) → OpenAI(`OPENAI_API_KEY`) 순서.
-  3) **같은 이미지**를 `sendPhoto` 로 보낸다 — 한국어 발송과 같은 공개 URL 을 쓰고, 그 URL 로
+  3) **영문 이미지일 때만** `sendPhoto` 로 보낸다 — 한국어 발송과 같은 공개 URL 을 쓰고, 그 URL 로
      실패하면 같은 PNG 파일을 직접 업로드(multipart)해 한 번 더 시도한다. 캡션은 영어 번역문이며
-     텔레그램 캡션 상한 1024자에서 단어 경계로 자른다. 이미지가 없는 글은 `sendMessage`.
+     텔레그램 캡션 상한 1024자에서 단어 경계로 자른다. 이미지가 없거나 한글 이미지인 글은 `sendMessage`.
   4) 포럼 토픽이면 `message_thread_id` 를 페이로드에 넣는다(`TELEGRAM_GLOBAL_THREAD_ID=4`).
 
 원칙
@@ -21,6 +31,7 @@
   · 토큰은 코드에 두지 않는다 — `.env` 의 환경변수만 읽는다.
   · 회원 1:1 봇 알림·아침 브리핑 DM 은 미러하지 않는다(개인 대화를 공개 그룹에 올리지 않는다).
   · 번역에 실패하면 영어 대신 한국어를 올리지 않는다 — 그 글은 글로벌에 나가지 않고 사유만 남는다.
+  · 이미지 언어를 모르면 영문으로 치지 않는다(기본 = 한글 이미지) — 모르는 쪽은 차단 쪽으로 둔다.
 
 환경변수
   TELEGRAM_GLOBAL_BOT_TOKEN       `@ClareDEXGlobal_bot` 봇 토큰 (없으면 미러 전체 비활성)
@@ -51,6 +62,12 @@ OPENAI_MODEL = "gpt-4o-mini"
 TRANSLATE_TIMEOUT = 30.0
 SEND_TIMEOUT = 20.0
 HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
+# 해외 독자가 모르는 한국 전용 지표 — 김치프리미엄(김프)과 그 영어 표기. 원문·번역문 어디에 있어도 글로벌에는 안 보낸다.
+KOREA_ONLY_RE = re.compile(r"김치\s*프리미엄|김프|kimchi|kimchi_premium|\bkimp\b", re.IGNORECASE)
+# 사진을 글로벌에 올려도 되는 유일한 조건 — 영문임이 명시된 이미지(그 밖의 값·빈 값은 한글 이미지로 본다).
+ENGLISH_PHOTO_LANGS = frozenset({"en", "en-us", "en_us", "eng", "english"})
+REASON_KOREAN_IMAGE = "korean_image_filtered"
+REASON_KOREA_ONLY_TOPIC = "korea_only_topic_filtered"
 _MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 
 TRANSLATE_PROMPT = (
@@ -108,6 +125,17 @@ def model() -> str:
     return _env("TELEGRAM_GLOBAL_TRANSLATE_MODEL") or DEFAULT_MODEL
 
 
+def english_photo_lang(photo_lang: str | None) -> bool:
+    """이미지가 영문이라고 **확인된** 경우에만 True. 빈 값·모르는 값은 False(한글 이미지로 본다)."""
+    return str(photo_lang or "").strip().lower() in ENGLISH_PHOTO_LANGS
+
+
+def korea_only_topic(text: str | None) -> str:
+    """한국 전용 지표(김치프리미엄 등)가 있으면 걸린 표기를 돌려준다 — 없으면 빈 문자열."""
+    found = KOREA_ONLY_RE.search(str(text or ""))
+    return found.group(0) if found else ""
+
+
 def status() -> dict:
     """설정 상태 — 토큰 값은 절대 담지 않는다."""
     return {
@@ -118,6 +146,9 @@ def status() -> dict:
         "model": model() if translate_provider() == "gemini" else (OPENAI_MODEL if translate_provider() else ""),
         "dry_run": dry_run(),
         "caption_limit": CAPTION_LIMIT,
+        # 2026-12-10 사용자 지시 — 해외권 채널에는 영어만. 상태 출력에서도 규칙을 드러낸다.
+        "english_image_only": True,
+        "korea_only_topic_filter": True,
     }
 
 
@@ -329,26 +360,50 @@ def send_photo(caption: str, *, photo_url: str | None = None, photo_path: str | 
 
 
 def mirror(text: str, *, photo_url: str | None = None, photo_path: str | Path | None = None,
-           translate_fn=None, post_fn=None, post_file_fn=None) -> dict:
-    """한국어 글 + 같은 이미지를 글로벌 채널에 미러링한다. 어떤 경우에도 예외를 올리지 않는다."""
+           photo_lang: str | None = None, translate_fn=None, post_fn=None,
+           post_file_fn=None) -> dict:
+    """한국어 글을 글로벌 채널에 영어로 미러링한다. 어떤 경우에도 예외를 올리지 않는다.
+
+    `photo_lang` — 그 이미지가 무슨 언어로 쓰였는지. `"en"`(영문)일 때만 사진을 함께 올린다.
+    비우면(기본) 한글 이미지로 보고 사진을 떼고 영어 글만 올린다(2026-12-10 사용자 지시).
+    """
     try:
-        return _mirror(text, photo_url=photo_url, photo_path=photo_path,
+        return _mirror(text, photo_url=photo_url, photo_path=photo_path, photo_lang=photo_lang,
                        translate_fn=translate_fn, post_fn=post_fn, post_file_fn=post_file_fn)
     except Exception as exc:  # noqa: BLE001 — 미러 실패가 한국어 발송을 막지 않는다
         return {"ok": False, "status": "skipped", "reason": "mirror_error",
                 "error": f"{type(exc).__name__}: {exc}"[:200]}
 
 
-def _mirror(text: str, *, photo_url, photo_path, translate_fn, post_fn, post_file_fn) -> dict:
+def _mirror(text: str, *, photo_url, photo_path, photo_lang, translate_fn, post_fn,
+            post_file_fn) -> dict:
     if not configured():
         return {"ok": False, "status": "skipped", "reason": "not_configured"}
     if dry_run():
         return {"ok": True, "status": "skipped", "reason": "dry_run"}
 
+    # 1) 한국 전용 지표(김치프리미엄 등) — 해외 독자가 모르는 값이라 그 글 자체를 글로벌에 올리지 않는다.
+    hit = korea_only_topic(text)
+    if hit:
+        return {"ok": False, "status": "skipped", "reason": REASON_KOREA_ONLY_TOPIC,
+                "match": hit, "stage": "source"}
+
+    # 2) 한글 이미지 — 영문임이 확인된 이미지만 사진으로 올린다. 아니면 사진을 떼고 글만.
+    photo_dropped = ""
+    if (photo_url or photo_path) and not english_photo_lang(photo_lang):
+        photo_url, photo_path = None, None
+        photo_dropped = REASON_KOREAN_IMAGE
+
     translated = translate_to_english(text, translate_fn=translate_fn)
     if not translated.get("ok"):
         return {"ok": False, "status": "skipped", "reason": "translate_failed",
                 "error": translated.get("error")}
+    # 3) 번역문에 한국 전용 지표가 살아나도 안 된다(번역기가 김치프리미엄을 영어로 옮긴 경우).
+    hit = korea_only_topic(translated["text"])
+    if hit:
+        return {"ok": False, "status": "skipped", "reason": REASON_KOREA_ONLY_TOPIC,
+                "match": hit, "stage": "translation",
+                **({"photo_dropped": photo_dropped} if photo_dropped else {})}
     caption = _caption(translated["text"])
 
     if photo_url:
@@ -370,6 +425,8 @@ def _mirror(text: str, *, photo_url, photo_path, translate_fn, post_fn, post_fil
                    "caption": caption,
                    "truncated": caption != translated["text"],
                    "translate_errors": translated.get("errors") or []})
+    if photo_dropped:
+        result["photo_dropped"] = photo_dropped
     return result
 
 
@@ -383,6 +440,7 @@ def _print_status(info: dict) -> None:
               + (f" ({info.get('model')})" if info.get("translator") else ""))
         if not info.get("translator"):
             print("  ⚠ 번역기가 없어 미러를 건너뜁니다 — GEMINI_API_KEY(또는 OPENAI_API_KEY) 필요")
+        print("  필터   한글 이미지는 사진 없이 글만 · 김치프리미엄 등 한국 전용 지표 글은 건너뜀")
     else:
         print("  TELEGRAM_GLOBAL_BOT_TOKEN 이 없습니다 — 한국어 발송만 그대로 나갑니다")
 
