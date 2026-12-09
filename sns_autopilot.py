@@ -53,7 +53,11 @@ CHANNEL_ENVS = {
 }
 
 REEL_TEMPLATE_KEEP = 8
-REEL_MEME_KEEP = 24
+# 2026-12-09 사용자 지시("밈 영상도 계속 다른 것으로") — 이력이 24개뿐이라 같은 밈이 금방 다시 나왔다.
+# 최근 60개(릴스 20편분)를 기억해 중복을 막는다. GIPHY ID·정지 밈 모두 같은 길이로 둔다.
+REEL_MEME_KEEP = 60
+# BGM 트랙 이력 — 라이브러리 5종을 적어도 한 바퀴는 기억해 같은 트랙이 연속으로 나오지 않게.
+REEL_BGM_KEEP = 10
 
 
 # ------------------------------------------------------------------- 환경·경로
@@ -75,10 +79,11 @@ def empty_state() -> dict:
         "posted_keys": [],
         "history": [],
         "last_result": None,
-        # 릴스 반복 방지 — 최근 쓴 템플릿 / 정지 밈 / GIPHY 클립 ID
+        # 릴스 반복 방지 — 최근 쓴 템플릿 / 정지 밈 / GIPHY 클립 ID / BGM 트랙
         "recent_reel_templates": [],
         "recent_meme_assets": [],
         "recent_giphy_ids": [],
+        "recent_bgm_tracks": [],
     }
 
 
@@ -95,7 +100,7 @@ def load_state(path: str | Path | None = None) -> dict:
     for key, default in empty_state().items():
         state.setdefault(key, default)
     for key in ("posted_keys", "history", "recent_reel_templates",
-                "recent_meme_assets", "recent_giphy_ids"):
+                "recent_meme_assets", "recent_giphy_ids", "recent_bgm_tracks"):
         if not isinstance(state.get(key), list):
             state[key] = []
     return state
@@ -251,6 +256,8 @@ def generate_reel(issue: dict | None, market: dict | None, day, *,
                   recent_templates: Sequence[str] | None = None,
                   recent_memes: Sequence[str] | None = None,
                   recent_giphy: Sequence[str] | None = None,
+                  recent_bgm: Sequence[str] | None = None,
+                  seed: str | None = None,
                   template_id: str | None = None,
                   copy: dict | None = None) -> dict:
     """급속보 릴스 MP4 를 public/media/reels 에 만든다. 실패해도 예외를 올리지 않는다."""
@@ -262,15 +269,18 @@ def generate_reel(issue: dict | None, market: dict | None, day, *,
     thumb.parent.mkdir(parents=True, exist_ok=True)
     script = prepare_reels_script(issue, market, day, recent_templates=recent_templates,
                                   recent_memes=recent_memes, recent_giphy=recent_giphy,
-                                  template_id=template_id, copy=copy)
+                                  template_id=template_id, seed=seed, copy=copy)
     kwargs: dict[str, Any] = {}
     if fps:
         kwargs["fps"] = int(fps)
     if duration:
         kwargs["duration"] = float(duration)
+    bgm_kwargs: dict[str, Any] = {}
+    if _accepts_kwarg(sns_studio.generate_reels_video, "recent_bgm"):
+        bgm_kwargs["recent_bgm"] = list(recent_bgm or [])
     try:
         info = sns_studio.generate_reels_video(out, script=script, market_data=market, date=day,
-                                               thumbnail_path=thumb, **kwargs)
+                                               thumbnail_path=thumb, **kwargs, **bgm_kwargs)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "status": "error", "reason": "render_failed", "error": str(exc),
                 "path": str(out), "caption": script.get("caption", "")}
@@ -295,6 +305,8 @@ def generate_reel(issue: dict | None, market: dict | None, day, *,
         "scene_sources": info.get("scene_sources") or [],
         "audio_ok": info.get("audio_ok"),
         "audio_levels": info.get("audio_levels") or {},
+        "bgm": info.get("bgm") or {},
+        "bgm_track": info.get("bgm_track") or "",
         "panels": info.get("panels") or [],
     }
 
@@ -573,6 +585,14 @@ def _remember_reel(state: dict, video_meta: dict) -> None:
             giphies.remove(gid)
         giphies.append(str(gid))
     state["recent_giphy_ids"] = [g for g in giphies if g][-REEL_MEME_KEEP:]
+    tracks = list(state.get("recent_bgm_tracks") or [])
+    for name in video_meta.get("bgm_tracks") or ([video_meta.get("bgm_track")]
+                                                  if video_meta.get("bgm_track") else []):
+        if name and name in tracks:
+            tracks.remove(name)
+        if name:
+            tracks.append(str(name))
+    state["recent_bgm_tracks"] = [t for t in tracks if t][-REEL_BGM_KEEP:]
 
 
 def _reel_step(*, issue: dict, bundle: dict, day, now: datetime, state: dict,
@@ -593,6 +613,11 @@ def _reel_step(*, issue: dict, bundle: dict, day, now: datetime, state: dict,
     render_kwargs: dict[str, Any] = {"copy": copy}
     if not _accepts_kwarg(render, "copy"):
         render_kwargs = {}
+    if _accepts_kwarg(render, "recent_bgm"):
+        render_kwargs["recent_bgm"] = list(state.get("recent_bgm_tracks") or [])
+    if _accepts_kwarg(render, "seed"):
+        # 2026-12-09: 회차(시각)를 시드로 넣어 같은 날 여러 편을 올려도 밈·검색어가 겹치지 않게
+        render_kwargs["seed"] = now.strftime("%Y%m%d%H%M")
     video = render(
         issue, bundle, day,
         out_dir=video_dir or config.REELS_MEDIA_DIR, stem=reel_stem(now),
@@ -604,8 +629,10 @@ def _reel_step(*, issue: dict, bundle: dict, day, now: datetime, state: dict,
                                             "size_bytes", "image_source", "image_models",
                                             "template_id", "giphy_ids", "meme_ids",
                                             "scene_sources", "audio_ok", "audio_levels",
-                                            "panels")}
-    log(f"릴스 렌더: {video.get('status')} · 이미지 {video.get('image_source') or '?'}")
+                                            "bgm", "bgm_track", "panels")}
+    bgm_name = str(video.get("bgm_track") or (video.get("bgm") or {}).get("track") or "")
+    log(f"릴스 렌더: {video.get('status')} · 이미지 {video.get('image_source') or '?'}"
+        f" · BGM {bgm_name or 'synth'}")
     if video.get("ok") and ready.get("instagram", {}).get("ready"):
         publish_ig = publishers.get("instagram") or ig_reels_publish.publish_reels_to_instagram
         try:
@@ -856,8 +883,9 @@ def status(now: datetime | None = None, state_path: str | Path | None = None) ->
         "posted_keys": (state.get("posted_keys") or [])[-8:],
         "history": (state.get("history") or [])[-3:],
         "recent_reel_templates": (state.get("recent_reel_templates") or [])[-8:],
-        "recent_giphy_ids": (state.get("recent_giphy_ids") or [])[-8:],
-        "recent_meme_assets": (state.get("recent_meme_assets") or [])[-8:],
+        "recent_giphy_ids": (state.get("recent_giphy_ids") or [])[-12:],
+        "recent_meme_assets": (state.get("recent_meme_assets") or [])[-12:],
+        "recent_bgm_tracks": (state.get("recent_bgm_tracks") or [])[-8:],
         "schedule": _schedule_status(),
         "channels": ready,
         "global_mirror": telegram_global.status(),

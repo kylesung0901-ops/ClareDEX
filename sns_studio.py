@@ -23,6 +23,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import shutil
 import struct
@@ -667,6 +668,161 @@ AUDIO_PRESETS: dict[str, dict[str, Any]] = {
              "pad": 0.24, "cowbell": 0.0, "drive": 1.1, "tape": 0.05},
 }
 
+# --------------------------------------------------------------------- BGM 라이브러리
+# 2026-12-09 사용자 지시: "밈 영상도 계속 다른 것으로 써주고, 음악이 항상 똑같아.
+# 다른 음악도 진행해서 만들어 줘" — assets/bgm/ 에 실제 생성해 둔 인스트루멘탈 5종을
+# 분위기/프리셋에 맞춰 **매번 다른 트랙**으로 돌려 쓰고, 트랙의 임의 시작 지점부터
+# duration 만큼 잘라 페이드인/아웃·음량 정규화(ffmpeg loudnorm)해 쓴다.
+# 폴더가 없거나 ffmpeg 변환이 실패할 때만 _synthesize_beat() 로 폴백한다(기존 테스트 보존).
+BGM_DIR = Path(__file__).resolve().parent / "assets" / "bgm"
+
+BGM_LIBRARY: tuple[dict[str, Any], ...] = (
+    {"name": "bgm_trap_hype", "file": "bgm_trap_hype.mp3",
+     "presets": ("trap", "slowed_phonk"),
+     "moods": ("hype", "pump", "surge", "rally", "greed", "shock", "급등", "숏", "squeeze")},
+    {"name": "bgm_phonk_dark", "file": "bgm_phonk_dark.mp3",
+     "presets": ("slowed_phonk", "trap"),
+     "moods": ("dump", "panic", "loss", "fear", "crash", "급락", "청산", "liquidat", "공포")},
+    {"name": "bgm_lofi_chill", "file": "bgm_lofi_chill.mp3",
+     "presets": ("lofi",),
+     "moods": ("chill", "flat", "hold", "wait", "횡보", "해설", "kimp", "김프")},
+    {"name": "bgm_synthwave_pulse", "file": "bgm_synthwave_pulse.mp3",
+     "presets": ("lofi", "trap"),
+     "moods": ("breaking", "news", "momentum", "속보", "fomc", "금리")},
+    {"name": "bgm_tech_house", "file": "bgm_tech_house.mp3",
+     "presets": ("trap", "lofi"),
+     "moods": ("data", "flow", "volume", "수급", "etf", "데이터")},
+)
+
+
+def bgm_available(directory: str | Path | None = None) -> bool:
+    """assets/bgm/*.mp3 가 실제로 있는지 — 없으면 합성 비트로 폴백한다."""
+    return bool(available_bgm_tracks(directory))
+
+
+def available_bgm_tracks(directory: str | Path | None = None) -> list[dict[str, Any]]:
+    """BGM_LIBRARY 중 파일이 실제로 존재하는 트랙만 (프리셋·분위기 태그 포함)."""
+    base = Path(directory) if directory else BGM_DIR
+    tracks: list[dict[str, Any]] = []
+    for item in BGM_LIBRARY:
+        path = base / str(item["file"])
+        if path.is_file() and path.stat().st_size > 20_000:
+            tracks.append({**item, "path": str(path)})
+    return tracks
+
+
+def _bgm_recent_rank(name: str, recent: Sequence[str]) -> int:
+    """마지막 사용 위치(작을수록 오래됨). 안 쓴 트랙은 -1.
+
+    최근 목록에 같은 이름이 여러 번 있어도 **마지막** 사용을 기준으로 본다 —
+    모든 트랙을 한 바퀴 쓴 뒤 가장 오래전 트랙부터 다시 돌리기 위해서다.
+    """
+    values = [str(x) for x in (recent or ())]
+    for index in range(len(values) - 1, -1, -1):
+        if values[index] == str(name):
+            return index
+    return -1
+
+
+def choose_bgm_track(preset: str | None = None, *, recent: Sequence[str] = (),
+                     seed: str = "", tags: Iterable[str] | None = None,
+                     directory: str | Path | None = None) -> dict[str, Any] | None:
+    """프리셋·분위기 태그에 맞는 트랙을 고르되 **최근 쓴 트랙은 피한다**.
+
+    · 프리셋(시나리오 mood)에 맞는 트랙이 있으면 그 안에서만 고른다.
+    · `recent`(최근 사용 순, 뒤가 가장 최근)에 없는 트랙을 먼저 쓴다.
+      모든 트랙을 이미 썼다면 가장 오래전에 쓴 트랙부터 다시 쓴다 — 같은 트랙 연속 금지.
+    · 분위기 태그가 2개 이상의 후보에 걸리면 그 안에서 고른다(1개뿐이면 무시).
+    · `seed` 가 있으면 같은 상태에서 같은 선택(테스트·재현용), 없으면 매번 다르게.
+    """
+    tracks = available_bgm_tracks(directory)
+    if not tracks:
+        return None
+    key = str(preset or "").strip().lower()
+    pool = [t for t in tracks if key and key in {str(p).lower() for p in t.get("presets") or ()}]
+    pool = pool or tracks
+    wanted = {str(t).lower() for t in (tags or ()) if str(t).strip()}
+    if wanted:
+        hits = [t for t in pool
+                if wanted & {str(m).lower() for m in t.get("moods") or ()}
+                or any(m.lower() in tag or tag in m.lower()
+                       for m in t.get("moods") or () for tag in wanted)]
+        if len(hits) >= 2:
+            pool = hits
+    fresh = [t for t in pool if str(t["name"]) not in {str(x) for x in (recent or ())}]
+    if not fresh:
+        oldest = sorted(pool, key=lambda t: (_bgm_recent_rank(t["name"], recent), t["name"]))
+        return oldest[0]
+    fresh.sort(key=lambda t: (_bgm_recent_rank(t["name"], recent), t["name"]))
+    if seed:
+        digest = hashlib.sha1(f"{seed}|{key}".encode("utf-8")).digest()
+        return fresh[int.from_bytes(digest[:4], "big") % len(fresh)]
+    return random.choice(fresh)
+
+
+def extract_bgm_track(track: dict[str, Any], out: str | Path, duration: float, *,
+                      seed: str = "", fade_in: float = 0.6,
+                      fade_out: float = 0.9) -> dict[str, Any] | None:
+    """BGM 트랙의 임의 시작 지점부터 duration 만큼 잘라 페이드·음량 정규화한 wav.
+
+    실패(파일 없음·ffmpeg 오류)하면 None — 호출부가 _synthesize_beat() 로 폴백한다.
+    """
+    src = Path(str(track.get("path") or ""))
+    if not src.is_file():
+        return None
+    out = Path(out)
+    duration = max(0.3, float(duration))
+    info = probe_media(src)
+    total = float(info.get("duration") or 0.0)
+    start = 0.0
+    if total > duration + 0.8:
+        rng = random.Random(seed) if seed else random.Random()
+        start = round(rng.uniform(0.0, max(0.0, total - duration - 0.8)), 3)
+    d_in = max(0.15, min(fade_in, duration * 0.2))
+    d_out = max(0.3, min(fade_out, duration * 0.35))
+    st_out = max(0.0, duration - d_out - 0.02)
+    filt = (f"afade=t=in:st=0:d={d_in:.2f},"
+            f"afade=t=out:st={st_out:.2f}:d={d_out:.2f},"
+            "loudnorm=I=-15:TP=-1.5:LRA=11")
+    cmd = [ffmpeg_path(), "-y", "-hide_banner", "-loglevel", "error",
+           "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(src),
+           "-af", filt, "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(out)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not out.is_file() or out.stat().st_size < 8_000:
+        return None
+    got = probe_media(out)
+    if not got.get("audio_codec"):
+        return None
+    return {"source": "bgm", "track": str(track.get("name") or ""),
+            "path": str(out), "start": start,
+            "duration": round(float(got.get("duration") or 0.0), 3)}
+
+
+def build_reel_audio(tmp: str | Path, duration: float, *, preset: str | None = None,
+                     punch_at: float = 0.0, recent: Sequence[str] = (), seed: str = "",
+                     tags: Iterable[str] | None = None,
+                     bgm: bool = True) -> tuple[Path | None, dict[str, Any]]:
+    """릴스 오디오 트랙 하나 — 실제 BGM 라이브러리 우선, 실패하면 합성 비트."""
+    target = Path(tmp) / "beat.wav"
+    info: dict[str, Any] = {"source": "synth", "track": "", "start": 0.0, "reason": ""}
+    if bgm:
+        track = choose_bgm_track(preset, recent=recent, seed=seed, tags=tags)
+        if track is None:
+            info["reason"] = "no_bgm_files"
+        else:
+            got = extract_bgm_track(track, target, duration, seed=seed or str(track["name"]))
+            if got is not None:
+                return target, got
+            info["reason"] = "ffmpeg_failed"
+    try:
+        return _synthesize_beat(target, duration, punch_at=punch_at, preset=preset), info
+    except Exception as exc:  # noqa: BLE001 - 오디오가 없다고 렌더를 멈추지 않는다
+        info["reason"] = f"synth_failed: {exc}"
+        return None, info
+
 
 def scenario_ids() -> list[str]:
     return [str(item["id"]) for item in REEL_SCENARIOS]
@@ -773,18 +929,25 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
     titles = titles[:2]
 
     scenes: list[dict] = []
+    signal_query = giphy_clips.query_for_text(" ".join(str(c) for c in (context or ())))
     for index, scene in enumerate(scenario.get("scenes") or ()):
         labels = [dict(label) for label in scene.get("labels") or () if label.get("text")]
         if index == 0 and accent and accent.strip():
             labels.append({"text": accent.strip(), "pos": "tr", "style": "accent",
                            "color": accent_color})
         tags = [str(t) for t in (scene.get("tags") or ())]
+        # 같은 대본·태그라도 회차(날짜·템플릿·시드)마다 다른 검색어를 쓴다 — 밈 반복 방지.
+        base_query = str(scene.get("query") or giphy_clips.query_for_tags(tags))
+        query = giphy_clips.vary_query(
+            base_query, f"{day.isoformat()}|{scenario['id']}|{seed or ''}|{index}")
+        if signal_query and index == 1:
+            query = signal_query   # 급등·급락·공포·etf·금리·btc 같은 오늘 시그널을 밈으로
         scenes.append({
             "prompt": "",
             "caption": str(scene.get("caption") or "")[:28],
             "labels": labels,
             "tags": tags,
-            "giphy_query": str(scene.get("query") or giphy_clips.query_for_tags(tags)),
+            "giphy_query": query,
             "meme_id": "", "meme_path": "", "meme_kind": "", "meme_fit": "",
         })
     caption_lines = [" ".join(titles[:1]), ""]
@@ -799,6 +962,8 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
         "template_name": scenario["name"],
         "mood": scenario.get("mood") or "trap",
         "audio_preset": scenario.get("mood") or "trap",
+        "bgm_tags": sorted({str(t).lower() for t in (scenario.get("tags") or ())}
+                           | {str(c).lower() for c in (context or ())}),
         "title_lines": titles,
         "hook": "\n".join(titles),
         "hook_lines": titles,
@@ -2164,7 +2329,7 @@ def _giphy_sources(script: dict, *, allow_fetch: bool, report: dict | None = Non
     if allow_fetch:
         try:
             fetched = giphy_clips.ensure_for_queries(
-                [query for query in wanted if query], limit=4,
+                [query for query in wanted if query], limit=6,
                 exclude=script.get("recent_giphy_ids") or (), max_queries=max_queries)
         except Exception as exc:  # noqa: BLE001 - 오프라인이어도 렌더는 계속
             if report is not None:
@@ -2298,6 +2463,8 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
                          use_memes: bool = True,
                          panel_fetch: bool = True,
                          voice: bool = True,
+                         bgm: bool = True,
+                         recent_bgm: Sequence[str] | None = None,
                          thumbnail_path: str | Path | None = None,
                          crf: int = 20) -> dict:
     """1080x1920 H.264+AAC MP4 를 실제로 만든다. 반환값에 경로·규격·썸네일이 들어 있다.
@@ -2393,11 +2560,20 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
     thumbnail_path = Path(thumbnail_path) if thumbnail_path else out_path.with_name(out_path.stem + "_thumb.png")
     wav_path: Path | None = None
     voice_info: dict = {"ok": False, "status": "off", "reason": "disabled" if not voice else "no_api_key"}
+    bgm_info: dict = {"source": "off", "track": "", "start": 0.0, "reason": "disabled"}
     code, stderr = 0, ""
     with tempfile.TemporaryDirectory(prefix="sns-reels-") as tmp:
         if audio:
-            wav_path = _synthesize_beat(Path(tmp) / "beat.wav", duration, punch_at=punch_at,
-                                        preset=str(script.get("audio_preset") or "trap"))
+            # 실제 BGM 라이브러리(assets/bgm/*.mp3)를 프리셋·최근 사용 회피로 돌려 쓴다.
+            # 파일이 없거나 ffmpeg 변환이 실패하면 _synthesize_beat() 로 폴백한다.
+            recent = [str(x) for x in (recent_bgm or ())]
+            bgm_seed = "|".join((str(script.get("date") or ""),
+                                 str(script.get("template_id") or ""),
+                                 "/".join(recent)))
+            wav_path, bgm_info = build_reel_audio(
+                tmp, duration, preset=str(script.get("audio_preset") or "trap"),
+                punch_at=punch_at, recent=recent, seed=bgm_seed,
+                tags=script.get("bgm_tags") or (), bgm=bgm)
             # 일레븐랩스 키가 있으면 실제 나레이션을 깔고 비트는 낮게 믹스한다.
             if voice and elevenlabs_key() and elevenlabs_voice_text_enabled():
                 text = narration_text(script)
@@ -2450,6 +2626,8 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
         "audio": bool(wav_path),
         "audio_levels": levels,
         "audio_ok": bool(levels.get("max_db", -999) > -40) if audio else False,
+        "bgm": bgm_info,
+        "bgm_track": str(bgm_info.get("track") or ""),
         "voice": voice_info,
         "image_source": ("indicator" if "indicator" in sources_used else
                          "insight" if "insight" in sources_used else
