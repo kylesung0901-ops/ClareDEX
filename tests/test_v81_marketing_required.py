@@ -15,7 +15,7 @@
      어드민 회원 목록/CSV 에 '동의'로 즉시 보인다.
   4) '광고 전화 0건'처럼 수신 동의와 모순되는 문구는 가입 화면에 없다(수신 거부 약속으로 교체).
   5) 2단계 전자책 카드는 이중 동의 체크 없이 기존 1클릭 '전자책 받기 요청' 그대로다.
-  6) 에셋 버전은 ?v=20261209v83.
+  6) 에셋 버전은 ?v=20261209v84.
 
 실행:
     python3 -m pytest tests/test_v81_marketing_required.py -q
@@ -44,7 +44,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8110-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v81"
-ASSET_VERSION = "20261209v83"
+ASSET_VERSION = "20261209v84"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (

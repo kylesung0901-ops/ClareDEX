@@ -8,15 +8,16 @@
   1) /signup.html 은 utm_content·utm_term 의 광고 10종을 1:1로 매칭해 배지·헤드라인(두 줄)·
      서브카피와 맛보기 강조를 바꾼다. 모르는 값이면 기존 포지션/공시 메시지 그대로다.
   2) 번호 입력 바로 위에 실물 증거 3종이 있다 — ① 전자책 1장 발췌(앞 2줄 선명 · 핵심 수치 3줄 블러)
-     ② 최근 공시 유형의 과거 1일·3일 실제 변동폭 구조(수치 `•••%` 블러) ③ /api/stats·/api/latency
-     실측만 쓰는 신뢰 바(오늘 N건 · 발표→게시 N분 · SOLAPI 본인인증). 값이 없으면 숫자를 만들지 않는다.
+     ② 최근 공시 유형의 과거 1일·3일 실제 변동폭 구조(수치 `•••%` 블러) ③ /api/stats 실측만 쓰는
+     신뢰 바(오늘 N건 · 10초 휴대폰 간편 인증). 값이 없으면 숫자를 만들지 않는다.
+     (v84 — 발표→게시 실측·인증 업체명은 고객 화면에서 걷어냈다.)
   3) 홈(/) 비로그인 방문자는 제목·출처·시각·3초 결론은 읽되 '확인 포인트'는 첫 낱말만 보이고
      나머지는 블러 + `10초 번호 인증으로 원문 확인 포인트 열기 →`(/signup.html?from=home_checkpoint).
      로그인 회원에게는 100% 선명하다. 상세 모달도 같은 규칙이다.
   4) 홈 히어로의 '텔레그램 실시간 속보' 이탈 버튼은 없다(CTA는 내 종목 알림 하나). 푸터 링크는 유지.
   5) 포지션 진단의 잠금 CTA 문구는 '휴대폰 인증(10초)으로 내 포지션 진단 전체 열기'이고,
      세부 핵심포인트·체크리스트는 인증 후 열린다(로그인 회원은 전체).
-  6) v81(전자책·핵심 안내 수신 동의 필수) · v82(원형 로고·OG)는 그대로다. 에셋 버전은 ?v=20261209v83.
+  6) v81(전자책·핵심 안내 수신 동의 필수) · v82(원형 로고·OG)는 그대로다. 에셋 버전은 ?v=20261209v84.
 
 실행:
     python3 -m pytest tests/test_v83_conversion_upgrade.py -q
@@ -45,7 +46,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8330-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v83"
-ASSET_VERSION = "20261209v83"
+ASSET_VERSION = "20261209v84"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 SEED_HASHES = ("v83-ui-gate-1", "v83-ui-gate-2")
@@ -234,12 +235,14 @@ class SignupMarkupV83Test(unittest.TestCase):
         self.assertIn("10초 인증 후 1~3장 전체 열람", self.html)
         self.assertIn("발표일 종가 대비", self.html)
         self.assertIn("번호 인증 후 바로 열기", self.html)
-        self.assertIn("SOLAPI 본인인증", self.html)
+        self.assertIn("10초 휴대폰 간편 인증", self.html)
         self.assertIn('id="trustToday"', self.html)
-        self.assertIn('id="trustSpeed"', self.html)
         self.assertIn('getJSON("/api/stats", "data/stats.json")', self.html)
-        self.assertIn('fetch("/api/latency"', self.html)
         self.assertIn("function loadTrustBar()", self.html)
+        # v84 — 발표→게시 실측과 인증 업체명은 신뢰 바에서 걷어냈다.
+        self.assertNotIn("발표→게시", self.html)
+        self.assertNotIn("SOLAPI", self.html)
+        self.assertNotIn('fetch("/api/latency"', self.html)
         self.assertIn(".ev-blur-line", self.css)
         self.assertIn(".proof-trust", self.css)
 
@@ -402,9 +405,11 @@ class _BrowserCase(_ServerCase):
                     self.assertTrue(live)
                     self.assertNotIn("가져오는 중", live)
                     trust = page.locator("#sgTrust").inner_text()
-                    self.assertIn("SOLAPI 본인인증", trust)
-                    self.assertRegex(trust, r"오늘 \d+건 원문 포착|포착 중|공식 원문만")
-                    self.assertRegex(trust, r"발표→게시 [\d.]+분|실측 공개")
+                    # v84 — 내부·업체 용어 대신 고객 말만 남는다.
+                    self.assertIn("10초 휴대폰 간편 인증", trust)
+                    self.assertRegex(trust, r"오늘(?: \d+건)? 공식 원문 실시간 포착")
+                    for dev_token in ("SOLAPI", "발표→게시", "실측"):
+                        self.assertNotIn(dev_token, trust)
                     self.assertIsNone(re.search(r"▶\s*$", trust))
                     self.assertEqual(page.evaluate("document.documentElement.scrollWidth"),
                                      page.evaluate("window.innerWidth"), f"{name}: 가로 넘침")

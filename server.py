@@ -14,7 +14,7 @@ public/ 정적 파일 + JSON API.
   GET  /api/market           가입 화면용 현재 지표 + 지표 조건 알림 지표(kimp_pct·fng·long_pct)
   GET  /api/posts            ?category= &tag= &q= &importance= &limit=   (공개 글만 · S/A/B)
   GET  /api/posts/<id>       글 1건 공개 JSON — 내부 필드(품질 플래그·원문 해시·품질 점수) 제외
-  GET  /api/latency          공개 속도 증빙 — 최근 20건의 발표→게시 지연 중앙값·출처별 실측
+  GET  /api/latency          내부 실측(모니터링·검증용) — 최근 20건의 발표→게시 지연 중앙값·출처별 실측 (v84: 고객 화면 비노출)
   GET  /api/stats            오늘(KST 자정 기준) 확인 건수 · 최근 확인 건수 · 오늘 국내 공시 유형별 건수
   GET  /api/calendar         KST 공식 일정
   GET  /api/auth/channels    본인인증 발송 채널 상태 (SMTP/Resend/SMS 설정 여부·샌드박스 여부)
@@ -2233,7 +2233,6 @@ def build_home_preload(tier: str = p2.GUEST) -> dict:
     with db.session() as conn:
         stats = db.confirmation_stats(conn)
         kr_stats = db.kr_filing_stats(conn)
-        latency = db.latency_ledger(conn)
         position_today = db.position_today_count(conn)
         position_total = db.position_total_count(conn)
     try:
@@ -2254,7 +2253,6 @@ def build_home_preload(tier: str = p2.GUEST) -> dict:
             "total": stats["total"],
             "kr_stock": kr_stats,
         },
-        "latency": latency,
         "ticker": ticker,
         "calendar": calendar,
         "position": {"today": position_today, "total": position_total,
@@ -2522,41 +2520,6 @@ def _editorial_preload() -> dict:
         return {"hero": {"main": HERO_DEFAULT_MAIN, "sub": HERO_DEFAULT_SUB},
                 "today": {"enabled": False}}
     return {"hero": settings["hero"], "today": settings["today"]}
-
-
-def _ssr_latency(ledger: dict | None) -> str:
-    """공개 속도 위젯 — 실측 중앙값과 출처별 최근 기록. 표본이 없으면 추정하지 않고 '—'."""
-    ledger = ledger or {}
-    sample = int(ledger.get("sample") or 0)
-    median = ledger.get("median_minutes")
-    if sample and median is not None:
-        median_html = (f'<p class="latency-median"><span class="latency-num">'
-                       f'{_ssr_esc(_minutes_label(median))}</span><span class="latency-unit">분</span></p>')
-        caption = (f"최근 {sample}건 실측 중앙값 · 발표 시각과 게시 시각을 모두 확인한 글만")
-    else:
-        median_html = ('<p class="latency-median is-empty"><span class="latency-num">—</span>'
-                       '<span class="latency-unit">분</span></p>')
-        caption = "아직 발표 시각과 게시 시각을 모두 확인한 글이 없습니다."
-    rows = []
-    for source in (ledger.get("sources") or []):
-        latest = source.get("latest") or {}
-        name = _ssr_esc(source.get("source"))
-        link = (f'<a href="{_ssr_esc(latest.get("path"))}">{name}</a>'
-                if latest.get("path") else name)
-        rows.append(f'<li>{link} <span class="latency-val">{_ssr_esc(_minutes_label(source.get("median_minutes")))}분</span>'
-                    f'<span class="latency-sample">최근 {int(source.get("samples") or 0)}건</span></li>')
-    list_html = (f'<ul class="latency-sources" id="latencySources">{"".join(rows)}</ul>'
-                 if rows else "")
-    return (median_html + f'<p class="latency-caption">{_ssr_esc(caption)}</p>' + list_html)
-
-
-def _minutes_label(value: object) -> str:
-    """지연 분 표기 — 10 이상은 정수, 그 아래는 소수 첫째 자리."""
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return "—"
-    return str(round(number)) if number >= 10 else str(round(number, 1))
 
 
 def _ssr_esc(value: object) -> str:
@@ -3269,7 +3232,6 @@ def render_home_html(source: str, preload: dict, insight: dict | None = None,
                 or '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>',
         "count": _ssr_count_line(stats),
         "plaza": _ssr_plaza(preload.get("plaza") or {}, str(preload.get("tier") or p2.GUEST)),
-        "latency": _ssr_latency(preload.get("latency") or {}),
         "calendar-next": cal["next"],
         "calendar-list": cal["events"],
         "position-count": _ssr_position_count(preload),
@@ -3931,10 +3893,10 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "articleSection": category,
         "isBasedOn": source_url,
         "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
-                   "logo": origin + "/assets/logo-circle.png?v=20261209v83"},
+                   "logo": origin + "/assets/logo-circle.png?v=20261209v84"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
                       "alternateName": "클레어덱스", "url": origin + "/",
-                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261209v83",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261209v84",
                                "width": 512, "height": 512}},
     }
     if assets:
@@ -3961,7 +3923,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261209v83"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261209v84"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,
@@ -5509,7 +5471,8 @@ class Handler(BaseHTTPRequestHandler):
                              "delivery_modes": [{"key": k, "label": v} for k, v in p2.DELIVERY_MODE_LABELS.items()]}, 200)
             return
         if route == "/api/latency":
-            # 공개 속도 증빙(Latency Ledger) — 최근 공개 글의 발표→게시 지연 실측값만.
+            # 내부 실측(Latency Ledger) — 최근 공개 글의 발표→게시 지연 실측값만.
+            # v84: 고객 화면(홈·가입)에서는 걷어냈다. 모니터링·검증 스크립트가 쓰므로 API는 유지한다.
             with db.session() as conn:
                 ledger = db.latency_ledger(conn)
             self._send_json({"ok": True, **ledger}, 200)

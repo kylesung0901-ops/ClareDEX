@@ -68,7 +68,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261209v83"
+VERIFY_ASSET_VERSION = "20261209v84"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -635,9 +635,12 @@ def server_checks(port: int) -> None:
               and [t["key"] for t in kr_api.get("types", [])] == [t["key"] for t in kr_local.get("types", [])],
               "GET /api/stats: 오늘 국내 공시 총 건수·유형별 건수 (0건이면 0건)",
               f"오늘 {kr_api.get('total')}건")
-        check('id="krFilingSummary"' in html and 'id="latency"' in html and "실측 중앙값" in html,
-              "메인: 국내 공시 요약 자리 + 공개 속도 위젯(SSR 실측값)")
-        check("data-share-post=" in html and "card-share" in html and "latency_ledger_view" in html,
+        check('id="krFilingSummary"' in html,
+              "메인: 국내 공시 요약 자리")
+        # v84 — 실측 속도 위젯·외부 출처(금감원 DART·업비트)는 고객 화면에서 걷어냈다(API만 유지).
+        check('id="latency"' not in html and "공개 속도 실측" not in html and "Latency Ledger" not in html,
+              "메인: 공개 속도 실측(개발 지표·외부 출처) 미노출 — 고객 화면 정리(v84)")
+        check("data-share-post=" in html and "card-share" in html,
               "피드 카드 공유 버튼 + 글 단위 계측 이벤트 연결")
 
         def _gz(path: str, ctype_token: str) -> tuple[bool, str]:
@@ -1095,8 +1098,8 @@ def server_checks(port: int) -> None:
               "v79 첫 화면: 실제 최신 속보 1건 + 전자책 표지·1장 미리보기(번호 입력 바로 위)")
         install_js = (config.PUBLIC_DIR / "assets" / "install.js").read_text(encoding="utf-8")
         check('if (/signup/i.test(String(location.pathname || ""))) return;' in install_js
-              and "install.js?v=20261209v83" in signup_html,
-              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261209v83)")
+              and "install.js?v=20261209v84" in signup_html,
+              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261209v84)")
         check("나중에 설정 · 선택" not in signup_html
               and "비워 두면 인증번호로 로그인" not in signup_html
               and "비밀번호는 선택" not in signup_html
@@ -1212,7 +1215,7 @@ def server_checks(port: int) -> None:
         check(status == 200 and headers.get("Content-Type") == "image/png", "GET /images/posts/1.png → 200 image/png")
 
         # PR #23 og:image — 공유 미리보기가 실제로 받아 가는 파일
-        status, headers, raw = http(base + "/assets/og-claredex.png?v=20261209v83")
+        status, headers, raw = http(base + "/assets/og-claredex.png?v=20261209v84")
         check(status == 200 and headers.get("Content-Type") == "image/png"
               and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) > 20_000,
               "GET /assets/og-claredex.png → 200 image/png (OG 공유 카드 · 메신저 미리보기)",
@@ -4872,9 +4875,9 @@ def static_checks() -> None:
           and 'rel="canonical"' in post_tpl and 'property="og:type" content="article"' in post_tpl
           and "application/ld+json" in post_tpl and "{{NOTICE}}" not in post_tpl,
           "글 페이지 템플릿(public/post.html): 3초 결론·OG·canonical·JSON-LD·고지 박스 없음")
-    check(".post-conclusion" in style_src and ".latency-body" in style_src
+    check(".post-conclusion" in style_src and ".latency-body" not in style_src
           and ".filing-summary" in style_src and ".card-share" in style_src,
-          "스타일: 글 페이지 · 공개 속도 위젯 · 국내 공시 요약 · 카드 공유 버튼")
+          "스타일: 글 페이지 · 국내 공시 요약 · 카드 공유 버튼 (v84: 실측 위젯 스타일 제거)")
     check("def permalink_path" in content_path_src and "def backfill_existing_posts" in content_path_src
           and "def kr_filing_type" in content_path_src,
           "content: 글 고유 주소 헬퍼 · 3초 결론 백필 · 국내 공시 유형 분류")
@@ -4955,14 +4958,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261209v83' in index_html and 'app.js?v=20261209v83' in index_html
-          and 'track.js?v=20261209v83' in index_html
-          and 'push.js?v=20261209v83' in index_html
-          and 'style.css?v=20261209v83' in signup_html
-          and 'track.js?v=20261209v83' in signup_html
-          and 'push.js?v=20261209v83' in signup_html
-          and 'admin.css?v=20261209v83' in admin_html_cache
-          and 'app.js?v=20261209v83' in admin_html_cache,
+    check('style.css?v=20261209v84' in index_html and 'app.js?v=20261209v84' in index_html
+          and 'track.js?v=20261209v84' in index_html
+          and 'push.js?v=20261209v84' in index_html
+          and 'style.css?v=20261209v84' in signup_html
+          and 'track.js?v=20261209v84' in signup_html
+          and 'push.js?v=20261209v84' in signup_html
+          and 'admin.css?v=20261209v84' in admin_html_cache
+          and 'app.js?v=20261209v84' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v78 (push.js · social.js · phone-format.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -5000,12 +5003,12 @@ def static_checks() -> None:
     check(all(f'property="{k}"' in signup_html for k in og_required)
           and 'name="twitter:card" content="summary_large_image"' in signup_html
           and 'name="twitter:image"' in signup_html
-          and 'https://www.claredex.com/assets/og-claredex.png?v=20261209v83' in signup_html,
+          and 'https://www.claredex.com/assets/og-claredex.png?v=20261209v84' in signup_html,
           "가입 화면: OpenGraph + Twitter summary_large_image 카드")
     check(all(f'property="{k}"' in index_html for k in og_required)
           and 'name="twitter:card" content="summary_large_image"' in index_html
           and 'name="twitter:image"' in index_html
-          and 'https://www.claredex.com/assets/og-claredex.png?v=20261209v83' in index_html,
+          and 'https://www.claredex.com/assets/og-claredex.png?v=20261209v84' in index_html,
           "메인: OpenGraph + Twitter summary_large_image 카드")
     check('id="dupPanel"' in admin_html and 'id="dupGroups"' in admin_html
           and "중복 글 정리" in admin_html,
@@ -5863,7 +5866,7 @@ def v77_checks(port: int) -> None:
         for path in ("/signup.html", "/"):
             status, _, raw = http(base + path)
             html = raw.decode("utf-8", "replace")
-            check(status == 200 and 'phone-format.js?v=20261209v83' in html
+            check(status == 200 and 'phone-format.js?v=20261209v84' in html
                   and '<script src="assets/phone-format.js' in html,
                   f"v77 {path}: phone-format.js v77 로드", f"HTTP {status}")
 
@@ -6076,7 +6079,7 @@ def v78_checks(port: int) -> None:
         check("투자일임" in terms and "수익을 보장하지 않으며" in terms
               and "대한민국 법령" in terms and "2026년 12월 9일" in terms,
               "v78 이용약관: 투자 정보 고지·준거법·시행일")
-        check('style.css?v=20261209v83' in terms and 'style.css?v=20261209v83' in privacy,
+        check('style.css?v=20261209v84' in terms and 'style.css?v=20261209v84' in privacy,
               "v78 약관·방침: 에셋 버전 v78")
         check("접속 IP" in privacy and "UTM" in privacy and "쿠키 저장을 거부" in privacy
               and "회원 탈퇴" in privacy,

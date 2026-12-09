@@ -14,8 +14,9 @@ import server
 
 
 # 메인 페이지의 모든 main > section (모바일/데스크톱 공통으로 좌우 중앙이어야 한다)
+# v84 — 실측 속도 위젯(.latency)은 고객 화면에서 걷어냈다. 남은 8개 섹션이 계약이다.
 MAIN_SECTIONS = ("hero", "derivatives", "featured", "carousel-block", "latest",
-                 "latency", "schedule", "brief-teaser", "plans")
+                 "schedule", "brief-teaser", "plans")
 
 
 def _post(i: int) -> dict:
@@ -39,7 +40,7 @@ class HomeFeedLimitTest(unittest.TestCase):
         self.source = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         self.html = server.render_home_html(self.source, {
             "posts": [_post(i) for i in range(1, 9)],
-            "stats": {}, "ticker": {}, "calendar": {}, "latency": {},
+            "stats": {}, "ticker": {}, "calendar": {},
         })
 
     def test_feed_renders_only_five_items(self) -> None:
@@ -189,7 +190,7 @@ def _effective_margins(rules, selector: str) -> dict[str, str]:
 class MainSectionCenteringTest(unittest.TestCase):
     """PR #52 — 메인 9개 섹션이 1440px 에서 좌우 중앙에 온다.
 
-    .latency / .derivatives / .brief-teaser 의 뒤쪽 `margin: 54px 0 0` 같은 shorthand 가
+    .derivatives / .brief-teaser 의 뒤쪽 `margin: 54px 0 0` 같은 shorthand 가
     `main > section` 의 margin-left/right: auto 를 0 으로 덮어써 왼쪽 벽에 붙던 회귀를 막는다.
     """
 
@@ -212,7 +213,7 @@ class MainSectionCenteringTest(unittest.TestCase):
                                          f".{cls} {{{side}: {margins[side]}}} 이 중앙 정렬을 덮어쓴다")
 
     def test_three_left_shifted_sections_keep_auto_sides(self) -> None:
-        for cls in ("derivatives", "latency", "brief-teaser"):
+        for cls in ("derivatives", "brief-teaser"):
             with self.subTest(section=cls):
                 margins = _effective_margins(self.rules, f".{cls}")
                 # 규칙이 실제로 잡혀 있어야 테스트가 비어 있지 않다
@@ -221,7 +222,7 @@ class MainSectionCenteringTest(unittest.TestCase):
                 self.assertEqual(margins["margin-right"], "auto")
 
     def test_zero_horizontal_shorthand_is_gone(self) -> None:
-        for cls in ("derivatives", "latency", "brief-teaser"):
+        for cls in ("derivatives", "brief-teaser"):
             for condition, header, body in self.rules:
                 if not _applies_at_1440(condition):
                     continue
