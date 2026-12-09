@@ -68,7 +68,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261209v79"
+VERIFY_ASSET_VERSION = "20261209v80"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -1092,8 +1092,8 @@ def server_checks(port: int) -> None:
               "v79 첫 화면: 실제 최신 속보 1건 + 전자책 표지·1장 미리보기(번호 입력 바로 위)")
         install_js = (config.PUBLIC_DIR / "assets" / "install.js").read_text(encoding="utf-8")
         check('if (/signup/i.test(String(location.pathname || ""))) return;' in install_js
-              and "install.js?v=20261209v79" in signup_html,
-              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261209v79)")
+              and "install.js?v=20261209v80" in signup_html,
+              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261209v80)")
         check("나중에 설정 · 선택" not in signup_html
               and "비워 두면 인증번호로 로그인" not in signup_html
               and "비밀번호는 선택" not in signup_html
@@ -4951,14 +4951,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261209v79' in index_html and 'app.js?v=20261209v79' in index_html
-          and 'track.js?v=20261209v79' in index_html
-          and 'push.js?v=20261209v79' in index_html
-          and 'style.css?v=20261209v79' in signup_html
-          and 'track.js?v=20261209v79' in signup_html
-          and 'push.js?v=20261209v79' in signup_html
-          and 'admin.css?v=20261209v79' in admin_html_cache
-          and 'app.js?v=20261209v79' in admin_html_cache,
+    check('style.css?v=20261209v80' in index_html and 'app.js?v=20261209v80' in index_html
+          and 'track.js?v=20261209v80' in index_html
+          and 'push.js?v=20261209v80' in index_html
+          and 'style.css?v=20261209v80' in signup_html
+          and 'track.js?v=20261209v80' in signup_html
+          and 'push.js?v=20261209v80' in signup_html
+          and 'admin.css?v=20261209v80' in admin_html_cache
+          and 'app.js?v=20261209v80' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v78 (push.js · social.js · phone-format.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -5855,7 +5855,7 @@ def v77_checks(port: int) -> None:
         for path in ("/signup.html", "/"):
             status, _, raw = http(base + path)
             html = raw.decode("utf-8", "replace")
-            check(status == 200 and 'phone-format.js?v=20261209v79' in html
+            check(status == 200 and 'phone-format.js?v=20261209v80' in html
                   and '<script src="assets/phone-format.js' in html,
                   f"v77 {path}: phone-format.js v77 로드", f"HTTP {status}")
 
@@ -6068,7 +6068,7 @@ def v78_checks(port: int) -> None:
         check("투자일임" in terms and "수익을 보장하지 않으며" in terms
               and "대한민국 법령" in terms and "2026년 12월 9일" in terms,
               "v78 이용약관: 투자 정보 고지·준거법·시행일")
-        check('style.css?v=20261209v79' in terms and 'style.css?v=20261209v79' in privacy,
+        check('style.css?v=20261209v80' in terms and 'style.css?v=20261209v80' in privacy,
               "v78 약관·방침: 에셋 버전 v78")
         check("접속 IP" in privacy and "UTM" in privacy and "쿠키 저장을 거부" in privacy
               and "회원 탈퇴" in privacy,

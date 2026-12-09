@@ -8,7 +8,7 @@
      실제 서비스 내용(원문 요약·지표/일정·포지션 진단·웹 푸시·전자책·커뮤니티)과
      실제 수집 항목(휴대폰 번호·인증 기록·IP·쿠키/세션·UTM·푸시 구독·문의)에 맞는다.
   3) 옛 문의 주소(AdminContact@claredex.com)는 화면·서버·설정 어디에도 남지 않는다.
-  4) 에셋 버전은 ?v=20261209v79.
+  4) 에셋 버전은 ?v=20261209v80.
 
 실행:
     python3 -m pytest tests/test_v78_legal_footer.py -q      (레포 루트에서)
@@ -30,7 +30,7 @@ import config  # noqa: E402
 
 import harness  # noqa: E402  (임시 DB·실제 서버 프로세스)
 
-ASSET_VERSION = "20261209v79"
+ASSET_VERSION = "20261209v80"
 PUBLIC_PAGES = ("index.html", "signup.html", "briefing.html", "post.html")
 LEGAL_PAGES = ("terms.html", "privacy.html")
 ALL_PAGES = PUBLIC_PAGES + LEGAL_PAGES

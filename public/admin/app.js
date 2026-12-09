@@ -229,6 +229,7 @@
     $("#pageEyebrow").textContent = VIEW_META[name].eyebrow;
     document.title = VIEW_META[name].title + " · 관리자 콘솔 · 클레어덱스";
     setSidebar(false);
+    scheduleTableLabels();
 
     if (name === "overview") { loadOverview(); loadQuality(); }
     else if (name === "visitors") loadAnalytics();
@@ -285,6 +286,50 @@
     go(state.view);
     toast("최신 상태로 새로고침했습니다.");
   });
+
+  /* --------------------------------------------------- 표 라벨 · 카드형 행 (v80)
+     모바일(≤760px)에서는 표를 '항목 이름 | 값' 카드로 쌓는다. 이름은 thead th 글자를
+     td[data-label] 로 옮겨 CSS(::before attr)가 그린다 — 열이 늘거나 순서가 바뀌어도
+     라벨이 어긋나지 않고, 정적 표·동적 표(페이지·검색·폴링) 모두 같은 규칙을 따른다. */
+  const LABEL_TABLE_SEL = "table.data, table.table, table.review-nums";
+  function decorateTableLabels(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    const tables = $$(LABEL_TABLE_SEL, scope);
+    if (scope.matches && scope.matches(LABEL_TABLE_SEL)) tables.push(scope);
+    tables.forEach((table) => {
+      const head = table.tHead && table.tHead.rows.length ? table.tHead.rows[table.tHead.rows.length - 1] : null;
+      if (!head) return;
+      const headers = Array.from(head.cells).map((th) => (th.textContent || "").replace(/\s+/g, " ").trim());
+      $$("tbody tr", table).forEach((tr) => {
+        Array.from(tr.cells).forEach((td, i) => {
+          if (td.hasAttribute("colspan")) { td.removeAttribute("data-label"); return; }
+          const label = headers[i] || "";
+          if (td.getAttribute("data-label") !== label) td.setAttribute("data-label", label);
+          /* 값은 오른쪽 열에 한 덩어리로 — 칸 안에 여러 요소(배지·부제·여정 칩)가 있어도
+             라벨 아래로 흘러내리지 않는다. innerHTML 로 다시 그려지면 다음 변경에서 다시 묶인다. */
+          const firstEl = td.firstElementChild;
+          const wrapped = firstEl && firstEl.classList.contains("td-val") && td.childNodes.length === 1;
+          if (!wrapped && td.childNodes.length) {
+            const box = document.createElement("span");
+            box.className = "td-val";
+            while (td.firstChild) box.appendChild(td.firstChild);
+            td.appendChild(box);
+          }
+        });
+      });
+    });
+  }
+  let labelTick = 0;
+  function scheduleTableLabels() {
+    if (labelTick) return;
+    labelTick = (window.requestAnimationFrame || window.setTimeout)(() => {
+      labelTick = 0;
+      decorateTableLabels(document);
+    }, 30);
+  }
+  if (window.MutationObserver && document.body) {
+    new MutationObserver(scheduleTableLabels).observe(document.body, { childList: true, subtree: true });
+  }
 
   /* ============================================================= 대시보드 */
   const ICON = {
