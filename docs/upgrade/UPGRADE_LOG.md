@@ -1468,7 +1468,7 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 스타일 | `public/assets/style.css` | `.latency*` 규칙 4블록 제거(`.latency-sub` → `.deriv-sub` 정리) |
 | API 유지 | `server.py` | `GET /api/latency` 는 그대로(모니터링·검증용). `window`=20 · `sample` · `median_minutes` · `sources` · `rows` 계약 불변, docstring·주석에 "내부 실측 · 고객 화면 비노출" 명시 |
 | 가입 신뢰 바 | `public/signup.html` | `발표→게시 N분`·`SOLAPI 본인인증` → `오늘 N건 공식 원문 실시간 포착` · `10초 휴대폰 간편 인증`. `/api/latency` fetch 제거(로딩 1회 감소), `/api/stats` 만 사용. 0건·실패면 `오늘 공식 원문 실시간 포착 중` |
-| 에셋 버전 | HTML 8 · admin 2 · `server.py` · `verify.py` · 테스트 20 | `?v=20261209v83` → **`?v=20261209v84`** |
+| 에셋 버전 | HTML 7 · admin 2 · `server.py` · `verify.py` · 테스트 18 | `?v=20261209v83` → **`?v=20261209v84`** |
 | 테스트 | `tests/test_v84_hide_dev_metrics.py` (신규 9) | 정적 마크업·스타일·SSR·preload·서버 응답·브라우저 화면(390×844·1280×900)에서 `Latency Ledger`·`공개 속도 실측`·`실측 중앙값`·`발표→게시`·`SOLAPI` 0건, `/api/latency` 200·`window`=20 유지, 홈·가입 캡처 |
 | 기존 테스트 정리 | `test_p1_permalink_backfill_latency` · `test_v83_conversion_upgrade` · `test_pr51_readability` · `test_pr53_wording` | 홈 위젯 노출 → 비노출+API 유지 계약, 신뢰 바 고객 문구 계약, 메인 섹션 9→8개, `pr-v83.md` 금지어 1건 정리 |
 | 자체 검증 | `verify.py` | `id="latency"`·`공개 속도 실측` 홈 부재 확인으로 뒤집고 `.latency-body` 스타일 부재 추가. `/api/latency` 검사는 유지 |
