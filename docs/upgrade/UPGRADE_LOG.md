@@ -1610,7 +1610,7 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 
 ---
 
-## 글로벌(영어) 텔레그램 — 한글 이미지·김치프리미엄 필터 · 2026-12-10 KST — PR #__
+## 글로벌(영어) 텔레그램 — 한글 이미지·김치프리미엄 필터 · 2026-12-10 KST — PR #111
 
 ### 1. 요청
 > "지금 이것은 한글이미지인데 / 그리고 김치프리미엄은 한국만 아는것인데 / 이것은 앞으로 한글로 된 이미지는 필터링해서 / 클레어덱스 글로벌에는 올리지마 / 이것은 영어로만 보는 해외권만 보는 텔레그램 채널이란 말이야 / 수정해 줘"
@@ -1651,6 +1651,6 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - 다음 급속보에서 글로벌 토픽 4 에 **사진 없이 영어 글만** 올라오면 반영 완료. 한국어 채널은 지금처럼 사진+한국어.
 
 ### 6. 머지·배포
-- PR [#__](https://github.com/kylesung0901-ops/ClareDEX/pull/__) → `live-prod-snapshot` 머지 커밋 **`__`** (2026-12-10 KST).
+- PR [#111](https://github.com/kylesung0901-ops/ClareDEX/pull/111) → `live-prod-snapshot` 머지 커밋 **`859fb54`** (2026-12-10 01:34 KST). 커밋 `0b1740b`. Vercel `clare-dex-8upp`·`claredex` 프리뷰 모두 SUCCESS.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: 다음 급속보에서 `t.me/claredex_global/4` 에 사진 없이 영어 글 한 건, 김프 속보는 글로벌에 0건.
