@@ -150,10 +150,12 @@ class _SignupMixin:
                                       {"phone": phone, "code": code})
         self.assertEqual(status, 200, raw[:200])
 
-    def _signup(self, phone: str, *, password: str = PASSWORD, marketing: bool = True,
+    def _signup(self, phone: str, *, password: str | None = PASSWORD, marketing: bool = True,
                 utm: dict | None = None, name: str = "텔레그램검증") -> dict:
-        body = {"phone": phone, "name": name, "password": password,
+        body = {"phone": phone, "name": name,
                 "watchlist": ["BTC"], "marketing_agreed": marketing}
+        if password:
+            body["password"] = password
         body.update(utm or {})
         status, _, raw = harness.http(self.base + "/api/signup", "POST", body)
         self.assertEqual(status, 201, raw[:300])
@@ -241,6 +243,19 @@ class EnvConfiguredSignupTest(_SignupMixin, unittest.TestCase):
         self.assertIn("KST", text)
         self.assertIn("https://www.claredex.com/admin/#members", text)
         self.assertTrue(body.get("disable_web_page_preview"))
+
+    def test_01a_signup_without_password_still_sends_one_message(self) -> None:
+        """v79 — 비밀번호 입력 없이(번호 + 인증번호만) 가입해도 신규 가입 알림은 똑같이 한 통 간다."""
+        before = len(self.stub.messages())
+        phone = "010-8888-7804"
+        self._verify_phone(phone)
+        data = self._signup(phone, password=None, marketing=True)
+        self.assertEqual(data.get("password_set"), False, data)
+        sent = self.stub.wait_for_messages(before + 1)
+        self.assertEqual(len(sent), before + 1, "비밀번호 없는 가입도 알림은 한 통")
+        text = sent[-1]["body"]["text"]
+        self.assertIn("클레어덱스 신규 가입", text)
+        self.assertIn(phone, text)
 
     def test_02_relogin_and_settings_save_send_nothing(self) -> None:
         before = len(self.stub.messages())
