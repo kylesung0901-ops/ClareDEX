@@ -46,7 +46,7 @@
 | 화면 | `downloads/claredex-v80/` — `vp-visitors-top.png` · `visitors-channel.png` · `visitors-journey.png` · `vp-members.png` · `vp-overview.png` · `vp-posts.png` · `vp-alerts.png` · `vp-security.png` · `vp-comments.png` · `vp-leads.png` · `vp-blog.png` · `vp-system.png` · `drawer-390.png` · `login-360.png` · `modal-post-390.png` (수정 전: `downloads/claredex-v80-before/`) | | |
 
 ### 4. 머지·배포
-- PR [#101](https://github.com/kylesung0901-ops/ClareDEX/pull/101) → `live-prod-snapshot`.
+- PR [#101](https://github.com/kylesung0901-ops/ClareDEX/pull/101) → `live-prod-snapshot` 머지 커밋 **`59be5d8`** (2026-12-09 KST). Vercel 체크 3건 모두 통과.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: 폰에서 `/admin/` → 방문자·유입경로 표에 `유입 채널 / 방문자 / 세션 / 가입(회원 세션) / 가입률 / 7일 재방문 / 재방문율` 라벨 표시 · 어느 탭에서도 우측 잘림 없음 · `admin.css?v=20261209v80`·`app.js?v=20261209v80`.
 
