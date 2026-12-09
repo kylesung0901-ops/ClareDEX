@@ -3,6 +3,55 @@
 매 회차: ① 지난 회차 확인 → ② 현재 상태 숫자 측정(`METRICS.md`) → ③ 점수로 1~3개 선정(`BACKLOG.md`)
 → ④ 구현 → ⑤ 숫자로 검증 → ⑥ 기록·PR. 이 문서는 그 기록의 본문이다.
 
+## 어드민 모바일 UI 전면 수정 v80 — 표 라벨(data-label) · 2열 카드 · 가로 넘침 0 — 2026-12-09 KST — PR [#101](https://github.com/kylesung0901-ops/ClareDEX/pull/101)
+
+### 0. 배경 — 운영자가 폰으로 연 어드민
+12/09 낮, 운영자가 `https://www.claredex.com/admin/` 모바일 캡처를 보내며 두 가지를 지적했다.
+- `#visitors`(방문자·유입경로) 표가 카드로 쌓이면서 **왼쪽 항목 이름이 아예 안 보이고** 숫자(`14`, `67`, `1`, `1.5%`, `3 / 11`, `27.3%`)만 위아래로 나열.
+- 어드민 **모든 메뉴에서 글자·블록이 우측에서 잘리거나 가로로 넘침**, 위아래·좌우 셀 여백이 모바일과 맞지 않음.
+
+### 1. 원인
+| 증상 | 원인 |
+|---|---|
+| 라벨이 사라짐 | 카드형 표의 항목 이름을 `#view-members td:nth-child(1)::before { content: "이메일" }` 처럼 화면별·열번호별로 손으로 박아 두었다. 채널별 가입률·최근 방문자 여정·포지션 진단 퍼널·알림 발송 이력·활성 세션 표에는 규칙이 없었고, 회원 표는 열이 10개로 늘면서 `상태` 라벨이 빠졌다 |
+| 여정 표 넘침 | `table.data.wide { min-width: 1080px }` 이 미디어쿼리 **밖**에 있어 모바일 `min-width: 0` 보다 우선 → 390px 화면에 1080px 표 |
+| 개요 표 잘림 | `table.data.compact { min-width: 380px }` > 360px 기기의 패널 폭(338px) |
+| 활성 세션 표 넘침 | `table.table` 에는 모바일 규칙이 아예 없어 470px 폭 그대로 |
+| 글자 붙음 | KPI 보조줄이 `display:flex` 라 `가입 0 명 · 완료 0 명` 이 조각나고, 수집 수치 띠는 `카드 글 점검0` 처럼 붙었다 |
+
+### 2. 변경 내용
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 표 라벨 | `public/admin/app.js` | `decorateTableLabels()` — `thead th` 글자를 각 `td[data-label]` 로 옮기고, `MutationObserver`+rAF 로 페이지·검색·폴링 뒤 다시 그려진 표에도 적용. 값은 `.td-val` 로 묶어 오른쪽 열에만 쌓이게 |
+| 카드형 표 | `public/admin/admin.css` | `td { display:grid; grid-template-columns: 84px minmax(0,1fr) }` · `td::before { content: attr(data-label) }` · 380px 이하 74px. 손으로 박아 둔 `nth-child` 라벨 규칙 24줄 삭제 |
+| 고정 폭 해제 | `admin.css` `@media (max-width:760px)` | `table.data`·`table.data.wide`·`table.data.compact`·`table.table` `min-width: 0`, `table-scroll`/`table-wrap` `overflow-x: visible`, 긴 URL·UTM·기기명 `overflow-wrap: anywhere` |
+| 나머지 모바일 | `admin.css` | KPI 보조줄 `display:block`, 수집 수치 띠(이름/값 양끝 카드), 모달(백드롭 12px 안 100% 폭), 퀘스천 프리셋·배지·태그 줄바꿈, 표 안 버튼 줄바꿈, `.view{overflow-x:hidden}` 안전망 |
+| 에셋 버전 | HTML 8개 · admin 2개 · `verify.py` · 테스트 13개 | `?v=20261209v79` → **`?v=20261209v80`** |
+| 테스트 | **`tests/test_v80_admin_mobile.py`(신규 6 · 하위 34)** · `tools/audit_admin_mobile.py`(측정 도구) | 390×844·360×800 에서 11개 탭 순회 · 라벨 = 머리글 · 화면 밖 요소 0 · 잘린 요소 0 · 긴 값 주입 시에도 카드 안 |
+
+### 3. 측정값 (Playwright 실측, 전 → 후 · 두 뷰포트 합산)
+| 화면 | 항목 | 전 | 후 |
+|---|---|---|---|
+| 방문자·유입경로 | 라벨 없는 칸 | 37 | **0** |
+| 방문자·유입경로 | 화면 밖으로 나간 요소 | 10 | **0** |
+| 회원 관리 | 라벨 없는 칸(10번째 `상태`) | 50 | **0** |
+| 알림 발송 운영 | 라벨 없는 칸 | 120 | **0** |
+| 보안·설정(활성 세션) | 넘친 요소 | 27~28 | **0** |
+| 문의·Pro 리드 | 넘친 요소(.wide 1080px) | 4 | **0** |
+| 대시보드 | 잘린 표(.compact 380px) | 2 | **0** |
+| 대시보드(360×800) | 넘친 요소 | 14 | **0** |
+| 전 탭 · 두 뷰포트 | `document.scrollWidth > innerWidth` | 0 | **0** |
+| 데스크톱 1440×900 | 표 표시 방식 | `table` | `table`(그대로) |
+| 회귀 | `pytest` **1146 passed**(2 skipped) · `pytest tests/security/` **35 passed** · `verify.py` **905/905** | | |
+| 화면 | `downloads/claredex-v80/` — `vp-visitors-top.png` · `visitors-channel.png` · `visitors-journey.png` · `vp-members.png` · `vp-overview.png` · `vp-posts.png` · `vp-alerts.png` · `vp-security.png` · `vp-comments.png` · `vp-leads.png` · `vp-blog.png` · `vp-system.png` · `drawer-390.png` · `login-360.png` · `modal-post-390.png` (수정 전: `downloads/claredex-v80-before/`) | | |
+
+### 4. 머지·배포
+- PR [#101](https://github.com/kylesung0901-ops/ClareDEX/pull/101) → `live-prod-snapshot`.
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: 폰에서 `/admin/` → 방문자·유입경로 표에 `유입 채널 / 방문자 / 세션 / 가입(회원 세션) / 가입률 / 7일 재방문 / 재방문율` 라벨 표시 · 어느 탭에서도 우측 잘림 없음 · `admin.css?v=20261209v80`·`app.js?v=20261209v80`.
+
+---
+
 ---
 
 ## 가입 전환 v79 — 설치 배너 제거 · 첫 화면 실제 속보/전자책 · 비밀번호 단계 제거 · 2026-12-09 KST — PR [#99](https://github.com/kylesung0901-ops/ClareDEX/pull/99) (`23ecad4`)
