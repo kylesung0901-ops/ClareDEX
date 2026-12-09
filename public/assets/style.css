@@ -134,11 +134,12 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
 .header-inner { height: 64px; display: flex; align-items: center; gap: 32px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
 .brand-mark {
-  width: 9px; height: 9px; flex: none; border-radius: 1.5px;
-  background: linear-gradient(135deg, #ffe9a6, var(--gold) 55%, #c99b2c);
-  transform: rotate(45deg);
-  box-shadow: 0 0 10px -2px rgba(242, 201, 76, 0.75);
+  width: 28px; height: 28px; flex: none; border-radius: 50%;
+  display: block; object-fit: contain; background: none;
 }
+/* 다크 헤더(가입 화면)·푸터에서도 원형 로고가 또렷하게 */
+.sg-page .site-header .brand-mark { width: 30px; height: 30px; }
+.site-footer .brand-mark { width: 24px; height: 24px; }
 .brand-name {
   font-family: var(--sans); font-size: 15px; font-weight: 700;
   letter-spacing: 0.2em; color: var(--ink);
@@ -773,7 +774,7 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
 /* --------------------------------------------------------------- footer */
 .site-footer { margin-top: 84px; border-top: 1px solid var(--line); background: var(--paper-2); }
 .site-footer .col { padding-top: 40px; padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px)); }
-.footer-top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.footer-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .footer-line { margin: 0; font-size: 12.5px; color: var(--muted); }
 .footer-links {
   display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 20px 0 0;
@@ -1208,6 +1209,7 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
 }
 @media (max-width: 480px) {
   .header-inner { height: 58px; gap: 14px; }
+  .brand-mark { width: 26px; height: 26px; }
   .header-actions .link-quiet { display: none; }
   .hero h1 { font-size: 25px; }
   .ev-main b { white-space: normal; }

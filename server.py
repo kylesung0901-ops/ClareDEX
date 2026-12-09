@@ -3895,9 +3895,12 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "dateModified": str(post.get("verified_at") or post.get("published_at") or ""),
         "articleSection": category,
         "isBasedOn": source_url,
-        "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/"},
+        "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
+                   "logo": origin + "/assets/logo-circle.png?v=20261209v82"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
-                      "alternateName": "클레어덱스", "url": origin + "/"},
+                      "alternateName": "클레어덱스", "url": origin + "/",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261209v82",
+                               "width": 512, "height": 512}},
     }
     if assets:
         json_ld["about"] = [{"@type": "Thing", "name": a} for a in assets]
@@ -3923,7 +3926,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/images/og-claredex.png"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261209v82"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,
@@ -6101,7 +6104,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send_media(target)
             return
         if route == "/favicon.ico":
-            self._send_json({"ok": False, "error": "not found"}, 404)
+            # 브라우저 탭 아이콘 — v82 원형 로고로 만든 ICO (PNG 아이콘은 /assets/logo-circle.png)
+            favicon = config.PUBLIC_DIR / "favicon.ico"
+            if not favicon.is_file():
+                self._send_json({"ok": False, "error": "not found"}, 404)
+                return
+            self._send_file(favicon)
             return
         if route == "/sw.js":
             # 웹 푸시·오프라인 껍데기 Service Worker — 오래된 워커가 캐시에 남지 않도록 매번 재검증시킨다.
