@@ -237,24 +237,27 @@ def main() -> int:
     og.convert("RGB").save(SHOTS / "og-claredex.png", optimize=True)
     print("wrote", ASSETS / "og-claredex.png", og.size)
 
-    # 확인용: 투명 모서리/아이콘 미리보기 시트
-    sheet = Image.new("RGBA", (1120, 240), (250, 248, 244, 255))
-    x = 16
-    for label, im, bg in (
-        ("logo 96", logo.resize((96, 96), Image.Resampling.LANCZOS), "light"),
-        ("logo 28", logo.resize((28, 28), Image.Resampling.LANCZOS), "light"),
-        ("logo 28 dark", logo.resize((28, 28), Image.Resampling.LANCZOS), "dark"),
-        ("icon 192", Image.open(ICONS / "icon-192.png"), "light"),
-        ("apple 180", Image.open(ICONS / "apple-touch-icon.png"), "light"),
-        ("fav 32", Image.open(ICONS / "favicon-32.png"), "light"),
-    ):
-        if bg == "dark":
-            box = Image.new("RGBA", (130, 130), (8, 13, 24, 255))
-            sheet.alpha_composite(box, (x, 55))
-            sheet.alpha_composite(im, (x + (130 - im.width) // 2, 55 + (130 - im.height) // 2))
-        else:
-            sheet.alpha_composite(im, (x + (130 - im.width) // 2, 55 + (130 - im.height) // 2))
-        x += 150
+    # 확인용: 투명 모서리/아이콘 미리보기 시트 (각 칸 150px, 라벨 없이 나란히)
+    items = [
+        ("logo128", logo.resize((128, 128), Image.Resampling.LANCZOS), (250, 248, 244)),
+        ("logo28", logo.resize((28, 28), Image.Resampling.LANCZOS), (250, 248, 244)),
+        ("logo28dark", logo.resize((28, 28), Image.Resampling.LANCZOS), (8, 13, 24)),
+        ("icon192", Image.open(ICONS / "icon-192.png"), (250, 248, 244)),
+        ("apple180", Image.open(ICONS / "apple-touch-icon.png"), (250, 248, 244)),
+        ("fav32", Image.open(ICONS / "favicon-32.png"), (250, 248, 244)),
+    ]
+    slot, pad, cell = 180, 12, 150
+    sheet = Image.new("RGBA", (slot * len(items) + 8, cell + 2 * pad), (255, 255, 255, 255))
+    frame = ImageDraw.Draw(sheet)
+    for i, (_name, im, bg) in enumerate(items):
+        im = im.copy()
+        if max(im.size) > 130:
+            im = im.resize((130, int(130 * im.height / im.width)), Image.Resampling.LANCZOS)
+        x0 = 8 + i * slot
+        band = Image.new("RGBA", (slot - 12, cell), bg + (255,))
+        sheet.alpha_composite(band, (x0, pad))
+        frame.rectangle([x0, pad, x0 + slot - 12, pad + cell - 1], outline=(226, 226, 226, 255))
+        sheet.alpha_composite(im, (x0 + (slot - 12 - im.width) // 2, pad + (cell - im.height) // 2))
     sheet.convert("RGB").save(SHOTS / "assets-preview.png", optimize=True)
     print("wrote", SHOTS / "assets-preview.png")
     return 0
