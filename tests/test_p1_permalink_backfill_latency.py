@@ -328,7 +328,7 @@ class PublishLinkTest(unittest.TestCase):
 
 
 class StaticMarkupTest(unittest.TestCase):
-    """마크업 — 피드 카드 공유 버튼 · 국내 공시 요약 · 공개 속도 위젯 · 신규 이벤트."""
+    """마크업 — 피드 카드 공유 버튼 · 국내 공시 요약 · 신규 이벤트 (v84: 실측 위젯은 없음)."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -351,9 +351,10 @@ class StaticMarkupTest(unittest.TestCase):
         self.assertIn("card-share", self.index)
         self.assertIn("card-share", self.css)
         self.assertIn('id="krFilingSummary"', self.index)
-        self.assertIn('id="latency"', self.index)
-        self.assertIn("<!--ssr:latency-->", self.index)
-        self.assertIn(".latency", self.css)
+        # v84 — 고객 화면에서 걷어낸 실측 위젯은 마크업·스타일 모두 남기지 않는다.
+        self.assertNotIn('id="latency"', self.index)
+        self.assertNotIn("<!--ssr:latency-->", self.index)
+        self.assertNotIn(".latency-body", self.css)
         self.assertIn(".filing-summary", self.css)
 
     def test_post_template_has_og_canonical_jsonld(self) -> None:
@@ -576,14 +577,21 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(kr["total"], 1)
         self.assertEqual({t["key"]: t["count"] for t in kr["types"]}, {"rights": 1})
 
-    def test_home_ssr_shows_latency_widget(self) -> None:
+    def test_home_no_longer_shows_latency_widget(self) -> None:
+        """v84 — 실측 지표는 내부용이다. 홈에는 위젯이 없고 /api/latency 는 그대로 산다."""
         status, _, raw = _get(self.base + "/")
         self.assertEqual(status, 200)
         html = raw.decode("utf-8")
-        self.assertNotIn("<!--ssr:latency-->\n      <p class=\"latency-median is-empty\">", html)
-        self.assertIn("실측 중앙값", html)
-        self.assertIn("공개 속도 실측", html)
+        self.assertNotIn("공개 속도 실측", html)
+        self.assertNotIn("실측 중앙값", html)
+        self.assertNotIn('id="latency"', html)
+        self.assertNotIn("latencySection", html)
         self.assertIn("data-share-post=", html)
+        status, _, raw = _get(self.base + "/api/latency")
+        self.assertEqual(status, 200)
+        payload = json.loads(raw.decode("utf-8"))
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["window"], 20)
 
 
 if __name__ == "__main__":

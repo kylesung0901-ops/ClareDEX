@@ -1453,3 +1453,38 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#105](https://github.com/kylesung0901-ops/ClareDEX/pull/105) → `live-prod-snapshot` 머지 커밋 **`963c1cf`** (2026-12-09 18:30 KST).
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: `https://www.claredex.com/signup.html?utm_content=07_%EC%9C%A0%EC%83%81%EC%A6%9D%EC%9E%90_CB%EA%B3%B5%EC%8B%9C%EC%95%8C%EB%A6%BC` 첫 줄이 `DART 접수 순간 내 폰으로` · 홈 상단에 텔레그램 버튼 없음 · 비로그인 홈 카드 `확인 포인트`가 블러.
+
+## 개발 지표·외부 출처 고객 화면 제거 v84 — 홈 `공개 속도 실측 · Latency Ledger` 삭제 · 가입 신뢰 바 고객 문구 — 2026-12-09 KST — PR [#106](https://github.com/kylesung0901-ops/ClareDEX/pull/106)
+
+### 1. 요청
+> 홈 하단 `공개 속도 실측 · Latency Ledger` 캡처(`5.7분` · `금감원 DART 5.8분` · `업비트 5.6분`)를 가리키며 — "이런건 개발쪽인데 고객들한테 이런부분을 보여줄 필요가 있어? 출저까지 보이잖아 / 클레어덱스에서 모든게 다 해결되어야 되는데".
+
+### 2. 변경
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 홈 실측 위젯 | `public/index.html` | `<section class="latency" id="latency">` + 제목 `공개 속도 실측 · Latency Ledger` + 출처별 행 **삭제**. 광장 → 공식 일정이 52px 간격으로 바로 이어진다 |
+| 홈 위젯 JS | `public/index.html` | `fmtMinutes`·`renderLatency`·`loadLatency`(`/api/latency` fetch)·`watchLatencyView` 제거 |
+| 홈 SSR·preload | `server.py` | `_ssr_latency`·`_minutes_label`·`blocks["latency"]` 제거. `build_home_preload` 의 `db.latency_ledger()` 호출·`"latency"` 필드 제거 → 외부 출처 이름이 preload JSON 으로도 나가지 않고 홈 렌더 DB 조회 1회 감소 |
+| 스타일 | `public/assets/style.css` | `.latency*` 규칙 4블록 제거(`.latency-sub` → `.deriv-sub` 정리) |
+| API 유지 | `server.py` | `GET /api/latency` 는 그대로(모니터링·검증용). `window`=20 · `sample` · `median_minutes` · `sources` · `rows` 계약 불변, docstring·주석에 "내부 실측 · 고객 화면 비노출" 명시 |
+| 가입 신뢰 바 | `public/signup.html` | `발표→게시 N분`·`SOLAPI 본인인증` → `오늘 N건 공식 원문 실시간 포착` · `10초 휴대폰 간편 인증`. `/api/latency` fetch 제거(로딩 1회 감소), `/api/stats` 만 사용. 0건·실패면 `오늘 공식 원문 실시간 포착 중` |
+| 에셋 버전 | HTML 8 · admin 2 · `server.py` · `verify.py` · 테스트 20 | `?v=20261209v83` → **`?v=20261209v84`** |
+| 테스트 | `tests/test_v84_hide_dev_metrics.py` (신규 9) | 정적 마크업·스타일·SSR·preload·서버 응답·브라우저 화면(390×844·1280×900)에서 `Latency Ledger`·`공개 속도 실측`·`실측 중앙값`·`발표→게시`·`SOLAPI` 0건, `/api/latency` 200·`window`=20 유지, 홈·가입 캡처 |
+| 기존 테스트 정리 | `test_p1_permalink_backfill_latency` · `test_v83_conversion_upgrade` · `test_pr51_readability` · `test_pr53_wording` | 홈 위젯 노출 → 비노출+API 유지 계약, 신뢰 바 고객 문구 계약, 메인 섹션 9→8개, `pr-v83.md` 금지어 1건 정리 |
+| 자체 검증 | `verify.py` | `id="latency"`·`공개 속도 실측` 홈 부재 확인으로 뒤집고 `.latency-body` 스타일 부재 추가. `/api/latency` 검사는 유지 |
+
+### 3. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest -q` (6묶음, 58파일) | **1,131 passed · 26 skipped · 86 subtests** — 남은 1건은 샌드박스 DB 공개 글 0건(`/api/posts` 빈 배열)으로 원본 코드에서도 동일 실패 |
+| `python3 -m pytest tests/security/ -q` | **35 passed** |
+| `tests/test_v84_hide_dev_metrics.py` | **9 passed** |
+| `python3 verify.py` | **809/829** — 실패 20건 전부 빈 DB. PASS: `GET /api/latency: 최근 20건 … 표본 0건` · `메인: 공개 속도 실측(개발 지표·외부 출처) 미노출` · `스타일: … (v84: 실측 위젯 스타일 제거)` |
+| 홈 흐름 | 390×844: `#plaza` 하단 → `#calendar` 상단 간격 **52px**, 잔여 여백 0 |
+| 가입 신뢰 바(실서버) | `오늘 공식 원문 실시간 포착 중 · 10초 휴대폰 간편 인증` — `SOLAPI`·`발표→게시` 0건 |
+| 화면 | `downloads/claredex-v84/` — `home-mobile-full.png` · `home-mobile-plaza-to-calendar.png` · `home-desktop-plaza-to-calendar.png` · `home-desktop-first-screen.png` · `signup-mobile-first-screen.png` · `signup-mobile-full.png` · `signup-desktop-first-screen.png` · `home-main-desktop.png` |
+
+### 4. 머지·배포
+- PR [#106](https://github.com/kylesung0901-ops/ClareDEX/pull/106) → `live-prod-snapshot` (2026-12-09 KST).
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: 홈에 `공개 속도 실측`·`Latency Ledger`·출처별 `5.x분` 행 없음 · 가입 신뢰 바가 `오늘 N건 공식 원문 실시간 포착 · 10초 휴대폰 간편 인증` · `/api/latency` 200 유지.
