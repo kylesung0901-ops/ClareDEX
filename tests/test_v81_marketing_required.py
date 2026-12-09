@@ -15,7 +15,7 @@
      어드민 회원 목록/CSV 에 '동의'로 즉시 보인다.
   4) '광고 전화 0건'처럼 수신 동의와 모순되는 문구는 가입 화면에 없다(수신 거부 약속으로 교체).
   5) 2단계 전자책 카드는 이중 동의 체크 없이 기존 1클릭 '전자책 받기 요청' 그대로다.
-  6) 에셋 버전은 ?v=20261209v86.
+  6) 에셋 버전은 ?v=20261209v87.
 
 실행:
     python3 -m pytest tests/test_v81_marketing_required.py -q
@@ -44,7 +44,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8110-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v81"
-ASSET_VERSION = "20261209v86"
+ASSET_VERSION = "20261209v87"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -174,7 +174,7 @@ class SignupMarkupTest(unittest.TestCase):
     def test_no_ad_call_promise_left(self) -> None:
         for text, name in ((self.html, "signup.html"), (self.index, "index.html")):
             self.assertNotIn("광고 전화", text, name)
-        self.assertIn("원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람", self.html)
+        self.assertIn("공식 원문 3초 요약 · 내 종목 급변 알림 무료", self.html)
         self.assertIn("받기로 하신 안내만 발송 · 앱 설치 없이 웹 푸시 · 언제든 수신 거부", self.html)
 
     def test_send_and_signup_are_blocked_before_consent(self) -> None:

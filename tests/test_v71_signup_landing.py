@@ -31,7 +31,7 @@ class StoryLandingMarkupTest(unittest.TestCase):
         self.assertIn('class="sg-badge" id="signupEyebrow">원문 공시·포지션 진단 · 무료<', self.html)
         self.assertIn('<span class="sg-h1-lead">내 포지션 흔들리는 이유,</span>', self.html)
         self.assertIn('<span class="sg-hl">아직도 기사 나온 뒤에 찾으세요?</span>', self.html)
-        self.assertIn("원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람", self.html)
+        self.assertIn("공식 원문 3초 요약 · 내 종목 급변 알림 무료", self.html)
 
     def test_form_contract_from_v69(self) -> None:
         phone_at = self.html.find('id="phone"')
@@ -102,8 +102,8 @@ class StoryLandingMarkupTest(unittest.TestCase):
         self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
 
     def test_assets_bumped_to_v72(self) -> None:
-        self.assertIn("style.css?v=20261209v86", self.html)
-        self.assertIn("track.js?v=20261209v86", self.html)
+        self.assertIn("style.css?v=20261209v87", self.html)
+        self.assertIn("track.js?v=20261209v87", self.html)
         self.assertNotIn("20261207v71", self.html)
         self.assertNotIn("20261207v70", self.html)
 
@@ -133,7 +133,7 @@ class EbookLeadMagnetTest(unittest.TestCase):
         self.assertGreater(cover.stat().st_size, 50_000, "표지 이미지가 너무 작습니다(저해상도 의심)")
         head = cover.read_bytes()[:8]
         self.assertEqual(head, b"\x89PNG\r\n\x1a\n")
-        self.assertIn('ebook-cover.png?v=20261209v86', self.html)
+        self.assertIn('ebook-cover.png?v=20261209v87', self.html)
 
     def test_ebook_story_section(self) -> None:
         self.assertIn('id="ebook"', self.html)
