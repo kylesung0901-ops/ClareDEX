@@ -4,9 +4,15 @@
  * 2) [설치] 를 누르면 브라우저 설치 창을 띄우고, 설치가 끝나면 바로 '잠금화면 알림 켜기'로 이어진다.
  * 3) iOS Safari 는 설치 API 가 없어 "공유 → 홈 화면에 추가" 한 줄만 보여 준다.
  * 4) 한 번 닫으면 14일 동안 다시 띄우지 않는다. 알림 권한은 사용자가 버튼을 누를 때만 요청한다.
+ * 5) 가입 화면(/signup.html)에서는 띄우지 않는다 — 광고 유입이 설치 배너를 누르고 가입 전에 나갔다(v79).
  */
 (function () {
   "use strict";
+
+  /* v79(2026-12-09) — 가입 화면에서는 설치 배너를 아예 만들지 않는다.
+     메타 광고로 들어온 모바일 방문 5명 중 2명이 이 배너(pwa_install_tap)를 누르고 번호 입력 전에 이탈했다.
+     가입을 끝낸 뒤 설정 화면의 '이 기기 푸시' 안내가 같은 역할을 하므로 가입 전 배너는 이탈만 만든다. */
+  if (/signup/i.test(String(location.pathname || ""))) return;
 
   const DISMISS_KEY = "claredex_install_dismissed_at";
   const DISMISS_DAYS = 14;

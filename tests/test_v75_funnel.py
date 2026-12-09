@@ -119,7 +119,7 @@ class HomeMarkupTest(unittest.TestCase):
     def test_assets_bumped_to_v75(self) -> None:
         for name in ("index.html", "post.html", "signup.html", "briefing.html"):
             text = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
-            self.assertIn("20261209v78", text, name)
+            self.assertIn("20261209v79", text, name)
             self.assertNotIn("20261207v74", text, name)
 
 
@@ -137,13 +137,12 @@ class SignupStepTest(unittest.TestCase):
         self.assertNotIn("비밀번호 설정까지", step1)
         self.assertIn("인증번호는 5분간 유효", step1)
 
-    def test_order_phone_code_password(self) -> None:
+    def test_order_phone_then_code_then_setup(self) -> None:
         phone = self.html.find('id="phone"')
         code = self.html.find('id="smsCode"')
-        pw = self.html.find('id="pwWrap"')
-        self.assertTrue(0 < phone < code < pw)
-        self.assertIn('id="pwWrap" hidden', self.html)
-        self.assertIn("STEP 2 · 로그인 비밀번호", self.html)
+        setup = self.html.find('id="stepSetup"')
+        self.assertTrue(0 < phone < code < setup)
+        self.assertNotIn('id="pwWrap"', self.html, "v79 — 비밀번호 단계 제거")
 
     def test_collapses_phone_after_send_and_verify(self) -> None:
         self.assertIn("is-sent", self.html)

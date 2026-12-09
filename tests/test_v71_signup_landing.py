@@ -102,8 +102,8 @@ class StoryLandingMarkupTest(unittest.TestCase):
         self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
 
     def test_assets_bumped_to_v72(self) -> None:
-        self.assertIn("style.css?v=20261209v78", self.html)
-        self.assertIn("track.js?v=20261209v78", self.html)
+        self.assertIn("style.css?v=20261209v79", self.html)
+        self.assertIn("track.js?v=20261209v79", self.html)
         self.assertNotIn("20261207v71", self.html)
         self.assertNotIn("20261207v70", self.html)
 
@@ -119,12 +119,13 @@ class EbookLeadMagnetTest(unittest.TestCase):
         cls.html = _read("signup.html")
         cls.css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
 
-    def test_hero_gift_chip(self) -> None:
-        self.assertIn("가입 즉시 무료 제공", self.html)
+    def test_hero_gift_bait_is_in_first_screen(self) -> None:
+        """v79 — 전자책 미끼는 첫 화면의 미리보기 행(표지 + 1장)이 맡는다(번호 입력보다 위)."""
+        self.assertIn("가입 즉시", self.html)
         self.assertIn("「실전 매매 바로 적용 매매법」 전자책", self.html)
-        self.assertIn('class="sg-gift"', self.html)
-        # 혜택 칩은 번호 입력란보다 앞에, 폼 카드 안/바로 위에 있다(첫 화면 계약 유지)
-        self.assertLess(self.html.find('class="sg-gift"'), self.html.find('id="phone"'))
+        self.assertIn('class="proof-row proof-ebook"', self.html)
+        self.assertIn("무료 PDF", self.html)
+        self.assertLess(self.html.find('class="proof-row proof-ebook"'), self.html.find('id="phone"'))
 
     def test_cover_image_shipped(self) -> None:
         cover = config.PUBLIC_DIR / "assets" / "ebook-cover.png"
@@ -132,7 +133,7 @@ class EbookLeadMagnetTest(unittest.TestCase):
         self.assertGreater(cover.stat().st_size, 50_000, "표지 이미지가 너무 작습니다(저해상도 의심)")
         head = cover.read_bytes()[:8]
         self.assertEqual(head, b"\x89PNG\r\n\x1a\n")
-        self.assertIn('ebook-cover.png?v=20261209v78', self.html)
+        self.assertIn('ebook-cover.png?v=20261209v79', self.html)
 
     def test_ebook_story_section(self) -> None:
         self.assertIn('id="ebook"', self.html)

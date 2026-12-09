@@ -25,7 +25,7 @@ public/ 정적 파일 + JSON API.
   GET  /api/push/public-key  웹 푸시 VAPID 공개키 (Service Worker + PushManager)
   POST /api/push/subscribe   {endpoint, keys:{p256dh, auth}}  이 기기 푸시 구독 저장 · 로그인 번호 연결
   POST /api/push/test        {endpoint?}  이 기기로 테스트 푸시 1건 즉시 발송
-  POST /api/signup           {phone, password, watchlist, email?, name?, marketing_agreed?, alert_rule?}  (휴대폰 인증 + 비밀번호 필수 · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
+  POST /api/signup           {phone, watchlist, email?, name?, marketing_agreed?, alert_rule?, password?}  (휴대폰 인증번호 필수 · 비밀번호는 선택(v79) · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
   POST /api/leads            {kind:'pro_waitlist'|'inquiry', phone?, contact?, interest?, ...}  Pro 대기 · 1:1 문의 저장 (공개 · IP당 10분 5건)
   POST /api/watchlist        {email|phone, watchlist}
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
@@ -6785,9 +6785,9 @@ class Handler(BaseHTTPRequestHandler):
                                  "error": "가입된 번호가 없습니다. 무료 가입을 먼저 진행해 주세요."}, 404)
                 return
             if not db.user_has_password(user):
-                # 비밀번호 없이 만들어진 기존 계정 — 문자 1회로 비밀번호를 새로 설정하게 안내한다.
+                # 비밀번호 없이 가입한 회원(v79 기본값) — 문자 1회로 비밀번호를 정하게 안내한다.
                 self._send_json({"ok": False, "code": "password_not_set",
-                                 "error": "비밀번호가 아직 설정되지 않은 기존 계정입니다. 비밀번호 설정(문자 1회)을 진행해 주세요.",
+                                 "error": "이 번호는 비밀번호 없이 가입되었습니다. 문자 인증 1회로 비밀번호를 정하면 다음부터 번호 + 비밀번호로 로그인합니다.",
                                  "reset_url": "/signup.html?mode=reset",
                                  "member": {"name": user.get("name"), "phone": phone}}, 409)
                 return
@@ -6914,8 +6914,9 @@ class Handler(BaseHTTPRequestHandler):
             # 동의 여부를 보내지 않은 요청(관심자산만 수정 등)은 기존 동의 이력을 지우지 않는다.
             raw_marketing = body.get("marketing_agreed")
             marketing_agreed = None if raw_marketing is None else bool(raw_marketing)
-            # 재방문 로그인용 비밀번호 — 2026-12-07 v72부터 **필수**다(로그인은 번호 + 비밀번호 전용).
-            #   비밀번호는 해시로만 저장하고, 이미 비밀번호가 있는 회원의 설정 저장 요청은 다시 받지 않는다.
+            # 재방문 로그인용 비밀번호 — v79(2026-12-09)부터 **선택**이다.
+            #   가입은 휴대폰 번호 + 인증번호 6자리로 끝난다. 비밀번호를 보낸 경우에만 해시로 저장하고,
+            #   이미 비밀번호가 있는 회원의 설정 저장 요청이 비밀번호를 지우지 않는다(빈 문자열 = 그대로).
             raw_password = body.get("password")
             password = str(raw_password).strip() if raw_password is not None else ""
             if password and not (db.PASSWORD_MIN <= len(password) <= db.PASSWORD_MAX):
@@ -6973,17 +6974,11 @@ class Handler(BaseHTTPRequestHandler):
                     "phone_verified": False,
                 }, 403)
                 return
-            # 2026-12-07 v72: 비밀번호 없는 회원을 만들지 않는다 — 이후 로그인은 번호 + 비밀번호뿐이다.
-            #   단, 이미 비밀번호를 정한 회원의 2단계 설정 저장(관심자산·알림)은 비밀번호를 다시 받지 않는다.
-            if not password and not db.user_has_password(phone_user):
-                self._send_json({
-                    "ok": False,
-                    "code": "password_required",
-                    "error": (f"로그인에 쓸 비밀번호를 {db.PASSWORD_MIN}자 이상으로 정해 주세요. "
-                              "앞으로는 인증번호 없이 번호와 비밀번호로 로그인합니다."),
-                    "password_min": db.PASSWORD_MIN,
-                }, 400)
-                return
+            # 2026-12-09 v79: 가입은 휴대폰 인증번호 확인만으로 끝난다(비밀번호 단계 제거).
+            #   비밀번호 없이 만든 회원은 이 기기에서 30일 세션이 유지되고,
+            #   다른 기기에서는 같은 번호로 인증번호를 한 번 더 받아 들어오거나,
+            #   로그인 창의 [비밀번호 재설정](문자 1회)에서 비밀번호를 정해 번호+비밀번호로 로그인한다.
+            #   이미 비밀번호를 정한 회원의 2단계 설정 저장(관심자산·알림)은 비밀번호를 다시 받지 않는다.
             # 이메일은 OTP 없이 받는다. 이미 다른 회원이 쓰는 이메일·휴대폰이면
             # 남의 계정을 덮어쓰지 않고 409 로 돌려준다.
             if email and email_user and phone_user and int(email_user["id"]) != int(phone_user["id"]):
@@ -7055,6 +7050,8 @@ class Handler(BaseHTTPRequestHandler):
                              "alert_rule": _alert_rule_json(saved_alert),
                              # 휴대폰 인증번호 확인을 마친 회원만 가입되므로 항상 True 다(화면 호환용).
                              "phone_verified": bool(user.get("phone_verified")),
+                             # v79 — 비밀번호 없이 가입한 회원에게 화면이 ‘나중에 정할 수 있다’를 안내한다.
+                             "password_set": db.user_has_password(user),
                              "next": "/?reserved=1"}, 201,
                             cookies=[self._member_cookie(token)])
             return
