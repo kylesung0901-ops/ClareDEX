@@ -328,7 +328,8 @@ class GrowthHttpTest(unittest.TestCase):
         self.assertIn("공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음.", raw)
         self.assertIn('data-cta="hero_signup"', raw)
         self.assertIn("signup.html?cta_id=hero_signup", raw)
-        self.assertIn('data-cta="hero_telegram"', raw)
+        # v83 — 히어로의 텔레그램 이탈 CTA는 제거, 채널 링크는 푸터에만 남긴다.
+        self.assertNotIn('data-cta="hero_telegram"', raw)
         self.assertIn("https://t.me/Clare_PerpDEX", raw)
         self.assertIn('data-cta="hero_inquiry"', raw)
         self.assertIn("https://t.me/claredex_kr", raw)

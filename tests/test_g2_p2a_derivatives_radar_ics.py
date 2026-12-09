@@ -427,7 +427,11 @@ class StaticMarkupTest(unittest.TestCase):
         self.assertIn("남들이 기사로 읽을 때 이미 늦습니다.", self.html)
         self.assertIn("공식 원문 · 확인 시각 · 계산 근거 공개. 매수·매도 권유 없음.", self.html)
         self.assertIn("signup.html?cta_id=hero_signup", self.html)
-        self.assertIn('data-cta="hero_telegram"', self.html)
+        # v83 — 상단 히어로의 텔레그램 이탈 버튼은 제거하고 가입 CTA 하나로 모은다.
+        hero = self.html[self.html.find('<section class="hero"'):]
+        hero = hero[:hero.find("</section>")]
+        self.assertNotIn('data-cta="hero_telegram"', hero)
+        self.assertIn('href="https://t.me/Clare_PerpDEX"', self.html)  # 푸터 링크는 유지
         self.assertIn('data-cta="hero_schedule"', self.html)
         self.assertIn('data-cta="hero_inquiry"', self.html)
         self.assertIn('data-cta="hero_pro"', self.html)

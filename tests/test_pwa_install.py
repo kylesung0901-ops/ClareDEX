@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -225,9 +226,12 @@ class PwaHttpTest(unittest.TestCase):
 
     def test_pages_have_manifest_link_in_head(self) -> None:
         for path in ("/", "/signup.html", "/briefing", "/p/1"):
-            status, _, raw = self._get(path)
-            if status != 200:
+            try:
+                status, _, raw = self._get(path)
+            except urllib.error.HTTPError:
                 continue   # 글 1번이 없는 DB 에서는 건너뛴다
+            if status != 200:
+                continue
             html = raw.decode("utf-8", "replace")
             self.assertIn('rel="manifest"', html, path)
             self.assertIn('name="theme-color"', html, path)

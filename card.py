@@ -294,19 +294,39 @@ def tier_for(card_type: str) -> dict[str, list[str]]:
 
 
 def _card_texts(card: dict) -> list[str]:
+    """카드에서 사람이 읽는 문장만 모은다.
+
+    정보 카드 스키마는 두 모양이 섞여 있다 — 초기 카드는 numbers/next_checkpoints 가 목록,
+    v1 카드는 {"items": [...]} 로 감싼다. 어느 쪽이 와도 품질 게이트가 죽지 않게 펴서 읽는다.
+    """
+    def rows(value) -> list:
+        if isinstance(value, dict):
+            value = value.get("items") or []
+        return value if isinstance(value, list) else []
+
     texts = [str(card.get("one_line") or ""), str(card.get("what_happened") or "")]
-    for num in card.get("numbers") or []:
+    for num in rows(card.get("numbers")):
+        if not isinstance(num, dict):
+            texts.append(str(num or ""))
+            continue
         texts.append(str(num.get("label") or ""))
         texts.append(str(num.get("derived") or ""))
         texts.append(str(num.get("display") or ""))
-    texts.extend(str(c) for c in card.get("context") or [])
-    for item in card.get("affected") or []:
+    texts.extend(str(c) for c in rows(card.get("context")))
+    for item in rows(card.get("affected")):
+        if not isinstance(item, dict):
+            texts.append(str(item or ""))
+            continue
         texts.append(str(item.get("name") or ""))
         texts.append(str(item.get("why") or ""))
-    for item in card.get("next_checkpoints") or []:
+    for item in rows(card.get("next_checkpoints")):
+        if not isinstance(item, dict):
+            texts.append(str(item or ""))
+            continue
         texts.append(str(item.get("what") or ""))
-    if card.get("history"):
-        texts.append(str(card["history"].get("basis") or ""))
+    history = card.get("history")
+    if isinstance(history, dict):
+        texts.append(str(history.get("basis") or ""))
     return [t for t in texts if t]
 
 

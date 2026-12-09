@@ -1415,3 +1415,41 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#104](https://github.com/kylesung0901-ops/ClareDEX/pull/104) → `live-prod-snapshot` 머지 커밋 **`6dac675`** (2026-12-09 KST). Vercel 체크 2건은 배포 횟수 제한(`build-rate-limit`)으로 실패 — 코드 검증과 무관.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: 헤더·푸터 로고가 원형(검은 원판 + 흰 테두리) · `https://www.claredex.com/assets/og-claredex.png?v=20261209v82` 200 · 카카오·텔레그램 미리보기에 새 카드(카카오는 [OG 캐시 삭제](https://developers.kakao.com/tool/clear/og) 후).
+
+## 메타 광고 10종 맞춤 랜딩 · 실물 증거 3종 · 홈 확인 포인트 게이트 · 2026-12-09 KST — v83 · PR [#105](https://github.com/kylesung0901-ops/ClareDEX/pull/105)
+
+### 1. 요청
+> 라이브 `/`와 `/signup.html` 역설계 진단 결과 4가지 — ① 광고 10종 맞춤 랜딩 ② 먼저 납득시키고 번호 받는 실물 맛보기 ③ 홈 가입 유도형 게이트 ④ 검증·스크린샷·PR — **"이거 4개 다 진행해 줘"**.
+> 광고는 `utm_campaign=deficiency_v2`, `utm_content={{ad.name}}` 의 10종(`01_정보지체_원문먼저` ~ `10_체크리스트_3단계`)이 `활동 중`.
+
+### 2. 변경
+| 영역 | 파일 | 전 → 후 |
+|---|---|---|
+| 광고 맞춤 랜딩 | `public/signup.html` | `AD_LANDINGS` 10종 + `utm_content`·`utm_term` 부분 매칭. 배지·헤드라인(두 줄 span)·서브카피가 광고별로 바뀌고, 약속에 맞는 맛보기 카드(`live`·`ebook`·`case`)에 금색 포커스. 모르는 값·포지션/글/파생지표 유입은 기존 문구 유지. `view_ad_landing` 계측 |
+| 실물 증거 ① 전자책 | `public/signup.html` · `style.css` | 「실전 매매 바로 적용 매매법」 **1장 핵심 발췌** — 앞 2줄 선명(`희석률·납입일·전환가액`), 핵심 수치 3줄 `blur(3.2px)` + `🔒 10초 인증 후 1~3장 전체 열람` 배지 |
+| 실물 증거 ② 과거 사례 | `public/signup.html` | 최근 공시(`/api/posts?limit=1` 실측 제목) 아래 `발표일 종가 대비 1일 •••% · 3일 •••%` 구조 + `번호 인증 후 바로 열기`. 숫자는 블러만, 지어내지 않음 |
+| 실물 증거 ③ 신뢰 바 | `public/signup.html` | `/api/stats` 오늘 확인 건수 · `/api/latency` 발표→게시 중앙값 · `SOLAPI 본인인증` 한 줄. API 실패/0건이면 `포착 중`·`실측 공개`로 폴백(허수 0) |
+| 홈 확인 포인트 게이트 | `public/index.html` · `server.py` | 비로그인: `확인 포인트` 첫 낱말 1~2개(≤12자)만 보이고 나머지는 `blur(4.2px)`, `10초 번호 인증으로 원문 확인 포인트 열기 →`(`/signup.html?from=home_checkpoint`). 회원(`isMember`·서버 쿠키 tier)은 100% 선명. 피드 카드·상세 모달 모두 같은 규칙. **첫 HTML(SSR)에도 같은 게이트**를 넣어 잠깐 선명하게 보이는 플래시 제거 |
+| 홈 히어로 이탈 차단 | `public/index.html` | `텔레그램 실시간 속보` 버튼 제거 → `내 종목 알림 켜기 · 10초 무료` 하나로 집중. 푸터 텔레그램 링크는 유지 |
+| 포지션 진단 게이트 | `public/index.html` · `position_diag.py` | CTA `휴대폰 인증(10초)으로 내 포지션 진단 전체 열기`, 안내 `핵심 요약은 위에 무료 · 세부 체크리스트·순서도는 인증 후`. 무료 위험 숫자·티저 3줄은 그대로, 세부 핵심포인트·체크리스트는 잠금 |
+| 홈 SSR 복구(발견) | `server.py` · `card.py` | v1 정보 카드(`numbers: {items:[…]}`)가 최근 글에 섞이면 `_public_card_slim`·`card._card_texts` 가 `TypeError/AttributeError` 로 죽어 **홈 SSR 전체가 정적 HTML 폴백**되던 문제 수정. 두 스키마(목록/`items`) 모두 처리, `locked_count` 보존 |
+| 에셋 버전 | HTML 8 · admin 2 · `server.py` · `verify.py` · 테스트 18 | `?v=20261209v82` → **`?v=20261209v83`** |
+| 테스트 | `tests/test_v83_conversion_upgrade.py` (신규 13) | 10종 UTM 헤드라인 전환·390px 3줄 이내·가로 넘침 0 · 증거 3종/blur 계약 · 홈 guest 잠금 vs 회원 해제 · 상세 모달 · 히어로 텔레그램 제거 · v81 동의·v82 로고/OG 유지 · `utm_content` 저장 · 동의 없이 가입 400 |
+| 기존 테스트 정리 | `test_g2_p2a…`·`test_growth_preload_cta`·`test_pr51_readability`·`test_pr81…`·`test_pwa_install` | 히어로 CTA 4종 → 가입 1종, 포지션 CTA 문구, 404 글 건너뛰기(빈 DB) 계약으로 갱신 |
+
+### 3. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest -q` (4묶음 실행) | **1,145 passed · 2 skipped · 74 subtests** — 실패 0 |
+| `python3 -m pytest tests/security/ -q` | **35 passed** |
+| `python3 verify.py` | **915/921** — 남은 6건은 로컬 검증 DB에 라이브 글 30건을 넣어 생긴 데이터 항목(썸네일·초안 0·`macro` 0건·8건 해시). 코드 검사·가입·결제·보안·SSR 911→915 통과 |
+| `tests/test_v83_conversion_upgrade.py` | **13 passed · 12 subtests** |
+| 가로 넘침 | 390×844 · 1280×800 × UTM 10종 `scrollWidth == innerWidth` (0건), 모바일 헤드라인 높이 ≤92px(2~3줄) |
+| 첫 화면 | 390×844: `#phone` y≈614 · `#sendSmsBtn` y≈685(둘 다 화면 안) · 동의 줄 하단 노출. 1280×800: `#phone` y≈702 · 버튼 y≈702 |
+| 실측 값 | 로컬: `오늘 32건 원문 포착 · 발표→게시 4.8분 · SOLAPI 본인인증` (라이브 `/api/stats` 70건 · `/api/latency` 4.8분과 같은 소스) |
+| 화면 | `downloads/claredex-v83/` — `signup-utm07-mobile.png` · `signup-preview-mobile.png` · `home-gate-mobile.png` · `home-hero-desktop.png` (+ `default-mobile/desktop`, `utm07-desktop`, `home-detail-guest/member-mobile`) |
+
+### 4. 머지·배포
+- PR [#105](https://github.com/kylesung0901-ops/ClareDEX/pull/105) → `live-prod-snapshot` 머지 커밋 **`__MERGE_SHA__`** (2026-12-09 KST).
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: `https://www.claredex.com/signup.html?utm_content=07_%EC%9C%A0%EC%83%81%EC%A6%9D%EC%9E%90_CB%EA%B3%B5%EC%8B%9C%EC%95%8C%EB%A6%BC` 첫 줄이 `DART 접수 순간 내 폰으로` · 홈 상단에 텔레그램 버튼 없음 · 비로그인 홈 카드 `확인 포인트`가 블러.

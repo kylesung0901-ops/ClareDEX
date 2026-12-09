@@ -1879,7 +1879,16 @@ def _public_card_slim(card: dict | None) -> dict | None:
     out = _public_card(card)
     if not out:
         return None
-    return {"one_line": out.get("one_line"), "numbers": (out.get("numbers") or [])[:3],
+    # 정보 카드 numbers 는 목록(초기 카드)과 {"items": [...]}(v1 카드) 두 모양이 섞여 있다.
+    # v1 카드의 잠금 수(locked_count)를 잃지 않게 모양은 그대로 두고 항목만 3개로 줄인다.
+    numbers = out.get("numbers")
+    if isinstance(numbers, dict):
+        numbers = {**numbers, "items": list(numbers.get("items") or [])[:3]}
+    elif isinstance(numbers, list):
+        numbers = numbers[:3]
+    else:
+        numbers = []
+    return {"one_line": out.get("one_line"), "numbers": numbers,
             "importance_reason": out.get("importance_reason"),
             "confidence": out.get("confidence"), "type": out.get("type")}
 
@@ -2686,14 +2695,40 @@ def _ssr_feed_more(hidden: int) -> str:
     )
 
 
-def _ssr_feed_item(post: dict, index: int) -> str:
+def _ssr_checkpoint(post: dict, tier: str) -> str:
+    """v83 확인 포인트 — 비회원은 첫 낱말만 보이고 나머지는 블러, 회원은 전부.
+
+    JS 가 그리기 전 첫 HTML 에서도 같은 규칙을 써서, 잠긴 글이 잠깐 선명하게 보이는 일을 막는다.
+    """
+    text = str(post.get("market_impact") or "").strip()
+    if not text:
+        return ""
+    if str(tier) != p2.GUEST:
+        return f'<p class="impact-line"><span>확인 포인트</span> {_ssr_esc(text)}</p>'
+    words = text.split()
+    head = (words[0][:12] if words else "") or text[:8]
+    for word in words[1:]:
+        if len(head + " " + word) > 12:
+            break
+        head += " " + word
+    rest = text[len(head):]
+    pid = _ssr_esc(post.get("id"))
+    href = (f"signup.html?from=home_checkpoint&amp;cta_id=home_checkpoint"
+            f"&amp;next=%2Fp%2F{pid}")
+    return ('<div class="impact-line impact-gate" data-gate="home_checkpoint">'
+            '<span>확인 포인트</span> '
+            f'<span class="impact-teaser" aria-hidden="true">{_ssr_esc(head)}<i>{_ssr_esc(rest)}</i></span>'
+            f'<a class="impact-unlock" href="{href}" data-cta="home_checkpoint">'
+            '10초 번호 인증으로 원문 확인 포인트 열기 →</a>'
+            '</div>')
+
+
+def _ssr_feed_item(post: dict, index: int, tier: str = p2.GUEST) -> str:
     pid = _ssr_esc(post.get("id"))
     lv = _ssr_importance(post)
     source = _ssr_esc(post.get("source_name") or "공식 원문")
     when = _ssr_mdhm(post.get("verified_at"))
-    impact = post.get("market_impact") or ""
-    impact_html = (f'<p class="impact-line"><span>시장 영향</span> {_ssr_esc(impact)}</p>'
-                   if impact else "")
+    impact_html = _ssr_checkpoint(post, tier)
     return (
         f'<article class="feed-item{" is-s" if lv == "S" else ""}" data-importance="{lv}" '
         f'data-post-id="{pid}" style="--i:{index}">'
@@ -3229,7 +3264,7 @@ def render_home_html(source: str, preload: dict, insight: dict | None = None,
             f'aria-selected="{"true" if i == 0 else "false"}" aria-label="{i + 1}번째 주요 속보" data-index="{i}"></button>'
             for i in range(len(slides))
         ),
-        "feed": ("".join(_ssr_feed_item(p, i) for i, p in enumerate(posts[:FEED_PAGE]))
+        "feed": ("".join(_ssr_feed_item(p, i, str(preload.get("tier") or p2.GUEST)) for i, p in enumerate(posts[:FEED_PAGE]))
                  + (_ssr_feed_more(len(posts) - FEED_PAGE) if len(posts) > FEED_PAGE else ""))
                 or '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>',
         "count": _ssr_count_line(stats),
@@ -3896,10 +3931,10 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "articleSection": category,
         "isBasedOn": source_url,
         "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
-                   "logo": origin + "/assets/logo-circle.png?v=20261209v82"},
+                   "logo": origin + "/assets/logo-circle.png?v=20261209v83"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
                       "alternateName": "클레어덱스", "url": origin + "/",
-                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261209v82",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261209v83",
                                "width": 512, "height": 512}},
     }
     if assets:
@@ -3926,7 +3961,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261209v82"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261209v83"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,
