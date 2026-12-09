@@ -320,9 +320,9 @@ class AdminClientScriptContractTest(unittest.TestCase):
         self.assertIn("function fail(message, keepInput)", self.login)
 
     def test_admin_assets_are_v73(self) -> None:
-        self.assertIn("admin.css?v=20261209v80", self.console)
-        self.assertIn("app.js?v=20261209v80", self.console)
-        self.assertIn("admin.css?v=20261209v80", self.login)
+        self.assertIn("admin.css?v=20261209v81", self.console)
+        self.assertIn("app.js?v=20261209v81", self.console)
+        self.assertIn("admin.css?v=20261209v81", self.login)
 
 
 if __name__ == "__main__":

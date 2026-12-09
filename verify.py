@@ -68,7 +68,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261209v80"
+VERIFY_ASSET_VERSION = "20261209v81"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -1037,14 +1037,15 @@ def server_checks(port: int) -> None:
               and "/api/posts?limit=60" in signup_html and "/api/calendar" in signup_html,
               "2단계: 관심자산 선택 → 최근 공시 · S등급 일정 즉시 미리보기 연동")
         # v71: '광고 전화 0건'은 이제 첫 화면 안심 한 줄의 승인 문구다(스팸 보증 배지·리딩방 문구는 그대로 금지).
+        # v81: 수신 동의를 받고 안내를 보내므로 “광고 전화 0건” 대신 수신 거부 약속으로 바꿨다.
         check("잠든 사이 내 종목 S등급 기습 공시" in signup_html and "3초 결론" in signup_html
               and "리딩방" not in signup_html and "trust-badges" not in signup_html
-              and "광고 전화 0건 · 인증 후 10초 만에 바로 열립니다" in signup_html,
+              and "원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람" in signup_html,
               "2단계: 야간 기습 공시 비상벨 카피 (스팸 보증 배지 제거)")
 
         # --- 2단계 카피: 방어적 변명 제거 → '받는 곳' 중심
         check("<label for=\"phone\">휴대폰 번호</label>" in signup_html
-              and "광고 전화 0건 · 인증 후 10초 만에 바로 열립니다" in signup_html
+              and "원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람" in signup_html
               and 'data-default-label="인증번호 받기"' in signup_html
               and ">인증번호 받기</button>" in signup_html
               and "가입 완료 · 비상벨 켜기" in signup_html
@@ -1092,8 +1093,8 @@ def server_checks(port: int) -> None:
               "v79 첫 화면: 실제 최신 속보 1건 + 전자책 표지·1장 미리보기(번호 입력 바로 위)")
         install_js = (config.PUBLIC_DIR / "assets" / "install.js").read_text(encoding="utf-8")
         check('if (/signup/i.test(String(location.pathname || ""))) return;' in install_js
-              and "install.js?v=20261209v80" in signup_html,
-              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261209v80)")
+              and "install.js?v=20261209v81" in signup_html,
+              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261209v81)")
         check("나중에 설정 · 선택" not in signup_html
               and "비워 두면 인증번호로 로그인" not in signup_html
               and "비밀번호는 선택" not in signup_html
@@ -1152,13 +1153,13 @@ def server_checks(port: int) -> None:
               "signup.html?watch= 관심자산 자동 체크·안내")
         check('class="auth-grid"' not in signup_html and 'class="sg-hero-inner"' in signup_html,
               "가입 화면 단일 컬럼 (auth-grid 2단 제거 · v71 히어로는 폼+예시 폰)")
-        consent_pos = signup_html.find("마케팅 활용 동의")
+        consent_pos = signup_html.find("전자책 발송 및 핵심 안내 수신 동의")
         check(consent_pos > 0 and "[보기]" in signup_html
               and "광고·마케팅 활용 및 제3자 제공 동의" in signup_html,
-              "마케팅 활용 동의 + [보기] 모달")
+              "전자책·핵심 안내 수신 동의 + [보기] 모달")
         check("제3자 제공" in signup_html and "수집·이용 항목" in signup_html
-              and "동의 거부 권리" in signup_html and "보유 및 이용 기간" in signup_html,
-              "동의 모달: 수집·이용·제3자 제공·보유기간·거부 권리 포함")
+              and "동의 거부 시 제한" in signup_html and "보유 및 이용 기간" in signup_html,
+              "동의 모달: 수집·이용·제3자 제공·보유기간·거부 시 제한 포함")
         status, _, raw = http(base + "/signup")
         check(status == 200 and "야간 S등급 비상벨" in raw.decode("utf-8", "replace"),
               "GET /signup (기존 404 경로) → 200 · 새 가입 퍼널 화면")
@@ -2019,7 +2020,8 @@ def server_checks(port: int) -> None:
 
         # v79 — 인증만 마치면 비밀번호 입력 없이 가입이 끝난다(비밀번호 단계 제거).
         status, _, raw = http(base + "/api/signup", "POST",
-                              {"email": email, "name": "비번없이", "phone": phone, "watchlist": ["BTC"]})
+                              {"email": email, "name": "비번없이", "phone": phone, "watchlist": ["BTC"],
+                               "marketing_agreed": True})
         no_pw = json.loads(raw)
         check(status == 201 and no_pw.get("ok") and no_pw.get("password_set") is False,
               "v79 가입: 비밀번호 없는 POST /api/signup → 201 · password_set=false",
@@ -2238,7 +2240,7 @@ def server_checks(port: int) -> None:
         solo_watch = ["BTC", "삼성전자", "SK하이닉스", "TSLA", "연준·금리"]
         status, solo_headers, raw = http(base + "/api/signup", "POST",
                               {"phone": solo_phone, "name": "휴대폰족", "watchlist": solo_watch,
-                               "password": "verify-solo-pass"})
+                               "password": "verify-solo-pass", "marketing_agreed": True})
         solo_cookie = (solo_headers.get("Set-Cookie") or "").split(";")[0]
         solo = json.loads(raw)
         check(status == 201 and solo.get("ok"),
@@ -2480,7 +2482,7 @@ def engagement_checks(base: str) -> None:
         http(base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
     status, headers, raw = http(base + "/api/signup", "POST",
                                 {"phone": phone, "name": "검증회원", "password": password,
-                                 "watchlist": ["BTC", "NVDA"]})
+                                 "watchlist": ["BTC", "NVDA"], "marketing_agreed": True})
     signed = json.loads(raw)
     cookie_header = headers.get("Set-Cookie") or ""
     check(status == 201 and signed.get("ok") and "Max-Age=2592000" in cookie_header,
@@ -4951,14 +4953,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261209v80' in index_html and 'app.js?v=20261209v80' in index_html
-          and 'track.js?v=20261209v80' in index_html
-          and 'push.js?v=20261209v80' in index_html
-          and 'style.css?v=20261209v80' in signup_html
-          and 'track.js?v=20261209v80' in signup_html
-          and 'push.js?v=20261209v80' in signup_html
-          and 'admin.css?v=20261209v80' in admin_html_cache
-          and 'app.js?v=20261209v80' in admin_html_cache,
+    check('style.css?v=20261209v81' in index_html and 'app.js?v=20261209v81' in index_html
+          and 'track.js?v=20261209v81' in index_html
+          and 'push.js?v=20261209v81' in index_html
+          and 'style.css?v=20261209v81' in signup_html
+          and 'track.js?v=20261209v81' in signup_html
+          and 'push.js?v=20261209v81' in signup_html
+          and 'admin.css?v=20261209v81' in admin_html_cache
+          and 'app.js?v=20261209v81' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v78 (push.js · social.js · phone-format.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -5627,9 +5629,10 @@ def locked_reward_checks(port: int) -> None:
         # ---------- 4) 가입 화면 진입 맥락 · 마케팅 동의 1줄
         status, _, raw = http(base + "/signup.html?from=derivatives&next=/%23derivatives")
         html = raw.decode("utf-8", "replace")
-        check(status == 200 and "consent-why" in html and "미동의해도 가입·알림은 그대로" in html
+        check(status == 200 and "consent-why" in html
+              and "전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며" in html
               and "DERIVATIVES · 10초 인증 · FREE" in html,
-              "가입 화면: 마케팅 동의 1줄 안내 + from=derivatives 맥락", f"HTTP {status}")
+              "가입 화면: 전자책·핵심 안내 동의 1줄 안내 + from=derivatives 맥락", f"HTTP {status}")
 
         # ---------- 5) 새 문구 컴플라이언스
         for name in ("index.html", "post.html", "signup.html", "briefing.html"):
@@ -5771,16 +5774,19 @@ def meta_ads_checks(port: int) -> None:
         check('id="inappGuide"' in html and "FBAN|FBAV|FB_IAB|Instagram" in html
               and "intent://" in html and "크롬·사파리" in html,
               "v76 인앱 브라우저(인스타·페북): 알림 안내 + 크롬·사파리로 열기")
-        check('id="marketing" name="marketing">' in html and "동의는 선택 사항입니다" in html,
-              "v76 마케팅 동의: 사전 체크 없음 · 선택 문구 유지")
-        check("전자책 개정판" in html and "S등급 급변 3줄 요약" in html and "주간 정리" in html,
-              "v76 동의 혜택 문구: 전자책 개정판·S등급 급변 요약·주간 정리")
+        check('id="marketing" name="marketing">' in html and "전자책 발송 및 핵심 안내 수신 동의" in html
+              and 'class="consent-req">필수</span>' in html and "동의는 선택 사항입니다" not in html,
+              "v81 마케팅 동의: 사전 체크 없음 · ‘필수’ 표시 · 선택 문구 제거")
+        check("전자책" in html and "개정판" in html and "S등급 급변 3줄 요약" in html
+              and "주간 시장 정리" in html,
+              "v81 동의 혜택 문구: 전자책·개정판·S등급 급변 요약·주간 시장 정리")
 
         # ---------- 6) 새 문구 준법 점검
         findings = []
-        for text in ("동의하면 전자책 개정판·S등급 급변 3줄 요약·주간 정리를 먼저 받습니다",
+        for text in ("전자책과 개정판 알림 · S등급 급변 3줄 요약 · 주간 시장 정리 · 관심자산에 맞춘 핵심 안내",
                      "가입과 전자책은 그대로 받습니다. 잠금화면 알림(웹 푸시)은 이 앱 안에서는 막혀 있어서",
-                     "마케팅에 동의하시면 개정판이 나올 때 가장 먼저 알려 드립니다."):
+                     "전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며, 원할 때 언제든 수신 거부하실 수 있습니다",
+                     "* 본 마케팅 활용 동의 시 광고성 정보 안내 및 해당 플랫폼의 서비스·혜택 관련 안내 연락(전화·문자·알림 등)이 진행될 수 있으며, 원하실 경우 언제든 수신 거부 및 동의 철회를 요청하실 수 있습니다."):
             findings.extend(p2.scan_text(text))
         check(not findings, "v76 신규 문구: 금지어 0건", str(findings))
 
@@ -5855,7 +5861,7 @@ def v77_checks(port: int) -> None:
         for path in ("/signup.html", "/"):
             status, _, raw = http(base + path)
             html = raw.decode("utf-8", "replace")
-            check(status == 200 and 'phone-format.js?v=20261209v80' in html
+            check(status == 200 and 'phone-format.js?v=20261209v81' in html
                   and '<script src="assets/phone-format.js' in html,
                   f"v77 {path}: phone-format.js v77 로드", f"HTTP {status}")
 
@@ -6068,11 +6074,173 @@ def v78_checks(port: int) -> None:
         check("투자일임" in terms and "수익을 보장하지 않으며" in terms
               and "대한민국 법령" in terms and "2026년 12월 9일" in terms,
               "v78 이용약관: 투자 정보 고지·준거법·시행일")
-        check('style.css?v=20261209v80' in terms and 'style.css?v=20261209v80' in privacy,
+        check('style.css?v=20261209v81' in terms and 'style.css?v=20261209v81' in privacy,
               "v78 약관·방침: 에셋 버전 v78")
         check("접속 IP" in privacy and "UTM" in privacy and "쿠키 저장을 거부" in privacy
               and "회원 탈퇴" in privacy,
               "v78 개인정보처리방침: 자동 수집·쿠키 거부·보유 기간")
+    finally:
+        _stop()
+
+
+def v81_checks(port: int) -> None:
+    """v81 — 전자책·핵심 안내 수신 동의를 가입의 필수 조건으로.
+
+    확인하는 것: 가입 화면의 동의 줄이 ‘필수’이고 체크 전에는 인증번호 발송·가입이 막힌다(JS 가드) ·
+    서버 POST /api/signup 은 신규 회원의 동의 없음을 400 marketing_consent_required 로 거절한다 ·
+    동의하면 users.marketing_agreed=1 · marketing_agreed_at 이 남고 어드민에 '동의'로 보인다 ·
+    이미 있는 회원의 2단계 설정 저장은 동의를 다시 요구하지 않는다 · '광고 전화 0건' 문면 0건.
+    """
+    print("\n─ v81 전자책·핵심 안내 수신 동의 필수화 ─────────")
+    import sqlite3
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="claredex-v81-"))
+    db_path = tmp / "claredex.db"
+    base = f"http://127.0.0.1:{port}"
+    env = {**os.environ,
+           "CLAREDEX_DB_PATH": str(db_path),
+           "CLAREDEX_ADMIN_AUTH_FILE": str(tmp / "admin_auth.json"),
+           "CLAREDEX_ADMIN_AUDIT_FILE": str(tmp / "admin_audit.jsonl"),
+           "CLAREDEX_ADMIN_TOTP_FILE": str(tmp / "admin_totp.json"),
+           "CLAREDEX_MARKET_CACHE": str(tmp / "market_cache.json"),
+           "CLAREDEX_HISTORY_CACHE": str(tmp / "history_insights.json"),
+           "CLAREDEX_HISTORY_INSIGHTS": "0",
+           "CLAREDEX_STATS_FETCH": "0", "CLAREDEX_EVENT_REMINDERS": "0",
+           "CLAREDEX_ALERT_OPS": "0", "ADMIN_PASSWORD": VERIFY_ADMIN_PASSWORD}
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--host", "127.0.0.1"],
+        cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+    )
+
+    def _stop() -> None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _otp(phone: str) -> bool:
+        status, _, raw = http(base + "/api/auth/send-sms-otp", "POST", {"phone": phone, "purpose": "signup"})
+        if status != 200:
+            return False
+        code = json.loads(raw).get("preview_code")
+        if not code:
+            return False
+        status, _, _ = http(base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
+        return status == 200
+
+    try:
+        ready = False
+        for _ in range(120):
+            if proc.poll() is not None:
+                break
+            try:
+                status, _, _ = http(base + "/api/health", timeout=2)
+                if status == 200:
+                    ready = True
+                    break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.25)
+        if not check(ready, "v81 서버 기동 (임시 DB)"):
+            _stop()
+            return
+
+        # ---------- 1) 가입 화면 — 필수 동의 줄 · 체크 전 차단
+        status, _, raw = http(base + "/signup.html")
+        html = raw.decode("utf-8", "replace")
+        check(status == 200 and "전자책 발송 및 핵심 안내 수신 동의" in html
+              and 'class="consent-req">필수</span>' in html
+              and "전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며, 원할 때 언제든 수신 거부하실 수 있습니다" in html,
+              "v81 가입 화면: 동의 줄 ‘필수’ 표시 + 혜택·수신 거부 안내", f"HTTP {status}")
+        check("광고 전화" not in html,
+              "v81 가입 화면: '광고 전화 0건' 문구 0건 (수신 동의와 모순되지 않게)")
+        check("function requireMarketingConsent()" in html and "function marketingOk()" in html
+              and "if (!marketingOk()) { requireMarketingConsent(); return; }" in html,
+              "v81 가입 화면 JS: 동의 체크 가드(인증번호·가입 공통)")
+        send_at = html.find('$("#sendSmsBtn").addEventListener')
+        guard_at = html.find("if (!marketingOk()) { requireMarketingConsent(); return; }", send_at)
+        auth_call_at = html.find('apiCall("/api/auth/send-sms-otp"', send_at)
+        check(0 < send_at < guard_at < auth_call_at,
+              "v81 인증번호 받기: 동의 체크 전에는 문자 발송 요청을 보내지 않는다",
+              f"listener={send_at} guard={guard_at} send={auth_call_at}")
+        do_at = html.find("async function doSignup()")
+        do_guard = html.find("if (!marketingOk()) { requireMarketingConsent(); return; }", do_at)
+        do_post = html.find('apiCall("/api/signup"', do_at)
+        check(0 < do_at < do_guard < do_post,
+              "v81 가입 요청: 동의 체크 전에는 /api/signup 을 보내지 않는다",
+              f"doSignup={do_at} guard={do_guard} post={do_post}")
+        ebook_at = html.find('id="ebookCard"')
+        ebook_end = html.find("</div>", html.find('id="ebookDownload"'))
+        check(ebook_at != -1 and "전자책 받기 요청" in html
+              and 'id="ebookConsent"' not in html and 'id="ebookMarketing"' not in html,
+              "v81 2단계 전자책 카드: 이중 동의 체크 없이 1클릭 요청 유지")
+        check("동의는 선택 사항입니다" not in html and "본 동의는 <b>선택 사항</b>" not in html
+              and "전자책·핵심 안내를 받기 위한 필수 동의입니다" in html,
+              "v81 동의 모달: 선택 사항 문구 제거 · 필수임을 명시(화면과 모순 없음)")
+
+        # ---------- 2) 서버 — 신규 회원 동의 없으면 400
+        phone_no = "010-8100-8011"
+        if _otp(phone_no):
+            status, _, raw = http(base + "/api/signup", "POST",
+                                  {"phone": phone_no, "watchlist": ["BTC"]})
+            body = json.loads(raw)
+            check(status == 400 and body.get("code") == "marketing_consent_required"
+                  and "동의" in str(body.get("error") or ""),
+                  "v81 POST /api/signup: 동의 없이 신규 가입 → 400 marketing_consent_required",
+                  f"HTTP {status} · {body.get('code')}")
+            status, _, raw = http(base + "/api/signup", "POST",
+                                  {"phone": phone_no, "watchlist": ["BTC"], "marketing_agreed": "false"})
+            check(status == 400 and json.loads(raw).get("code") == "marketing_consent_required",
+                  "v81 문자열 \"false\" 도 미동의로 해석해 400 (bool('false') 우회 차단)",
+                  f"HTTP {status}")
+            with sqlite3.connect(db_path) as conn:
+                row = conn.execute("SELECT id FROM users WHERE phone = ?", (phone_no,)).fetchone()
+            check(row is None, "v81 동의 없는 가입 시도: 회원 기록 0건")
+        else:
+            check(True, "실제 문자 발송 모드 — 인증번호 미노출로 서버 동의 검사 일부 건너뜀")
+
+        # ---------- 3) 동의하면 가입 + DB marketing_agreed=1 · 어드민 '동의'
+        phone_ok = "010-8100-8012"
+        if _otp(phone_ok):
+            status, headers, raw = http(base + "/api/signup", "POST",
+                                        {"phone": phone_ok, "name": "동의회원", "watchlist": ["BTC"],
+                                         "marketing_agreed": True})
+            signup = json.loads(raw)
+            check(status == 201 and (signup.get("user") or {}).get("marketing_agreed"),
+                  "v81 동의하고 가입 → 201 · 응답 marketing_agreed=true", f"HTTP {status}")
+            with sqlite3.connect(db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                row = conn.execute("SELECT marketing_agreed, marketing_agreed_at FROM users WHERE phone = ?",
+                                   (phone_ok,)).fetchone()
+            check(bool(row) and int(row["marketing_agreed"]) == 1 and bool(row["marketing_agreed_at"]),
+                  "v81 users.marketing_agreed=1 · marketing_agreed_at 저장",
+                  str(dict(row) if row else "행 없음"))
+
+            # 이미 있는 회원의 2단계 설정 저장(재호출)은 동의를 다시 요구하지 않는다
+            status, _, raw = http(base + "/api/signup", "POST",
+                                  {"phone": phone_ok, "watchlist": ["BTC", "ETH"]})
+            again = json.loads(raw)
+            check(status == 201 and "ETH" in (again.get("user") or {}).get("watchlist", []),
+                  "v81 기존 회원 설정 저장: 동의 미전송도 201 (동의 이력 유지)", f"HTTP {status}")
+            with sqlite3.connect(db_path) as conn:
+                kept = conn.execute("SELECT marketing_agreed FROM users WHERE phone = ?", (phone_ok,)).fetchone()
+            check(bool(kept) and int(kept[0]) == 1,
+                  "v81 설정 저장이 기존 동의를 지우지 않는다", str(kept))
+
+            status, headers, _ = http(base + "/api/admin/login", "POST", {"password": VERIFY_ADMIN_PASSWORD})
+            admin_cookie = (headers.get("Set-Cookie") or "").split(";")[0]
+            status, _, raw = http(base + "/api/admin/users?q=" + urllib.parse.quote(phone_ok),
+                                  cookie=admin_cookie)
+            items = (json.loads(raw) or {}).get("items") or []
+            check(status == 200 and items and bool(items[0].get("marketing_agreed")),
+                  "v81 어드민 회원 목록: 동의 회원이 marketing_agreed 로 즉시 조회",
+                  f"HTTP {status} · {items[0].get('marketing_agreed') if items else '없음'}")
+        else:
+            check(True, "실제 문자 발송 모드 — 인증번호 미노출로 동의 가입 검사 건너뜀")
     finally:
         _stop()
 
@@ -6105,6 +6273,7 @@ def main() -> int:
     meta_ads_checks(port)
     v77_checks(port)
     v78_checks(port)
+    v81_checks(port)
     static_checks()
 
     passed = sum(1 for ok, _, _ in RESULTS if ok)

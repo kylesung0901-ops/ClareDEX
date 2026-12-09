@@ -1,0 +1,123 @@
+{
+  "ok": true,
+  "stale": true,
+  "generated_at": "2026-12-09T13:19:36+09:00",
+  "items": [
+    {
+      "key": "btc_krw",
+      "label": "BTC/KRW",
+      "value": 63863000.0,
+      "display": "63,863,000원",
+      "delta": 0.11,
+      "delta_unit": "%",
+      "source": "업비트",
+      "source_url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC,KRW-ETH",
+      "as_of": "2026-12-09T13:19:33+09:00"
+    },
+    {
+      "key": "btc_usd",
+      "label": "BTC/USD",
+      "value": 47400.29,
+      "display": "$47,400",
+      "source": "Binance.US",
+      "source_url": "https://api.binance.us/api/v3/ticker/price?symbol=BTCUSDT",
+      "as_of": "2026-12-09T13:19:36+09:00"
+    },
+    {
+      "key": "kimchi_premium",
+      "label": "김치프리미엄",
+      "value": 2.15,
+      "display": "+2.15%",
+      "delta": 2.15,
+      "delta_unit": "%",
+      "source": "업비트·Binance.US·USD/KRW",
+      "source_url": "https://www.claredex.com/",
+      "as_of": "2026-12-09T13:19:36+09:00",
+      "note": "업비트 BTC 원화가 ÷ (BTC/USD × USD/KRW) − 1"
+    },
+    {
+      "key": "fear_greed",
+      "label": "공포탐욕",
+      "value": 5,
+      "display": "5 · 극단적 공포",
+      "source": "Alternative.me",
+      "source_url": "https://api.alternative.me/fng/?limit=1",
+      "as_of": "2026-12-09T09:00:00+09:00",
+      "prev_value": 7,
+      "prev_as_of": "2026-12-08T09:00:00+09:00"
+    },
+    {
+      "key": "long_short",
+      "label": "BTC 롱/숏",
+      "value": 1.94,
+      "display": "66 : 34",
+      "source": "OKX 계정 비율",
+      "source_url": "https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H",
+      "as_of": "2026-12-09T13:00:00+09:00",
+      "note": "롱 계정 ÷ 숏 계정 = 1.94"
+    },
+    {
+      "key": "funding_rate",
+      "label": "BTC 펀딩비",
+      "value": 0.0038,
+      "display": "+0.0038%",
+      "source": "OKX BTC-USDT 무기한",
+      "source_url": "https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP",
+      "as_of": "2026-12-09T13:19:38+09:00",
+      "next_at": "2026-12-09T17:00:00+09:00",
+      "note": "8시간 정산 · 다음 정산 12/09 17:00 KST"
+    },
+    {
+      "key": "open_interest",
+      "label": "BTC 미결제약정",
+      "value": 30430.95,
+      "display": "30,431 BTC",
+      "source": "OKX BTC-USDT 무기한",
+      "source_url": "https://www.okx.com/api/v5/public/open-interest?instId=BTC-USDT-SWAP",
+      "as_of": "2026-12-09T13:19:38+09:00",
+      "note": "약 $1.44B · BTC 수량 기준"
+    },
+    {
+      "key": "usdkrw",
+      "label": "USD/KRW",
+      "value": 1318.9,
+      "display": "1,318.9원",
+      "source": "exchangerate-api (일별 고시)",
+      "source_url": "https://open.er-api.com/v6/latest/USD",
+      "as_of": "Wed, 09 Dec 2026 00:02:32 +0000"
+    },
+    {
+      "key": "eth_krw",
+      "label": "ETH/KRW",
+      "value": 1913000.0,
+      "display": "1,913,000원",
+      "delta": -0.78,
+      "delta_unit": "%",
+      "source": "업비트",
+      "source_url": "https://api.upbit.com/v1/ticker?markets=KRW-BTC,KRW-ETH",
+      "as_of": "2026-12-09T13:19:36+09:00"
+    }
+  ],
+  "values": {
+    "btc_krw": 63863000.0,
+    "btc_prev_close": 63791000.0,
+    "btc_high_24h": 64478000.0,
+    "btc_low_24h": 63177000.0,
+    "eth_krw": 1913000.0,
+    "eth_prev_close": 1928000.0,
+    "eth_high_24h": 1942000.0,
+    "eth_low_24h": 1892000.0,
+    "btc_usd": 47400.29,
+    "usdkrw": 1318.900691,
+    "kimchi_premium": 2.1541986632214405,
+    "funding_pct": 0.0038,
+    "open_interest_btc": 30430.95,
+    "open_interest_usd": 1441824421.0,
+    "long_pct": 65.98639455782312,
+    "fear_greed": 5
+  },
+  "errors": {},
+  "served_from": "snapshot",
+  "served_at": "2026-12-09T13:19:38+09:00",
+  "note": "정적 미리보기: 마지막으로 수집한 시장지표 스냅샷입니다."
+}

@@ -256,7 +256,8 @@ class PreferencesApiTest(unittest.TestCase):
             self._req(opener, "/api/auth/verify-sms-otp", "POST", {"phone": self.phone, "code": code})
             status, signed = self._req(opener, "/api/signup", "POST",
                                        {"phone": self.phone, "name": "설정회원",
-                                        "password": self.password, "watchlist": ["BTC", "AAPL"]})
+                                        "password": self.password, "watchlist": ["BTC", "AAPL"],
+                                        "marketing_agreed": True})
             self.assertIn(status, (201, 200), signed)
             return opener
         status, logged = self._req(opener, "/api/login", "POST",

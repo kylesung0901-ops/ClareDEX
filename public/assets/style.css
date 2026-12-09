@@ -4050,6 +4050,17 @@ h1, h2, h3 { font-weight: 800; }
   font-family: var(--mono); font-size: 9.5px; letter-spacing: .08em; color: var(--muted);
   border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 6px;
 }
+/* v81 — 전자책·핵심 안내 수신 동의는 필수(가입 조건) */
+.consent-req {
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .08em; color: #8a5a00;
+  background: rgba(242, 201, 76, .18); border: 1px solid rgba(242, 201, 76, .55);
+  border-radius: 999px; padding: 1px 6px; white-space: nowrap;
+}
+.consent-line label { line-height: 1.45; }
+.consent-line.is-missing { border-color: rgba(255, 155, 155, .78); box-shadow: 0 0 0 2px rgba(255, 155, 155, .14); }
+#marketingErr { margin: 5px 0 0 12px; font-size: 11.5px; line-height: 1.5; color: var(--signal); min-height: 0; }
+#marketingErr:empty { display: none; }
+#marketingErr.ok { color: #2f6b4a; }
 .fast-step .auth-fine { margin-top: 12px; }
 
 /* 가입 완료 직후 2단계 설정 */
@@ -4334,6 +4345,9 @@ h1, h2, h3 { font-weight: 800; }
 .sg-form-dark .consent { background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .12); }
 .sg-form-dark .consent-line label { color: rgba(240, 243, 250, .82); }
 .sg-form-dark .consent-why { color: rgba(233, 237, 246, .5); }
+.sg-form-dark .consent-req { color: #f6d06a; background: rgba(242, 201, 76, .14); border-color: rgba(242, 201, 76, .5); }
+.sg-form-dark #marketingErr { color: #ff9b9b; }
+.sg-form-dark #marketingErr.ok { color: #8fd6ab; }
 .sg-form-dark .btn-view { background: transparent; border-color: rgba(255, 255, 255, .2); color: rgba(240, 243, 250, .7); }
 .sg-form-dark .btn-view:hover { border-color: rgba(242, 201, 76, .7); color: #f6d06a; }
 .sg-form-dark .auth-fine { color: rgba(233, 237, 246, .46); }
@@ -4824,6 +4838,11 @@ h1, h2, h3 { font-weight: 800; }
   margin: 12px 0 0; padding: 10px 12px; border-radius: 9px;
   background: #fdf8ea; border: 1px solid #eee0bd;
   font-size: 12.5px; line-height: 1.7; color: var(--ink-2);
+}
+/* v81 — 모달 본문 맨 아래 중앙 참조(*) : 전화·문자 등 안내 연락 안내 */
+.consent-footnote {
+  margin: 16px auto 2px; max-width: 560px; text-align: center;
+  font-size: 11.5px; line-height: 1.65; color: var(--faint); letter-spacing: -0.005em;
 }
 @media (max-width: 560px) {
   .inapp-actions .btn { width: 100%; }

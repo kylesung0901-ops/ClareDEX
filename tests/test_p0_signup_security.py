@@ -196,7 +196,7 @@ class SignupWithoutPhoneHttpTest(unittest.TestCase):
                                   {"phone": phone, "code": code})
         self.assertEqual(status, 200, raw)
         status, data, cookie = self._signup({"phone": phone, "name": "인증회원", "watchlist": ["ETH"],
-                                            "password": "p0-pass-1043"})
+                                            "password": "p0-pass-1043", "marketing_agreed": True})
         self.assertEqual(status, 201, data)
         self.assertTrue(cookie.startswith("claredex_member_session="), cookie)
         user = data.get("user") or {}
@@ -236,7 +236,7 @@ class SignupWithoutPhoneHttpTest(unittest.TestCase):
         if code:
             _request(self.base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
         status, data, cookie = self._signup({"phone": phone, "watchlist": ["BTC"],
-                                            "password": "p0-pass-2031"})
+                                            "password": "p0-pass-2031", "marketing_agreed": True})
         self.assertEqual(status, 201, data)
         self.assertTrue(cookie)
 

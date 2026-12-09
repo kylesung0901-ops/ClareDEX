@@ -31,7 +31,7 @@ class StoryLandingMarkupTest(unittest.TestCase):
         self.assertIn('class="sg-badge" id="signupEyebrow">원문 공시·포지션 진단 · 무료<', self.html)
         self.assertIn('<span class="sg-h1-lead">내 포지션 흔들리는 이유,</span>', self.html)
         self.assertIn('<span class="sg-hl">아직도 기사 나온 뒤에 찾으세요?</span>', self.html)
-        self.assertIn("광고 전화 0건 · 인증 후 10초 만에 바로 열립니다", self.html)
+        self.assertIn("원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람", self.html)
 
     def test_form_contract_from_v69(self) -> None:
         phone_at = self.html.find('id="phone"')
@@ -70,9 +70,9 @@ class StoryLandingMarkupTest(unittest.TestCase):
 
     # ---- 3단
     def test_faq_removes_objection_with_facts(self) -> None:
-        self.assertIn("이거 나중에 유료로 바뀌거나 광고 전화 오는 거 아니에요?", self.html)
-        self.assertIn("기본 속보·포지션 진단·과거 사례 열람은 무료이며, 광고 전화는 0건입니다. "
-                      "원할 때 언제든 알림을 끌 수 있습니다.", self.html)
+        self.assertIn("이거 나중에 유료로 바뀌거나 안내가 계속 오는 거 아니에요?", self.html)
+        self.assertIn("기본 속보·포지션 진단·과거 사례 열람은 무료입니다. 보내 드리는 안내는 받기로 하신 전자책·S등급 급변 요약·맞춤 소식뿐이며, "
+                      "메시지·메일의 수신 거부 링크나 마이페이지에서 언제든 끌 수 있습니다.", self.html)
 
     def test_inquiry_block_posts_to_existing_api(self) -> None:
         self.assertIn("맞춤 알림 연동 · 서비스 제휴 · 의견이 있으신가요?", self.html)
@@ -102,8 +102,8 @@ class StoryLandingMarkupTest(unittest.TestCase):
         self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
 
     def test_assets_bumped_to_v72(self) -> None:
-        self.assertIn("style.css?v=20261209v80", self.html)
-        self.assertIn("track.js?v=20261209v80", self.html)
+        self.assertIn("style.css?v=20261209v81", self.html)
+        self.assertIn("track.js?v=20261209v81", self.html)
         self.assertNotIn("20261207v71", self.html)
         self.assertNotIn("20261207v70", self.html)
 
@@ -133,7 +133,7 @@ class EbookLeadMagnetTest(unittest.TestCase):
         self.assertGreater(cover.stat().st_size, 50_000, "표지 이미지가 너무 작습니다(저해상도 의심)")
         head = cover.read_bytes()[:8]
         self.assertEqual(head, b"\x89PNG\r\n\x1a\n")
-        self.assertIn('ebook-cover.png?v=20261209v80', self.html)
+        self.assertIn('ebook-cover.png?v=20261209v81', self.html)
 
     def test_ebook_story_section(self) -> None:
         self.assertIn('id="ebook"', self.html)

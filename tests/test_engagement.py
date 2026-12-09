@@ -413,7 +413,8 @@ class EngagementApiTest(unittest.TestCase):
             self.skipTest("실제 문자 발송 모드 — 인증번호를 알 수 없어 건너뜁니다")
         _http(self.base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
         status, data = _http(self.base + "/api/signup", "POST",
-                             {"phone": phone, "name": "API회원", "password": password, "watchlist": ["BTC"]})
+                             {"phone": phone, "name": "API회원", "password": password, "watchlist": ["BTC"],
+                              "marketing_agreed": True})
         self.assertEqual(status, 201, data)
         # 쿠키(30일)는 가입 응답에 실린다 — 여기서는 값만 확인하고 로그인으로 다시 받는다
         status, data = _http(self.base + "/api/login", "POST", {"phone": phone, "password": password})
@@ -443,7 +444,8 @@ class EngagementApiTest(unittest.TestCase):
             self.skipTest("실제 문자 발송 모드 — 인증번호를 알 수 없어 건너뜁니다")
         _http(self.base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
         status, data = _http(self.base + "/api/signup", "POST",
-                             {"phone": phone, "name": "비번없는회원", "password": "", "watchlist": ["BTC"]})
+                             {"phone": phone, "name": "비번없는회원", "password": "", "watchlist": ["BTC"],
+                              "marketing_agreed": True})
         self.assertEqual(status, 201, data)
         self.assertEqual(data.get("password_set"), False, data)
         with db.session() as conn:

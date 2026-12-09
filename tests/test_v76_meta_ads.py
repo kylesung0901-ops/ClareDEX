@@ -216,7 +216,7 @@ class SignupAttributionTest(unittest.TestCase):
         self._verify_phone(PHONE)
         status, data = self._signup({
             "phone": PHONE, "password": "v76pass", "watchlist": ["BTC"],
-            "marketing_agreed": False,
+            "marketing_agreed": True,
             "utm_source": "facebook", "utm_medium": "paid_social",
             "utm_campaign": "claredex_signup_v76", "utm_content": "carousel_a",
             "referrer": "https://l.facebook.com/",
@@ -232,7 +232,7 @@ class SignupAttributionTest(unittest.TestCase):
         self.assertEqual(row["utm_content"], "carousel_a")
         self.assertEqual(row["referrer"], "https://l.facebook.com/")
         self.assertTrue(row["attribution_at"])
-        self.assertEqual(int(row["marketing_agreed"]), 0, "선택 동의 — 미동의로 저장돼야 한다")
+        self.assertEqual(int(row["marketing_agreed"]), 1, "v81 — 가입 시 받은 동의가 1로 저장돼야 한다")
 
         # 같은 회원의 두 번째 요청(설정 저장)이 캠페인을 덮지 않는다
         status, data = self._signup({"phone": PHONE, "watchlist": ["BTC", "ETH"],
@@ -272,7 +272,7 @@ class SignupAttributionTest(unittest.TestCase):
         conn.commit()
         self._verify_phone(phone)
         status, data = self._signup({"phone": phone, "password": "v76pass",
-                                     "watchlist": ["ETH"]})
+                                     "watchlist": ["ETH"], "marketing_agreed": True})
         self.assertEqual(status, 201, data)
         row = conn.execute("SELECT utm_source, attribution_at FROM users WHERE phone = ?",
                            (phone,)).fetchone()
@@ -320,16 +320,17 @@ class SignupPageMarkupTest(unittest.TestCase):
         self.assertNotIn("required></label>", self.html.split("marketing")[1][:160])
 
     def test_copy_benefits_and_compliance(self) -> None:
-        self.assertIn("전자책 개정판", self.html)
+        self.assertIn("전자책", self.html)
+        self.assertIn("개정판", self.html)
         self.assertIn("S등급 급변 3줄 요약", self.html)
-        self.assertIn("주간 정리", self.html)
-        self.assertIn("동의는 선택 사항입니다", self.html)
+        self.assertIn("주간 시장 정리", self.html)
+        self.assertIn("전자책·핵심 안내를 받기 위한 필수 동의입니다", self.html)
         # v76 이 새로 쓴 화면 문구만 준법 규칙으로 검사한다(고지·부정 문장은 통과).
         new_copy = [
-            "선택 · 미동의해도 가입·알림은 그대로 · 동의하면 전자책 개정판·S등급 급변 3줄 요약·주간 정리를 먼저 받습니다",
-            "동의하시면 받는 것 · \u300c실전 매매 바로 적용 매매법\u300d 전자책 개정판 알림 · S등급 급변 3줄 요약 · 주간 시장 정리.",
+            "전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며, 원할 때 언제든 수신 거부하실 수 있습니다",
+            "동의하시면 받는 것 · \u300c실전 매매 바로 적용 매매법\u300d 전자책과 개정판 알림 · S등급 급변 3줄 요약 · 주간 시장 정리 · 관심자산에 맞춘 핵심 안내.",
             "\u300c실전 매매 바로 적용 매매법\u300d 전자책 — 가입하면 바로",
-            "마케팅에 동의하시면 개정판이 나올 때 가장 먼저 알려 드립니다.",
+            "수신에 동의하셨습니다 · 개정판이 나오면 가장 먼저 알려 드립니다.",
             "인스타·페이스북 안에서 열려 알림만 켜지지 않습니다",
             "가입과 전자책은 그대로 받습니다. 잠금화면 알림(웹 푸시)은 이 앱 안에서는 막혀 있어서, "
             "크롬·사파리로 열면 1초에 켜집니다.",

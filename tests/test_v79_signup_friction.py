@@ -15,7 +15,7 @@
      비밀번호를 보낸 경우에만 해시 저장 · 이미 비밀번호가 있는 회원의 설정 저장은 비밀번호를 지우지 않는다.
      /api/login · /api/password-reset 계약(번호+비밀번호, 재설정 문자 1회)은 v72 그대로다.
   5) 가입 완료 시 Meta Pixel CompleteRegistration · 마케팅 동의 · UTM 저장 · stepSetup 전환이 한 번에 일어난다.
-  6) 에셋 버전은 ?v=20261209v80 (install.js 포함 — 배너 수정이 캐시에 가려지지 않게).
+  6) 에셋 버전은 ?v=20261209v81 (install.js 포함 — 배너 수정이 캐시에 가려지지 않게).
 
 실행:
     python3 -m pytest tests/test_v79_signup_friction.py -q
@@ -44,7 +44,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-7777-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v79"
-ASSET_VERSION = "20261209v80"
+ASSET_VERSION = "20261209v81"
 _LIB_CANDIDATES = (
     "/workspace/.pw-deps/usr/lib/x86_64-linux-gnu",
     str(Path.home() / ".pw-deps/usr/lib/x86_64-linux-gnu"),
@@ -181,7 +181,8 @@ class SignupWithoutPasswordApiTest(_ServerCase):
         password = "v79-optional-pass"
         self._verify_phone(phone)
         status, data, _ = _call(self.base, "/api/signup",
-                                {"phone": phone, "watchlist": ["BTC"], "password": password})
+                                {"phone": phone, "watchlist": ["BTC"], "password": password,
+                                 "marketing_agreed": True})
         self.assertEqual(status, 201, data)
         self.assertEqual(data.get("password_set"), True)
         with db.session() as conn:
@@ -206,7 +207,8 @@ class SignupWithoutPasswordApiTest(_ServerCase):
         password = "v79-keep-pass"
         self._verify_phone(phone)
         status, data, _ = _call(self.base, "/api/signup",
-                                {"phone": phone, "watchlist": ["BTC"], "password": password})
+                                {"phone": phone, "watchlist": ["BTC"], "password": password,
+                                 "marketing_agreed": True})
         self.assertEqual(status, 201, data)
         status, data, _ = _call(self.base, "/api/signup", {"phone": phone, "watchlist": ["ETH", "NVDA"]})
         self.assertEqual(status, 201, data)
@@ -217,7 +219,8 @@ class SignupWithoutPasswordApiTest(_ServerCase):
     def test_passwordless_member_is_guided_to_set_one_on_login(self) -> None:
         phone = "010-7777-1006"
         self._verify_phone(phone)
-        status, data, _ = _call(self.base, "/api/signup", {"phone": phone, "watchlist": ["BTC"]})
+        status, data, _ = _call(self.base, "/api/signup",
+                                {"phone": phone, "watchlist": ["BTC"], "marketing_agreed": True})
         self.assertEqual(status, 201, data)
         self.assertFalse(data.get("password_set"))
         status, data, _ = _call(self.base, "/api/login", {"phone": phone, "password": "anything"})
@@ -241,7 +244,7 @@ class SignupMarkupTest(unittest.TestCase):
         self.assertLess(guard, self.install.find('window.addEventListener("beforeinstallprompt"'),
                         "배너를 잡는 이벤트 등록보다 먼저 return 해야 한다")
         self.assertLess(guard, self.install.find("function ensureBanner"))
-        self.assertIn("install.js?v=20261209v80", self.html,
+        self.assertIn("install.js?v=20261209v81", self.html,
                       "install.js 수정이 캐시에 가려지지 않게 버전을 올린다")
 
     def test_no_password_step_in_signup_flow(self) -> None:
@@ -449,6 +452,7 @@ class SignupFlowBrowserTest(_ServerCase):
             page.goto(self.base + "/signup.html?utm_source=meta&utm_campaign=deficiency_v2",
                       wait_until="load")
             page.fill("#phone", phone)
+            page.check("#marketing")  # v81 — 전자책·핵심 안내 동의는 가입의 필수 조건
             page.click("#sendSmsBtn")
             page.wait_for_selector("#smsDelivery .code", timeout=15000)
             code = page.locator("#smsDelivery .code").inner_text().strip()

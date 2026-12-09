@@ -33,11 +33,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261209v80">
-<script src="assets/track.js?v=20261209v80" defer></script>
-<script src="assets/push.js?v=20261209v80" defer></script>
-<script src="assets/phone-format.js?v=20261209v80" defer></script>
-<script src="assets/install.js?v=20261209v80" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261209v81">
+<script src="assets/track.js?v=20261209v81" defer></script>
+<script src="assets/push.js?v=20261209v81" defer></script>
+<script src="assets/phone-format.js?v=20261209v81" defer></script>
+<script src="assets/install.js?v=20261209v81" defer></script>
 </head>
 <body class="sg-page">
 
@@ -82,7 +82,7 @@
             <p class="proof-live-why" id="sgLiveWhy"><b>3초 결론</b> 원문 숫자와 확인 시각으로 정리해 보여 드립니다</p>
           </div>
           <div class="proof-row proof-ebook">
-            <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261209v80" alt="실전 매매 바로 적용 매매법 표지" width="34" height="47" loading="lazy">
+            <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261209v81" alt="실전 매매 바로 적용 매매법 표지" width="34" height="47" loading="lazy">
             <div class="proof-ebook-copy">
               <b>「실전 매매 바로 적용 매매법」</b>
               <span>1장 · 공시 숫자로 급등 전조 읽기</span>
@@ -107,11 +107,11 @@
                   <input id="phone" name="phone" type="tel" inputmode="tel" placeholder="010-1234-5678" autocomplete="tel" required autofocus>
                   <button class="btn-code btn-code-main" type="button" id="sendSmsBtn" data-default-label="인증번호 받기">인증번호 받기</button>
                 </div>
-                <p class="safe-line">광고 전화 0건 · 인증 후 10초 만에 바로 열립니다</p>
+                <p class="safe-line">원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람</p>
                 <div class="err" id="phoneErr"></div>
               </div>
 
-              <p class="fast-note">인증번호는 5분간 유효합니다 · 광고 전화 0건</p>
+              <p class="fast-note">인증번호는 5분간 유효합니다 · 언제든 수신 거부할 수 있습니다</p>
 
               <!-- 인증이 끝나면 번호 칸은 접고, 마스킹된 번호 한 줄로 바꾼다(v75) -->
               <div class="phone-verified-line" id="phoneVerifiedLine" hidden>
@@ -130,11 +130,12 @@
                 <div class="otp-box" id="smsDelivery" hidden></div>
               </div>
 
-              <div class="consent consent-line">
-                <label for="marketing"><input type="checkbox" id="marketing" name="marketing"> 마케팅 활용 동의 <span class="consent-opt">선택</span></label>
+              <div class="consent consent-line" id="marketingConsentRow">
+                <label for="marketing"><input type="checkbox" id="marketing" name="marketing"> 전자책 발송 및 핵심 안내 수신 동의 <span class="consent-req">필수</span></label>
                 <button class="btn-view" type="button" id="viewConsent" aria-haspopup="dialog">[보기]</button>
               </div>
-              <p class="consent-why" id="consentWhy">선택 · 미동의해도 가입·알림은 그대로 · 동의하면 <b>전자책 개정판</b>·<b>S등급 급변 3줄 요약</b>·<b>주간 정리</b>를 먼저 받습니다</p>
+              <p id="marketingErr" role="alert"></p>
+              <p class="consent-why" id="consentWhy">전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며, 원할 때 언제든 수신 거부하실 수 있습니다</p>
 
               <button class="btn btn-gold btn-block" type="submit" id="signupBtn" hidden style="margin-top:14px">가입 완료 · 비상벨 켜기</button>
               <p class="fast-note pw-off-note">비밀번호 입력 없이 가입됩니다 · 이 기기에서는 30일 유지, 다른 기기에서는 같은 번호로 인증번호만 다시 받으면 됩니다</p>
@@ -168,11 +169,11 @@
               </div>
 
               <div class="ebook-card" id="ebookCard">
-                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261209v80" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
+                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261209v81" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
                 <div>
                   <b>🎁 「실전 매매 바로 적용 매매법」 전자책 — 가입하면 바로</b>
                   <span id="ebookState">가입하신 번호로 담당자가 순차 발송해 드립니다</span>
-                  <span class="ebook-fine">마케팅에 동의하시면 개정판이 나올 때 가장 먼저 알려 드립니다.</span>
+                  <span class="ebook-fine">수신에 동의하셨습니다 · 개정판이 나오면 가장 먼저 알려 드립니다.</span>
                 </div>
                 <button class="btn btn-dark btn-sm" type="button" id="ebookDownload">전자책 받기 요청</button>
               </div>
@@ -438,7 +439,7 @@
   <section class="sg-section sg-ebook" id="ebook">
     <div class="sg-wrap sg-ebook-inner">
       <div class="sg-ebook-art">
-        <img src="assets/ebook-cover.png?v=20261209v80" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
+        <img src="assets/ebook-cover.png?v=20261209v81" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
       </div>
       <div class="sg-ebook-copy">
         <p class="sg-eyebrow">FREE E-BOOK · 회원 전용</p>
@@ -486,8 +487,8 @@
 
       <div class="sg-faq">
         <div class="sg-faq-item">
-          <p class="sg-faq-q"><span class="sg-qmark">Q.</span>이거 나중에 유료로 바뀌거나 광고 전화 오는 거 아니에요?</p>
-          <p class="sg-faq-a"><span class="sg-amark">A.</span>기본 속보·포지션 진단·과거 사례 열람은 무료이며, 광고 전화는 0건입니다. 원할 때 언제든 알림을 끌 수 있습니다.</p>
+          <p class="sg-faq-q"><span class="sg-qmark">Q.</span>이거 나중에 유료로 바뀌거나 안내가 계속 오는 거 아니에요?</p>
+          <p class="sg-faq-a"><span class="sg-amark">A.</span>기본 속보·포지션 진단·과거 사례 열람은 무료입니다. 보내 드리는 안내는 받기로 하신 전자책·S등급 급변 요약·맞춤 소식뿐이며, 메시지·메일의 수신 거부 링크나 마이페이지에서 언제든 끌 수 있습니다.</p>
         </div>
         <div class="sg-faq-item">
           <p class="sg-faq-q"><span class="sg-qmark">Q.</span>앱을 꼭 설치해야 하나요?</p>
@@ -517,7 +518,7 @@
         <h2>뒤늦게 기사 보던 습관, 오늘 끝내세요</h2>
         <p>번호 하나면 원문 3초 결론·과거 사례·내 포지션 핵심포인트가 바로 열립니다.</p>
         <button type="button" class="btn btn-gold sg-final-btn" id="finalCta">지금 내 번호로 10초 만에 열기 ↑</button>
-        <p class="sg-final-fine">광고 전화 0건 · 앱 설치 없이 웹 푸시 · 원할 때 언제든 알림을 끌 수 있습니다</p>
+        <p class="sg-final-fine">받기로 하신 안내만 발송 · 앱 설치 없이 웹 푸시 · 언제든 수신 거부</p>
       </div>
     </div>
   </section>
@@ -573,20 +574,20 @@
     <div class="modal-head">
       <div>
         <h3 id="consentTitle">광고·마케팅 활용 및 제3자 제공 동의</h3>
-        <p>클레어덱스 · 웨일파트너스 · 시행일 2026-11-24</p>
+        <p>주식회사 웨일파트너스 · 시행일 2026-12-09</p>
       </div>
       <button class="modal-close" type="button" id="closeConsent" aria-label="닫기">✕</button>
     </div>
     <div class="modal-body">
-      <p>클레어덱스(이하 "회사")는 아래와 같이 광고성 정보 전송 및 마케팅 활용을 위해 개인정보를 수집·이용하고, 일부 업무를 위해 제3자에게 제공합니다. 본 동의는 <b>선택 사항</b>이며, 동의하지 않으셔도 회원가입과 속보·브리핑 수신에는 제한이 없습니다.</p>
+      <p>클레어덱스(이하 "회사")는 아래와 같이 전자책 발송과 핵심 안내(광고성 정보 포함) 전송을 위해 개인정보를 수집·이용하고, 일부 업무를 위해 제3자에게 제공합니다. 본 동의는 전자책 무료 발송과 맞춤 안내를 받기 위한 <b>필수 동의</b>이며, 동의하신 뒤에도 언제든지 철회하실 수 있습니다. 철회하시면 광고성 정보 전송만 멈추고, 공식 속보·브리핑 열람은 그대로 이용하실 수 있습니다.</p>
 
-      <p class="consent-benefit"><b>동의하시면 받는 것</b> · 「실전 매매 바로 적용 매매법」 <b>전자책 개정판</b> 알림 · <b>S등급 급변 3줄 요약</b> · <b>주간 시장 정리</b>. 가입·속보 수신은 동의와 무관하게 그대로입니다.</p>
+      <p class="consent-benefit"><b>동의하시면 받는 것</b> · 「실전 매매 바로 적용 매매법」 <b>전자책</b>과 <b>개정판</b> 알림 · <b>S등급 급변 3줄 요약</b> · <b>주간 시장 정리</b> · 관심자산에 맞춘 핵심 안내.</p>
 
       <h4>1. 수집·이용 항목</h4>
       <ul>
         <li>필수(가입 시): 휴대폰 번호</li>
         <li>선택(가입 시): 이메일 주소, 관심자산 선택 정보</li>
-        <li>선택(마케팅 활용 시): 서비스 이용 기록, 접속 일시·IP·기기 정보, 광고성 정보 수신 동의/철회 이력</li>
+        <li>동의 시(전자책·안내 발송): 서비스 이용 기록, 접속 일시·IP·기기 정보, 광고성 정보 수신 동의/철회 이력</li>
       </ul>
 
       <h4>2. 이용 목적</h4>
@@ -632,25 +633,27 @@
         <li>회원 탈퇴 시 개인정보처리방침에 따른 보존 기간 경과 후 파기</li>
       </ul>
 
-      <h4>5. 동의 거부 권리 및 불이익</h4>
+      <h4>5. 동의 거부 시 제한 및 철회</h4>
       <ul>
-        <li>귀하는 본 동의를 거부할 권리가 있으며, 거부하더라도 회원가입과 공식 속보·브리핑 수신에는 아무런 제한이 없습니다.</li>
-        <li>다만 동의하지 않으시면 신규 서비스 소개, 이벤트·혜택, 맞춤형 광고성 정보는 받아보실 수 없습니다.</li>
-        <li>동의 후에도 언제든지 마이페이지 또는 문의처를 통해 철회할 수 있습니다.</li>
+        <li>본 동의는 전자책 발송과 핵심 안내를 위해 필요합니다. 동의하지 않으시면 클레어덱스 회원 가입과 전자책 신청을 진행하실 수 없습니다.</li>
+        <li>동의 후에도 언제든지 마이페이지 또는 메시지·메일의 수신 거부 안내, 문의처를 통해 철회할 수 있습니다.</li>
+        <li>철회하시면 광고성 정보 전송만 즉시 중단되며, 공식 속보·브리핑 열람과 이미 받으신 전자책은 그대로 유지됩니다.</li>
       </ul>
 
       <h4>6. 광고성 정보 전송 방법 및 수신 거부</h4>
       <ul>
-        <li>전송 매체: 이메일, 앱 푸시 알림, SMS. 광고성 정보임을 제목·본문 앞부분에 명시합니다.</li>
+        <li>전송 매체: 이메일, 앱 푸시 알림, SMS, 전화 안내(동의한 경우). 광고성 정보임을 제목·본문 앞부분에 명시합니다.</li>
         <li>전송 시간: 오전 9시 이전 또는 오후 9시 이후에는 사전 동의 없이 광고성 알림을 보내지 않습니다. (단, S등급 급변 비상벨 알림은 신청한 정보성 알림으로 시각과 무관하게 발송됩니다.)</li>
         <li>수신 거부: 각 메시지의 수신거부 안내 또는 문의처(claredex.com@gmail.com)로 요청 시 즉시 처리합니다.</li>
       </ul>
 
       <h4>7. 문의처</h4>
-      <p>개인정보 보호 관련 문의: 웨일파트너스 · 클레어덱스 / claredex.com@gmail.com · <a href="/privacy.html">개인정보처리방침 전문 보기</a></p>
+      <p>개인정보 보호 관련 문의: 주식회사 웨일파트너스 · 클레어덱스 / claredex.com@gmail.com · <a href="/privacy.html">개인정보처리방침 전문 보기</a></p>
+
+      <p class="consent-footnote">* 본 마케팅 활용 동의 시 광고성 정보 안내 및 해당 플랫폼의 서비스·혜택 관련 안내 연락(전화·문자·알림 등)이 진행될 수 있으며, 원하실 경우 언제든 수신 거부 및 동의 철회를 요청하실 수 있습니다.</p>
     </div>
     <div class="modal-foot">
-      <span class="meta">동의는 선택 사항입니다.</span>
+      <span class="meta">전자책·핵심 안내를 받기 위한 필수 동의입니다. 언제든 철회할 수 있습니다.</span>
       <button class="btn btn-dark btn-sm" type="button" id="agreeConsent">동의하고 닫기</button>
     </div>
   </div>
@@ -1330,6 +1333,7 @@
   $("#sendSmsBtn").addEventListener("click", async () => {
     const phone = $("#phone").value.trim();
     setMsg("#phoneErr", "");
+    if (!marketingOk()) { requireMarketingConsent(); return; }
     if (!/^01[016789]-?\d{3,4}-?\d{4}$/.test(phone.replace(/[\s-]/g, ""))) {
       setMsg("#phoneErr", "휴대폰 번호를 정확히 입력해 주세요. 예) 010-1234-5678");
       $("#phone").focus(); return;
@@ -1623,8 +1627,32 @@
   $("#agreeConsent").addEventListener("click", () => {
     $("#marketing").checked = true;
     closeConsent();
-    toast("마케팅 활용 동의를 선택했습니다.");
+    clearConsentNeeded();
+    toast("전자책·핵심 안내 수신에 동의해 주셨습니다.");
   });
+
+  /* ------------------------------------------------------ 전자책·핵심 안내 동의 — v81 필수
+     가입은 번호 + 인증번호 6자리로 끝나지만, 전자책 무료 발송과 핵심 안내 수신 동의는
+     가입의 조건이다. 체크 전에는 인증번호 발송·가입 요청을 진행하지 않고 안내만 보여 준다. */
+  function marketingOk() {
+    const box = $("#marketing");
+    return !!(box && box.checked);
+  }
+  function clearConsentNeeded() {
+    setMsg("#marketingErr", "");
+    const row = $("#marketingConsentRow");
+    if (row) row.classList.remove("is-missing");
+  }
+  function requireMarketingConsent() {
+    const row = $("#marketingConsentRow");
+    setMsg("#marketingErr", "전자책 발송 및 핵심 안내 수신 동의(필수)에 체크해 주세요. 전자책·S등급 급변 요약·맞춤 안내를 보내 드리는 데만 쓰고, 언제든 수신 거부하실 수 있습니다.");
+    if (row) row.classList.add("is-missing");
+    const box = $("#marketing");
+    if (box) { try { box.focus({ preventScroll: true }); } catch (e) { box.focus(); } }
+    return false;
+  }
+  const marketingBox = $("#marketing");
+  if (marketingBox) marketingBox.addEventListener("change", () => { if (marketingOk()) clearConsentNeeded(); });
 
   /* ?mode=reset — 기존 계정의 비밀번호 재설정은 메인의 로그인 창에서 인증번호 확인 1회로 진행한다 */
   if (new URLSearchParams(location.search).get("mode") === "reset") {
@@ -1640,6 +1668,8 @@
      실패했을 때만 #signupBtn 을 화면에 드러내 다시 시도할 수 있게 한다. */
   async function doSignup() {
     if (flow.signingUp || flow.signedUp) return;
+    /* v81 — 전자책·핵심 안내 수신 동의는 가입의 필수 조건이라 서버까지 보내기 전에 먼저 확인한다. */
+    if (!marketingOk()) { requireMarketingConsent(); return; }
     const phone = $("#phone").value.trim();
     const email = emailValue();
     const name = nameValue();
@@ -1713,7 +1743,10 @@
         return;
       }
       const d = err.data || {};
-      if (d.code === "phone_required") {
+      if (d.code === "marketing_consent_required") {
+        requireMarketingConsent();
+        setMsg("#phoneErr", err.message);
+      } else if (d.code === "phone_required") {
         setMsg("#phoneErr", err.message);
         $("#phone").focus();
       } else if (d.code === "email_in_use") {

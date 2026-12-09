@@ -364,7 +364,14 @@ class PushCopyTest(unittest.TestCase):
         self.push_js = (config.PUBLIC_DIR / "assets" / "push.js").read_text(encoding="utf-8")
 
     def test_no_sms_wording_left_on_user_screens(self) -> None:
-        for name, html in (("index.html", self.index), ("signup.html", self.signup)):
+        # v81 — 동의 모달의 법정 안내(전화·문자·알림 등)만 예외다. 가입 화면 퍼널 문구에는 남기지 않는다.
+        signup_body = self.signup
+        modal_at = signup_body.find('id="consentModal"')
+        if modal_at != -1:
+            modal_end = signup_body.find("</div>\n</div>", modal_at)
+            if modal_end != -1:
+                signup_body = signup_body[:modal_at] + signup_body[modal_end:]
+        for name, html in (("index.html", self.index), ("signup.html", signup_body)):
             with self.subTest(page=name):
                 self.assertEqual(html.count("문자"), 0, f"{name} 에 '문자' 문구가 남아 있습니다")
 
@@ -373,9 +380,9 @@ class PushCopyTest(unittest.TestCase):
         self.assertIn("잠금화면 푸시", self.index)
         self.assertIn("푸시로", self.index)
         # v69: 가입 첫 화면은 '휴대폰 번호 + 인증번호 받기'만 — 안심 한 줄을 번호 입력란 바로 아래에 둔다
-        # v71: 안심 한 줄 문구를 '광고 전화 0건'으로 명확히 바꿨다(첫 화면 계약·위치는 그대로).
+        # v81: 마케팅(전자책·핵심 안내) 수신 동의를 받으므로 '광고 전화 0건' 대신 수신 거부 약속으로 바꿨다.
         self.assertIn('<label for="phone">휴대폰 번호</label>', self.signup)
-        self.assertIn("광고 전화 0건 · 인증 후 10초 만에 바로 열립니다", self.signup)
+        self.assertIn("원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람", self.signup)
         self.assertIn("인증번호 받기", self.signup)
         for html in (self.index, self.signup):
             self.assertIn("🔔 이 기기 푸시 알림 켜기", html)
