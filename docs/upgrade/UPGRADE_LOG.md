@@ -3,6 +3,35 @@
 매 회차: ① 지난 회차 확인 → ② 현재 상태 숫자 측정(`METRICS.md`) → ③ 점수로 1~3개 선정(`BACKLOG.md`)
 → ④ 구현 → ⑤ 숫자로 검증 → ⑥ 기록·PR. 이 문서는 그 기록의 본문이다.
 
+## 릴스 BGM 5종 로테이션 · 밈 다양화 — 2026-12-09 KST — PR [#103](https://github.com/kylesung0901-ops/ClareDEX/pull/103) (머지 `182194d`)
+
+### 0. 배경 — 사용자 지시
+"밈 영상도 계속 다른 것으로 써주고, **음악이 항상 똑같아. 다른 음악도 진행해서 만들어 줘**".
+렌더러는 매번 `_synthesize_beat()` 의 같은 6음계 신스 비트를 쓰고 있었고, GIPHY 는 쿼리당 4개만 받아 최근 24개만 기억해 같은 밈이 금방 다시 나왔다.
+
+### 1. 변경 내용
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| BGM 소스 | `assets/bgm/*.mp3`(신규 5종, 7.2MB) · `sns_studio.py` | 합성 비트 1종 → **트랙 5종**(트랩·다크 펑크·로파이·신스웨이브·테크 하우스, 각 ~1분). `Dockerfile` 은 `COPY assets ./assets` 라 이미지에 포함, `.gitignore` 미해당 |
+| 트랙 선택 | `choose_bgm_track()` | 프리셋(mood)·분위기 태그 매칭 + `recent_bgm_tracks` 회피. 5종 한 바퀴 뒤엔 가장 오래된 트랙부터 → 연속 중복 0 |
+| 트랙 가공 | `extract_bgm_track()` | 임의 시작 지점부터 `duration` 만큼 컷 + 페이드인/아웃 + `loudnorm(-15 LUFS)` → `beat.wav` (나레이션 있으면 기존 믹스) |
+| 폴백 | `build_reel_audio()` | `assets/bgm` 없음/ffmpeg 실패 시에만 `_synthesize_beat()` — 기존 렌더·테스트 동작 보존 |
+| 상태 기록 | `sns_autopilot.py` | `recent_bgm_tracks`(KEEP 10) 신설, `_remember_reel` 이 실제 트랙 기록, `_reel_step` 이 회차 시각을 `seed` 로 전달 |
+| 밈 이력 | `sns_autopilot.py` | `REEL_MEME_KEEP` 24 → **60**(릴스 20편분) |
+| 검색 후보 | `giphy_clips.py` | `search_ids` 8 → 16(최대 24) · `fetch_for_query` 후보 `limit×3`(최소 18) 중 `exclude` 걸러낸 것만 내려받음 · `ensure_for_queries` limit 4 → 6 |
+| 쿼리 다양화 | `giphy_clips.py` | `QUERY_VARIANTS`(날짜·템플릿·시드별 변형, 시드 없으면 기존 응답) · `SIGNAL_QUERIES`(비트코인·이더리움·급등·급락·공포·etf·금리·청산 → 가운데 컷) · `MOOD_QUERIES` 한국어·코인·매크로 키 추가 |
+| 선택 | `pick_clip()` | 후보 목록 전체를 해시에 넣어 캐시가 쌓이면 선택도 달라짐(같은 seed 면 동일) |
+
+### 2. 검증
+- 신규 `tests/test_pr_bgm_meme_variety.py` **24 passed** — 파일 실재·gitignore·프리셋 선택·연속 중복 0(12회 × 3프리셋)·ffmpeg 페이드/정규화(mean −15.2dB, max −1.5dB)·폴백·후보 16~24·exclude·pick 다양성·시그널 매핑·회차별 쿼리 변화·상태 이력·`_reel_step` 전달.
+- 전체 `pytest` **1099 passed / 43 skipped**. 실패 9건은 변경 전과 동일한 샌드박스 환경 문제(playwright 미설치 7 · 로컬 HTTP 서버 404 2).
+- 실제 9초 렌더: `bgm_track=bgm_trap_hype`, 시작 33.108s, `audio_ok=true`(max −1.0dB / mean −15.4dB), 렌더 5.2초. 다음 렌더는 다른 트랙.
+
+### 3. 배포
+`cd /root/claredex-v2 && git pull --ff-only origin live-prod-snapshot && docker compose build && docker compose up -d` (이미지에 mp3 포함 → 재빌드 필요).
+
+---
+
 ## 전자책·핵심 안내 수신 동의 필수화 v81 — 「광고 전화 0건」 삭제 · 모달 정합 — 2026-12-09 KST — PR [#102](https://github.com/kylesung0901-ops/ClareDEX/pull/102) (머지 `1f40602`)
 
 ### 0. 배경 — 운영자 결정
