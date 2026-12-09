@@ -3665,7 +3665,7 @@ def sns_autopilot_checks() -> None:
 
 
 def global_telegram_checks() -> None:
-    print("\n── 5-4. 글로벌(영어) 텔레그램 미러 — 같은 이미지 · 영어 글 · 토픽 4 ─────")
+    print("\n── 5-4. 글로벌(영어) 텔레그램 미러 — 영어 글만 · 한글 이미지·김치프리미엄 차단 · 토픽 4 ─────")
     import sns_autopilot as sa
     import telegram_global as tg
 
@@ -3697,18 +3697,47 @@ def global_telegram_checks() -> None:
         tg.post_json = _fake_post
         tg.translate_to_english = lambda text, **kwargs: {"ok": True, "text": english,
                                                          "provider": "verify"}
-        result = tg.mirror(korean, photo_url=photo)
+        result = tg.mirror(korean, photo_url=photo, photo_lang="en")
         check(result.get("ok") and sent.get("payload", {}).get("photo") == photo
               and sent["payload"].get("caption") == english
               and sent["payload"].get("chat_id") == "@claredex_global"
               and sent["payload"].get("message_thread_id") == 4
               and sent["url"].endswith("/sendPhoto"),
-              "같은 이미지 + 영어 캡션 + message_thread_id=4 로 글로벌 발송",
+              "영문 이미지(photo_lang=en) + 영어 캡션 + message_thread_id=4 로 글로벌 발송",
               str(sent.get("url", "")).replace("verify-token", "***"))
+
+        # 2026-12-10 사용자 지시 — 해외권 채널에는 한글 이미지를 올리지 않는다(사진을 떼고 영어 글만).
+        sent.clear()
+        korean_image = tg.mirror(korean, photo_url=photo)          # photo_lang 없음 = 한글 차트
+        check(korean_image.get("ok") and korean_image.get("photo_dropped") == "korean_image_filtered"
+              and sent.get("url", "").endswith("/sendMessage")
+              and "photo" not in (sent.get("payload") or {})
+              and (sent.get("payload") or {}).get("text") == english,
+              "한글 이미지는 글로벌에 올리지 않는다 — 사진 없이 영어 글만(photo_dropped)",
+              str(sent.get("url", "")).replace("verify-token", "***"))
+
+        # 김치프리미엄 — 해외 독자는 모르는 한국 전용 지표라 그 글은 글로벌에 통째로 안 보낸다.
+        sent.clear()
+        kimp = "🔴 김치프리미엄 +1.93%\n업비트 김프 3일 만에 최고"
+        filtered = tg.mirror(kimp, photo_url=photo, photo_lang="en")
+        check(not filtered.get("ok") and filtered.get("reason") == "korea_only_topic_filtered"
+              and not sent,
+              "김치프리미엄(한국 전용 지표) 글은 글로벌에 올리지 않는다", str(filtered.get("reason")))
+
+        sent.clear()
+        tg.translate_to_english = lambda text, **kwargs: {"ok": True,
+                                                         "text": "Kimchi premium +1.93%",
+                                                         "provider": "verify"}
+        leaked = tg.mirror(korean, photo_url=photo, photo_lang="en")
+        check(leaked.get("reason") == "korea_only_topic_filtered"
+              and leaked.get("stage") == "translation" and not sent,
+              "번역문에 김치프리미엄이 살아나도 글로벌에 올리지 않는다", str(leaked.get("reason")))
+        tg.translate_to_english = lambda text, **kwargs: {"ok": True, "text": english,
+                                                         "provider": "verify"}
 
         sent.clear()
         tg.translate_to_english = lambda text, **kwargs: {"ok": False, "error": "korean_remaining"}
-        blocked = tg.mirror(korean, photo_url=photo)
+        blocked = tg.mirror(korean, photo_url=photo, photo_lang="en")
         check(blocked["reason"] == "translate_failed" and not sent,
               "번역 실패 → 글로벌 생략 (한국어를 해외 채널에 올리지 않는다)"
               , str(blocked.get("reason")))
@@ -3720,6 +3749,21 @@ def global_telegram_checks() -> None:
 
         def _opener(method, url, params=None, **kwargs):
             return {"ok": True, "result": {"message_id": 5}}
+
+        # 발행 경로 전체 — 한국어 채널은 사진+한국어 그대로, 글로벌은 한글 사진 없이 영어 글만.
+        tg.mirror = saved_mirror
+        sent.clear()
+        tg.translate_to_english = lambda text, **kwargs: {"ok": True, "text": english,
+                                                         "provider": "verify"}
+        lane = sa.publish_telegram(korean, token="t", chat_id="@c", opener=_opener,
+                                   photo_url=photo, photo_lang="ko")
+        check(lane.get("ok") and lane.get("status") == "published"
+              and sent.get("url", "").endswith("/sendMessage")
+              and "photo" not in (sent.get("payload") or {})
+              and (lane.get("global") or {}).get("photo_dropped") == "korean_image_filtered",
+              "속보 발행: 한국어 채널은 사진+글 그대로 · 글로벌은 한글 사진 없이 영어 글만",
+              str((lane.get("global") or {}).get("photo_dropped")))
+        tg.mirror = _boom
 
         posted = sa.publish_telegram(korean, token="t", chat_id="@c", opener=_opener,
                                     photo_url=photo)

@@ -1,4 +1,4 @@
-"""글로벌(영어) 텔레그램 미러 테스트 — 같은 이미지 · 영어 번역 · message_thread_id.
+"""글로벌(영어) 텔레그램 미러 테스트 — 영어 글만·한글 이미지 차단·한국 전용 지표 차단.
 
     python3 -m pytest -q tests/test_telegram_global_mirror.py
 """
@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import sns_autopilot as sa  # noqa: E402
+import config  # noqa: E402
 import telegram_global as tg  # noqa: E402
 
 KOREAN = "🔴 비트코인 -8.53% 급락\n지금 69,045,000원 · 17:52 기준\n최근 24시간 최저를 새로 썼습니다"
@@ -27,6 +28,9 @@ ENV_KEYS = ("TELEGRAM_GLOBAL_BOT_TOKEN", "TELEGRAM_GLOBAL_CHAT_ID",
             "OPENAI_API_KEY")
 
 PHOTO_URL = "https://www.claredex.com/media/breaking/x.png"
+# 한국 전용 지표가 든 글 — 해외 독자는 모르는 값이라 글로벌에는 통째로 안 보낸다.
+KIMP_KOREAN = "🔴 김치프리미엄 +1.93%\n업비트 김프가 3일 만에 최고\n국내가가 해외보다 비쌉니다"
+KIMP_ENGLISH = "🔴 Kimchi premium +1.93%\nUpbit premium hits a 3-day high"
 
 
 class EnvCase(unittest.TestCase):
@@ -123,6 +127,23 @@ class TranslateTest(EnvCase):
         self.assertIn("quota", result["errors"][0])
 
 
+class FilterRulesTest(EnvCase):
+    """필터 기준 자체 — 이미지 언어는 모르면 차단, 한국 전용 지표는 표기별로 잡는다."""
+
+    def test_only_an_explicit_english_image_counts_as_english(self) -> None:
+        for lang in ("en", "EN", " en-us ", "en_us", "english"):
+            self.assertTrue(tg.english_photo_lang(lang), lang)
+        for lang in (None, "", "ko", "kr", "korean", "zh", "ja", "mixed"):
+            self.assertFalse(tg.english_photo_lang(lang), lang)
+
+    def test_korea_only_metric_notations(self) -> None:
+        for text in ("김치프리미엄 +1.93%", "김치 프리미엄 2.1%", "김프 1.9%",
+                     "Kimchi premium +1.93%", "kimchi_premium", "KIMP 1.9%"):
+            self.assertTrue(tg.korea_only_topic(text), text)
+        for text in ("비트코인 -8.53% 급락", "Bitcoin plunges -8.53%", "업비트 원화 거래량", ""):
+            self.assertFalse(tg.korea_only_topic(text), text)
+
+
 class MirrorTest(EnvCase):
     def setUp(self) -> None:
         super().setUp()
@@ -135,7 +156,7 @@ class MirrorTest(EnvCase):
         self.assertEqual(result["reason"], "not_configured")
         post.assert_not_called()
 
-    def test_same_photo_and_english_caption_with_topic_id(self) -> None:
+    def test_english_image_and_english_caption_with_topic_id(self) -> None:
         os.environ["TELEGRAM_GLOBAL_THREAD_ID"] = "4"
         captured: dict = {}
 
@@ -143,24 +164,71 @@ class MirrorTest(EnvCase):
             captured.update({"url": url, "payload": payload})
             return {"ok": True, "result": {"message_id": 77, "chat": {"username": "claredex_global"}}}
 
-        result = tg.mirror(KOREAN, photo_url=PHOTO_URL, translate_fn=lambda text: ENGLISH,
-                           post_fn=post_fn)
+        result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_lang="en",
+                           translate_fn=lambda text: ENGLISH, post_fn=post_fn)
         self.assertTrue(result["ok"], result)
         self.assertIn("/bot42:g-token/sendPhoto", captured["url"])
-        self.assertEqual(captured["payload"]["photo"], PHOTO_URL)   # 이미지는 그대로
-        self.assertEqual(captured["payload"]["caption"], ENGLISH)   # 글만 영어
+        self.assertEqual(captured["payload"]["photo"], PHOTO_URL)   # 영문 이미지일 때만 사진
+        self.assertEqual(captured["payload"]["caption"], ENGLISH)   # 글은 영어
         self.assertEqual(captured["payload"]["message_thread_id"], 4)
         self.assertEqual(result["message_id"], 77)
+        self.assertNotIn("photo_dropped", result)
+
+    def test_korean_image_is_never_uploaded(self) -> None:
+        """한국어 차트(photo_lang 없음·"ko")는 글로벌에 사진으로 가지 않는다 — 글만 영어로."""
+        for lang in (None, "ko", "zh"):
+            captured: dict = {}
+            result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_lang=lang,
+                               translate_fn=lambda text: ENGLISH,
+                               post_fn=lambda url, payload, timeout=0:
+                               captured.update({"url": url, "payload": payload}) or {"ok": True})
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["photo_dropped"], "korean_image_filtered")
+            self.assertIn("/sendMessage", captured["url"])
+            self.assertNotIn("photo", captured["payload"])
+            self.assertEqual(captured["payload"]["text"], ENGLISH)
+
+    def test_korean_image_file_is_never_uploaded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "breaking.png"
+            path.write_bytes(b"\x89PNG-korean-chart")
+            with mock.patch.object(tg, "post_multipart") as upload:
+                result = tg.mirror(KOREAN, photo_path=str(path), photo_lang="ko",
+                                   translate_fn=lambda text: ENGLISH,
+                                   post_fn=lambda url, payload, timeout=0:
+                                   {"ok": True, "result": {"message_id": 5}})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["photo_dropped"], "korean_image_filtered")
+        upload.assert_not_called()
+
+    def test_korea_only_topic_is_skipped_before_translating(self) -> None:
+        with mock.patch.object(tg, "post_json") as post:
+            with mock.patch.object(tg, "translate_to_english") as translate:
+                result = tg.mirror(KIMP_KOREAN, photo_url=PHOTO_URL, translate_fn=lambda t: KIMP_ENGLISH)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "korea_only_topic_filtered")
+        self.assertEqual(result["stage"], "source")
+        post.assert_not_called()
+        translate.assert_not_called()
+
+    def test_korea_only_topic_in_the_translation_is_skipped(self) -> None:
+        with mock.patch.object(tg, "post_json") as post:
+            result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_lang="en",
+                               translate_fn=lambda text: KIMP_ENGLISH)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "korea_only_topic_filtered")
+        self.assertEqual(result["stage"], "translation")
+        post.assert_not_called()
 
     def test_no_thread_id_means_no_message_thread_id_key(self) -> None:
         captured: dict = {}
-        tg.mirror(KOREAN, photo_url=PHOTO_URL, translate_fn=lambda text: ENGLISH,
+        tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_lang="en", translate_fn=lambda text: ENGLISH,
                   post_fn=lambda url, payload, timeout=0: captured.update(payload) or {"ok": True})
         self.assertNotIn("message_thread_id", captured)
 
-    def test_photo_file_upload_keeps_the_same_image(self) -> None:
+    def test_photo_file_upload_keeps_the_english_image(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "breaking.png"
+            path = Path(tmp) / "breaking-en.png"
             path.write_bytes(b"\x89PNG-fake-bytes")
             captured: dict = {}
 
@@ -168,7 +236,7 @@ class MirrorTest(EnvCase):
                 captured.update({"url": url, "payload": payload, "files": files})
                 return {"ok": True, "result": {"message_id": 78}}
 
-            result = tg.mirror(KOREAN, photo_path=str(path),
+            result = tg.mirror(KOREAN, photo_path=str(path), photo_lang="en",
                                translate_fn=lambda text: ENGLISH, post_file_fn=post_file)
         self.assertTrue(result["ok"], result)
         self.assertIn("/sendPhoto", captured["url"])
@@ -188,7 +256,7 @@ class MirrorTest(EnvCase):
             def post_file(url, payload, files, timeout=0):
                 return {"ok": True, "result": {"message_id": 79}}
 
-            result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_path=str(path),
+            result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_path=str(path), photo_lang="en",
                                translate_fn=lambda text: ENGLISH,
                                post_fn=post_fn, post_file_fn=post_file)
         self.assertTrue(result["ok"], result)
@@ -198,7 +266,8 @@ class MirrorTest(EnvCase):
         long_english = " ".join(["Bitcoin plunged in the last 24 hours"] * 60)
         self.assertGreater(len(long_english), tg.CAPTION_LIMIT)
         captured: dict = {}
-        result = tg.mirror(KOREAN, photo_url=PHOTO_URL, translate_fn=lambda text: long_english,
+        result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_lang="en",
+                           translate_fn=lambda text: long_english,
                            post_fn=lambda url, payload, timeout=0: captured.update(payload) or {"ok": True})
         self.assertTrue(result["truncated"])
         self.assertLessEqual(len(captured["caption"]), tg.CAPTION_LIMIT)
@@ -215,7 +284,7 @@ class MirrorTest(EnvCase):
 
     def test_translation_failure_sends_nothing(self) -> None:
         with mock.patch.object(tg, "post_json") as post:
-            result = tg.mirror(KOREAN, photo_url=PHOTO_URL,
+            result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_lang="en",
                                translate_fn=lambda text: "한국어 그대로")
         self.assertEqual(result["reason"], "translate_failed")
         post.assert_not_called()
@@ -223,7 +292,8 @@ class MirrorTest(EnvCase):
     def test_dry_run_does_not_send(self) -> None:
         os.environ["TELEGRAM_GLOBAL_DRY_RUN"] = "1"
         with mock.patch.object(tg, "post_json") as post:
-            result = tg.mirror(KOREAN, photo_url=PHOTO_URL, translate_fn=lambda text: ENGLISH)
+            result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_lang="en",
+                               translate_fn=lambda text: ENGLISH)
         self.assertEqual(result["reason"], "dry_run")
         post.assert_not_called()
 
@@ -237,7 +307,8 @@ class KoreanLaneUnaffectedTest(EnvCase):
             return {"ok": True, "result": {"message_id": 5, "chat": {"username": "Clare_PerpDEX"}}}
         return opener
 
-    def test_korean_post_is_published_and_mirrored_with_the_same_image(self) -> None:
+    def test_korean_post_is_published_and_mirrored_in_english_only(self) -> None:
+        """한국어 채널은 사진+한국어 그대로, 글로벌은 한글 사진 없이 영어 글만."""
         os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "42:g-token"
         sent: dict = {}
 
@@ -250,13 +321,30 @@ class KoreanLaneUnaffectedTest(EnvCase):
                                return_value={"ok": True, "text": ENGLISH, "provider": "test"}):
             with mock.patch.object(tg, "post_json", post_fn):
                 result = sa.publish_telegram(KOREAN, token="t", chat_id="@Clare_PerpDEX",
-                                             opener=self.opener(korean), photo_url=PHOTO_URL)
+                                             opener=self.opener(korean), photo_url=PHOTO_URL,
+                                             photo_lang="ko")
         self.assertTrue(result["ok"])
         self.assertEqual(result["status"], "published")
-        self.assertEqual(korean["params"]["caption"], KOREAN)          # 한국어는 그대로
-        self.assertEqual(sent["payload"]["caption"], ENGLISH)          # 글로벌만 영어
-        self.assertEqual(sent["payload"]["photo"], PHOTO_URL)          # 같은 이미지
+        self.assertEqual(korean["params"]["caption"], KOREAN)          # 한국어는 사진+한국어 그대로
+        self.assertIn("/sendMessage", sent["url"])                     # 글로벌은 글만
+        self.assertNotIn("photo", sent["payload"])                     # 한글 이미지는 안 올라간다
+        self.assertEqual(sent["payload"]["text"], ENGLISH)             # 글로벌은 영어만
+        self.assertEqual(result["global"]["photo_dropped"], "korean_image_filtered")
         self.assertTrue(result["global"]["ok"])
+
+    def test_kimp_post_goes_to_korean_channel_only(self) -> None:
+        """김치프리미엄 글 — 한국어 채널은 그대로, 글로벌에는 아무것도 안 간다."""
+        os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "42:g-token"
+        korean: dict = {}
+        with mock.patch.object(tg, "post_json") as global_post:
+            result = sa.publish_telegram(KIMP_KOREAN, token="t", chat_id="@Clare_PerpDEX",
+                                         opener=self.opener(korean), photo_url=PHOTO_URL,
+                                         photo_lang="ko")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "published")
+        self.assertEqual(korean["params"]["caption"], KIMP_KOREAN)
+        global_post.assert_not_called()
+        self.assertEqual(result["global"]["reason"], "korea_only_topic_filtered")
 
     def test_mirror_failure_keeps_the_korean_result(self) -> None:
         os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "42:g-token"
@@ -299,6 +387,50 @@ class StatusTest(EnvCase):
         self.assertEqual(info["global_mirror"]["thread_id"], 4)
         self.assertEqual(info["global_mirror"]["translator"], "gemini")
         self.assertNotIn("g-token", json.dumps(info, ensure_ascii=False))
+
+
+class RunPassesPhotoLangTest(EnvCase):
+    """발행 경로(run)가 차트 언어를 실제로 넘기는지 — 한국어 차트면 글로벌에 사진을 안 보낸다."""
+
+    def test_run_passes_the_korean_chart_language_to_the_telegram_publisher(self) -> None:
+        import sns_breaking
+
+        now = config.now_kst()
+        market = {"values": {"btc_krw": 69_045_000, "kimp_pct": 3.22, "fng": 6},
+                  "items": [{"key": "btc_krw", "value": 69_045_000, "delta": -8.53},
+                            {"key": "kimchi_premium", "value": 3.22},
+                            {"key": "fear_greed", "value": 6}]}
+        signal = sns_breaking.detect(market, [], now)
+        self.assertIsNotNone(signal)
+        captured: dict = {}
+
+        def telegram(text, **kwargs):
+            captured.update(kwargs)
+            return {"ok": True, "status": "published", "message_id": 1}
+
+        with tempfile.TemporaryDirectory(prefix="claredex-global-") as tmp:
+            media = Path(tmp) / "media"
+            media.mkdir()
+            saved_media = os.environ.get("SNS_BREAKING_MEDIA_DIR")
+            os.environ["SNS_BREAKING_MEDIA_DIR"] = str(media)
+            ready = sa.readiness
+            sa.readiness = lambda: {"threads": {"ready": False, "missing": ["THREADS_ACCESS_TOKEN"]},
+                                    "telegram": {"ready": True, "missing": []},
+                                    "instagram": {"ready": False, "missing": ["IG_USER_ID"]}}
+            try:
+                with mock.patch.object(sns_breaking, "public_media_url", lambda path: PHOTO_URL):
+                    sa.run(breaking=True, market=market, posts=[], now=now,
+                           state_path=Path(tmp) / "state.json", signal=signal, use_lock=False,
+                           publish_map={"telegram": telegram}, visual_fetch=False,
+                           render_video=lambda *a, **k: {"ok": False, "status": "skipped"})
+            finally:
+                sa.readiness = ready
+                if saved_media is None:
+                    os.environ.pop("SNS_BREAKING_MEDIA_DIR", None)
+                else:
+                    os.environ["SNS_BREAKING_MEDIA_DIR"] = saved_media
+        self.assertTrue(captured.get("photo_url"), captured)
+        self.assertEqual(captured.get("photo_lang"), "ko")     # 한국어 차트 = 글로벌에 사진 금지
 
 
 if __name__ == "__main__":

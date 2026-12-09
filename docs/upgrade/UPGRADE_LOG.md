@@ -1607,3 +1607,50 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#110](https://github.com/kylesung0901-ops/ClareDEX/pull/110) → `live-prod-snapshot` 머지 커밋 **`6136591`** (2026-12-09 23:56 KST). 커밋 `1b3f031`. Vercel `clare-dex-8upp`·`claredex` 프리뷰 모두 SUCCESS.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: `/signup.html` 의 `인증번호 받기` 버튼 아래가 `✓ 공식 원문 3초 요약 · 내 종목 급변 알림 무료` 한 줄, 그 아래 `인증번호는 5분간 유효합니다 · 인증 즉시 바로 열람`. `[보기]` 모달의 수신 거부 안내는 그대로.
+
+---
+
+## 글로벌(영어) 텔레그램 — 한글 이미지·김치프리미엄 필터 · 2026-12-10 KST — PR #__
+
+### 1. 요청
+> "지금 이것은 한글이미지인데 / 그리고 김치프리미엄은 한국만 아는것인데 / 이것은 앞으로 한글로 된 이미지는 필터링해서 / 클레어덱스 글로벌에는 올리지마 / 이것은 영어로만 보는 해외권만 보는 텔레그램 채널이란 말이야 / 수정해 줘"
+
+- 캡처: `@claredex_global` 포럼 토픽 4 에 한국어 속보 차트(`속보` · `비트코인 +6.54% 급등` · `6,796만원` · `김치프리미엄 +1.93%` · `공포탐욕 5` · `업비트 KRW 30분봉`)와 `Kimchi premium` 이 든 영어 번역문이 그대로 올라간 상태.
+- 원인: `sns_breaking.render_visual` 이 그리는 속보 차트는 **라벨·부제·제목이 전부 한국어**(`속보`·`지금 …원`·`저점`·`24시간 전`·`업비트 …`, 제목 자리에 한국어 헤드라인 원문)이고, `telegram_global.mirror` 가 그 이미지를 **그대로** 글로벌에 올리고 있었다(2026-12-08 "이미지는 그대로" 요청의 결과).
+
+### 2. 변경
+| 항목 | 파일 | 내용 |
+|---|---|---|
+| 한글 이미지 차단 | `telegram_global.py` `mirror(photo_lang=…)` | `photo_lang="en"`(en·en-us·en_us·eng·english)로 **영문임이 확인된 이미지만** `sendPhoto`. 기본값·`ko`·모르는 값은 사진을 떼고 영어 글만 `sendMessage` — 결과에 `photo_dropped: "korean_image_filtered"`. 이미지 언어를 모르면 차단 쪽으로 본다 |
+| 한국 전용 지표 차단 | `telegram_global.py` `KOREA_ONLY_RE` | `김치프리미엄`·`김치 프리미엄`·`김프`·`Kimchi premium`·`kimchi_premium`·`KIMP`. **원문**에 있으면 번역 호출 전에, **번역문**에 살아나면 발송 전에 건너뛴다 — `{"ok": false, "status": "skipped", "reason": "korea_only_topic_filtered", "stage": "source"/"translation", "match": …}` |
+| 발행 경로 | `sns_autopilot.publish_telegram`·`_mirror_global` | `photo_lang` 인자 추가(기본 없음 = 한글 이미지). `run()` 은 차트의 `lang` 을 넘기고, 한국어 차트는 `photo_lang="ko"` 로 확실히 막는다 |
+| 차트 언어 표시 | `sns_breaking.render_visual` | 반환값에 `"lang": "ko"` — 이 그림이 한국어라는 사실을 호출 쪽에 남긴다 |
+| 상태 표시 | `telegram_global.status`·`_print_status` | `english_image_only`·`korea_only_topic_filter` + `check` 출력에 필터 한 줄 |
+| 문서 | `README.md` | 채널 표·글로벌 미러 설명을 새 규칙으로 |
+| 테스트 | `tests/test_telegram_global_mirror.py` | 24 → **32건**. 영문 이미지만 사진 · 한글 이미지(기본·`ko`·`zh`)는 사진 없이 글만 · 한글 PNG 업로드 0건 · 원문/번역문 김치프리미엄 차단 · 김프 글은 한국어 채널만 · 표기별 필터 규칙 · 발행 경로(`run`)가 `photo_lang="ko"` 를 넘기는지 |
+| 자체 검증 | `verify.py` 5-4 | 5 → **8건**. 영문 이미지 발송 · 한글 이미지 → 사진 없이 영어 글만 · 김치프리미엄 원문/번역문 차단 · 발행 경로 전체(한국어=사진+글, 글로벌=글만) |
+
+### 3. 판단 (2026-12-08 요청을 어떻게 뒤집었나)
+- **사진은 절대 안 올리고, 글은 영어로 계속 보낸다.** 속보 차트는 예외 없이 한국어라 "한글 이미지면 글 전체 skip" 으로 막으면 글로벌 채널이 사실상 빈 채널이 된다(그림 생성이 실패한 글만 남음). 사용자가 문제 삼은 것은 **한글 이미지**이므로 사진만 떼고 영어 번역문은 그대로 보낸다.
+- **김치프리미엄은 글 자체를 막는다.** 해외 독자가 모르는 한국 전용 지표라 영어로 옮겨도 뜻이 서지 않는다.
+- 나중에 글로벌에도 이미지를 살리려면 영문 라벨 차트를 따로 그려 `photo_lang="en"` 으로 넘기면 된다(이번 범위 아님).
+- 한국어 채널(`publish_telegram` 의 `ok`·`status`)은 전과 동일 — 미러 실패·차단은 `global` 키에만 남는다.
+
+### 4. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest -q` | **1,163 passed · 58 skipped · 8 failed** — 실패 8건은 변경 전 `live-prod-snapshot` 에서 **동일하게** 실패하는 환경 항목(`test_naver_publish` 7건 playwright 미설치 · `test_p0_compliance_perf::test_public_api_hides_internal_fields` 1건) |
+| `tests/test_telegram_global_mirror.py` | **32 passed** |
+| `python3 verify.py` | **817/839** — 실패 22건 전부 빈 DB(수집 글 0건) 파생 글·API 항목과 `index.html`·`signup.html` 인라인 JS 괄호 검사(변경 전 `live-prod-snapshot` 767/788 에서도 같은 항목 21건이 실패; 이번 PR 이 손대지 않은 파일·데이터) |
+| 새 verify 5-4 | **8/8 통과** |
+| 발송 페이로드(한국어 차트) | `sendMessage` `text`=영어 번역문 · `photo` 없음 · `photo_dropped=korean_image_filtered` · `message_thread_id=4` |
+| 발송 페이로드(영문 이미지) | `sendPhoto` `photo`=URL · `caption`=영어 · `message_thread_id=4` |
+
+### 5. 남은 확인 (실발송)
+- 작업 환경에 봇 토큰·번역기 키가 없어 **실제 글로벌 발송은 미실행**이다. VPS 에서 `docker exec claredex-v2 python telegram_global.py check`(필터 줄 포함)로 확인한다.
+- 다음 급속보에서 글로벌 토픽 4 에 **사진 없이 영어 글만** 올라오면 반영 완료. 한국어 채널은 지금처럼 사진+한국어.
+
+### 6. 머지·배포
+- PR [#__](https://github.com/kylesung0901-ops/ClareDEX/pull/__) → `live-prod-snapshot` 머지 커밋 **`__`** (2026-12-10 KST).
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: 다음 급속보에서 `t.me/claredex_global/4` 에 사진 없이 영어 글 한 건, 김프 속보는 글로벌에 0건.

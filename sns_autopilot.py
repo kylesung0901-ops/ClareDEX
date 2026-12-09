@@ -437,13 +437,17 @@ def publish_threads(text: str, *, token: str | None = None, user_id: str | None 
 def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None = None,
                      opener: ig_reels_publish.Opener | None = None,
                      photo_url: str | None = None, photo_path: str | None = None,
+                     photo_lang: str | None = None,
                      button: dict | None = None) -> dict:
     """텔레그램 채널 게시. 토큰·채널 ID 가 없으면 skipped.
 
     `photo_url`(공개 이미지 URL) 이 있으면 sendPhoto 로 사진+캡션을 한 번에 올린다.
-    한국어 발송이 성공하면 **같은 이미지 + 영어 번역 글**을 글로벌 채널에도 미러링한다
-    (`telegram_global.mirror`). 미러 결과는 `global` 키에 담기고, 그 실패는 이 함수의
-    `ok`·`status` 를 바꾸지 않는다 — 한국어 발송이 이미 나갔기 때문이다.
+    한국어 발송이 성공하면 **영어 번역 글**을 글로벌 채널에도 미러링한다(`telegram_global.mirror`).
+    다만 글로벌은 해외 독자용이라 **한글 이미지는 올리지 않는다** — `photo_lang` 이 `"en"` 으로
+    확인된 영문 이미지만 사진으로 가고, 그 밖(기본값·`ko`)은 사진을 떼고 영어 글만 간다.
+    김치프리미엄 같은 한국 전용 지표가 든 글은 글로벌에 아예 나가지지 않는다(2026-12-10 사용자 지시).
+    미러 결과는 `global` 키에 담기고, 그 실패는 이 함수의 `ok`·`status` 를 바꾸지 않는다 — 한국어
+    발송이 이미 나갔기 때문이다.
     `button`({"text", "url"}) 이 있으면 본문에 주소를 쓰지 않고 인라인 버튼으로만 링크한다.
     """
     token = (token if token is not None else os.environ.get("TELEGRAM_BOT_TOKEN", "")).strip()
@@ -477,15 +481,23 @@ def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None
               "chat": (message.get("chat") or {}).get("username") or chat_id,
               "photo": bool(photo_url), "method": method}
     # 해외용 글로벌 텔레그램(영어) 미러 — 설정이 없으면 스스로 skip 하고 아무 것도 하지 않는다.
-    result["global"] = _mirror_global(text, photo_url=photo_url, photo_path=photo_path)
+    # 한국어 차트는 photo_lang 을 넘기지 않아(=한글 이미지) 글로벌에는 사진 없이 영어 글만 간다.
+    result["global"] = _mirror_global(text, photo_url=photo_url, photo_path=photo_path,
+                                      photo_lang=photo_lang)
     return result
 
 
 def _mirror_global(text: str, *, photo_url: str | None = None,
-                   photo_path: str | None = None) -> dict:
-    """글로벌 미러 — 어떤 예외도 한국어 발송 결과로 퍼지지 않게 여기서 닫는다."""
+                   photo_path: str | None = None,
+                   photo_lang: str | None = None) -> dict:
+    """글로벌 미러 — 어떤 예외도 한국어 발송 결과로 퍼지지 않게 여기서 닫는다.
+
+    2026-12-10 사용자 지시: 글로벌은 영어만 보는 해외권 채널이다 — 한글 이미지(`photo_lang` 이
+    `"en"` 이 아님)는 사진을 떼고, 김치프리미엄 같은 한국 전용 지표 글이면 통째로 건너뛴다.
+    """
     try:
-        return telegram_global.mirror(text, photo_url=photo_url, photo_path=photo_path)
+        return telegram_global.mirror(text, photo_url=photo_url, photo_path=photo_path,
+                                      photo_lang=photo_lang)
     except Exception as exc:  # noqa: BLE001 — 이미 나간 한국어 발송을 되돌리지 않는다
         log(f"글로벌 미러 실패: {exc}")
         return {"ok": False, "status": "skipped", "reason": "mirror_error",
@@ -803,9 +815,11 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         if ready["telegram"]["ready"]:
             try:
                 # 글로벌 미러가 공개 URL 로 실패하면 같은 PNG 파일을 올릴 수 있게 경로도 넘긴다.
+                # 이 그림은 한국어 라벨 차트라 글로벌에는 사진으로 못 간다 — photo_lang="ko" 로 확실히 막는다.
                 kwargs = {}
                 if image_url:
                     kwargs["photo_url"] = image_url
+                    kwargs["photo_lang"] = str(visual.get("lang") or "ko")
                 if (visual.get("path") or "") and image_url:
                     kwargs["photo_path"] = visual["path"]
                 # v75 — 본문은 그대로, 인라인 버튼 1개로만 사이트 유입을 만든다.
@@ -919,7 +933,7 @@ def _print_status(info: dict) -> None:
     if mirror.get("configured"):
         topic = f" · 토픽 {mirror['thread_id']}" if mirror.get("thread_id") else ""
         translator = mirror.get("translator") or "번역기 없음"
-        print(f"  글로벌  활성 {mirror.get('chat_id')}{topic} · {translator}")
+        print(f"  글로벌  활성 {mirror.get('chat_id')}{topic} · {translator} · 한글 이미지 차단·김프 글 건너뜀")
     else:
         print("  글로벌  미설정 (TELEGRAM_GLOBAL_BOT_TOKEN 없음)")
     if info.get("posted_keys"):
