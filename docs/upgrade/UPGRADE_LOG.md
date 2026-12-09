@@ -1523,6 +1523,6 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 화면 | `downloads/claredex-v85/` — `signup-mobile-card-before.png` · `signup-mobile-card-autocheck.png` · `signup-mobile-otp.png` · `signup-mobile-complete.png` · `signup-desktop-card-before.png` · `signup-desktop-card-autocheck.png` · `signup-desktop-otp.png` · `signup-desktop-complete.png` |
 
 ### 4. 머지·배포
-- PR [#107](https://github.com/kylesung0901-ops/ClareDEX/pull/107) → `live-prod-snapshot`.
+- PR [#107](https://github.com/kylesung0901-ops/ClareDEX/pull/107) → `live-prod-snapshot` 머지 커밋 **`8dfc957`** (2026-12-09 22:25 KST). 커밋 `b80a5a2`.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: `/signup.html` 카드 맨 아래에 강조 박스 없는 `전자책 발송 및 핵심 안내 수신 동의 (필수) [보기]` · `가입하면 … 동의한 것으로 봅니다` 없음 · 번호를 넣으면 체크가 자동으로 켜짐 · 6자리 입력 후 [확인] 없이 가입 완료.
