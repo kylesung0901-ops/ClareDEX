@@ -5,6 +5,49 @@
 
 ---
 
+## 가입 전환 v79 — 설치 배너 제거 · 첫 화면 실제 속보/전자책 · 비밀번호 단계 제거 · 2026-12-09 KST — PR [#99](https://github.com/kylesung0901-ops/ClareDEX/pull/99) (`23ecad4`)
+
+### 0. 배경 — 광고 유입 5명, 번호 입력 0명
+12/09 오전 메타 광고 `deficiency_v2` 모바일 유입 5명이 `/signup.html` 에 들어왔지만 아무도 번호를 넣지 않았다.
+- 2명은 `assets/install.js` 가 띄운 PWA 설치 배너(`pwa_install_tap`)를 누르고 그대로 이탈.
+- 나머지는 인앱 브라우저 첫 화면에 실제 속보·전자책 맛보기 없이 번호·인증번호·비밀번호 3단계 허들을 만났다.
+
+### 1. 변경 내용
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 가입창 설치 배너 | `public/assets/install.js` | IIFE 맨 앞 `if (/signup/i.test(String(location.pathname || ""))) return;` — 가입 화면에서는 `beforeinstallprompt` 리스너·배너·SW 등록을 아예 만들지 않는다. index·post·briefing 배너는 그대로 |
+| 첫 화면 실속보 | `signup.html` `#sgLive` · `loadLiveProof()` | 번호 입력 바로 위에 `GET /api/posts?limit=1` 실제 최신 글 1건 — 등급 배지(S/A/B) · 확인 시각 · 제목 1줄 · `3초 결론` 2줄(`card.one_line` → `conclusion` → `key_numbers[0]`). 실패 시 수치 없이 “지금 올라오는 공식 공시·속보를 3초 결론으로 정리해 두었습니다” 폴백 |
+| 전자책 맛보기 | `signup.html` `.proof-ebook` · `style.css` | 표지 썸네일 34px + 「실전 매매 바로 적용 매매법」 + `1장 · 공시 숫자로 급등 전조 읽기` + `무료 PDF` 배지. 기존 골드 혜택 칩(`.sg-gift`)은 같은 문구 중복을 없애고 이 행으로 합침. 가입 완료(`sg-done`) 뒤 숨김 |
+| 비밀번호 단계 제거 | `signup.html` | `STEP 2 · 로그인 비밀번호`(`#pwWrap`)·`PASSWORD_MIN`·`showPasswordStep`·`pwToggle`·`password_required` 분기 삭제. `#verifySmsBtn` 성공 직후 `await doSignup()` → 인증번호 6자리만으로 `stepSetup` 전환 |
+| 서버 가입 | `server.py POST /api/signup` | 비밀번호 미입력(생략·빈 문자열) 허용. 보낸 경우에만 4자 이상 검증 + PBKDF2 해시. 기존 비밀번호가 있는 회원의 설정 저장은 그대로(지우지 않음). 응답에 `password_set` 추가. OTP 확인 `verification_required` 는 유지 |
+| 로그인 안내 | `server.py POST /api/login` · `index.html` | 비밀번호 없이 가입한 회원은 `409 password_not_set` + `reset_url=/signup.html?mode=reset` → 로그인 창이 재설정(인증번호 1회)으로 자동 이동. 로그인 안내문을 같은 흐름으로 수정 |
+| 화면 문구 | `signup.html` | `비밀번호 입력 없이 가입됩니다 · 이 기기에서는 30일 유지, 다른 기기에서는 같은 번호로 인증번호만 다시 받으면 됩니다` · 완료 화면 `로그인 창의 비밀번호 재설정에서 원할 때 정할 수 있습니다` |
+| 에셋 버전 | HTML 6개 · admin 2개 · `verify.py` · 테스트 13개 | `?v=20261209v78`·`?v=20261204v56` → **`?v=20261209v79`** (install.js 포함 29곳) |
+| 테스트 | **`tests/test_v79_signup_friction.py`(신규 16)** · v72·v75·v71·p0·engagement 정합성 | 설치 배너(가입 0/메인 1) · 첫 화면 0스크롤 · 실제 글 렌더 · OTP만으로 가입 · `CompleteRegistration` · 비밀번호 미저장 · UTM·동의 저장 · 비밀번호 없는 로그인 409 |
+
+### 2. 보안·기존 계약 유지
+- 가입은 여전히 휴대폰 OTP 필수(`verification_required`), 비밀번호를 **보낸** 경우의 계약(4자 이상·PBKDF2 해시·번호+비밀번호 로그인·재설정 문자 1회·`purpose=login` 차단)은 v72 그대로 — `tests/test_v72_password_required.py`·`tests/security/` 35건 통과.
+- Meta Pixel `CompleteRegistration` 은 실제 서버 가입(previewMode 아님)에서만 발화. 브라우저 테스트에서 `fbq` 호출을 직접 확인.
+- 미리보기는 공개 API(`/api/posts`)의 비회원 응답만 사용 — 잠긴 숫자·카드 본문을 우회로 싣지 않는다(게이팅 그대로).
+
+### 3. 측정값
+| 항목 | 결과 |
+|---|---|
+| 회귀 | `pytest` **1104 passed**(2 skipped, 30 subtests) · `pytest tests/security/` **35 passed** · `verify.py` **905/905** |
+| 모바일 390×844 (스크롤 0) | 휴대폰 번호 `y=534` · 인증번호 받기 `y=606–654` (개편 전 402 / 474) — 미리보기 168px 를 넣고도 첫 화면 안 |
+| 데스크톱 1440×900 | 번호 `y=690` · 버튼 `y=741–800` |
+| 설치 배너 | 모바일 UA + `beforeinstallprompt` 발생 → `/signup.html` **0개** · `/` **1개** |
+| OTP만 가입 E2E | 번호 → 인증번호 6자리 → `#stepSetup` 표시 · `#stepPhone` 숨김 · `password_hash` 없음 · `utm_source=meta` 저장 · `fbq` 에 `CompleteRegistration` |
+| 비밀번호 없는 로그인 | `409 password_not_set` + `reset_url=/signup.html?mode=reset` |
+| 화면 | `downloads/claredex-v79/` — `v79-baseline-mobile.png` · `01-signup-first-mobile.png` · `01-signup-first-desktop.png` · `02-signup-complete-mobile.png` · `00-signup-no-install-banner-mobile.png` · `00-home-install-banner-mobile.png` |
+
+### 4. 머지·배포
+- PR [#99](https://github.com/kylesung0901-ops/ClareDEX/pull/99) → `live-prod-snapshot` 머지 커밋 **`23ecad4`** (2026-12-09 KST). Vercel 체크 3건 모두 통과.
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: `assets/install.js?v=20261209v79` · `/signup.html` 에 설치 배너 없음 · 첫 화면에 실제 최신 속보 1건 + 전자책 1장 · 번호 → 인증번호 6자리 → 바로 `가입 완료` · 신규 가입 텔레그램 알림 1건.
+
+---
+
 ## 사업자 푸터 · 이용약관 · 개인정보처리방침 — 2026-12-09 KST — v78
 
 ### 0. 배경
