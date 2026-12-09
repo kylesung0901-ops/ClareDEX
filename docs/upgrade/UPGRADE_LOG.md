@@ -1374,3 +1374,44 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#82](https://github.com/kylesung0901-ops/ClareDEX/pull/82) → `live-prod-snapshot` 머지 커밋 **`28fec84`** (2026-12-07 11:15 KST). Vercel 체크 2건 + Preview Comments 통과.
 - 배포는 VPS 수동: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: 다음 급속보의 텔레그램 캡션 끝에 `유사투자자문업자` 문구가 없고, 사진+사실 글만 보이면 반영 완료.
+
+## 공식 원형 로고 · 메신저 공유 OG 이미지 · 2026-12-09 KST — v82 · PR [#104](https://github.com/kylesung0901-ops/ClareDEX/pull/104)
+
+### 1. 요청
+> 첨부한 공식 로고(검정 배경 · 흰 원형 테두리 · 화살표 · `CLARE DEX`)를 **원형으로 크롭**해 사이트 로고로 쓰고, 카카오톡·텔레그램 공유 이미지도 새 로고로 바꿔 달라. (추가 확인) "밑에 하단 푸터도 그렇게 해주고" — 푸터의 노란 마름모도 헤더와 같은 원형 로고로.
+
+### 2. 변경
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 원형 투명 로고 | `public/assets/logo-circle.png` (신규) | 512×512 RGBA. 원본 1024² 에서 중심·반지름 자동 감지(중심 512,509.5 · r 469.5) → 4× 슈퍼샘플 + 프리멀티플라이드 리샘플. 흰 테두리 바깥만 alpha=0, 2% 여백 |
+| 공유 카드 | `public/assets/og-claredex.png` (신규) | 1200×630 딥 네이비 그라데이션 + 중앙 원형 로고(404px) + 하단 `CLAREDEX.COM`. 위·아래 100px 여백으로 카카오 2:1 크롭에서도 잘리지 않음 |
+| 옛 경로 | `public/images/og-claredex.png` | 같은 그림으로 교체 — 이미 캐시된 공유 링크도 새 로고가 뜨게 |
+| 파비콘·PWA | `public/favicon.ico`(신규) · `public/icons/*.png` | 16/32/48/64 ICO, 192·512 any(로고 82%), 192·512 maskable(66%), apple-touch 180(84%) — 모두 원형 로고 기준 재생성 |
+| 헤더·푸터 | `index` · `signup` · `briefing` · `post` · `terms` · `privacy` | `<span class="brand-mark">`(노란 마름모 9px) → `<img class="brand-mark" src="/assets/logo-circle.png?v=20261209v82">` 28px(모바일 26 · 가입 다크 헤더 30 · 푸터 24) `border-radius:50%`. 페이지당 헤더·푸터 2곳 |
+| 어드민 | `admin/index.html` · `admin/console.html` · `admin.css` | `.login-mark` 13px 마름모 → 30px 원형 로고, `.side-mark` 11px → 26px. 어드민 `<head>` 파비콘 추가 |
+| 오프라인 | `offline.html` | 네이비 사각 + 금색 마름모 → 원형 로고 24px |
+| 정렬 | `assets/style.css` | `.footer-top` `align-items: baseline → center` (24px 로고가 문장과 같은 선상) |
+| 파비콘 링크 | 6개 페이지 `<head>` | 인라인 SVG 마름모 → `/favicon.ico` + `/assets/logo-circle.png?v=…` |
+| 서버 | `server.py` | `/favicon.ico` 404 → `public/favicon.ico` 서빙. 글 상세 기본 OG `/images/…` → `/assets/og-claredex.png?v=20261209v82`. JSON-LD `author`·`publisher` 에 `logo`(ImageObject 512×512) |
+| 공유 메타 | 6개 페이지 | `og:image`·`twitter:image` 새 URL + `og:image:type/width/height`. **briefing·terms·privacy 는 og:image·twitter 카드가 아예 없어 신규 추가** |
+| SW 캐시 | `public/sw.js` | `claredex-shell-v58` → `v82` — 설치된 PWA 가 옛 아이콘을 계속 쓰지 않게 |
+| 에셋 버전 | HTML 8 · admin 2 · `verify.py` · 테스트 19 | `?v=20261209v81` → **`?v=20261209v82`** |
+| 테스트 | `tests/test_v82_logo_og.py` (신규 18) | 투명 모서리(alpha=0)·원 면적 0.70~0.75·흰 테두리/검은 원판 · OG 1200×630·어두운 배경·중앙 로고 · 6페이지 헤더/푸터/OG/파비콘 · 어드민 · PWA 아이콘 · 실서버 200(로고·OG·파비콘) |
+| 도구 | `tools/build_logo_v82.py` · `tools/shoot_v82_logo.py` | 원본 → 에셋 재생성기(중심·반지름 자동 감지) · 헤더/푸터 캡처기 |
+
+### 3. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest -q` | **1,143 passed** · 24 skipped · 2 failed — 실패 2건은 변경 전과 동일한 환경 문제(빈 DB: `/api/posts` 0건 · `/p/1` 404) |
+| `python3 -m pytest tests/security/ -q` | **35 passed** |
+| `python3 verify.py` | **808/828** — 실패 20건 전부 빈 DB(수집 글 0건) 기존 항목. `GET /assets/og-claredex.png → 200 image/png 91KB` · `OG 이미지 1200×630` · 아이콘 5종 200 · 매니페스트 any/maskable PASS |
+| `tests/test_v82_logo_og.py` | **18 passed** |
+| 투명 모서리 | (0,0)·(511,0)·(0,511)·(511,511)·변 중앙 alpha=0, 원 면적 0.724 |
+| 실서버 | `/assets/logo-circle.png?v=20261209v82` 200 · `/assets/og-claredex.png?v=20261209v82` 200 1200×630 · `/favicon.ico` 200 |
+| 가로 넘침 | 320·360·390·768px × 5화면 `scrollWidth == innerWidth`, 로고 26/28/30px · `border-radius 50%` |
+| 화면 | `downloads/claredex-v82/` — `header-index-desktop.png` · `header-signup-desktop.png` · `header-index-mobile.png` · `header-signup-mobile.png` · `footer-index-desktop.png` · `footer-index-mobile.png` · `footer-logo.png` · `footer-logo-index-desktop.png` · `footer-logo-signup-desktop.png` · `admin-login-desktop.png` · `offline-page.png` · `logo-circle.png` · `og-claredex.png` · `assets-preview.png` |
+
+### 4. 머지·배포
+- PR [#104](https://github.com/kylesung0901-ops/ClareDEX/pull/104) → `live-prod-snapshot` 머지 커밋 **`6dac675`** (2026-12-09 KST). Vercel 체크 2건은 배포 횟수 제한(`build-rate-limit`)으로 실패 — 코드 검증과 무관.
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: 헤더·푸터 로고가 원형(검은 원판 + 흰 테두리) · `https://www.claredex.com/assets/og-claredex.png?v=20261209v82` 200 · 카카오·텔레그램 미리보기에 새 카드(카카오는 [OG 캐시 삭제](https://developers.kakao.com/tool/clear/og) 후).
