@@ -1485,6 +1485,6 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 | 화면 | `downloads/claredex-v84/` — `home-mobile-full.png` · `home-mobile-plaza-to-calendar.png` · `home-desktop-plaza-to-calendar.png` · `home-desktop-first-screen.png` · `signup-mobile-first-screen.png` · `signup-mobile-full.png` · `signup-desktop-first-screen.png` · `home-main-desktop.png` |
 
 ### 4. 머지·배포
-- PR [#106](https://github.com/kylesung0901-ops/ClareDEX/pull/106) → `live-prod-snapshot` (2026-12-09 KST).
+- PR [#106](https://github.com/kylesung0901-ops/ClareDEX/pull/106) → `live-prod-snapshot` 머지 커밋 **`d02044d`** (2026-12-09 18:55 KST). 커밋 `55df613`.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: 홈에 `공개 속도 실측`·`Latency Ledger`·출처별 `5.x분` 행 없음 · 가입 신뢰 바가 `오늘 N건 공식 원문 실시간 포착 · 10초 휴대폰 간편 인증` · `/api/latency` 200 유지.
