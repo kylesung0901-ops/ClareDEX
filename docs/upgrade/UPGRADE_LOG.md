@@ -33,7 +33,8 @@
 ### 3. 측정값
 | 항목 | 결과 |
 |---|---|
-| 회귀 | `pytest` **1104 passed**(2 skipped, 30 subtests) · `pytest tests/security/` **35 passed** · `verify.py` **905/905** |
+| 회귀 | `pytest` **1105 passed**(2 skipped, 30 subtests) · `pytest tests/security/` **35 passed** · `verify.py` **905/905** |
+| 텔레그램 가입 알림 | 비밀번호 없는 가입(v79)에서도 `sendMessage` 정확히 1통 — `test_admin_alert_telegram` 16 passed (PR [#100](https://github.com/kylesung0901-ops/ClareDEX/pull/100)) |
 | 모바일 390×844 (스크롤 0) | 휴대폰 번호 `y=534` · 인증번호 받기 `y=606–654` (개편 전 402 / 474) — 미리보기 168px 를 넣고도 첫 화면 안 |
 | 데스크톱 1440×900 | 번호 `y=690` · 버튼 `y=741–800` |
 | 설치 배너 | 모바일 UA + `beforeinstallprompt` 발생 → `/signup.html` **0개** · `/` **1개** |
@@ -43,6 +44,7 @@
 
 ### 4. 머지·배포
 - PR [#99](https://github.com/kylesung0901-ops/ClareDEX/pull/99) → `live-prod-snapshot` 머지 커밋 **`23ecad4`** (2026-12-09 KST). Vercel 체크 3건 모두 통과.
+- 후속(테스트 전용): PR [#100](https://github.com/kylesung0901-ops/ClareDEX/pull/100) → 머지 커밋 **`a5e6c54`** — 비밀번호 없는 가입의 텔레그램 알림 1통 확인.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: `assets/install.js?v=20261209v79` · `/signup.html` 에 설치 배너 없음 · 첫 화면에 실제 최신 속보 1건 + 전자책 1장 · 번호 → 인증번호 6자리 → 바로 `가입 완료` · 신규 가입 텔레그램 알림 1건.
 
