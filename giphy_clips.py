@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -37,13 +38,21 @@ API_URL = "https://api.giphy.com/v1/gifs/search"
 MEDIA_RE = re.compile(
     r"https://media\d?\.giphy\.com/media/(?:v1\.[A-Za-z0-9]+/)?([A-Za-z0-9]{6,})/giphy\.(?:mp4|gif)")
 
-# 씬 태그 → GIPHY 검색어. 앞에서부터 맞는 것 하나를 쓴다(한국어 태그는 매칭 안 됨).
+# 씬 태그 → GIPHY 검색어. 앞에서부터 맞는 것 하나를 쓴다(한국어 태그도 매칭된다).
+# 2026-12-09 사용자 지시: "밈 영상도 계속 다른 것으로" — 코인·매크로 키워드(btc·eth·급등·급락·공포·
+# etf·청산·금리)까지 검색어로 매핑해 한 쿼리만 반복하지 않게 넓혔다. 다만 기존 기본 응답은 그대로다
+# (query_for_tags(["panic"]) == "panic" — 회귀 테스트 유지).
 MOOD_QUERIES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("btc", "bitcoin", "비트코인", "crypto", "coin"), "bitcoin"),
+    (("eth", "ethereum", "이더리움", "이더"), "ethereum"),
+    (("pump", "surge", "rally", "bullish", "급등", "상승장"), "stonks"),
+    (("dump", "crash", "plunge", "급락", "폭락", "liquidat", "청산"), "crash"),
+    (("etf", "fomc", "fed", "cpi", "macro", "금리", "매크로"), "wall street"),
     (("panic", "anxiety", "anxious"), "panic"),
     (("scream", "screaming", "yell"), "screaming"),
     (("fight", "argue", "yelling"), "arguing"),
     (("sad", "crying", "loss", "regret", "depressed"), "crying"),
-    (("fear", "scared", "nervous"), "scared"),
+    (("fear", "scared", "nervous", "공포", "fng"), "scared"),
     (("shock", "surprise", "surprised", "reveal"), "shocked"),
     (("wait", "waiting", "long", "boring"), "waiting"),
     (("deadpan", "fire", "calm", "chill"), "this is fine"),
@@ -60,6 +69,48 @@ MOOD_QUERIES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("friends", "two", "people"), "friends laughing"),
     (("short", "squeeze", "exit", "switch", "alt"), "running"),
     (("hold", "zen", "patience"), "waiting meme"),
+)
+
+# 기본 검색어별 변형 — 같은 쿼리 하나만 계속 쓰지 않도록 날짜·시드에 따라 돌려 쓴다.
+# (variant_seed 없이 부를 때는 예전과 같은 기본 검색어를 그대로 돌려준다 — 회귀 테스트 유지)
+QUERY_VARIANTS: dict[str, tuple[str, ...]] = {
+    "bitcoin": ("bitcoin", "crypto", "btc"),
+    "ethereum": ("ethereum", "eth", "crypto"),
+    "stonks": ("stonks", "stock going up", "money rain"),
+    "crash": ("crash", "stock market crash", "falling"),
+    "wall street": ("wall street", "trading floor", "finance"),
+    "panic": ("panic", "panicking", "anxiety", "shocked"),
+    "screaming": ("screaming", "yelling", "freaking out"),
+    "arguing": ("arguing", "fighting", "debate"),
+    "crying": ("crying", "sad", "tears", "disappointed"),
+    "scared": ("scared", "nervous", "sweating"),
+    "shocked": ("shocked", "surprised", "mind blown"),
+    "waiting": ("waiting", "waiting meme", "clock ticking"),
+    "this is fine": ("this is fine", "fire", "everything is fine"),
+    "money": ("money", "cash", "rich", "money rain"),
+    "leonardo dicaprio cheers": ("leonardo dicaprio cheers", "applause", "celebration"),
+    "office work": ("office work", "monday", "bored at work"),
+    "texting": ("texting", "phone scrolling", "typing"),
+    "tired": ("tired", "sleepy", "insomnia"),
+    "subway": ("subway", "train", "commute"),
+    "awkward": ("awkward", "side eye", "smile"),
+    "stock market": ("stock market", "trading", "chart"),
+    "thinking": ("thinking", "hmm", "confused math"),
+    "peeking": ("peeking", "side eye", "looking"),
+    "friends laughing": ("friends laughing", "laughing", "two friends"),
+    "running": ("running", "running away", "escape"),
+    "waiting meme": ("waiting meme", "waiting", "clock"),
+    "funny reaction": ("funny reaction", "reaction", "shocked reaction", "laughing"),
+}
+
+# 뉴스·시그널 제목 키워드 → 밈 검색어 (릴스 가운데 컷에 쓴다)
+SIGNAL_QUERIES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("비트코인", "bitcoin", "btc"), "bitcoin"),
+    (("이더리움", "이더", "ethereum", "eth"), "ethereum"),
+    (("급등", "상승", "랠리", "반등", "숏스퀴즈"), "stonks"),
+    (("급락", "폭락", "하락", "청산", "crash", "dump"), "crash"),
+    (("공포탐욕", "공포", "공포지수", "fear"), "scared"),
+    (("etf", "금리", "fomc", "fed", "cpi", "매크로"), "wall street"),
 )
 
 DEFAULT_QUERY = "funny reaction"
@@ -127,20 +178,58 @@ def _valid_clip(path: Path) -> dict | None:
             "height": int(info["height"]), "video_codec": info.get("video_codec", "")}
 
 
-def query_for_tags(tags: Iterable[str] | None) -> str:
+def _base_query(tags: Iterable[str] | None) -> str:
     wanted = [str(t).lower() for t in (tags or ())]
     for keys, query in MOOD_QUERIES:
         if any(tag in keys for tag in wanted):
             return query
     for tag in wanted:
         for keys, query in MOOD_QUERIES:
-            if any(k in tag or tag in k for k in keys):
+            # 짧은 키(eth·btc·fng)는 부분 일치에 걸리기 쉬워 정확히 같을 때만 쓴다
+            if any((len(k) >= 4 and (k in tag or tag in k)) or tag == k for k in keys):
                 return query
     return DEFAULT_QUERY
 
 
-def search_ids(query: str, limit: int = 8, timeout: float = 12.0) -> list[str]:
-    """GIPHY 에서 클립 ID 목록. API 키가 있으면 공식 API, 없으면 공개 검색 페이지."""
+def vary_query(query: str, variant_seed: str = "") -> str:
+    """같은 태그·대본이라도 회차마다 다른 검색어를 쓰게 한다.
+
+    `variant_seed` 가 없으면 입력 그대로 — 기존 호출부·테스트 동작을 바꾸지 않는다.
+    """
+    base = str(query or "").strip()
+    options = QUERY_VARIANTS.get(base) or ()
+    if not variant_seed or len(options) <= 1:
+        return base
+    digest = hashlib.sha1(f"{variant_seed}|{base}".encode("utf-8")).digest()
+    return options[int.from_bytes(digest[:4], "big") % len(options)]
+
+
+def query_for_tags(tags: Iterable[str] | None, variant_seed: str = "") -> str:
+    return vary_query(_base_query(tags), variant_seed)
+
+
+def query_for_text(text: str) -> str:
+    """제목·시그널 문구에서 밈 검색어를 찾는다 (btc·급등·급락·공포·etf·금리·청산 등).
+
+    맞는 키워드가 없으면 빈 문자열 — 호출부는 원래 쿼리를 그대로 쓴다.
+    """
+    low = str(text or "").lower()
+    if not low.strip():
+        return ""
+    for keys, query in SIGNAL_QUERIES:
+        for key in keys:
+            if key.lower() in low:
+                return query
+    return ""
+
+
+def search_ids(query: str, limit: int = 16, timeout: float = 12.0) -> list[str]:
+    """GIPHY 에서 클립 ID 목록. API 키가 있으면 공식 API, 없으면 공개 검색 페이지.
+
+    `limit` 을 넉넉히(16~24) 받아야 한 쿼리에서 늘 앞순위 몇 개만 돌려쓰지 않는다.
+    실제 내려받는 수는 fetch_for_query 가 제한한다.
+    """
+    limit = max(1, int(limit))
     ids: list[str] = []
     key = api_key()
     if key:
@@ -237,17 +326,21 @@ def download_clip(gif_id: str, query: str = "") -> Clip | None:
 
 def fetch_for_query(query: str, limit: int = 6, *, exclude: Iterable[str] = (),
                     timeout: float = 12.0) -> list[Clip]:
-    """검색어 하나로 클립 여러 개를 확보한다(캐시 우선)."""
+    """검색어 하나로 클립 여러 개를 확보한다(캐시 우선).
+
+    후보 ID 는 넉넉히(limit×3, 최소 18) 받아 `exclude`(최근 사용)를 걸러 내고 남은 것 중
+    앞에서부터 `limit` 개를 내려받는다 — 같은 쿼리에서 늘 같은 3~4개만 돌려쓰던 문제를 막는다.
+    """
     skip = {str(x) for x in exclude}
     have = [c for c in cached_clips() if c.query == query and c.id not in skip]
     if len(have) >= limit:
         return have[:limit]
     got: list[Clip] = list(have)
-    for gid in search_ids(query, limit=limit + 2, timeout=timeout):
+    for gid in search_ids(query, limit=max(limit * 3, 18), timeout=timeout):
         if gid in skip or any(c.id == gid for c in got):
             continue
         clip = download_clip(gid, query=query)
-        if clip is not None:
+        if clip is not None and clip.id not in skip:
             got.append(clip)
         if len(got) >= limit:
             break
@@ -255,7 +348,7 @@ def fetch_for_query(query: str, limit: int = 6, *, exclude: Iterable[str] = (),
     return got
 
 
-def ensure_for_queries(queries: Sequence[str], *, limit: int = 4, exclude: Iterable[str] = (),
+def ensure_for_queries(queries: Sequence[str], *, limit: int = 6, exclude: Iterable[str] = (),
                        max_queries: int = 3, timeout: float = 12.0) -> list[Clip]:
     """여러 검색어를 훑어 쓸 만한 클립을 모은다(한 번에 max_queries 개까지만)."""
     skip = {str(x) for x in exclude}
@@ -272,19 +365,24 @@ def ensure_for_queries(queries: Sequence[str], *, limit: int = 4, exclude: Itera
 
 def pick_clip(clips: Sequence[Clip], *, prefer_query: str = "", exclude: Iterable[str] = (),
               seed: str = "") -> Clip | None:
-    """씬 하나에 쓸 클립. 최근 사용분은 피하고, 같은 seed 면 같은 선택."""
+    """씬 하나에 쓸 클립. 최근 사용분은 먼저 걷어내고, 남은 후보 안에서 골고루 고른다.
+
+    후보 목록 자체를 해시에 넣어, 새 클립이 캐시에 쌓이면 선택도 같이 달라진다
+    (같은 3개만 영원히 돌려쓰는 일 방지). seed 가 같고 후보가 같으면 같은 선택.
+    """
     if not clips:
         return None
-    import hashlib
-
     skipped = {str(x) for x in exclude}
     fresh = [c for c in clips if c.id not in skipped]
     pool = fresh or list(clips)
     if prefer_query:
         matching = [c for c in pool if c.query == prefer_query]
         pool = matching or pool
-    digest = hashlib.sha1(f"{seed}|{prefer_query}".encode("utf-8")).digest()
-    return pool[int(digest[0]) % len(pool)]
+    pool = sorted(pool, key=lambda c: c.id)
+    key = "|".join((str(seed), str(prefer_query), str(len(clips)),
+                    ",".join(c.id for c in pool)))
+    digest = hashlib.sha1(key.encode("utf-8")).digest()
+    return pool[int.from_bytes(digest[:4], "big") % len(pool)]
 
 
 # ------------------------------------------------------------------ 프레임 추출
