@@ -1216,7 +1216,7 @@ main > section.hero { max-width: var(--max); padding-left: 28px; padding-right: 
 }
 
 /* ------------------------------------------------- 1단계 휴대폰 가입 퍼널 */
-.vf-step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.vf-step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 11px; }
 .vf-badge {
   font-family: var(--mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase;
   background: var(--paper-2); border: 1px solid var(--line-2); color: var(--ink-2);
@@ -4516,8 +4516,8 @@ h1, h2, h3 { font-weight: 800; }
   .sg-hero-inner { padding: 24px 18px 40px; gap: 26px; }
   .sg-hero h1 { font-size: 25px; line-height: 1.42; margin-top: 12px; max-width: none; }
   .sg-page .site-header .header-actions a[href="/?login=1"] { display: inline-flex; }
-  .sg-hero .lead { font-size: 13.5px; margin-top: 10px; }
-  .sg-form-card { margin-top: 16px; padding: 16px 14px 14px; border-radius: 14px; max-width: none; }
+  .sg-hero .lead { font-size: 13.5px; margin-top: 8px; }
+  .sg-form-card { margin-top: 12px; padding: 16px 14px 14px; border-radius: 14px; max-width: none; }
   .sg-badge { font-size: 11px; padding: 5px 11px; }
   .sg-section { padding: 44px 0; }
   .sg-wrap { padding: 0 18px; }
@@ -4998,4 +4998,154 @@ h1, h2, h3 { font-weight: 800; }
 @media (max-width: 640px) {
   .impact-line.impact-gate { font-size: 12.5px; }
   .impact-line .impact-unlock, .detail-impact .impact-unlock { font-size: 11.5px; }
+}
+
+/* ------------------------------------------- v86 가입 카드 훅 — 네온사인 테두리 큰 제목
+   STEP 1 배지 아래·휴대폰 번호 입력 바로 위. 다크 카드 위에서 시선을 잡는 얇은 네온 테두리와
+   은은한 펄스(모션 최소화 설정에서는 끔). 제목 두 줄은 390px에서 정확히 2줄로 고정된다. */
+.sg-hook {
+  --neon-cyan: #7ef0ff;
+  --neon-gold: #ffd76a;
+  position: relative;
+  margin: 0 0 9px;
+  padding: 8px 12px 9px;
+  border: 1.5px solid rgba(126, 240, 255, .58);
+  border-radius: 12px;
+  background:
+    radial-gradient(130% 170% at 50% -25%, rgba(64, 214, 255, .20), rgba(64, 214, 255, 0) 66%),
+    linear-gradient(180deg, rgba(8, 16, 30, .94), rgba(5, 10, 20, .82));
+  box-shadow:
+    0 0 0 1px rgba(126, 240, 255, .10),
+    0 0 16px rgba(64, 212, 255, .28),
+    0 0 38px -12px rgba(64, 212, 255, .60),
+    inset 0 0 18px rgba(64, 212, 255, .10);
+  animation: sgHookPulse 4.4s ease-in-out infinite;
+}
+.sg-hook::before {
+  content: ""; position: absolute; left: 16px; right: 16px; top: -1.5px; height: 1.5px;
+  background: linear-gradient(90deg, rgba(126, 240, 255, 0), rgba(214, 250, 255, .95), rgba(126, 240, 255, 0));
+  filter: drop-shadow(0 0 6px rgba(126, 240, 255, .85));
+}
+@keyframes sgHookPulse {
+  0%, 100% {
+    border-color: rgba(126, 240, 255, .5);
+    box-shadow:
+      0 0 0 1px rgba(126, 240, 255, .08),
+      0 0 13px rgba(64, 212, 255, .22),
+      0 0 30px -13px rgba(64, 212, 255, .48),
+      inset 0 0 15px rgba(64, 212, 255, .08);
+  }
+  50% {
+    border-color: rgba(160, 248, 255, .78);
+    box-shadow:
+      0 0 0 1px rgba(126, 240, 255, .14),
+      0 0 22px rgba(64, 212, 255, .38),
+      0 0 46px -10px rgba(64, 212, 255, .70),
+      inset 0 0 22px rgba(64, 212, 255, .13);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-hook { animation: none; }
+}
+.sg-hook-title {
+  margin: 0; font-family: var(--sans); font-weight: 900;
+  font-size: 19.5px; line-height: 1.2; letter-spacing: -0.045em;
+}
+.sg-hook-line1, .sg-hook-line2 { display: block; white-space: nowrap; }
+.sg-hook-line1 {
+  color: #ffe9a8;
+  text-shadow: 0 0 9px rgba(242, 201, 76, .55), 0 0 20px rgba(242, 201, 76, .28);
+}
+.sg-hook-line2 {
+  color: #f2feff;
+  text-shadow: 0 0 8px rgba(126, 240, 255, .75), 0 0 22px rgba(80, 220, 255, .45);
+}
+.sg-hook-line2 b {
+  font-weight: 900; color: var(--neon-cyan);
+  text-shadow: 0 0 8px rgba(126, 240, 255, .95), 0 0 20px rgba(80, 220, 255, .6);
+}
+.sg-hook-sub {
+  margin: 3px 0 0; font-size: 11px; line-height: 1.55;
+  color: rgba(214, 235, 250, .78); letter-spacing: -0.005em;
+}
+/* 얻어가는 값 — 가치 배지 두 개(골드=전자책, 에메랄드=S등급 공시) */
+.sg-hook-value { display: flex; flex-wrap: wrap; gap: 5px; margin: 5px 0 0; }
+.sg-hook-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10.5px; font-weight: 800; line-height: 1.2; letter-spacing: -0.01em;
+  color: #ffe9a8; background: rgba(242, 201, 76, .10);
+  border: 1px solid rgba(242, 201, 76, .36); border-radius: 999px; padding: 3px 8px;
+}
+.sg-hook-chip-em {
+  color: #9ff5cf; background: rgba(110, 231, 183, .10); border-color: rgba(110, 231, 183, .34);
+}
+/* 모바일에서도 생동감이 느껴지는 미니 라이브 스파크라인 */
+.sg-hook-mini {
+  position: absolute; top: 10px; right: 14px; width: 56px; height: 20px;
+  opacity: .92; pointer-events: none;
+}
+.sg-hook-mini svg { display: block; overflow: visible; filter: drop-shadow(0 0 4px rgba(126, 240, 255, .55)); }
+/* 커서를 따라오는 반투명 유리 카드(호버 차트) */
+.sg-hook-chart {
+  position: fixed; left: 0; top: 0; z-index: 90; width: 208px;
+  padding: 9px 10px 10px; border-radius: 12px;
+  background: rgba(11, 18, 32, .78);
+  border: 1px solid rgba(126, 240, 255, .30);
+  box-shadow: 0 18px 40px -22px rgba(0, 0, 0, .92), 0 0 24px -10px rgba(64, 212, 255, .45);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  pointer-events: none; opacity: 0; transform: translateY(4px) scale(.98);
+  transition: opacity .16s ease, transform .16s ease;
+}
+.sg-hook-chart[hidden] { display: none; }
+.sg-hook-chart.is-on { opacity: 1; transform: translateY(0) scale(1); }
+.sg-hook-chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sg-hook-chart-live {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10px; font-weight: 800; letter-spacing: .01em; color: #9ff5cf;
+}
+.sg-hook-chart-live i {
+  width: 5px; height: 5px; border-radius: 50%; background: #6ee7b7;
+  box-shadow: 0 0 8px rgba(110, 231, 183, .9); animation: sgHookDot 1.8s ease-in-out infinite;
+}
+@keyframes sgHookDot { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.sg-hook-chart-tag {
+  font-family: var(--mono); font-size: 8.5px; font-weight: 700; line-height: 1;
+  color: #0b1120; background: #f2c94c; border-radius: 4px; padding: 2px 5px;
+}
+.sg-hook-chart-svg { display: block; width: 100%; height: 56px; margin-top: 5px; overflow: visible; }
+.sg-hook-chart-foot { margin-top: 1px; font-size: 9.5px; line-height: 1.4; color: rgba(233, 237, 246, .62); letter-spacing: -0.01em; }
+@media (prefers-reduced-motion: reduce) {
+  .sg-hook-chart-live i { animation: none; }
+  .sg-hook-chart { transition: none; }
+}
+@media (min-width: 641px) {
+  .sg-hook { margin-bottom: 12px; padding: 10px 15px 10px; }
+  .sg-hook-title { font-size: 21px; }
+  .sg-hook-sub { margin-top: 4px; font-size: 12px; }
+  .sg-hook-value { margin-top: 5px; }
+  .sg-hook-chip { font-size: 10.5px; padding: 3px 8px; }
+  .sg-hook-mini { top: 10px; right: 14px; }
+}
+/* 세로가 짧은 데스크톱(노트북)에서는 카드 위 증거 블록과 여백을 조금 조여
+   휴대폰 번호 입력·인증번호 받기가 첫 화면 안에 남게 한다(스크롤 0 유지). */
+@media (min-width: 641px) and (max-height: 920px) {
+  .sg-hook { margin-bottom: 8px; padding: 7px 14px 7px; }
+  .sg-hook-title { font-size: 20px; }
+  .sg-hook-sub { margin-top: 3px; font-size: 11px; line-height: 1.45; }
+  .sg-hook-value { margin-top: 4px; gap: 4px; }
+  .sg-hook-chip { font-size: 10px; padding: 2px 7px; }
+  .sg-hook-mini { top: 9px; right: 13px; }
+  .sg-hero-inner { padding-top: 4px; }
+  .sg-hero h1 { margin-top: 8px; line-height: 1.22; }
+  .sg-hero .lead { margin-top: 4px; }
+  .sg-badge { padding: 5px 12px; }
+  .sg-proof { margin-top: 5px; gap: 3px; }
+  #sgEbookPreview { padding: 4px 10px 5px; }
+  .proof-live { padding: 7px 10px 8px; }
+  .sg-form-card { margin-top: 8px; padding-top: 13px; }
+  .vf-step-head { margin-bottom: 8px; }
+}
+@media (max-width: 360px) {
+  .sg-hook-title { font-size: 18px; }
+  .sg-hook-sub { font-size: 10.5px; }
 }

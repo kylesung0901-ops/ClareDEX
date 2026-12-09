@@ -16,7 +16,7 @@
   3) 가입(`/signup.html`) 신뢰 바에는 내부·업체 용어가 없다 — `발표→게시 N분`·`SOLAPI 본인인증`
      대신 고객 말(`오늘 N건 공식 원문 실시간 포착` · `10초 휴대폰 간편 인증`)만 쓴다.
      /api/latency 호출도 없애 로딩을 한 번 줄인다.
-  4) 에셋 버전은 ?v=20261209v85.
+  4) 에셋 버전은 ?v=20261209v86.
 
 실행:
     python3 -m pytest tests/test_v84_hide_dev_metrics.py -q
@@ -43,7 +43,7 @@ import config  # noqa: E402
 os.environ.setdefault("CLAREDEX_ALLOW_PREVIEW_CODE", "1")
 import db  # noqa: E402
 
-ASSET_VERSION = "20261209v85"
+ASSET_VERSION = "20261209v86"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v84"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
