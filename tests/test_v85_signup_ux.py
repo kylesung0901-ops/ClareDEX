@@ -16,7 +16,7 @@
   4) 휴대폰 번호가 들어오면(010 등 3자리부터) 동의가 자동으로 체크된다.
      사용자가 직접 해제하면 그 선택을 존중하고 다시 켜지 않는다.
   5) 인증번호 6자리가 차면 [확인]을 누르지 않아도 자동으로 확인되고, 비밀번호 단계 없이 가입까지 끝난다.
-  6) 에셋 버전은 ?v=20261209v86.
+  6) 에셋 버전은 ?v=20261209v87.
 
 실행:
     python3 -m pytest tests/test_v85_signup_ux.py -q
@@ -45,7 +45,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8510-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v85"
-ASSET_VERSION = "20261209v86"
+ASSET_VERSION = "20261209v87"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (

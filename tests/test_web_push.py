@@ -382,7 +382,7 @@ class PushCopyTest(unittest.TestCase):
         # v69: 가입 첫 화면은 '휴대폰 번호 + 인증번호 받기'만 — 안심 한 줄을 번호 입력란 바로 아래에 둔다
         # v81: 마케팅(전자책·핵심 안내) 수신 동의를 받으므로 '광고 전화 0건' 대신 수신 거부 약속으로 바꿨다.
         self.assertIn('<label for="phone">휴대폰 번호</label>', self.signup)
-        self.assertIn("원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람", self.signup)
+        self.assertIn("공식 원문 3초 요약 · 내 종목 급변 알림 무료", self.signup)
         self.assertIn("인증번호 받기", self.signup)
         for html in (self.index, self.signup):
             self.assertIn("🔔 이 기기 푸시 알림 켜기", html)
