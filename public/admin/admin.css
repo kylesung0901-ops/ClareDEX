@@ -74,8 +74,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .login-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 26px; }
 .login-mark {
-  width: 13px; height: 13px; background: var(--signal); transform: rotate(45deg);
-  border-radius: 2px; flex: none;
+  width: 30px; height: 30px; border-radius: 50%;
+  display: block; object-fit: contain; flex: none;
 }
 .login-brand b {
   font-family: var(--serif); font-size: 19px; letter-spacing: .22em; font-weight: 700;
@@ -144,7 +144,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-right: 1px solid #05070a;
 }
 .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 2px; }
-.side-mark { width: 11px; height: 11px; background: linear-gradient(135deg, #f2c94c, #d4af5f); transform: rotate(45deg); border-radius: 2px; box-shadow: 0 0 10px rgba(242, 201, 76, .35); }
+.side-mark { width: 26px; height: 26px; border-radius: 50%; display: block; object-fit: contain; flex: none; }
 .side-brand b { font-family: var(--serif); font-size: 16px; letter-spacing: .2em; }
 .side-brand span {
   font-family: var(--mono); font-size: 8.5px; letter-spacing: .18em; color: var(--gold);
@@ -693,7 +693,7 @@ body { word-break: keep-all; overflow-wrap: break-word; }
 .login-card { border: 1px solid rgba(242, 201, 76, 0.18); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .65), inset 0 1px 0 rgba(242, 201, 76, 0.35); }
 .login-card h1 { font-family: var(--serif); font-weight: 700; }
 .login-brand b { color: #f2c94c; }
-.login-mark { background: linear-gradient(135deg, #f2c94c, #d4af5f); }
+.login-mark { background: none; }
 .login-notice { background: #fbf6e9; border-color: #e7d9b4; color: #5e4a1b; }
 
 /* 중복 글 정리 (PR #23) — 제목만 같은 옛 글을 한 번에 숨긴다 */

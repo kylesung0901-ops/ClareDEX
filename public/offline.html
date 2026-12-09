@@ -20,8 +20,7 @@
   .card { width: 100%; max-width: 380px; background: #fff; border: 1px solid #e9e3d7;
           border-radius: 14px; padding: 28px 24px; box-shadow: 0 18px 40px -32px rgba(15,23,42,.45); }
   .mark { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
-  .mark i { width: 22px; height: 22px; background: var(--navy); border-radius: 6px; position: relative; }
-  .mark i::after { content: ""; position: absolute; inset: 6px; background: var(--gold); transform: rotate(45deg); border-radius: 1px; }
+  .mark img { width: 24px; height: 24px; border-radius: 50%; display: block; }
   .mark b { font: 700 13px/1 "Roboto Mono", ui-monospace, monospace; letter-spacing: .18em; color: var(--navy); }
   h1 { margin: 0 0 8px; font-size: 21px; line-height: 1.35; color: var(--navy); }
   p { margin: 0 0 20px; font-size: 14px; line-height: 1.7; color: #475569; }
@@ -31,7 +30,7 @@
 </head>
 <body>
 <main class="card">
-  <div class="mark"><i aria-hidden="true"></i><b>CLAREDEX</b></div>
+  <div class="mark"><img src="/assets/logo-circle.png?v=20261209v82" alt="" width="24" height="24" decoding="async"><b>CLAREDEX</b></div>
   <h1>지금은 연결이 끊겼습니다</h1>
   <p>인터넷이 다시 연결되면 최신 공식 원문 속보와 시세가 그대로 표시됩니다.<br>마지막으로 저장된 화면은 아래 버튼으로 다시 열 수 있습니다.</p>
   <a class="btn" href="/">다시 연결하기</a>

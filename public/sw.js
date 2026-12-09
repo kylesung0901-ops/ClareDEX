@@ -14,7 +14,7 @@
 
 const DEFAULT_URL = "/#breaking";
 const DEFAULT_ICON = "/images/og-claredex.png";
-const SHELL_CACHE = "claredex-shell-v58";
+const SHELL_CACHE = "claredex-shell-v82";
 const SHELL_FILES = [
   "/offline.html",
   "/icons/icon-192.png",
