@@ -133,6 +133,9 @@ class SignupMarkupV85Test(unittest.TestCase):
         self.assertNotIn("consent-why", self.html)
         self.assertNotIn("전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며", self.html)
         self.assertNotIn(".consent-why", self.css)
+        # 미체크 안내도 짧게 — 카드에서 걷어낸 장황한 설명을 되살리지 않는다
+        self.assertIn("전자책·핵심 안내 수신 동의(필수)에 체크해 주세요. 언제든 수신 거부하실 수 있습니다.", self.html)
+        self.assertNotIn("맞춤 안내를 보내 드리는 데만 쓰고", self.html)
 
     def test_duplicate_terms_line_is_removed(self) -> None:
         self.assertNotIn("동의한 것으로 봅니다", self.html)

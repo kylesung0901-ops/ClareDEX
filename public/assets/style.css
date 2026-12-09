@@ -4038,6 +4038,7 @@ h1, h2, h3 { font-weight: 800; }
 .consent-plain .consent-req { font-size: 9px; padding: 0 5px; }
 .consent-plain .btn-view { padding: 1px 8px; font-size: 10.5px; line-height: 1.5; }
 .consent-plain.is-auto input[type="checkbox"] { animation: consent-pop .5s ease-out; }
+.consent-plain.is-missing { box-shadow: none; border-color: transparent; }
 @keyframes consent-pop { 0% { transform: scale(1); } 40% { transform: scale(1.4); } 100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .consent-plain.is-auto input[type="checkbox"] { animation: none; } }
 #marketingErr { margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--signal); min-height: 0; }
