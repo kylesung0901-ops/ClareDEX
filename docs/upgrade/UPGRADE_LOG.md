@@ -1573,3 +1573,37 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#109](https://github.com/kylesung0901-ops/ClareDEX/pull/109) → `live-prod-snapshot` 머지 커밋 **`eef60e1`** (2026-12-09 23:13 KST). 커밋 `ff1ad2e`(+PR 본문 `e8dcd3d`). Vercel `clare-dex-8upp` 는 배포 횟수 제한(24시간 후 재시도)으로 fail, `claredex` 프리뷰는 pass.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: `/signup.html` 카드의 `STEP 1 · 10초` 아래에 시안 네온 테두리 2줄 제목 + 가치 배지, 배너에 마우스를 올리면 커서 위에 반투명 차트 카드가 따라오고, 모바일 배너 우측 스파크라인이 움직인다.
+
+## 가입 버튼 아래 문구 개선 — '수신 거부' 제거 → 클레어덱스 강점 한 줄 v87 — 2026-12-09 KST — PR [#110](https://github.com/kylesung0901-ops/ClareDEX/pull/110)
+
+### 1. 요청
+> 가입 화면에서 `인증번호 받기` 버튼 바로 아래 초록 체크 줄(`원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람`)을 캡처해 보내며 —
+> "수신 거부라는 말은 빼주는게 낫지 않아? **그것은 본인이 나중에 알아서하는거지** / **클레어덱스 자랑할만한 텍스트로 그냥 한줄로** 다시 채워줘"
+
+### 2. 변경
+| 항목 | 파일 | 전 → 후 |
+|---|---|---|
+| 버튼 바로 아래 초록 체크 줄 | `public/signup.html` | `원할 때 언제든 수신 거부 가능 · 10초 인증 후 바로 열람` → **`공식 원문 3초 요약 · 내 종목 급변 알림 무료`** |
+| 그 아래 보조 줄 | `public/signup.html` | `인증번호는 5분간 유효합니다 · 언제든 수신 거부할 수 있습니다` → **`인증번호는 5분간 유효합니다 · 인증 즉시 바로 열람`** |
+| 법적 고지 | `public/signup.html` · `terms.html` · `privacy.html` | 유지 — `[보기]` 모달 `6. 광고성 정보 전송 방법 및 수신 거부` · `동의 후에도 언제든지 마이페이지 또는 메시지·메일의 수신 거부 안내` · `수신 거부 및 동의 철회를 요청하실 수 있습니다` · 개인정보처리방침 `마케팅 활용 동의는 … 언제든지 철회` |
+| 에셋 버전 | HTML 9 · `server.py` · `verify.py` · 테스트 23 | `?v=20261209v86` → **`?v=20261209v87`** |
+| 테스트 | `tests/test_v87_signup_copy.py`(신규 9) · `test_v71_signup_landing` · `test_v81_marketing_required` · `test_web_push` | 옛 문구 계약(`원할 때 언제든 수신 거부 가능 …`) → 새 문구 계약 |
+| 자체 검증 | `verify.py` | v87 항목 1개 추가 — 초록 줄·보조 줄 문구 동일성 + 구간 내 `수신 거부` 0건 + 법적 고지 유지 |
+
+### 3. 검증
+| 항목 | 결과 |
+|---|---|
+| `python3 -m pytest` (61파일, 7묶음) | **1,185 passed · 2 skipped · 0 failed** |
+| `python3 -m pytest tests/security/ -q` | **35 passed** |
+| `tests/test_v87_signup_copy.py` | **9 passed** (정적 6 · 브라우저 3) |
+| `python3 verify.py` | **815/835** — 실패 20건은 전부 빈 DB(글·초안) 항목, v87 항목 PASS |
+| 실측(390×844) | 초록 줄 1줄 상자 · 보조 줄 1줄 상자 · 넘침 0 · 초록 줄은 `인증번호 받기` 버튼 아래 8px · `#phone` 첫 화면 안 · 스크롤 0 |
+| 실측(360×800 · 1280×900) | 두 줄 모두 1줄 · 넘침 0 |
+| 구간 계약 | `#phone` ~ `#marketingConsentRow` 사이 `수신 거부` **0건** |
+| 금지어 | `목표가·호재·악재·보장·수익률·오를 것·매수·매도·리딩방` **0건** |
+| 화면 | `downloads/claredex-v87/` — `signup-mobile-card.png`(390 카드) · `signup-mobile-button-copy.png`(버튼+두 줄) · `signup-mobile-390x844.png` · `signup-mobile-360-card.png` · `signup-desktop-card.png` |
+
+### 4. 머지·배포
+- PR [#110](https://github.com/kylesung0901-ops/ClareDEX/pull/110) → `live-prod-snapshot` 머지 커밋 **`6136591`** (2026-12-09 23:56 KST). 커밋 `1b3f031`. Vercel `clare-dex-8upp`·`claredex` 프리뷰 모두 SUCCESS.
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인 값: `/signup.html` 의 `인증번호 받기` 버튼 아래가 `✓ 공식 원문 3초 요약 · 내 종목 급변 알림 무료` 한 줄, 그 아래 `인증번호는 5분간 유효합니다 · 인증 즉시 바로 열람`. `[보기]` 모달의 수신 거부 안내는 그대로.
