@@ -43,7 +43,8 @@ class WatchlistIdorTest(unittest.TestCase):
         harness.http(base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
         status, headers, raw = harness.http(
             base + "/api/signup", "POST",
-            {"phone": phone, "name": name, "password": "idor-test-pass", "watchlist": ["BTC"]})
+            {"phone": phone, "name": name, "password": "idor-test-pass", "watchlist": ["BTC"],
+             "marketing_agreed": True})
         assert status == 201, harness.json_body(raw)
         return (headers.get("Set-Cookie") or "").split(";")[0]
 
@@ -90,7 +91,7 @@ class WatchlistIdorTest(unittest.TestCase):
         harness.http(self.srv.base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
         status, _, raw = harness.http(self.srv.base + "/api/signup", "POST",
                                       {"phone": phone, "name": "가입자", "password": "signup-test-pass",
-                                       "email": f"u{phone[-4:]}@example.com"})
+                                       "email": f"u{phone[-4:]}@example.com", "marketing_agreed": True})
         self.assertEqual(status, 201)
         body = harness.json_body(raw)
         self.assertIn("user", body)

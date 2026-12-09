@@ -25,7 +25,7 @@ public/ 정적 파일 + JSON API.
   GET  /api/push/public-key  웹 푸시 VAPID 공개키 (Service Worker + PushManager)
   POST /api/push/subscribe   {endpoint, keys:{p256dh, auth}}  이 기기 푸시 구독 저장 · 로그인 번호 연결
   POST /api/push/test        {endpoint?}  이 기기로 테스트 푸시 1건 즉시 발송
-  POST /api/signup           {phone, watchlist, email?, name?, marketing_agreed?, alert_rule?, password?}  (휴대폰 인증번호 필수 · 비밀번호는 선택(v79) · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택)
+  POST /api/signup           {phone, watchlist, email?, name?, marketing_agreed?, alert_rule?, password?}  (휴대폰 인증번호 필수 · 비밀번호는 선택(v79) · 이메일은 인증번호 없이 형식만 확인해 저장 · 이름은 선택 · 마케팅_agreed 는 신규 가입 시 필수(v81))
   POST /api/leads            {kind:'pro_waitlist'|'inquiry', phone?, contact?, interest?, ...}  Pro 대기 · 1:1 문의 저장 (공개 · IP당 10분 5건)
   POST /api/watchlist        {email|phone, watchlist}
   GET  /api/me/preferences   내 알림 설정 (관심종목·야간 문자·알림 등급·닉네임) · 쿠키 없으면 401
@@ -1002,6 +1002,26 @@ def build_sns_studio_payload(day=None) -> dict:
         "reels_library": _reels_library_summary(),
         "banned_hits": hits,
     }
+
+
+def _parse_consent_flag(raw: object) -> bool | None:
+    """마케팅(전자책·핵심 안내) 수신 동의 값을 안전하게 해석한다.
+
+    None(미전송)은 '이번 요청은 동의를 바꾸지 않음'을 뜻해 그대로 None 으로 돌려준다.
+    문자열 "false"·"0" 이 bool("false")=True 로 잘못 읽히지 않도록 명시적으로 해석한다.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    text = str(raw).strip().lower()
+    if text in ("", "false", "0", "no", "n", "off", "none"):
+        return False
+    if text in ("true", "1", "yes", "y", "on"):
+        return True
+    return bool(text)
 
 
 def _parse_alert_rule(raw: object) -> dict:
@@ -6912,8 +6932,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "code": "invalid_alert_rule", "error": str(exc)}, 400)
                     return
             # 동의 여부를 보내지 않은 요청(관심자산만 수정 등)은 기존 동의 이력을 지우지 않는다.
+            #   v81: 문자열 "false"·0 같은 값이 bool("false")=True 로 새지 않게 값을 해석해 받는다.
             raw_marketing = body.get("marketing_agreed")
-            marketing_agreed = None if raw_marketing is None else bool(raw_marketing)
+            marketing_agreed = _parse_consent_flag(raw_marketing)
             # 재방문 로그인용 비밀번호 — v79(2026-12-09)부터 **선택**이다.
             #   가입은 휴대폰 번호 + 인증번호 6자리로 끝난다. 비밀번호를 보낸 경우에만 해시로 저장하고,
             #   이미 비밀번호가 있는 회원의 설정 저장 요청이 비밀번호를 지우지 않는다(빈 문자열 = 그대로).
@@ -7008,6 +7029,15 @@ class Handler(BaseHTTPRequestHandler):
                     return
             with db.session() as conn:
                 existing = (db.get_user(conn, email) if email else None) or db.get_user_by_phone(conn, phone)
+                # v81(2026-12-09): 전자책·핵심 안내 수신 동의는 **새로 가입하는 회원의 필수 조건**이다.
+                #   이미 있는 회원의 2단계 설정 저장(/api/signup 재호출)은 동의를 다시 요구하지 않는다.
+                if existing is None and marketing_agreed is not True:
+                    self._send_json({
+                        "ok": False,
+                        "code": "marketing_consent_required",
+                        "error": "전자책 발송 및 핵심 안내 수신 동의(필수)에 체크해 주세요.",
+                    }, 400)
+                    return
                 # 알림은 **처음 만든 계정**(signup)과 **번호를 처음 붙이는 계정**(phone)에서만 한 통 —
                 #   같은 회원의 재로그인·설정 저장(관심자산 변경)에는 다시 보내지 않는다.
                 alert_kind = signup_alert_kind(existing)

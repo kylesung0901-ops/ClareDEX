@@ -262,7 +262,8 @@ class PersonalizationApiTest(unittest.TestCase):
             self._req(opener, "/api/auth/verify-sms-otp", "POST", {"phone": self.phone, "code": code})
             status, signed = self._req(opener, "/api/signup", "POST",
                                        {"phone": self.phone, "name": "이력회원",
-                                        "password": self.password, "watchlist": ["NVDA", "ETH"]})
+                                        "password": self.password, "watchlist": ["NVDA", "ETH"],
+                                        "marketing_agreed": True})
             self.assertIn(status, (201, 200), signed)
             return opener
         status, logged = self._req(opener, "/api/login", "POST",

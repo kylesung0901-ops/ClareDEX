@@ -1,0 +1,236 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//ClareDEX//Official Calendar KR//KO
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+X-WR-CALNAME:클레어덱스 공식 일정 (KST)
+X-WR-TIMEZONE:Asia/Seoul
+X-WR-CALDESC:연준·BLS·BEA·한국은행 공식 일정만 담았습니
+ 다. 발표 시각은 기관 원문 기준이며 사정에 따라 바뀔
+  수 있습니다. 투자 권유가 아닙니다.
+BEGIN:VEVENT
+UID:bls-emp-2026-11@claredex.com
+DTSTAMP:20261209T041939Z
+DTSTART:20261204T133000Z
+DTEND:20261204T140000Z
+SUMMARY:미 11월 고용보고서(실업률·비농업 고용)
+DESCRIPTION:11월분 Employment Situation 발표 예정 시각입니다.
+ \n확인 포인트: 비농업 고용·실업률과 시간당 임금 상
+ 승률이 어느 방향으로 움직이는지가 관전 포인트입니
+ 다.\n발표 전 확인할 3가지: 1) 비농업 고용자 수 전월 
+ 대비 증감 / 2) 실업률·경제활동참가율 / 3) 시간당 평
+ 균임금 상승률\n공식 원문: https://www.bls.gov/schedule/news_re
+ lease/empsit.htm\n확인 2026-12-09 13:19 KST · 확인 시각은 구독
+  시점 기준
+LOCATION:미 노동통계국(BLS)
+URL:https://www.bls.gov/schedule/news_release/empsit.htm
+STATUS:CONFIRMED
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:10분 뒤 발표: 미 11월 고용보고서(실업률·비농
+ 업 고용)
+TRIGGER:-PT10M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:bea-trade-2026-10@claredex.com
+DTSTAMP:20261209T041939Z
+DTSTART:20261208T133000Z
+DTEND:20261208T140000Z
+SUMMARY:미 10월 국제무역수지(재화·서비스)
+DESCRIPTION:U.S. International Trade in Goods and Services\, October 2026
+  발표 예정 시각입니다.\n확인 포인트: 월별 변동이 큰 
+ 지표라 3개월 누적 흐름과 재화·서비스 구성을 함께 
+ 봅니다.\n발표 전 확인할 3가지: 1) 재화·서비스 수출입
+  규모 / 2) 월별 무역수지와 3개월 누적 흐름 / 3) 주요 
+ 교역 상대국별 수지\n공식 원문: https://www.bea.gov/news/sche
+ dule\n확인 2026-12-09 13:19 KST · 확인 시각은 구독 시점 기
+ 준
+LOCATION:미 경제분석국(BEA)
+URL:https://www.bea.gov/news/schedule
+STATUS:CONFIRMED
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:10분 뒤 발표: 미 10월 국제무역수지(재화·서비
+ 스)
+TRIGGER:-PT10M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:fomc-2026-12@claredex.com
+DTSTAMP:20261209T041939Z
+DTSTART:20261209T190000Z
+DTEND:20261209T193000Z
+SUMMARY:FOMC 회의 결과 발표 (12/8~9)
+DESCRIPTION:경제전망요약(SEP)이 함께 공개되는 회의입니
+ 다. 성명 발표 시각은 통상 14:00 ET입니다.\n확인 포인트
+ : 점도표와 성명서 문구 변화가 향후 금리 경로를 가늠
+ 하는 핵심입니다.\n발표 전 확인할 3가지: 1) 정책금리 
+ 결정과 반대표 수 / 2) 성명서 문구 변화 / 3) 점도표(SEP)
+ ·기자회견\n공식 원문: https://www.federalreserve.gov/monetarypo
+ licy/fomccalendars.htm\n확인 2026-12-09 13:19 KST · 확인 시각은 
+ 구독 시점 기준
+LOCATION:미 연방준비제도(Fed)
+URL:https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+STATUS:CONFIRMED
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:10분 뒤 발표: FOMC 회의 결과 발표 (12/8~9)
+TRIGGER:-PT10M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:bls-cpi-2026-11@claredex.com
+DTSTAMP:20261209T041939Z
+DTSTART:20261210T133000Z
+DTEND:20261210T140000Z
+SUMMARY:미 11월 소비자물가지수(CPI)
+DESCRIPTION:2026년 11월분 CPI 발표 예정 시각입니다.\n확인 
+ 포인트: 근원 CPI가 예상치 대비 어느 방향으로 벗어나
+ 는지가 관전 포인트입니다.\n발표 전 확인할 3가지: 1) 
+ 헤드라인 CPI 전월·전년 대비 / 2) 근원 CPI(식품·에너지
+  제외) / 3) 주거비·서비스 물가 구성\n공식 원문: https:/
+ /www.bls.gov/schedule/news_release/cpi.htm\n확인 2026-12-09 13:19 KST 
+ · 확인 시각은 구독 시점 기준
+LOCATION:미 노동통계국(BLS)
+URL:https://www.bls.gov/schedule/news_release/cpi.htm
+STATUS:CONFIRMED
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:10분 뒤 발표: 미 11월 소비자물가지수(CPI)
+TRIGGER:-PT10M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:bok-fsc-2026-12@claredex.com
+DTSTAMP:20261209T041939Z
+DTSTART:20261223T000000Z
+DTEND:20261223T003000Z
+SUMMARY:한국은행 금융통화위원회 금융안정회의 (12월)
+DESCRIPTION:한국은행 2026년 12월 금융안정회의 일정입니다
+ . 본회의는 통상 09:00에 시작하며\, 결과·의사록 공개 
+ 시각은 사전에 공표되지 않습니다(공개일 확인 중).\n
+ 확인 포인트: 의사록 공개일은 한국은행 '뉴스 및 의사
+ 록' 공지에서 확인합니다. 2026-12-05 확인 시점에는 12월 
+ 회의 의사록 공개일이 공지에 없어 날짜를 단정하지 
+ 않습니다.\n발표 전 확인할 3가지: 1) 회의 개최일(한국
+ 은행 공지) / 2) 금융안정 관련 보도자료 문구 / 3) 의사
+ 록 공개일 — 공지 확인 중\n공식 원문: https://www.bok.or.k
+ r/portal/bbs/B0000502/list.do?menuNo=200690\n확인 2026-12-09 13:19 KST
+  · 확인 시각은 구독 시점 기준
+LOCATION:한국은행(BOK)
+URL:https://www.bok.or.kr/portal/bbs/B0000502/list.do?menuNo=200690
+STATUS:CONFIRMED
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:10분 뒤 발표: 한국은행 금융통화위원회 금융
+ 안정회의 (12월)
+TRIGGER:-PT10M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:bea-gdp-q3-3rd@claredex.com
+DTSTAMP:20261209T041939Z
+DTSTART:20261223T133000Z
+DTEND:20261223T140000Z
+SUMMARY:미 3분기 GDP 3차 추정치·기업이익
+DESCRIPTION:GDP (Third Estimate)·기업이익 잠정치·주(州) GDP 
+ 발표 예정 시각입니다.\n확인 포인트: 2차 추정치 대비 
+ 수정 폭과 기업이익 흐름을 함께 확인합니다.\n발표 전
+  확인할 3가지: 1) 실질 GDP 3차 추정 성장률 / 2) 2차 추정
+ 치 대비 수정 폭 / 3) 기업이익 잠정치\n공식 원문: https:
+ //www.bea.gov/news/schedule\n확인 2026-12-09 13:19 KST · 확인 시
+ 각은 구독 시점 기준
+LOCATION:미 경제분석국(BEA)
+URL:https://www.bea.gov/news/schedule
+STATUS:CONFIRMED
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:10분 뒤 발표: 미 3분기 GDP 3차 추정치·기업이
+ 익
+TRIGGER:-PT10M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:bea-pce-2026-11@claredex.com
+DTSTAMP:20261209T041939Z
+DTSTART:20261223T133000Z
+DTEND:20261223T140000Z
+SUMMARY:미 11월 개인소득·지출(PCE 물가)
+DESCRIPTION:Personal Income and Outlays\, November 2026 발표 예정 시
+ 각입니다.\n확인 포인트: 연준이 참고하는 근원 PCE 물
+ 가의 전월 대비 흐름이 핵심입니다.\n발표 전 확인할 3
+ 가지: 1) 개인소득·개인지출 증가율 / 2) 근원 PCE 물가 
+ 전월 대비 / 3) 개인저축률\n공식 원문: https://www.bea.gov/n
+ ews/schedule\n확인 2026-12-09 13:19 KST · 확인 시각은 구독 시
+ 점 기준
+LOCATION:미 경제분석국(BEA)
+URL:https://www.bea.gov/news/schedule
+STATUS:CONFIRMED
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:10분 뒤 발표: 미 11월 개인소득·지출(PCE 물가)
+TRIGGER:-PT10M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:bok-mpb-2027-01@claredex.com
+DTSTAMP:20261209T041939Z
+DTSTART:20270114T000000Z
+DTEND:20270114T003000Z
+SUMMARY:한국은행 금통위 통화정책방향 결정회의 (기준금
+ 리)
+DESCRIPTION:한국은행이 2026-10-29 공표한 2027년 첫 통화정책
+ 방향 결정회의입니다. 본회의는 통상 09:00에 시작하며
+ \, 기준금리 결과 보도자료는 '배포 시'로 안내되어 정
+ 확한 시각은 사전 공표되지 않습니다.\n확인 포인트: 20
+ 27년 첫 기준금리 결정입니다. 의결문 문구와 총재 기
+ 자간담회의 금리 경로 설명이 관전 포인트입니다.\n발
+ 표 전 확인할 3가지: 1) 기준금리 결정 수준 / 2) 의결문(
+ 금통위원 의견) 문구 / 3) 총재 기자간담회\n공식 원문: 
+ https://www.bok.or.kr/portal/bbs/B0000502/view.do?menuNo=200690&nttId=11
+ 066075\n확인 2026-12-09 13:19 KST · 확인 시각은 구독 시점 
+ 기준
+LOCATION:한국은행(BOK)
+URL:https://www.bok.or.kr/portal/bbs/B0000502/view.do?menuNo=200690&nttId
+ =11066075
+STATUS:CONFIRMED
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:10분 뒤 발표: 한국은행 금통위 통화정책방향 
+ 결정회의 (기준금리)
+TRIGGER:-PT10M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:fomc-2027-01@claredex.com
+DTSTAMP:20261209T041939Z
+DTSTART:20270127T190000Z
+DTEND:20270127T193000Z
+SUMMARY:FOMC 회의 결과 발표 (2027년 1/26~27)
+DESCRIPTION:2027년 1월 회의 결과 발표입니다. 성명 발표 시
+ 각은 통상 14:00 ET입니다.\n확인 포인트: 성명서에서 향
+ 후 금리 인하 횟수에 대한 문구가 어떻게 바뀌는지 봅
+ 니다.\n발표 전 확인할 3가지: 1) 정책금리 결정 / 2) 성
+ 명서 금리 경로 문구 / 3) 점도표·기자회견\n공식 원문:
+  https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm\n확인
+  2026-12-09 13:19 KST · 확인 시각은 구독 시점 기준
+LOCATION:미 연방준비제도(Fed)
+URL:https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+STATUS:CONFIRMED
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:10분 뒤 발표: FOMC 회의 결과 발표 (2027년 1/26~27)
+TRIGGER:-PT10M
+END:VALARM
+END:VEVENT
+END:VCALENDAR

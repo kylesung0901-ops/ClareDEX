@@ -15,7 +15,7 @@
 
 이 테스트가 보는 것
   A) 정적: admin.css/app.js 에 data-label 메커니즘과 760px 카드 규칙이 있고,
-     nth-child 로 라벨을 박아 두던 옛 규칙은 사라졌는지 · 에셋 버전은 ?v=20261209v80.
+     nth-child 로 라벨을 박아 두던 옛 규칙은 사라졌는지 · 에셋 버전은 ?v=20261209v81.
   B) 실측: Playwright 로 390×844 · 360×800 에서 어드민 11개 탭을 모두 열어
      · document.scrollWidth <= innerWidth (가로 스크롤 0)
      · 어떤 요소도 오른쪽으로 화면을 넘지 않는지
@@ -208,8 +208,8 @@ class AdminMobileStaticTest(unittest.TestCase):
 
     def test_asset_version_is_v80(self) -> None:
         html = CONSOLE_HTML.read_text(encoding="utf-8")
-        self.assertIn("admin.css?v=20261209v80", html)
-        self.assertIn("app.js?v=20261209v80", html)
+        self.assertIn("admin.css?v=20261209v81", html)
+        self.assertIn("app.js?v=20261209v81", html)
 
 
 class AdminMobileBrowserTest(unittest.TestCase):

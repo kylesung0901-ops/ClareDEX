@@ -386,12 +386,13 @@ class AdminSavedSettingsTest(_SignupMixin, unittest.TestCase):
 
         before = len(self.stub.messages())
         self._verify_phone(TOKEN_PHONE)
-        self._signup(TOKEN_PHONE, marketing=False, name="어드민연결")
+        self._signup(TOKEN_PHONE, marketing=True, name="어드민연결")
         sent = self.stub.wait_for_messages(before + 1)
         self.assertEqual(len(sent), before + 1, "어드민 저장값만으로도 가입 알림이 나가야 합니다")
         text = sent[-1]["body"]["text"]
         self.assertIn("010-8888-7803", text)
-        self.assertIn("마케팅 동의: 미동의", text)
+        # v81 — 마케팅(전자책·핵심 안내) 동의는 가입의 필수 조건이라 알림에는 늘 '동의'로 실린다.
+        self.assertIn("마케팅 동의: 동의", text)
         self.assertIn("유입: 직접 유입", text)
 
         # 토큰 칸을 비우고 채팅 ID만 바꿔도 저장된 토큰을 그대로 쓴다.

@@ -213,7 +213,7 @@ class CopyTest(unittest.TestCase):
     def test_signup_has_marketing_line_and_entry_contexts(self) -> None:
         html = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
         self.assertIn("consent-why", html)
-        self.assertIn("미동의해도 가입·알림은 그대로", html)
+        self.assertIn("전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며", html)
         self.assertIn("DERIVATIVES · 10초 인증 · FREE", html)
         self.assertIn("POST · 10초 인증 · FREE", html)
         self.assertIn("파생지표 과거 사례 바로 열기", html)
@@ -221,7 +221,7 @@ class CopyTest(unittest.TestCase):
     def test_assets_bumped_to_v70(self) -> None:
         for name in ("index.html", "post.html", "signup.html", "briefing.html"):
             html = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
-            self.assertIn("20261209v80", html, name)
+            self.assertIn("20261209v81", html, name)
             self.assertNotIn("20261207v69", html, name)
 
     def test_new_copy_passes_compliance(self) -> None:
@@ -230,7 +230,7 @@ class CopyTest(unittest.TestCase):
             "공포탐욕 10 이하 최근 7회, 그 뒤 7일 실제 변동폭 · 출발가 회복 비율 보기",
             "같은 유형의 공시·속보가 나온 뒤 발표일 종가에서 1일·3일, 실제로 어떻게 움직였는지 보기",
             "주가 일봉이 없는 종목은 같은 시장 지수로 표시 · 과거 사례이며 미래를 예측하지 않습니다.",
-            "선택 · 미동의해도 가입·알림은 그대로 · 동의 시 S등급 급변·내 종목 요약 외 이벤트 소식도 받습니다",
+            "전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며, 원할 때 언제든 수신 거부하실 수 있습니다",
         ]
         for text in samples:
             self.assertEqual(p2.scan_text(text), [], text)

@@ -9,7 +9,7 @@
   3) 회원 댓글은 서버가 정한 닉네임 + 실제 DB 활동 뱃지(가짜 활동 없음).
   4) 어드민 '오늘의 토론 질문' — 어떤 글이든 1클릭 등록/수정, 글 상단·댓글 최상단 고정.
   5) 종목별 한줄 광장 — 종목 칩 전환, 읽기는 누구나, 쓰기는 휴대폰 인증 회원.
-  6) 새 문구는 금지어(매수·매도·호재·악재·확실·보장) 0건, 에셋 버전은 ?v=20261209v80.
+  6) 새 문구는 금지어(매수·매도·호재·악재·확실·보장) 0건, 에셋 버전은 ?v=20261209v81.
 
 실행:
     python3 -m pytest tests/test_v74_community.py -q      (레포 루트에서)
@@ -41,7 +41,7 @@ import p2  # noqa: E402
 import server  # noqa: E402  (투표자 서명 쿠키 발급)
 import server  # noqa: E402
 
-ASSET_VERSION = "20261209v80"
+ASSET_VERSION = "20261209v81"
 TMP_DB = tempfile.mkdtemp(prefix="claredex-v74-")
 
 
@@ -572,7 +572,7 @@ class CommunityHttpTest(unittest.TestCase):
                       (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8"))
         console = (config.PUBLIC_DIR / "admin" / "console.html").read_text(encoding="utf-8")
         # v78 — 관리자 콘솔 스크립트는 신규 가입 텔레그램 알림 칸이 붙어 따로 올렸다.
-        self.assertIn("app.js?v=20261209v80", console)
+        self.assertIn("app.js?v=20261209v81", console)
 
 
 # ---------------------------------------------------------------- 문구·구조
