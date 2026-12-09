@@ -428,8 +428,8 @@ class EngagementApiTest(unittest.TestCase):
         status, data = _http(self.base + "/api/login", "POST", {"phone": phone, "password": "   "})
         self.assertEqual(status, 400)
 
-    def test_signup_without_password_is_rejected(self) -> None:
-        """2026-12-07 v72 — 비밀번호는 필수: 비우면 가입이 만들어지지 않는다(로그인은 번호+비밀번호)."""
+    def test_signup_without_password_is_allowed_v79(self) -> None:
+        """v79 — 비밀번호는 선택: 인증만 마치면 가입이 만들어진다(로그인은 번호+비밀번호 또는 재설정 1회)."""
         phone = "010-5555-0002"
         with db.session() as conn:
             conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
@@ -444,11 +444,16 @@ class EngagementApiTest(unittest.TestCase):
         _http(self.base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
         status, data = _http(self.base + "/api/signup", "POST",
                              {"phone": phone, "name": "비번없는회원", "password": "", "watchlist": ["BTC"]})
-        self.assertEqual(status, 400, data)
-        self.assertEqual(data.get("code"), "password_required")
-        # 비어 있는 비밀번호로는 로그인도 되지 않는다(회원도 만들어지지 않았다).
+        self.assertEqual(status, 201, data)
+        self.assertEqual(data.get("password_set"), False, data)
+        with db.session() as conn:
+            stored = db.get_user_by_phone(conn, phone)
+        self.assertIsNotNone(stored)
+        self.assertFalse(db.user_has_password(stored))
+        # 비밀번호 입력 없이 가입한 회원은 번호+비밀번호 로그인 대신 재설정 안내를 받는다
         status, data = _http(self.base + "/api/login", "POST", {"phone": phone, "password": "anything"})
-        self.assertEqual(status, 404, data)
+        self.assertEqual(status, 409, data)
+        self.assertEqual(data.get("code"), "password_not_set")
 
     def test_comment_and_nested_reply(self) -> None:
         url = f"{self.base}/api/posts/{self.post_id}/comments"

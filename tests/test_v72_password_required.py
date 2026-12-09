@@ -1,20 +1,22 @@
-"""v72 — 가입 비밀번호 필수 · 로그인은 번호 + 비밀번호 전용 · 문자 인증은 가입·재설정만.
+"""v72 — 가입 비밀번호 계약의 변천(→ v79) · 로그인은 번호 + 비밀번호 전용 · 문자 인증은 가입·재설정만.
 
 배경(2026-12-07): 사용자 지시 — "인증번호 다시 받으면 솔라피에서 돈이 계속 나가잖아.
-가입할 때만 인증번호 받아서 확인하게 해주고(최초 가입일 때만), 그 이후 로그인은 비밀번호도
-필수로 진행하게 해서 해당 비밀번호로 로그인하게 해 줘."
+가입할 때만 인증번호 받아서 확인하게 해주고, 그 이후 로그인은 비밀번호도 필수로 진행하게 해서
+해당 비밀번호로 로그인하게 해 줘."
+
+2026-12-09 v79 갱신: 광고 유입 이탈을 막기 위해 **가입은 번호 + 인증번호 6자리로 끝난다**(비밀번호 단계 제거).
+비밀번호 없는 가입은 v79 테스트(tests/test_v79_signup_friction.py)가 맡고, 이 파일은 아래 계약을 지킨다.
 
 이 파일이 지키는 계약
-  1) POST /api/signup: 인증번호(OTP) 확인 **+ 비밀번호(필수)** — 비밀번호가 없으면 400 password_required,
-     회원·세션이 만들어지지 않는다. 이미 비밀번호가 있는 회원의 설정 저장은 비밀번호를 다시 받지 않는다.
-  2) POST /api/login: 번호 + 비밀번호만. 비밀번호가 없거나 틀리면 거절.
+  1) POST /api/signup: 인증번호(OTP) 확인은 **필수** — 확인 없이는 403 verification_required.
+     비밀번호는 보낸 경우에만 저장(길이 검증)하고, 이미 비밀번호가 있는 회원의 설정 저장은 비밀번호를 다시 받지 않는다.
+  2) POST /api/login: 번호 + 비밀번호만(비밀번호 입력 없이 가입한 회원은 409 password_not_set → 재설정 안내).
   3) POST /api/auth/send-sms-otp(+ /api/auth/send-otp): purpose=signup|reset 만 문자를 보낸다.
      purpose=login 은 솔라피 발송 전에 400 password_login_required 로 막는다(문자 비용 0원).
-  4) 비밀번호 분실: 문자 인증 1회 후 /api/password-reset 으로 새 비밀번호 → 그 비밀번호로 로그인.
-     (비밀번호 없이 만들어진 구회원도 재설정 1회로 들어올 수 있다.)
-  5) 화면: signup.html 1단계 안에 인증 직후 펼치는 비밀번호(필수) · '나중에 설정 · 선택' 제거,
-     index.html 로그인 모달은 비밀번호 필수이며 OTP 로그인 경로가 없다.
-  6) 에셋 버전 ?v=20261209v78.
+  4) 비밀번호 분실·미설정: 문자 인증 1회 후 /api/password-reset 으로 새 비밀번호 → 그 비밀번호로 로그인.
+  5) 화면: signup.html 에는 비밀번호 입력단계가 없고, 인증 직후 자동 가입 → stepSetup. index.html 로그인 모달은
+     비밀번호 필수이며 OTP 로그인 경로가 없다.
+  6) 에셋 버전 ?v=20261209v79.
 
 실행:
     python3 -m pytest tests/test_v72_password_required.py -q
@@ -152,19 +154,28 @@ class _ServerCase(unittest.TestCase):
 
 
 class SignupPasswordRequiredApiTest(_ServerCase):
-    def test_signup_without_password_is_rejected_and_creates_nothing(self) -> None:
+    def test_signup_without_password_completes_v79(self) -> None:
+        """v79 — 비밀번호 없이(생략·빈 문자열) 가입이 끝난다(OTP 확인은 이미 마쳤다)."""
         phone = "010-8888-1001"
         self._verify_phone(phone)
         for body in ({"phone": phone, "watchlist": ["BTC"]},
-                     {"phone": phone, "watchlist": ["BTC"], "password": ""},
-                     {"phone": phone, "watchlist": ["BTC"], "password": "   "}):
+                     {"phone": phone, "watchlist": ["BTC"], "password": ""}):
             status, data, cookie = _call(self.base, "/api/signup", body)
-            self.assertEqual(status, 400, (body, data))
-            self.assertEqual(data.get("code"), "password_required", data)
-            self.assertIn("비밀번호", data.get("error", ""))
-            self.assertNotIn("claredex_member_session", cookie)
+            self.assertEqual(status, 201, (body, data))
+            self.assertIn("claredex_member_session", cookie)
+            self.assertEqual(data.get("password_set"), False, data)
         with db.session() as conn:
-            self.assertIsNone(db.get_user_by_phone(conn, phone), "비밀번호 없는 회원이 만들어지면 안 된다")
+            stored = db.get_user_by_phone(conn, phone)
+        self.assertIsNotNone(stored, "비밀번호 없이도 회원이 만들어져야 한다")
+        self.assertFalse(db.user_has_password(stored))
+
+    def test_signup_without_otp_is_still_rejected(self) -> None:
+        status, data, _ = _call(self.base, "/api/signup",
+                                {"phone": "010-8888-1009", "watchlist": ["BTC"]})
+        self.assertEqual(status, 403, data)
+        self.assertEqual(data.get("code"), "verification_required")
+        with db.session() as conn:
+            self.assertIsNone(db.get_user_by_phone(conn, "010-8888-1009"))
 
     def test_signup_with_short_password_is_rejected(self) -> None:
         phone = "010-8888-1002"
@@ -291,33 +302,26 @@ class SignupPasswordMarkupTest(unittest.TestCase):
         cls.html = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
         cls.index = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
 
-    def test_password_field_sits_in_step_one_before_setup(self) -> None:
+    def test_password_step_is_gone_from_signup(self) -> None:
+        """v79 — 가입 화면에는 비밀번호 단계가 없다(번호 + 6자리 인증으로 끝)."""
         phone_at = self.html.find('id="phone"')
-        pw_at = self.html.find('id="pwWrap"')
         setup_at = self.html.find('id="stepSetup"')
-        self.assertTrue(0 < phone_at < pw_at < setup_at,
-                        "비밀번호 단계는 번호 입력 다음, 2단계 설정 앞(첫 단계)이어야 합니다")
-        m = re.search(r"<input[^>]*id=\"password\"[^>]*>", self.html)
-        self.assertIsNotNone(m, "비밀번호 입력란 없음")
-        self.assertIn("required", m.group(0))
-        self.assertIn("로그인 비밀번호 <span class=\"req-tag\">필수</span>", self.html)
-        # 처음에는 숨겨 두고 인증번호 확인 직후 펼친다
-        self.assertIn('<div class="field field-pw" id="pwWrap" hidden>', self.html)
-        self.assertIn("function showPasswordStep", self.html)
+        self.assertTrue(0 < phone_at < setup_at)
+        for gone in ('id="pwWrap"', 'id="password"', "showPasswordStep",
+                     "로그인 비밀번호 <span class=\"req-tag\">필수</span>"):
+            self.assertNotIn(gone, self.html, gone)
 
     def test_optional_password_copy_is_gone(self) -> None:
         for bad in ("나중에 설정 · 선택", "비워 두면 인증번호로 로그인", "비밀번호는 선택",
                     "비워 두면 이 기기에서 30일"):
             self.assertNotIn(bad, self.html, bad)
 
-    def test_signup_blocks_without_password(self) -> None:
-        self.assertIn("const PASSWORD_MIN = 4;", self.html)
-        self.assertIn("if (password.length < PASSWORD_MIN)", self.html)
-        self.assertIn('d.code === "password_required"', self.html)
-        self.assertIn("btn.disabled = !ready", self.html)
-        # 인증번호 확인 직후 자동 가입을 하지 않고 비밀번호 단계로 넘어간다
-        self.assertNotIn("await doSignup()", self.html)
+    def test_signup_completes_right_after_otp_without_password(self) -> None:
+        self.assertNotIn("PASSWORD_MIN", self.html)
+        self.assertNotIn('d.code === "password_required"', self.html)
+        self.assertIn("await doSignup();", self.html)
         self.assertIn('purpose: "signup"', self.html)
+        self.assertNotIn("password: password", self.html)
 
     def test_login_modal_is_password_only(self) -> None:
         self.assertIn('id="loginPassword"', self.index)
@@ -337,8 +341,8 @@ class SignupPasswordMarkupTest(unittest.TestCase):
         for name in ("index.html", "signup.html", "briefing.html", "post.html"):
             text = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
             self.assertNotIn("20261207v71", text, name)
-        self.assertIn("style.css?v=20261209v78", self.html)
-        self.assertIn("app.js?v=20261209v78", self.index)
+        self.assertIn("style.css?v=20261209v79", self.html)
+        self.assertIn("app.js?v=20261209v79", self.index)
 
 
 class SignupPasswordBrowserTest(_ServerCase):
@@ -385,81 +389,34 @@ class SignupPasswordBrowserTest(_ServerCase):
         return self.browser.new_context(viewport={"width": width, "height": height},
                                         is_mobile=width < 600, has_touch=width < 600)
 
-    def test_signup_shows_required_password_after_otp(self) -> None:
-        for index, (name, (w, h)) in enumerate(self.VIEWPORTS.items()):
-            with self.subTest(viewport=name):
-                ctx = self._context(w, h)
-                page = ctx.new_page()
-                try:
-                    page.goto(self.base + "/signup.html", wait_until="load")
-                    page.wait_for_timeout(400)
-                    phone_box = page.locator("#phone").bounding_box()
-                    btn_box = page.locator("#sendSmsBtn").bounding_box()
-                    self.assertIsNotNone(phone_box)
-                    self.assertIsNotNone(btn_box)
-                    for label, box in (("휴대폰 번호", phone_box), ("인증번호 받기", btn_box)):
-                        self.assertGreaterEqual(box["y"], 0, f"{name}: {label} y<0")
-                        self.assertLessEqual(box["y"] + box["height"], h,
-                                             f"{name}: {label}가 첫 화면 밖으로 잘립니다")
-                    self.assertEqual(page.evaluate("window.scrollY"), 0)
-                    page.screenshot(path=str(SHOT_DIR / f"01-signup-first-{name}.png"))
-
-                    # 처음에는 비밀번호 단계·가입 버튼이 숨어 있다
-                    self.assertTrue(page.locator("#pwWrap").is_hidden())
-                    self.assertFalse(page.locator("#pwWrap").is_visible())
-
-                    phone = f"010-8888-{7100 + index}"
-                    page.fill("#phone", phone)
-                    page.click("#sendSmsBtn")
-                    page.wait_for_selector("#smsDelivery .code", timeout=15000)
-                    code = page.locator("#smsDelivery .code").inner_text().strip()
-                    self.assertRegex(code, r"^\d{6}$")
-                    page.fill("#smsCode", code)
-                    page.click("#verifySmsBtn")
-                    page.wait_for_selector("#pwWrap", state="visible", timeout=15000)
-                    self.assertTrue(page.locator("#smsCodeWrap").is_hidden(),
-                                    "인증이 끝나면 인증번호 칸은 접혀야 합니다")
-                    # 테스트 모드 토스트(3.6초)가 사라진 뒤 깔끔한 화면을 찍는다
-                    page.wait_for_timeout(3900)
-                    self.assertTrue(page.locator("#signupBtn").is_visible())
-                    self.assertTrue(page.locator("#signupBtn").is_disabled(),
-                                    "비밀번호를 넣기 전에는 가입 완료 버튼이 꺼져 있어야 합니다")
-                    page.screenshot(path=str(SHOT_DIR / f"02-signup-password-required-{name}.png"))
-
-                    page.fill("#password", "v72pass")
-                    self.assertFalse(page.locator("#signupBtn").is_disabled(),
-                                     "비밀번호를 넣으면 가입 완료 버튼이 열려야 합니다")
-                    page.screenshot(path=str(SHOT_DIR / f"03-signup-password-filled-{name}.png"))
-                finally:
-                    ctx.close()
-
-    def test_signup_completes_with_password_and_member_can_log_in(self) -> None:
-        """인증 → 비밀번호 → [가입 완료]로 끝까지 가면 회원이 생기고, 그 비밀번호로 로그인된다."""
+    def test_signup_completes_with_otp_only(self) -> None:
+        """v79 — 인증번호 6자리만 넣으면 비밀번호 단계 없이 stepSetup 으로 넘어간다."""
         ctx = self._context(390, 844)
         page = ctx.new_page()
         phone = "010-8888-7301"
-        password = "v72-e2e-pass"
         try:
             page.goto(self.base + "/signup.html", wait_until="load")
+            self.assertEqual(page.evaluate("window.scrollY"), 0)
+            self.assertEqual(page.locator("#pwWrap").count(), 0)
             page.fill("#phone", phone)
             page.click("#sendSmsBtn")
             page.wait_for_selector("#smsDelivery .code", timeout=15000)
             code = page.locator("#smsDelivery .code").inner_text().strip()
+            self.assertRegex(code, r"^\d{6}$")
             page.fill("#smsCode", code)
             page.click("#verifySmsBtn")
-            page.wait_for_selector("#pwWrap", state="visible", timeout=15000)
-            page.fill("#password", password)
-            page.click("#signupBtn")
             page.wait_for_selector("#stepSetup", state="visible", timeout=20000)
             self.assertTrue(page.locator("#stepPhone").is_hidden())
+            self.assertEqual(page.locator("#password").count(), 0)
             page.evaluate("window.scrollTo(0, 0)")
             page.wait_for_timeout(3900)  # "비상벨이 켜졌습니다" 토스트가 사라진 뒤
             page.screenshot(path=str(SHOT_DIR / "05-signup-complete-mobile.png"))
         finally:
             ctx.close()
-        status, data, _ = _call(self.base, "/api/login", {"phone": phone, "password": password})
-        self.assertEqual(status, 200, data)
-        self.assertEqual(data["member"]["phone"], phone)
+        with db.session() as conn:
+            stored = db.get_user_by_phone(conn, phone)
+        self.assertIsNotNone(stored)
+        self.assertFalse(db.user_has_password(stored))
 
     def test_login_modal_needs_password_and_has_no_otp_path(self) -> None:
         for name, (w, h) in self.VIEWPORTS.items():

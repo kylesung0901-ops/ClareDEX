@@ -510,7 +510,7 @@ class SignupPagePhoneOtpContractTest(unittest.TestCase):
         self.assertNotIn('id="phoneOptBox"', self.html)
 
     def test_otp_flow_visible_from_start(self) -> None:
-        # v75 — 첫 화면은 번호·인증번호만. 비밀번호는 인증번호 확인 뒤 STEP 2로 열린다.
+        # v79 — 첫 화면은 번호·인증번호만. 인증번호 확인 직후 비밀번호 없이 가입이 끝난다.
         self.assertIn("인증번호는 5분간 유효합니다", self.html)
         self.assertIn('id="sendSmsBtn"', self.html)
         self.assertIn('id="verifySmsBtn"', self.html)
@@ -520,7 +520,7 @@ class SignupPagePhoneOtpContractTest(unittest.TestCase):
         for bad in ("지금 건너뛰어도 가입됩니다", "번호 없이 시작", "번호 없이 가입",
                     "휴대폰 번호는 선택입니다", "인증은 SMS 알림 켤 때"):
             self.assertNotIn(bad, self.html, bad)
-        self.assertIn("btn.disabled = !ready", self.html)
+        self.assertIn("btn.disabled = !flow.phoneVerified", self.html)
         self.assertIn("휴대폰 인증을 먼저 완료해 주세요", self.html)
         self.assertIn('provider: email ? "email" : "phone"', self.html)
 

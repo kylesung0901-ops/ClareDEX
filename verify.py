@@ -68,7 +68,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261209v78"
+VERIFY_ASSET_VERSION = "20261209v79"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -1067,25 +1067,38 @@ def server_checks(port: int) -> None:
               and "인증번호는 5분간 유효합니다" in signup_html
               and "가입하려면 인증번호 6자리 확인과 로그인 비밀번호 설정까지 마쳐야 합니다" not in signup_html,
               "가입 화면: 휴대폰 번호 입력·[인증번호 받기]가 접힘 없이 펼쳐진 필수 입력 (우회 문구 없음 · v75 번호/인증 우선)")
-        check("btn.disabled = !ready" in signup_html
+        check("btn.disabled = !flow.phoneVerified" in signup_html
               and "휴대폰 인증을 먼저 완료해 주세요" in signup_html
               and "phone: phone," in signup_html
               and 'provider: email ? "email" : "phone"' in signup_html
               and 'id="verifySmsBtn"' in signup_html,
               "가입 화면: 인증번호 확인 전 가입 버튼 꺼짐 · 서버 제출에 번호 필수 전송")
-        # --- 2026-12-07 v72: 가입 비밀번호 필수 — 인증 직후 펼치고, 비밀번호 없이는 가입이 끝나지 않는다
+        # --- 2026-12-09 v79: 가입은 번호 + 인증번호 6자리로 끝난다(비밀번호 단계 제거) ---
         phone_pos = signup_html.find('id="phone"')
-        pw_pos = signup_html.find('id="pwWrap"')
-        setup_pos = signup_html.find('id="stepSetup"')
-        check(0 < phone_pos < pw_pos < setup_pos
-              and '<label for="password">로그인 비밀번호 <span class="req-tag">필수</span></label>' in signup_html
-              and "function showPasswordStep" in signup_html
-              and "password: password\n" in signup_html,
-              "v72 가입: 인증번호 확인 직후 로그인 비밀번호(필수) 입력단계 · 번호+비밀번호 제출")
+        pw_at = signup_html.find('id="pwWrap"')
+        proof_at = signup_html.find('class="sg-proof"')
+        check(pw_at == -1 and 'id="password"' not in signup_html
+              and "STEP 2 · 로그인 비밀번호" not in signup_html
+              and "function showPasswordStep" not in signup_html
+              and "await doSignup();" in signup_html,
+              "v79 가입: 비밀번호 단계 제거 · 인증번호 확인 직후 자동 가입")
+        check(0 < proof_at < phone_pos
+              and 'id="sgLive"' in signup_html and 'id="sgLiveTitle"' in signup_html
+              and "function loadLiveProof" in signup_html
+              and 'getJSON("/api/posts?limit=1"' in signup_html
+              and "「실전 매매 바로 적용 매매법」" in signup_html
+              and 'class="proof-ebook-thumb"' in signup_html
+              and "proof-live-title" in (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8"),
+              "v79 첫 화면: 실제 최신 속보 1건 + 전자책 표지·1장 미리보기(번호 입력 바로 위)")
+        install_js = (config.PUBLIC_DIR / "assets" / "install.js").read_text(encoding="utf-8")
+        check('if (/signup/i.test(String(location.pathname || ""))) return;' in install_js
+              and "install.js?v=20261209v79" in signup_html,
+              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261209v79)")
         check("나중에 설정 · 선택" not in signup_html
               and "비워 두면 인증번호로 로그인" not in signup_html
-              and "비밀번호는 선택" not in signup_html,
-              "v72 가입: '비밀번호 나중에 설정 · 선택' 제거(필수로 전환)")
+              and "비밀번호는 선택" not in signup_html
+              and "비밀번호 입력 없이 가입됩니다" in signup_html,
+              "v79 가입: 비밀번호 입력 없이 가입 안내(나중에 재설정 1회로 정할 수 있음)")
         check('id="loginPassword"' in html and "인증번호로 로그인" not in html
               and 'id="resetPane"' in html and "purpose: \"reset\"" in html,
               "v72 로그인: 번호+비밀번호 전용(OTP 로그인 문구 없음) · 비밀번호 재설정만 문자 허용")
@@ -2004,15 +2017,19 @@ def server_checks(port: int) -> None:
         else:
             check(True, "실제 문자 발송 모드 — 인증번호 검증은 코드 미노출로 건너뜀")
 
-        # v72 — 인증은 마췄지만 비밀번호가 없으면 가입을 만들지 않는다.
+        # v79 — 인증만 마치면 비밀번호 입력 없이 가입이 끝난다(비밀번호 단계 제거).
         status, _, raw = http(base + "/api/signup", "POST",
                               {"email": email, "name": "비번없이", "phone": phone, "watchlist": ["BTC"]})
         no_pw = json.loads(raw)
-        with db.session() as conn:
-            no_pw_user = db.get_user_by_phone(conn, phone)
-        check(status == 400 and no_pw.get("code") == "password_required" and no_pw_user is None,
-              "v72 가입: 비밀번호 없는 POST /api/signup → 400 password_required · 회원 생성 없음",
+        check(status == 201 and no_pw.get("ok") and no_pw.get("password_set") is False,
+              "v79 가입: 비밀번호 없는 POST /api/signup → 201 · password_set=false",
               f"HTTP {status} · {no_pw.get('code')}")
+        status, _, raw = http(base + "/api/login", "POST", {"phone": phone, "password": "anything"})
+        no_pw_login = json.loads(raw)
+        check(status == 409 and no_pw_login.get("code") == "password_not_set"
+              and no_pw_login.get("reset_url") == "/signup.html?mode=reset",
+              "v79 비밀번호 없는 회원 로그인 → 409 password_not_set · 재설정 안내",
+              f"HTTP {status} · {no_pw_login.get('code')}")
 
         status, headers, raw = http(base + "/api/signup", "POST",
                                     {"email": email, "name": "코인덕후", "phone": phone,
@@ -4817,13 +4834,13 @@ def static_checks() -> None:
     check('id="optionalBox"' in signup_html and "<details" in signup_html
           and "이메일 · 성함" in signup_html and 'id="alertPanelBox"' in signup_html
           and "이메일 · 성함 · 비밀번호" not in signup_html,
-          "가입 화면: 이메일·성함·지표 알림은 가입 뒤 2단계 설정에서 선택 접힘 (비밀번호는 1단계 필수)")
+          "가입 화면: 이메일·성함·지표 알림은 가입 뒤 2단계 설정에서 선택 접힘")
     check('stage("signup_phone_start"' in signup_html and 'stage("signup_otp_sent"' in signup_html,
           "가입 화면 계측: 번호 입력 시작 · 인증번호 발송 단계 전송")
-    check("if (password.length < PASSWORD_MIN)" in signup_html
-          and "password: password\n    };" in signup_html
-          and "password: password || undefined" in signup_html,
-          "v72 가입 화면: 비밀번호는 필수(4자 이상 검증 후 전송) · 2단계 설정 저장은 기존 비밀번호 유지")
+    check("await doSignup();" in signup_html
+          and "password" not in signup_html
+          and "flow.phoneVerified = true;" in signup_html,
+          "v79 가입 화면: 인증번호 확인 직후 자동 가입 · 비밀번호 입력 0곳")
     utm_path = config.BASE_DIR / "utm.py"
     utm_src = utm_path.read_text(encoding="utf-8") if utm_path.exists() else ""
     check(utm_path.exists() and "def tag_url" in utm_src and "def site_link" in utm_src
@@ -4934,14 +4951,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261209v78' in index_html and 'app.js?v=20261209v78' in index_html
-          and 'track.js?v=20261209v78' in index_html
-          and 'push.js?v=20261209v78' in index_html
-          and 'style.css?v=20261209v78' in signup_html
-          and 'track.js?v=20261209v78' in signup_html
-          and 'push.js?v=20261209v78' in signup_html
-          and 'admin.css?v=20261209v78' in admin_html_cache
-          and 'app.js?v=20261209v78' in admin_html_cache,
+    check('style.css?v=20261209v79' in index_html and 'app.js?v=20261209v79' in index_html
+          and 'track.js?v=20261209v79' in index_html
+          and 'push.js?v=20261209v79' in index_html
+          and 'style.css?v=20261209v79' in signup_html
+          and 'track.js?v=20261209v79' in signup_html
+          and 'push.js?v=20261209v79' in signup_html
+          and 'admin.css?v=20261209v79' in admin_html_cache
+          and 'app.js?v=20261209v79' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v78 (push.js · social.js · phone-format.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -5838,7 +5855,7 @@ def v77_checks(port: int) -> None:
         for path in ("/signup.html", "/"):
             status, _, raw = http(base + path)
             html = raw.decode("utf-8", "replace")
-            check(status == 200 and 'phone-format.js?v=20261209v78' in html
+            check(status == 200 and 'phone-format.js?v=20261209v79' in html
                   and '<script src="assets/phone-format.js' in html,
                   f"v77 {path}: phone-format.js v77 로드", f"HTTP {status}")
 
@@ -6051,7 +6068,7 @@ def v78_checks(port: int) -> None:
         check("투자일임" in terms and "수익을 보장하지 않으며" in terms
               and "대한민국 법령" in terms and "2026년 12월 9일" in terms,
               "v78 이용약관: 투자 정보 고지·준거법·시행일")
-        check('style.css?v=20261209v78' in terms and 'style.css?v=20261209v78' in privacy,
+        check('style.css?v=20261209v79' in terms and 'style.css?v=20261209v79' in privacy,
               "v78 약관·방침: 에셋 버전 v78")
         check("접속 IP" in privacy and "UTM" in privacy and "쿠키 저장을 거부" in privacy
               and "회원 탈퇴" in privacy,
