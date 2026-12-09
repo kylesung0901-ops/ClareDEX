@@ -1525,4 +1525,5 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 ### 4. 머지·배포
 - PR [#107](https://github.com/kylesung0901-ops/ClareDEX/pull/107) → `live-prod-snapshot` 머지 커밋 **`8dfc957`** (2026-12-09 22:25 KST). 커밋 `b80a5a2`.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 후속 다듬기 PR [#108](https://github.com/kylesung0901-ops/ClareDEX/pull/108) → 머지 커밋 **`ed04bc0`** (2026-12-09 22:40 KST): 박스 없는 동의 줄에 남던 `.is-missing` 빨간 그림자 제거(`box-shadow: none`), 미체크 안내 문구를 `전자책·핵심 안내 수신 동의(필수)에 체크해 주세요. 언제든 수신 거부하실 수 있습니다.` 로 축약.
 - 배포 뒤 확인 값: `/signup.html` 카드 맨 아래에 강조 박스 없는 `전자책 발송 및 핵심 안내 수신 동의 (필수) [보기]` · `가입하면 … 동의한 것으로 봅니다` 없음 · 번호를 넣으면 체크가 자동으로 켜짐 · 6자리 입력 후 [확인] 없이 가입 완료.
