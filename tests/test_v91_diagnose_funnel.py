@@ -169,6 +169,15 @@ class DiagnoseMarkupV91Test(unittest.TestCase):
         self.assertIn('"diagnosis_ticker", "diagnosis_pnl_band", "diagnosis_concern"', self.server)
         self.assertIn('"진단 종목", "진단 구간", "진단 고민", "진단 시각"', self.server)
 
+    def test_admin_tables_map_the_right_field_names(self) -> None:
+        # 회원 행은 diagnosis_ticker 컬럼, 리드 행은 diagnosis 객체 — 둘을 헷갈리면 한 줄이 사라진다.
+        admin_js = (config.PUBLIC_DIR / "admin" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("u.diagnosis_ticker", admin_js)
+        self.assertIn("u.diagnosis_pnl_band", admin_js)
+        self.assertIn("u.diagnosis_concern", admin_js)
+        self.assertIn("d.ticker", admin_js, "리드 diagnosis 객체는 ticker 키를 쓴다")
+        self.assertIn("diagCell(u)", admin_js)
+
     def test_new_track_stages_are_registered(self) -> None:
         db_src = (ROOT / "db.py").read_text(encoding="utf-8")
         for stage in ('"diagnose_start": 1', '"diagnose_result": 1', '"diagnose_unlock": 5'):
