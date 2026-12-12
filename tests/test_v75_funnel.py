@@ -119,7 +119,7 @@ class HomeMarkupTest(unittest.TestCase):
     def test_assets_bumped_to_v75(self) -> None:
         for name in ("index.html", "post.html", "signup.html", "briefing.html"):
             text = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
-            self.assertIn("20261212v88", text, name)
+            self.assertIn("20261212v89", text, name)
             self.assertNotIn("20261207v74", text, name)
 
 

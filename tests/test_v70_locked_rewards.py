@@ -223,7 +223,7 @@ class CopyTest(unittest.TestCase):
     def test_assets_bumped_to_v70(self) -> None:
         for name in ("index.html", "post.html", "signup.html", "briefing.html"):
             html = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
-            self.assertIn("20261212v88", html, name)
+            self.assertIn("20261212v89", html, name)
             self.assertNotIn("20261207v69", html, name)
 
     def test_new_copy_passes_compliance(self) -> None:

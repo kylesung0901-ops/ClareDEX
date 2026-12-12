@@ -1322,12 +1322,14 @@
       box.innerHTML = '<li class="badge ok">지금은 놓친 사건이 없습니다.</li>';
       return;
     }
-    box.innerHTML = items.map((f) => `<li class="review-row" data-finding="${f.id}">
-      <div class="review-head"><span class="badge ${f.severity === "S" ? "warn" : "navy"}">${esc(f.severity)}</span>
-      <b>${esc(f.title)}</b></div>
-      <p class="cell-sub">${esc(f.detail || "")}</p>
-      <p class="cell-sub">${esc(fmtDate(f.detected_at))}${f.source_url ? ` · <a href="${esc(f.source_url)}" target="_blank" rel="noopener">원문</a>` : ""}</p>
-      <div class="review-actions"><button class="btn btn-sm" type="button" data-resolve-finding="${f.id}">확인함</button></div>
+    box.innerHTML = items.map((f) => `<li class="review-row finding-row" data-finding="${f.id}">
+      <div class="finding-main">
+        <div class="review-head"><span class="badge ${f.severity === "S" ? "warn" : "navy"}">${esc(f.severity)}</span>
+        <b>${esc(f.title)}</b></div>
+        <p class="cell-sub">${esc(f.detail || "")}</p>
+        <p class="cell-sub">${esc(fmtDate(f.detected_at))}${f.source_url ? ` · <a href="${esc(f.source_url)}" target="_blank" rel="noopener">원문</a>` : ""}</p>
+      </div>
+      <button class="btn btn-sm finding-act" type="button" data-resolve-finding="${f.id}">확인함</button>
     </li>`).join("");
   }
 
@@ -1721,21 +1723,57 @@
   }
 
   /* ============================================================= 수집기 · 시스템 */
+  /* 수집 소스 상태 문자열 → 배지. v89: 긴 사유를 잘라 버리지 않고 읽히게 다듬는다.
+     예) "none (fng_fear(극단적 공포 구간(15 이하) 유지 · 직전 지수 5 (2026-12-12T14:05:00+09:00)))"
+      →  "대기 · 극단적 공포 구간(15 이하) 유지 · 직전 지수 5" */
+  function cleanSourceReason(raw) {
+    let s = String(raw || "").trim();
+    s = s.replace(/\(\d{4}-\d{2}-\d{2}[T ][\d:+\-]+(?:\+\d{2}:?\d{2})?\)/g, "");
+    s = s.replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*\(/g, "");   // 규칙 id 괄호: fng_fear(
+    s = s.replace(/^(none|ok|fail|skip|no-key)\s*:?\s*/i, "");
+    s = s.replace(/\s+/g, " ").trim();
+    /* 중첩 괄호를 편다 — 앞에 겹친 '(( '는 벗기고, 남는 닫는 괄호만 지운다. */
+    s = s.replace(/^[\(\s·]+/, "");
+    s = s.replace(/\s*·\s*$/, "").trim();
+    let opens = (s.match(/\(/g) || []).length;
+    let closes = (s.match(/\)/g) || []).length;
+    while (closes > opens && /[)\s]$/.test(s)) {
+      s = s.replace(/[)\s]+$/, "");
+      closes -= 1;
+      if (!s.endsWith(")")) break;
+    }
+    return s.replace(/\s*·\s*$/, "").trim();
+  }
+
+  function clipLabel(text, limit) {
+    const s = String(text || "");
+    return s.length > limit ? s.slice(0, limit - 1).trimEnd() + "…" : s;
+  }
+
   function parseSourceStatus(value) {
     const v = String(value || "").trim();
     if (!v) return { kind: "muted", label: "기록 없음" };
     if (v.startsWith("ok")) {
-      const m = v.match(/^(ok)\s*\((.*)\)$/);
-      return { kind: "ok", label: m ? `정상 · ${m[2].slice(0, 42)}` : "정상" };
+      const m = v.match(/^(ok)\s*\((.*)\)$/s);
+      const label = m ? `정상 · ${cleanSourceReason(m[2])}` : "정상";
+      return { kind: "ok", label: clipLabel(label, 80), full: v };
     }
     /* P0-4: 키 미설정·403·이번 실행 0건은 '건너뜀'이 아니라 고쳐야 할 상태로 보인다. */
     if (v === "no-key" || v.startsWith("no-key")) {
-      return { kind: "warn", label: "키 미설정 · ECOS_API_KEY" };
+      return { kind: "warn", label: "키 미설정 · ECOS_API_KEY", full: v };
     }
-    if (v.startsWith("fail")) return { kind: "signal", label: "실패 · " + v.replace(/^fail:?\s*/, "").slice(0, 40) };
-    if (v.startsWith("none")) return { kind: "warn", label: v.slice(0, 52) };
-    if (v.startsWith("skip")) return { kind: "muted", label: v.slice(0, 40) };
-    return { kind: "muted", label: v.slice(0, 40) };
+    if (v.startsWith("fail")) {
+      return { kind: "signal", label: clipLabel(`실패 · ${cleanSourceReason(v.replace(/^fail:?\s*/, ""))}`, 90), full: v };
+    }
+    if (v.startsWith("none")) {
+      const reason = cleanSourceReason(v);
+      return { kind: "warn", label: reason ? clipLabel(`대기 · ${reason}`, 120) : "대기 · 이번 실행 신규 없음", full: v };
+    }
+    if (v.startsWith("skip")) {
+      const reason = cleanSourceReason(v);
+      return { kind: "muted", label: reason ? `건너뜀 · ${reason}` : "건너뜀", full: v };
+    }
+    return { kind: "muted", label: clipLabel(v, 90), full: v };
   }
 
   /* ------------------------------------------------ 알림 발송 운영 (PR #44) */
@@ -1820,11 +1858,20 @@
 
   function renderSystem(d, security) {
     const last = d.last || {};
+    const job = d.job || {};
     const running = !!d.running;
     const badge = $("#collectorBadge");
     if (running) {
       badge.className = "badge signal";
-      badge.innerHTML = '<span class="spinner" style="border-color:rgba(179,38,30,.3);border-top-color:#b3261e"></span> 실행 중';
+      const via = job.source === "cron" ? "자동 수집" : "수집";
+      const elapsed = typeof job.elapsed_s === "number" ? ` · ${Math.max(0, Math.round(job.elapsed_s))}초` : "";
+      badge.innerHTML = '<span class="spinner" style="border-color:rgba(179,38,30,.3);border-top-color:#b3261e"></span> '
+        + esc(`${via} 실행 중${elapsed}`);
+    } else if (job.stale) {
+      /* v89: 시작 시각만 남고 결과가 없는 '실행 중' — 컨테이너가 중간에 죽었을 때.
+         영원히 '실행 중'으로 보이지 않게 중단으로 보여 주고, 다음 수집을 막지 않는다. */
+      badge.className = "badge warn";
+      badge.innerHTML = '<span class="pip"></span> 이전 실행 중단';
     } else if (last.ok === true) {
       badge.className = "badge ok";
       badge.innerHTML = '<span class="pip"></span> 정상';
@@ -1835,13 +1882,19 @@
       badge.className = "badge muted";
       badge.textContent = "실행 기록 없음";
     }
+    const startedLabel = job.started_at || (d.job && d.job.started_at) || null;
     $("#collectorStamp").textContent = running
-      ? `시작 ${fmtDate(d.job && d.job.started_at)}`
+      ? `${job.source === "cron" ? "자동 수집" : "수동 수집"} 시작 ${fmtDate(startedLabel)}`
       : (last.last_run_at ? `마지막 실행 ${fmtDate(last.last_run_at)}` : "—");
 
+    const resultLabel = running
+      ? `실행 중${typeof job.elapsed_s === "number" ? ` (${Math.round(job.elapsed_s)}초)` : ""}`
+      : (job.stale ? "이전 실행 중단"
+        : (last.ok === true ? (last.skipped ? "건너뜀 (다른 실행 중)" : "성공")
+          : (last.ok === false ? "실패" : "—")));
     $("#collectStats").innerHTML = `
       <dl class="stat-box"><dt>마지막 실행</dt><dd>${last.last_run_at ? esc(rel(last.last_run_at)) : "—"}</dd></dl>
-      <dl class="stat-box"><dt>결과</dt><dd>${running ? "실행 중" : (last.ok === true ? "성공" : (last.ok === false ? "실패" : "—"))}</dd></dl>
+      <dl class="stat-box"><dt>결과</dt><dd>${esc(resultLabel)}</dd></dl>
       <dl class="stat-box"><dt>신규 글 / 누적</dt><dd>${num(last.new_posts)} / ${num(last.total_posts)}</dd></dl>
       <dl class="stat-box"><dt>소요 시간</dt><dd>${durationLabel(last.duration_s)}</dd></dl>`;
 
@@ -1850,8 +1903,8 @@
     $("#sourceGrid").innerHTML = keys.map((key) => {
       const st = parseSourceStatus(sourceStatus[key]);
       return `<div class="source-row">
-        <span><span class="name">${esc(SOURCE_LABEL[key])}</span><br><span class="desc">${esc(SOURCE_DESC[key])}</span></span>
-        <span class="badge ${st.kind}"><span class="pip"></span>${esc(st.label)}</span>
+        <div class="source-main"><span class="name">${esc(SOURCE_LABEL[key])}</span><span class="desc">${esc(SOURCE_DESC[key])}</span></div>
+        <span class="badge ${st.kind}"${st.full ? ` title="${esc(st.full)}"` : ""}><span class="pip"></span><span class="src-label">${esc(st.label)}</span></span>
       </div>`;
     }).join("");
 
@@ -1890,7 +1943,12 @@
     playwright_missing: { kind: "warn", label: "브라우저 미설치" },
     failed: { kind: "signal", label: "발행 실패" },
     skipped: { kind: "muted", label: "건너뜀" },
-    dry_run: { kind: "muted", label: "모의 실행" }
+    dry_run: { kind: "muted", label: "모의 실행" },
+    /* v89: 크론이 랜덤 슬롯 밖에서 남기는 상태 — 원문 코드(schedule_wait)가 그대로 보였다. */
+    schedule_wait: { kind: "muted", label: "발행 슬롯 대기" },
+    scheduled: { kind: "muted", label: "발행 예약" },
+    already_published: { kind: "ok", label: "이미 발행" },
+    no_draft: { kind: "muted", label: "초안 없음" }
   };
 
   /* P0-4: 0초/— 로 보이던 소요 시간은 '기록 없음'과 실제 짧은 실행을 구분해 표시한다. */
@@ -1905,11 +1963,12 @@
     const session = (runtime && runtime.session) || run.session || {};
     const st = NAVER_STATUS[run.status] || { kind: "muted", label: run.status || "기록 없음" };
     $("#naverStamp").textContent = run.finished_at ? `마지막 시도 ${fmtDate(run.finished_at)}` : "—";
+    const blogId = (run.blog_id || stats.blog_id || "cryptobrothers");
     $("#naverStats").innerHTML = `
       <dl class="stat-box"><dt>누적 발행</dt><dd>${num(stats.published)}건</dd></dl>
       <dl class="stat-box"><dt>발행 대기 초안</dt><dd>${num(stats.pending)}건</dd></dl>
-      <dl class="stat-box"><dt>마지막 상태</dt><dd><span class="badge ${st.kind}"><span class="pip"></span>${esc(st.label)}</span></dd></dl>
-      <dl class="stat-box"><dt>대상 블로그</dt><dd>blog.naver.com/${esc((run.blog_id || stats.blog_id || "cryptobrothers"))}</dd></dl>`;
+      <dl class="stat-box"><dt>마지막 상태</dt><dd><span class="badge ${st.kind}"><span class="pip"></span><span class="src-label">${esc(st.label)}</span></span></dd></dl>
+      <dl class="stat-box naver-blog-box"><dt>대상 블로그</dt><dd class="blog-target"><span class="host">blog.naver.com</span><span class="blog-id">${esc(blogId)}</span></dd></dl>`;
 
     const lines = [];
     if (run.status) {

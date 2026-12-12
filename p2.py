@@ -796,11 +796,24 @@ def detect_missed_events(*, posts: list[dict], calendar: dict | None, market: di
                 f"event:{event_id or title}", str(event.get("source_url") or "")))
 
     if dart_rows:
+        import content  # 순환 임포트 방지 — 공시 중요도 판별은 content 한 곳에서만 정의한다
+
         cutoff = now - timedelta(hours=3)
+        seen_corp: set[str] = set()
         for row in dart_rows:
             corp = str(row.get("corp_name") or "").strip()
             if corp not in TOP_CAP_WATCH:
                 continue
+            report_nm = str(row.get("report_nm") or "")
+            # v89: 수집기가 글로 만들지 않는 B등급 정형 공시(소유상황·임원 보고 등)까지
+            #   '미수집'으로 경고하면, 우리가 원래 내지 않는 공시로 경고 목록이 계속 쌓인다.
+            if not content.dart_is_major(report_nm):
+                continue
+            # 한 회사·하루에 여러 건이 접수되어도 경고는 1건만 — 같은 사건을 여러 줄로 만들지 않는다.
+            corp_key = f"{corp}:{day}"
+            if corp in seen_corp:
+                continue
+            seen_corp.add(corp)
             raw_date = str(row.get("rcept_dt") or "").strip()
             try:
                 if re.fullmatch(r"\d{8}", raw_date):
@@ -817,8 +830,9 @@ def detect_missed_events(*, posts: list[dict], calendar: dict | None, market: di
             findings.append(_finding(
                 "top_cap_filing_missing", "A",
                 f"시총 상위 공시 미수집 — {corp}",
-                f"{corp} {row.get('report_nm') or '공시'}가 DART 에 접수됐지만 우리 글에 없습니다.",
-                f"dart:{row.get('rcept_no') or corp}", "https://dart.fss.or.kr/"))
+                f"{corp} {report_nm or '공시'}가 DART 에 접수됐지만 우리 글에 없습니다.",
+                # 회사·날짜 단위 키 — 접수번호마다 새 경고를 만들지 않는다(업데이트만 된다).
+                f"dart:{corp_key}", "https://dart.fss.or.kr/"))
 
     return findings
 
@@ -898,9 +912,15 @@ def scan_post(post: dict) -> dict:
             continue
         seen.add(key)
         unique.append(item)
-    history_notice = bool(card.get("history")) and (
+    # card.history 는 카드 스키마에 따라 목록(사건 타임라인)이거나 고지 dict 다.
+    #   목록일 때 .get() 을 부르면 AttributeError 로 점검 API 전체가 500 이 된다(v89 수정).
+    history = card.get("history")
+    history_disclaimer = ""
+    if isinstance(history, dict):
+        history_disclaimer = str(history.get("disclaimer") or "").strip()
+    history_notice = bool(history) and (
         PAST_STATS_NOTICE in json.dumps(card, ensure_ascii=False)
-        or str((card.get("history") or {}).get("disclaimer") or "").strip() == PAST_STATS_NOTICE)
+        or history_disclaimer == PAST_STATS_NOTICE)
     return {
         "ok": not unique,
         "post_id": post.get("id"),

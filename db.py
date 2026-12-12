@@ -4099,8 +4099,8 @@ def build_diagnostics(*, funnel: Sequence[dict[str, Any]], signup_steps: Sequenc
             "주의", "첫 화면 · 이탈 1순위", f"메인 → 피드 탐색 {pct_text(first['drop_pct'])}",
             f"메인에 들어온 {first['reached'] + first['drop']}세션 중 {first['drop']}세션이 "
             "피드를 훑기 전에 나갔습니다(첫 10초 안에 이득을 못 봤다는 신호).",
-            "히어로 바로 아래에 ‘방금 뜬 S등급 속보’ 3줄 카드와 ‘내 폰으로 바로 받기’ 버튼을 붙여, "
-            "스크롤 전에 무엇을 받는지 보이게 하세요.",
+            "히어로 바로 아래의 ‘오늘 내 폰에 올 알림’ 미리보기(오늘 S등급·김프·공포탐욕)와 "
+            "‘내 폰으로 바로 받기’ 버튼이 첫 화면 안에 있는지 확인하고, 스크롤 없이 보이게 하세요.",
             first["drop_pct"]))
 
     # 2) 잠금(게이트)까지 왔는데 가입 화면으로 안 넘어가는가
@@ -4108,8 +4108,8 @@ def build_diagnostics(*, funnel: Sequence[dict[str, Any]], signup_steps: Sequenc
         found.append(_diag(
             "주의", "S등급 게이트 → 가입 전환", f"게이트 클릭 {gate['hits']}세션 중 가입 화면 {gate['to_signup']}세션",
             "잠금 카드·무료 가입 버튼을 누른 사람의 절반 이상이 가입 화면에 도달하기 전에 나갔습니다.",
-            "게이트 버튼을 누르면 가입 화면의 번호 입력란으로 바로 포커스가 가게 하고, "
-            "‘인증번호 6자리면 끝’ 문구를 버튼 위에 두세요.",
+            "게이트 버튼을 누르면 가입 화면의 번호 입력란으로 바로 포커스가 가고, 버튼 위에 "
+            "‘번호 + 인증번호 6자리면 끝’ 문구가 보이게 하세요(v88부터 모바일 첫 화면에 번호 입력란이 있습니다).",
             100 - float(gate.get("to_signup_pct") or 0)))
 
     # 3) 가입 화면 안 세부 이탈 — 번호 입력 / 인증번호 요청 / 인증번호 입력
@@ -4121,22 +4121,26 @@ def build_diagnostics(*, funnel: Sequence[dict[str, Any]], signup_steps: Sequenc
             "주의", "가입창 · 번호 입력 전 이탈", f"가입 화면 → 번호 입력 {pct_text(phone['drop_pct'])}",
             f"가입 화면까지 온 {phone['reached'] + phone['drop']}세션 중 {phone['drop']}세션이 "
             "전화번호를 넣기 전에 나갔습니다.",
-            "이메일·성함·비밀번호를 ‘선택 입력’으로 접어 두고, 번호 입력란 자동 포커스 + "
-            "버튼 하나로 인증번호를 보내세요.",
+            # v79~v88 구조: 이메일·성함·비밀번호 단계가 없다(번호 + 6자리면 끝). 옛 ‘선택 입력 접기’ 처방은 지난 버전 이야기다.
+            "지금 가입 화면은 번호 입력란 하나에 인증번호 6자리면 끝나고(이메일·성함·비밀번호 단계 없음), "
+            "11자리를 넣고 Enter를 누르면 발송됩니다. 첫 화면에서 번호 입력란이 잘 보이는지, "
+            "‘인증번호 받기’ 버튼이 입력란 바로 옆에 붙어 있는지 확인하세요.",
             phone["drop_pct"]))
     if otp["drop"] >= 2 and otp["drop_pct"] >= 30:
         found.append(_diag(
             "보통", "가입창 · 인증번호 요청 전 이탈", f"번호 입력 → 인증번호 발송 {pct_text(otp['drop_pct'])}",
             f"번호를 넣기 시작한 {otp['reached'] + otp['drop']}세션 중 {otp['drop']}세션이 "
             "인증번호를 받지 못했습니다(버튼을 못 찾았거나 발송이 늦었습니다).",
-            "번호 11자리를 다 넣으면 자동으로 발송하고, 버튼에 남은 시간을 표시하세요.",
+            "번호를 다 넣고 Enter를 누르거나 ‘인증번호 받기’를 한 번 누르면 발송됩니다 — 발송 실패 사유"
+            "(번호 형식·발송 한도)를 화면에 그대로 보여 주고, 버튼에 남은 시간을 표시하세요.",
             otp["drop_pct"]))
     if done["drop"] >= 2 and done["drop_pct"] >= 30:
         found.append(_diag(
             "주의", "가입창 · 인증번호 입력 단계 이탈", f"인증번호 발송 → 가입 완료 {pct_text(done['drop_pct'])}",
             f"인증번호를 받은 {done['reached'] + done['drop']}세션 중 {done['drop']}세션이 "
             "6자리를 넣기 전에 나갔습니다(문자를 열어 보지 않았거나 입력이 번거로웠습니다).",
-            "6자리를 붙여넣으면 바로 확인하고, ‘문자가 안 왔어요’ 재발송 안내를 입력란 아래에 두세요.",
+            "6자리가 채워지면 확인 버튼 없이 자동으로 확인·가입까지 이어집니다 — 문자 앱에서 돌아왔을 때 "
+            "입력란에 포커스가 있는지 확인하고, ‘문자가 안 왔어요’ 재발송 안내를 입력란 아래에 두세요.",
             done["drop_pct"]))
 
     # 4) 유입 태그가 없어 채널을 못 가르는가
@@ -5404,12 +5408,16 @@ def card_gate_sample(conn: sqlite3.Connection, days: int = 7, limit: int = 400) 
 
 
 def _card_backfill_where(exclude_ids: tuple[int, ...] | list[int] = ()) -> tuple[str, list[Any]]:
-    """백필 대상 조건 — 공개된 최근 국내 공시 글 중 카드가 없고 원문 주소가 있는 글.
+    """백필 대상 조건 — 최근 국내 공시 글 중 카드가 없고 원문 주소가 있는 글.
+
+    v89: 공개 글뿐 아니라 '초안'도 포함한다. 카드 게이트에서 막혀 초안이 된 글은 원문 본문을
+    못 읽어 숫자가 비었던 경우가 많은데, 다시 읽어 카드를 채우면 그대로 공개할 수 있다.
+    (예전에는 초안을 영원히 다시 보지 않아 초안만 쌓였다.)
 
     exclude_ids 는 최근에 이미 시도해서 건너뛴 글이다. 이 조건이 없으면 대기열 맨 앞의
     '카드로 만들 수 없는 유형'이 매 실행마다 다시 잡혀 뒤쪽 글까지 영영 내려가지 못한다.
     """
-    sql = (" WHERE COALESCE(status, 'published') = 'published'"
+    sql = (" WHERE COALESCE(status, 'published') IN ('published', 'draft')"
            "   AND category = 'kr-stock'"
            "   AND card IS NULL"
            "   AND source_url LIKE '%rcpNo=%'"
@@ -5425,7 +5433,7 @@ def card_backfill_candidates(conn: sqlite3.Connection, days: int = 10,
                              exclude_ids: tuple[int, ...] | list[int] = ()) -> list[dict[str, Any]]:
     """카드가 없는 최근 국내 공시 글 — DART 원문을 다시 읽어 카드를 채울 대상.
 
-    공개 상태(published)만 고른다. 초안·숨김은 건드리지 않고, 이미 카드가 있으면 제외한다.
+    공개 글과 초안을 고른다(숨김은 제외). 이미 카드가 있으면 제외한다.
     exclude_ids(최근에 건너뛴 글)를 빼고 최신순으로 limit 건을 고른다.
     """
     since = config.iso_kst(config.now_kst() - timedelta(days=max(1, days)))
@@ -5461,6 +5469,27 @@ def apply_card_backfill(conn: sqlite3.Connection, post_id: int, *, conclusion: s
          json.dumps(summary_lines or [], ensure_ascii=False), str(market_impact or ""),
          str(importance or "B").upper(), json.dumps(affected_assets or [], ensure_ascii=False),
          int(post_id)),
+    )
+    conn.commit()
+    return bool(cur.rowcount)
+
+
+def promote_gated_post(conn: sqlite3.Connection, post_id: int, *,
+                       reason: str = "카드 보완 후 품질 게이트 통과",
+                       max_age_hours: int = 72) -> bool:
+    """카드가 채워져 게이트를 통과한 초안을 공개로 올린다(v89).
+
+    지금까지 초안은 카드가 채워져도 계속 초안으로 남았다 — 어드민 '초안 n건'이 줄지 않는 이유.
+    최근 글(기본 72시간)만 자동 공개해, 오래된 초안이 한꺼번에 올라와 피드 순서가 뒤집히지 않게 한다.
+    """
+    since = config.iso_kst(config.now_kst() - timedelta(hours=max(1, int(max_age_hours))))
+    cur = conn.execute(
+        "UPDATE posts SET status = 'published', review_status = 'published',"
+        "       published_at = COALESCE(published_at, verified_at), reviewed_at = ?,"
+        "       reviewed_by = 'collector', review_note = COALESCE(review_note, ?)"
+        " WHERE id = ? AND COALESCE(status, 'published') = 'draft'"
+        "   AND COALESCE(published_at, verified_at) >= ?",
+        (config.iso_kst(), reason, int(post_id), since),
     )
     conn.commit()
     return bool(cur.rowcount)
