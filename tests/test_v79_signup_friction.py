@@ -15,7 +15,7 @@
      비밀번호를 보낸 경우에만 해시 저장 · 이미 비밀번호가 있는 회원의 설정 저장은 비밀번호를 지우지 않는다.
      /api/login · /api/password-reset 계약(번호+비밀번호, 재설정 문자 1회)은 v72 그대로다.
   5) 가입 완료 시 Meta Pixel CompleteRegistration · 마케팅 동의 · UTM 저장 · stepSetup 전환이 한 번에 일어난다.
-  6) 에셋 버전은 ?v=20261212v92 (install.js 포함 — 배너 수정이 캐시에 가려지지 않게).
+  6) 에셋 버전은 ?v=20261212v93 (install.js 포함 — 배너 수정이 캐시에 가려지지 않게).
 
 실행:
     python3 -m pytest tests/test_v79_signup_friction.py -q
@@ -44,7 +44,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-7777-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v79"
-ASSET_VERSION = "20261212v92"
+ASSET_VERSION = "20261212v93"
 _LIB_CANDIDATES = (
     "/workspace/.pw-deps/usr/lib/x86_64-linux-gnu",
     str(Path.home() / ".pw-deps/usr/lib/x86_64-linux-gnu"),
@@ -244,7 +244,7 @@ class SignupMarkupTest(unittest.TestCase):
         self.assertLess(guard, self.install.find('window.addEventListener("beforeinstallprompt"'),
                         "배너를 잡는 이벤트 등록보다 먼저 return 해야 한다")
         self.assertLess(guard, self.install.find("function ensureBanner"))
-        self.assertIn("install.js?v=20261212v92", self.html,
+        self.assertIn("install.js?v=20261212v93", self.html,
                       "install.js 수정이 캐시에 가려지지 않게 버전을 올린다")
 
     def test_no_password_step_in_signup_flow(self) -> None:
@@ -431,6 +431,11 @@ class SignupFlowBrowserTest(_ServerCase):
                     page.goto(self.base + "/signup.html", wait_until="load")
                     page.wait_for_timeout(1200)
                     self.assertEqual(page.evaluate("window.scrollY"), 0)
+                    # v93 — 첫 화면은 진단 3칸. 번호 폼은 건너뛰기/진단 결과 뒤에 열린다.
+                    self.assertTrue(page.locator("#sgFormCard").is_hidden(), name)
+                    page.click("#diagSkipBtn")
+                    page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+                    page.wait_for_timeout(700)
                     for label, box in (("휴대폰 번호", page.locator("#phone").bounding_box()),
                                        ("인증번호 받기", page.locator("#sendSmsBtn").bounding_box())):
                         self.assertIsNotNone(box, label)
@@ -459,6 +464,9 @@ class SignupFlowBrowserTest(_ServerCase):
         try:
             page.goto(self.base + "/signup.html?utm_source=meta&utm_campaign=deficiency_v2",
                       wait_until="load")
+            page.wait_for_timeout(700)
+            page.click("#diagSkipBtn")  # v93 — 번호 폼은 건너뛰기 뒤에 열린다
+            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
             page.fill("#phone", phone)
             page.check("#marketing")  # v81 — 전자책·핵심 안내 동의는 가입의 필수 조건
             page.click("#sendSmsBtn")

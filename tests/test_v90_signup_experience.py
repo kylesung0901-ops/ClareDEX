@@ -13,11 +13,12 @@ v90 계약
      · 전자책 1장 실제 문장(2줄)은 열고, 2장·3장·PDF 전체·실시간 알림만 '인증 후 바로 열람'
   2) 네온 글로우·호버 차트·🎁 배지·노란 CTA 없음 — 종이색 바탕 · 먹색 타이포 · 1px 괘선 · 먹색 버튼
   3) 폼 카드 안내문은 **1줄**(.fast-note 하나). 3종 고지와 사업자 푸터는 그대로.
-  4) 390×844 에서 번호 입력칸과 인증번호 받기가 첫 화면 안에 있다(폼이 3~4스크롤 아래로 묻히지 않음).
+  4) v93 — 390×844 첫 화면은 진단 3칸(번호 폼 카드 숨김). '건너뛰기' 뒤 번호 입력칸과
+     '감시 켜고 인증번호 받기'가 화면 안에 들어온다(폼이 3~4스크롤 아래로 묻히지 않음).
      v91(2026-12-12) — 히어로 아래 첫 인터랙션이 '내 종목 10초 무료 진단'(#sgDiagnose) 으로 바뀌었고,
      이 체험 카드는 진단·번호 폼 **아래**의 신뢰 근거로 내려왔다. 카드 내용·잠금 문구 계약은 그대로다.
   5) v81/v85/v88 계약 유지 — OTP 필수 · 동의 자동 체크 + [보기] · Enter 발송 · GET 새로고침 차단 · 자동 포커스 없음.
-  6) 에셋 버전 ?v=20261212v92.
+  6) 에셋 버전 ?v=20261212v93.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v90_signup_experience.py -q
@@ -43,7 +44,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v90"
-ASSET_VERSION = "20261212v92"
+ASSET_VERSION = "20261212v93"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -358,11 +359,13 @@ class SignupExperienceBrowserV90Test(_ProofServerCase):
         page.wait_for_timeout(1800)  # /api/signup-proof(과거 사례 계산 포함) 대기
         return ctx, page
 
-    def test_mobile_diagnosis_and_phone_share_the_first_screen(self) -> None:
-        """v91 — 첫 화면은 '진단 3칸 + 번호 입력'. 체험 카드는 폼 아래에서 스크롤로 읽는다."""
+    def test_mobile_first_screen_is_diagnosis_only_then_phone(self) -> None:
+        """v93 — 첫 화면은 진단 3칸만. 번호 입력은 건너뛰기/진단 결과 뒤에 이어진다."""
         ctx, page = self._open(390, 844)
         try:
             self.assertEqual(page.evaluate("window.scrollY"), 0)
+            self.assertTrue(page.locator("#sgFormCard").is_hidden(),
+                            "v93 — 첫 화면에 번호 폼 카드가 보이면 안 됩니다")
             boxes = page.evaluate("""() => {
                 const b = (sel) => { const el = document.querySelector(sel);
                     if (!el) return null; const r = el.getBoundingClientRect();
@@ -376,7 +379,21 @@ class SignupExperienceBrowserV90Test(_ProofServerCase):
             self.assertIsNotNone(boxes["diag"], "#sgDiagnose 가 없습니다")
             self.assertLessEqual(boxes["diag"]["bottom"], 844,
                                  f"진단 카드가 첫 화면 아래로 잘립니다: {boxes['diag']}")
-            # 그 바로 아래에 번호 입력과 인증번호 받기가 이어진다
+            self.assertFalse(boxes["phone"] and boxes["phone"]["bottom"],
+                             "숨긴 폼의 번호 칸이 레이아웃에 남아 있습니다")
+            # 건너뛰기 → 번호 입력과 '감시 켜고 인증번호 받기'가 화면 안으로
+            page.click("#diagSkipBtn")
+            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            page.wait_for_timeout(700)
+            boxes = page.evaluate("""() => {
+                const b = (sel) => { const el = document.querySelector(sel);
+                    if (!el) return null; const r = el.getBoundingClientRect();
+                    return {top: Math.round(r.top), bottom: Math.round(r.bottom),
+                            left: Math.round(r.left), right: Math.round(r.right)}; };
+                return {diag: b('#sgDiagnose'), card: b('#sgFormCard'), phone: b('#phone'),
+                        send: b('#sendSmsBtn'), exp: b('#sgExperience'), vh: window.innerHeight,
+                        sw: document.documentElement.scrollWidth, iw: window.innerWidth};
+            }""")
             self.assertLess(boxes["diag"]["bottom"], boxes["card"]["top"], "진단 카드와 폼 카드가 겹칩니다")
             self.assertLessEqual(boxes["phone"]["bottom"], 844, f"#phone: {boxes['phone']}")
             self.assertLessEqual(boxes["send"]["bottom"], 844, f"#sendSmsBtn: {boxes['send']}")
@@ -403,6 +420,10 @@ class SignupExperienceBrowserV90Test(_ProofServerCase):
     def test_desktop_diagnosis_sits_above_phone_in_first_screen(self) -> None:
         ctx, page = self._open(1440, 900)
         try:
+            self.assertTrue(page.locator("#sgFormCard").is_hidden(), "v93 — 첫 화면은 진단 카드")
+            page.click("#diagSkipBtn")
+            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            page.wait_for_timeout(700)
             diag = page.locator("#sgDiagnose").bounding_box()
             phone = page.locator("#phone").bounding_box()
             send = page.locator("#sendSmsBtn").bounding_box()

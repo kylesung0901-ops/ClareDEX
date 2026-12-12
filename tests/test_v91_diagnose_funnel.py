@@ -12,7 +12,9 @@
   4) 브라우저: 인기 칩 → 구간 → 고민 → '10초 무료 진단 시작' → 1차 결과 + 체크포인트 1 + 잠금 2~4 →
      바로 아래 번호 칸 → Enter 발송 → 6자리 자동 확인 → 가입 완료 화면에서 1~4단계가 실제로 열린다.
   5) v81/v85/v88/v90 계약 유지 — OTP 필수 · 동의 자동 체크 + [보기] · bellForm GET 새로고침 3중 차단 ·
-     Enter → 인증번호 받기 · 3종 고지 · 사업자 푸터 · ?v=20261212v92.
+     Enter → 감시 켜고 인증번호 받기 · 3종 고지 · 사업자 푸터 · ?v=20261212v93.
+  6) v93 — 첫 화면은 진단 3칸만(번호 폼 #sgFormCard 숨김). 결과가 뜨거나 건너뛰기를 누르면
+     카드가 열리고, 제목은 '[삼성전자] 실시간 공시·급변 감시 켜기 + 진단 리포트 열람'이 된다.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v91_diagnose_funnel.py -q
@@ -40,7 +42,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v91"
-ASSET_VERSION = "20261212v92"
+ASSET_VERSION = "20261212v93"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -133,12 +135,18 @@ class DiagnoseMarkupV91Test(unittest.TestCase):
         for locked in ("<b>2</b>", "<b>3</b>", "<b>4</b>"):
             self.assertIn(locked, result, locked)
         self.assertIn("과거 유사 사례", result)
-        self.assertIn("전자책 1~3장", result)
+        # v93 — 전자책은 '덤'으로 맨 아래, 핵심 혜택은 실시간 감시(4)다.
+        self.assertIn("실전 매매법 전자책 PDF 함께 열람", result)
+        self.assertIn("실시간 감시 ON", result)
 
-    def test_form_title_switches_to_diagnosis_report(self) -> None:
+    def test_form_title_switches_to_radar_frame(self) -> None:
+        # v93 — '전자책 받기'가 아니라 '내 종목 실시간 공시·급변 감시를 켠다'.
         self.assertIn('id="signupFormTitle"', self.html)
-        self.assertIn("내 종목 진단 리포트 전체 열람 + 다음 급변 공시 알림", self.html)
-        self.assertIn("진단 리포트 전체 열람 + 다음 급변 공시 알림 받기", self.html)
+        self.assertIn("내 종목 실시간 공시·급변 감시 켜기 + 진단 리포트", self.html)
+        # 진단 뒤 JS 가 넣는 제목 — '[종목] 실시간 공시·급변 감시 켜기 + 진단 리포트 열람'
+        self.assertIn('"] 실시간 공시·급변 감시 켜기 + 진단 리포트 열람"', self.html)
+        self.assertIn("감시 켜고 인증번호 받기", self.html)
+        self.assertIn("다음 급변 공시·일정", self.html)
 
     def test_js_tracks_and_gates_with_member_session(self) -> None:
         self.assertIn('apiCall("/api/diagnose-preview"', self.html)
@@ -212,7 +220,7 @@ class DiagnoseMarkupV91Test(unittest.TestCase):
                      "terms.html", "privacy.html", "offline.html"):
             text = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
             self.assertIn(ASSET_VERSION, text, name)
-            self.assertNotIn("20261212v90", text, name)
+            self.assertNotIn("20261212v92", text, name)
 
     def test_css_keeps_paper_and_navy_tone(self) -> None:
         block = self.css[self.css.index("v91 · 내 종목 10초 무료 진단"):]
@@ -541,10 +549,23 @@ class DiagnoseFunnelBrowserV91Test(_DiagnoseServerCase):
                         sw: document.documentElement.scrollWidth, iw: window.innerWidth};
             }""")
             self.assertLessEqual(boxes["diag"]["bottom"], 844, f"진단 3칸이 첫 화면 밖: {boxes['diag']}")
+            # v93 — 번호 폼 카드는 첫 화면에 없다. 건너뛰기 뒤에 화면 안으로 들어온다.
+            self.assertFalse(boxes["card"] and boxes["card"]["bottom"], "첫 화면에 번호 폼 카드가 보입니다")
+            self.assertFalse(boxes["phone"] and boxes["phone"]["bottom"], "첫 화면에 번호 칸이 보입니다")
+            self.assertEqual(boxes["sw"], boxes["iw"], "가로 넘침")
+            page.click("#diagSkipBtn")
+            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            page.wait_for_timeout(700)
+            boxes = page.evaluate("""() => {
+                const b = (sel) => { const el = document.querySelector(sel);
+                    if (!el) return null; const r = el.getBoundingClientRect();
+                    return {top: Math.round(r.top), bottom: Math.round(r.bottom)}; };
+                return {diag: b('#sgDiagnose'), card: b('#sgFormCard'), phone: b('#phone'),
+                        send: b('#sendSmsBtn'), vh: window.innerHeight};
+            }""")
             self.assertLess(boxes["diag"]["bottom"], boxes["card"]["top"])
             self.assertLessEqual(boxes["phone"]["bottom"], 844, f"#phone: {boxes['phone']}")
             self.assertLessEqual(boxes["send"]["bottom"], 844, f"#sendSmsBtn: {boxes['send']}")
-            self.assertEqual(boxes["sw"], boxes["iw"], "가로 넘침")
             self.assertEqual(errors, [], f"페이지 스크립트 오류: {errors}")
             page.screenshot(path=str(SHOT_DIR / "diagnose-mobile-step1.png"))
         finally:
@@ -570,7 +591,8 @@ class DiagnoseFunnelBrowserV91Test(_DiagnoseServerCase):
                 self.assertIn(n, locked_text)
             # 번호를 넣는 이유가 결과와 이어진다
             self.assertIn("삼성전자", page.locator("#signupFormTitle").inner_text())
-            self.assertIn("진단 리포트 전체 열람", page.locator("#signupFormTitle").inner_text())
+            self.assertIn("실시간 공시·급변 감시 켜기", page.locator("#signupFormTitle").inner_text())
+            self.assertIn("진단 리포트 열람", page.locator("#signupFormTitle").inner_text())
             # 번호 칸은 진단 결과 바로 아래에 이어진다
             res = page.locator("#diagResult").bounding_box()
             card = page.locator("#sgFormCard").bounding_box()
@@ -626,6 +648,10 @@ class DiagnoseFunnelBrowserV91Test(_DiagnoseServerCase):
         ctx, page, errors = self._open(1440, 900)
         try:
             diag = page.locator("#sgDiagnose").bounding_box()
+            self.assertTrue(page.locator("#sgFormCard").is_hidden(), "v93 — 첫 화면은 진단 카드")
+            page.click("#diagSkipBtn")
+            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            page.wait_for_timeout(700)
             phone = page.locator("#phone").bounding_box()
             self.assertLess(diag["y"], phone["y"])
             self.assertLessEqual(phone["y"] + phone["height"], 900, f"desktop #phone: {phone}")

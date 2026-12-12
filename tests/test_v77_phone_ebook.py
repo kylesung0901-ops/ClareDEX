@@ -74,7 +74,7 @@ class PhoneFormatAssetTest(unittest.TestCase):
     def test_pages_load_script_with_v77(self) -> None:
         for name in ("signup.html", "index.html"):
             html = _static(name)
-            self.assertIn('assets/phone-format.js?v=20261212v92', html, name)
+            self.assertIn('assets/phone-format.js?v=20261212v93', html, name)
             self.assertIn('<script src="assets/phone-format.js', html, name)
 
     def test_formatting_rules(self) -> None:
@@ -168,20 +168,28 @@ class PhoneFormatBrowserTest(unittest.TestCase):
     def _value(self, selector: str) -> str:
         return self.page.eval_on_selector(selector, "e => e.value")
 
-    def test_typing_digits_adds_hyphens(self) -> None:
+    def _open_signup(self) -> None:
+        """v93 — 번호 폼은 첫 화면에서 숨겨져 있다. 건너뛰기로 열고 #phone 으로 들어간다."""
         self.page.goto(self.srv.base + "/signup.html", wait_until="load")
+        self.page.wait_for_timeout(500)
+        if self.page.locator("#sgFormCard").is_hidden():
+            self.page.click("#diagSkipBtn")
+            self.page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+
+    def test_typing_digits_adds_hyphens(self) -> None:
+        self._open_signup()
         self.page.click("#phone")
         self.page.keyboard.type("01012345678", delay=8)
         self.assertEqual(self._value("#phone"), "010-1234-5678")
 
     def test_extra_digits_are_capped_at_11(self) -> None:
-        self.page.goto(self.srv.base + "/signup.html", wait_until="load")
+        self._open_signup()
         self.page.click("#phone")
         self.page.keyboard.type("010123456789012", delay=5)
         self.assertEqual(self._value("#phone"), "010-1234-5678")
 
     def test_paste_forms_are_normalized(self) -> None:
-        self.page.goto(self.srv.base + "/signup.html", wait_until="load")
+        self._open_signup()
         self.page.click("#phone")
         # 붙여넣기와 같은 경로(값 설정 + input 이벤트)
         for raw in ("01012345678", "010-1234-5678", "+82 10-1234-5678", "0082 10 1234 5678"):
@@ -190,13 +198,13 @@ class PhoneFormatBrowserTest(unittest.TestCase):
                 self.assertEqual(self._value("#phone"), "010-1234-5678")
 
     def test_ten_digits_use_three_three_four(self) -> None:
-        self.page.goto(self.srv.base + "/signup.html", wait_until="load")
+        self._open_signup()
         self.page.click("#phone")
         self.page.keyboard.type("0101234567", delay=5)
         self.assertEqual(self._value("#phone"), "010-123-4567")
 
     def test_backspace_right_after_hyphen_deletes_digit(self) -> None:
-        self.page.goto(self.srv.base + "/signup.html", wait_until="load")
+        self._open_signup()
         self.page.click("#phone")
         self.page.keyboard.type("0101234", delay=5)
         self.assertEqual(self._value("#phone"), "010-1234")
@@ -210,7 +218,7 @@ class PhoneFormatBrowserTest(unittest.TestCase):
         self.assertEqual(self._value("#phone"), "011-234-5678")
 
     def test_letters_are_dropped(self) -> None:
-        self.page.goto(self.srv.base + "/signup.html", wait_until="load")
+        self._open_signup()
         self.page.click("#phone")
         self.page.fill("#phone", "010-1234-5678")
         self.page.keyboard.type("a", delay=5)
