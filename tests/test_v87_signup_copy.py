@@ -13,7 +13,7 @@
      하단 푸터의 이용약관·개인정보처리방침 링크는 유지된다.
   5) 390×844 모바일에서 두 줄 모두 정확히 1줄(줄바꿈 0 · 카드 밖 넘침 0)이고, 버튼 바로 아래에 붙어 있다.
   6) 금지어(목표가·호재/악재·보장·수익률·매수/매도) 0건.
-  7) 에셋 버전은 ?v=20261212v90.
+  7) 에셋 버전은 ?v=20261212v91.
 
 실행:
     python3 -m pytest tests/test_v87_signup_copy.py -q
@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v87"
-ASSET_VERSION = "20261212v90"
+ASSET_VERSION = "20261212v91"
 SAFE_LINE = "공식 원문 3초 요약 · 내 종목 급변 알림 무료"
 FAST_NOTE = "인증번호는 5분간 유효합니다 · 인증 즉시 바로 열람"  # v90: 이 한 줄만 남긴다
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "

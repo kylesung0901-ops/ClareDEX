@@ -415,8 +415,8 @@ class UiContractTest(unittest.TestCase):
         self.assertIn("renderFlowchart(flowchart)", self.js)
 
     def test_asset_version_is_v68(self) -> None:
-        self.assertIn("position.js?v=20261212v90", self.html)
-        self.assertIn("style.css?v=20261212v90", self.html)
+        self.assertIn("position.js?v=20261212v91", self.html)
+        self.assertIn("style.css?v=20261212v91", self.html)
 
     def test_diagnosis_counter_is_real_not_simulated(self) -> None:
         """누적 진단 인원은 서버 DB 집계만, 10건 이상일 때만 보여 준다 — 무작위 수치 없음."""

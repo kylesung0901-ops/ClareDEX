@@ -15,7 +15,7 @@
      비밀번호를 보낸 경우에만 해시 저장 · 이미 비밀번호가 있는 회원의 설정 저장은 비밀번호를 지우지 않는다.
      /api/login · /api/password-reset 계약(번호+비밀번호, 재설정 문자 1회)은 v72 그대로다.
   5) 가입 완료 시 Meta Pixel CompleteRegistration · 마케팅 동의 · UTM 저장 · stepSetup 전환이 한 번에 일어난다.
-  6) 에셋 버전은 ?v=20261212v90 (install.js 포함 — 배너 수정이 캐시에 가려지지 않게).
+  6) 에셋 버전은 ?v=20261212v91 (install.js 포함 — 배너 수정이 캐시에 가려지지 않게).
 
 실행:
     python3 -m pytest tests/test_v79_signup_friction.py -q
@@ -44,7 +44,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-7777-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v79"
-ASSET_VERSION = "20261212v90"
+ASSET_VERSION = "20261212v91"
 _LIB_CANDIDATES = (
     "/workspace/.pw-deps/usr/lib/x86_64-linux-gnu",
     str(Path.home() / ".pw-deps/usr/lib/x86_64-linux-gnu"),
@@ -244,7 +244,7 @@ class SignupMarkupTest(unittest.TestCase):
         self.assertLess(guard, self.install.find('window.addEventListener("beforeinstallprompt"'),
                         "배너를 잡는 이벤트 등록보다 먼저 return 해야 한다")
         self.assertLess(guard, self.install.find("function ensureBanner"))
-        self.assertIn("install.js?v=20261212v90", self.html,
+        self.assertIn("install.js?v=20261212v91", self.html,
                       "install.js 수정이 캐시에 가려지지 않게 버전을 올린다")
 
     def test_no_password_step_in_signup_flow(self) -> None:
@@ -264,8 +264,11 @@ class SignupMarkupTest(unittest.TestCase):
 
     def test_first_screen_has_real_post_and_ebook_preview(self) -> None:
         phone_at = self.html.find('id="phone"')
+        diag_at = self.html.find('id="sgDiagnose"')
         proof_at = self.html.find('id="sgExperience"')
-        self.assertTrue(0 < proof_at < phone_at, "체험 카드는 번호 입력보다 위(첫 화면)에 있다")
+        # v91 — 첫 화면의 주인공은 종목 진단, 체험 카드는 폼 아래 신뢰 근거로 내려왔다.
+        self.assertTrue(0 < diag_at < phone_at, "종목 진단은 번호 입력보다 위(첫 화면)에 있다")
+        self.assertTrue(phone_at < proof_at, "체험 카드는 번호 폼 뒤에 있다")
         for needle in ('id="sgLive"', 'id="sgLiveTitle"', 'id="sgLiveWhy"',
                        'id="sgLiveTime"', 'id="sgLiveGrade"',
                        '「실전 매매 바로 적용 매매법」', "1장", 'class="proof-ebook-thumb"'):

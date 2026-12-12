@@ -44,7 +44,7 @@ APP_JS = ROOT / "public" / "admin" / "app.js"
 CONSOLE_HTML = ROOT / "public" / "admin" / "console.html"
 ADMIN_INDEX = ROOT / "public" / "admin" / "index.html"
 
-V = "20261212v90"
+V = "20261212v91"
 ADMIN_PASSWORD = "v89-admin-test-2026"
 LONG_SHOCK = ("none (fng_fear(극단적 공포 구간(15 이하) 유지 · 직전 지수 5 "
               "(2026-12-12T14:05:00+09:00)))")
@@ -144,11 +144,11 @@ class AdminLayoutContractTest(unittest.TestCase):
         self.assertIn("function durationLabel(value)", self.js)
         self.assertIn("기록 없음 (0초로 저장됨)", self.js)
 
-    def test_asset_version_is_v90(self) -> None:
+    def test_asset_version_is_v91(self) -> None:
         for path in (CONSOLE_HTML, ADMIN_INDEX):
             html = _text(path)
-            # 다른 버전(v88 이하)이 남아 있으면 브라우저가 새 CSS·JS 를 받지 않는다.
-            stale = sorted(set(re.findall(r"20261212v(?!90)\d+", html)))
+            # 다른 버전(이전 회차)이 남아 있으면 브라우저가 새 CSS·JS 를 받지 않는다.
+            stale = sorted(set(re.findall(r"20261212v(?!91)\d+", html)))
             self.assertEqual(stale, [], f"{path.name} 에 옛 버전 캐시 쿼리가 남았습니다")
         self.assertIn(f"admin.css?v={V}", _text(CONSOLE_HTML))
         self.assertIn(f"app.js?v={V}", _text(CONSOLE_HTML))

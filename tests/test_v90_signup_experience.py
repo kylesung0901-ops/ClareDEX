@@ -13,9 +13,11 @@ v90 계약
      · 전자책 1장 실제 문장(2줄)은 열고, 2장·3장·PDF 전체·실시간 알림만 '인증 후 바로 열람'
   2) 네온 글로우·호버 차트·🎁 배지·노란 CTA 없음 — 종이색 바탕 · 먹색 타이포 · 1px 괘선 · 먹색 버튼
   3) 폼 카드 안내문은 **1줄**(.fast-note 하나). 3종 고지와 사업자 푸터는 그대로.
-  4) 390×844 에서 체험 카드를 읽고 번호 입력칸이 첫 화면 안에 이어진다(폼이 3~4스크롤 아래로 묻히지 않음).
+  4) 390×844 에서 번호 입력칸과 인증번호 받기가 첫 화면 안에 있다(폼이 3~4스크롤 아래로 묻히지 않음).
+     v91(2026-12-12) — 히어로 아래 첫 인터랙션이 '내 종목 10초 무료 진단'(#sgDiagnose) 으로 바뀌었고,
+     이 체험 카드는 진단·번호 폼 **아래**의 신뢰 근거로 내려왔다. 카드 내용·잠금 문구 계약은 그대로다.
   5) v81/v85/v88 계약 유지 — OTP 필수 · 동의 자동 체크 + [보기] · Enter 발송 · GET 새로고침 차단 · 자동 포커스 없음.
-  6) 에셋 버전 ?v=20261212v90.
+  6) 에셋 버전 ?v=20261212v91.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v90_signup_experience.py -q
@@ -41,7 +43,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v90"
-ASSET_VERSION = "20261212v90"
+ASSET_VERSION = "20261212v91"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -75,13 +77,18 @@ class SignupExperienceMarkupV90Test(unittest.TestCase):
         cls.v90_css = cls.css[cls.css.index("v90 가입 화면"):]
 
     def setUp(self) -> None:
-        self.step = self.html[self.html.index('id="sgExperience"'):self.html.index('id="stepSetup"')]
+        # v91 — 체험 카드는 가입 폼 뒤로 내려왔다. 이 블록만 잘라 본다(다음 </section> 까지).
+        start = self.html.index('id="sgExperience"')
+        self.step = self.html[start:self.html.index("</section>", start)]
 
-    def test_experience_card_sits_between_hero_and_phone(self) -> None:
+    def test_experience_card_sits_below_diagnosis_and_form(self) -> None:
+        # v91 — 히어로 → 종목 진단(첫 인터랙션) → 번호 폼 → 체험 카드(신뢰 근거) 순서.
         lead_at = self.html.find('id="signupLead"')
-        exp_at = self.html.find('id="sgExperience"')
+        diag_at = self.html.find('id="sgDiagnose"')
         phone_at = self.html.find('id="phone"')
-        self.assertTrue(0 < lead_at < exp_at < phone_at, "히어로 → 체험 카드 → 번호 입력 순서여야 합니다")
+        exp_at = self.html.find('id="sgExperience"')
+        self.assertTrue(0 < lead_at < diag_at < phone_at < exp_at,
+                        "히어로 → 종목 진단 → 번호 입력 → 체험 카드 순서여야 합니다")
         for needle in ('id="sgLive"', 'id="sgLiveTitle"', 'id="sgLiveWhy"', 'id="sgLiveTime"',
                        'id="sgLiveGrade"', 'id="sgLiveNumbers"', 'id="sgCaseLine"',
                        'id="sgCaseD1"', 'id="sgCaseD3"', 'id="sgEbookPreview"', 'id="sgTrust"'):
@@ -351,7 +358,8 @@ class SignupExperienceBrowserV90Test(_ProofServerCase):
         page.wait_for_timeout(1800)  # /api/signup-proof(과거 사례 계산 포함) 대기
         return ctx, page
 
-    def test_mobile_reads_sample_then_reaches_phone(self) -> None:
+    def test_mobile_diagnosis_and_phone_share_the_first_screen(self) -> None:
+        """v91 — 첫 화면은 '진단 3칸 + 번호 입력'. 체험 카드는 폼 아래에서 스크롤로 읽는다."""
         ctx, page = self._open(390, 844)
         try:
             self.assertEqual(page.evaluate("window.scrollY"), 0)
@@ -360,19 +368,23 @@ class SignupExperienceBrowserV90Test(_ProofServerCase):
                     if (!el) return null; const r = el.getBoundingClientRect();
                     return {top: Math.round(r.top), bottom: Math.round(r.bottom),
                             left: Math.round(r.left), right: Math.round(r.right)}; };
-                return {exp: b('#sgExperience'), card: b('#sgFormCard'), phone: b('#phone'),
-                        send: b('#sendSmsBtn'), vh: window.innerHeight,
+                return {diag: b('#sgDiagnose'), card: b('#sgFormCard'), phone: b('#phone'),
+                        send: b('#sendSmsBtn'), exp: b('#sgExperience'), vh: window.innerHeight,
                         sw: document.documentElement.scrollWidth, iw: window.innerWidth};
             }""")
-            # 체험 카드는 첫 화면에서 끝까지 읽힌다
-            self.assertLessEqual(boxes["exp"]["bottom"], 844,
-                                 f"체험 카드가 첫 화면 아래로 잘립니다: {boxes['exp']}")
-            # 번호 입력과 인증번호 받기도 첫 화면 안에 이어진다
+            # 종목 진단 3칸이 첫 화면에서 끝까지 읽힌다
+            self.assertIsNotNone(boxes["diag"], "#sgDiagnose 가 없습니다")
+            self.assertLessEqual(boxes["diag"]["bottom"], 844,
+                                 f"진단 카드가 첫 화면 아래로 잘립니다: {boxes['diag']}")
+            # 그 바로 아래에 번호 입력과 인증번호 받기가 이어진다
+            self.assertLess(boxes["diag"]["bottom"], boxes["card"]["top"], "진단 카드와 폼 카드가 겹칩니다")
             self.assertLessEqual(boxes["phone"]["bottom"], 844, f"#phone: {boxes['phone']}")
             self.assertLessEqual(boxes["send"]["bottom"], 844, f"#sendSmsBtn: {boxes['send']}")
-            self.assertLess(boxes["exp"]["bottom"], boxes["card"]["top"], "체험 카드와 폼 카드가 겹칩니다")
+            # 체험 카드는 폼 아래로 내려가 한 번 스크롤하면 읽힌다
+            self.assertGreater(boxes["exp"]["top"], boxes["card"]["bottom"], "체험 카드는 폼 아래에 있어야 합니다")
             self.assertEqual(boxes["sw"], boxes["iw"], "가로 넘침")
-            # 실제 값이 블러 없이 보인다
+            page.screenshot(path=str(SHOT_DIR / "signup-mobile-top.png"))
+            # 실제 값이 블러 없이 보인다 (체험 카드)
             numbers = page.locator("#sgLiveNumbers").inner_text().strip()
             self.assertIn("570.1억달러", numbers)
             self.assertNotIn("•••", numbers)
@@ -382,25 +394,23 @@ class SignupExperienceBrowserV90Test(_ProofServerCase):
                 self.assertRegex(case, r"3일 [+-]\d+\.\d{2}%")
             self.assertNotIn("가져오는 중", page.locator("#sgLiveTitle").inner_text())
             self.assertIn("이 카드는 번호 없이 열려 있습니다", page.locator("#sgTrust").inner_text())
-            page.screenshot(path=str(SHOT_DIR / "signup-mobile-top.png"))
-            # 스크롤 1회 뒤에는 폼 카드 전체가 보인다
-            page.mouse.wheel(0, 844)
-            page.wait_for_timeout(500)
-            card = page.locator("#sgFormCard").bounding_box()
-            self.assertLessEqual(card["y"] + card["height"], 844 + 844, "폼 카드가 스크롤 1회 안에 없다")
+            page.locator("#sgExperience").scroll_into_view_if_needed()
+            page.wait_for_timeout(300)
             page.screenshot(path=str(SHOT_DIR / "signup-mobile-form.png"))
         finally:
             ctx.close()
 
-    def test_desktop_has_sample_and_phone_in_first_screen(self) -> None:
+    def test_desktop_diagnosis_sits_above_phone_in_first_screen(self) -> None:
         ctx, page = self._open(1440, 900)
         try:
-            exp = page.locator("#sgExperience").bounding_box()
+            diag = page.locator("#sgDiagnose").bounding_box()
             phone = page.locator("#phone").bounding_box()
             send = page.locator("#sendSmsBtn").bounding_box()
-            self.assertLess(exp["y"], phone["y"], "체험 카드가 번호 입력 위에 온다")
+            exp = page.locator("#sgExperience").bounding_box()
+            self.assertLess(diag["y"], phone["y"], "진단 카드가 번호 입력 위에 온다")
             self.assertLessEqual(phone["y"] + phone["height"], 900, f"desktop #phone: {phone}")
             self.assertLessEqual(send["y"] + send["height"], 900, f"desktop #sendSmsBtn: {send}")
+            self.assertGreater(exp["y"], phone["y"], "체험 카드는 번호 폼 아래(신뢰 근거)에 온다")
             page.screenshot(path=str(SHOT_DIR / "signup-desktop.png"))
         finally:
             ctx.close()

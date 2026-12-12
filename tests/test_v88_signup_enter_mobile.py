@@ -17,7 +17,7 @@
   4) v90 — 체험 카드(#sgExperience)가 폼 카드보다 앞에 오고, 둘은 겹치지 않는다(체험 먼저).
   5) 데스크톱(1440×900) 에서도 번호 입력·버튼이 첫 화면 안에 있고 레이아웃이 깨지지 않는다.
   6) #phone 의 autofocus 속성은 없고, 자동 포커스는 터치 기기·좁은 화면에서 하지 않는다.
-  7) 에셋 버전은 ?v=20261212v90.
+  7) 에셋 버전은 ?v=20261212v91.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v88_signup_enter_mobile.py -q
@@ -43,7 +43,7 @@ import config  # noqa: E402
 os.environ.setdefault("CLAREDEX_ALLOW_PREVIEW_CODE", "1")  # 테스트: 발송 채널 미설정 시에만 화면용 코드
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v88"
-ASSET_VERSION = "20261212v90"
+ASSET_VERSION = "20261212v91"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 FORBIDDEN_PHONE_ERROR = "휴대폰 인증을 먼저 완료해 주세요"
@@ -131,15 +131,18 @@ class SignupV88StaticTest(unittest.TestCase):
         self.assertIsNotNone(phone_tag)
         self.assertNotIn("autofocus", phone_tag.group(0),
                          "#phone 의 autofocus 는 모바일에서 뷰포트 점프·재로딩을 만듭니다")
-        self.assertIn('matchMedia("(pointer: coarse)")', self.html,
-                      "포인터가 거친(터치) 기기에서는 자동 포커스를 하지 않아야 합니다")
-        self.assertIn("focusPhoneOnDesktop", self.html)
+        # v91 — 첫 인터랙션이 '내 종목 진단'이 되어 데스크톱에서도 로드 시 자동 포커스를 하지 않는다.
+        self.assertNotIn("focusPhoneOnDesktop", self.html,
+                         "로드 시 번호 칸으로 커서를 끌고 가면 첫 화면 스크롤·번호입력 시작 오집계가 생깁니다")
+        self.assertIn("noAutoFocusOnLoad", self.html)
 
-    # ④ v90 — 체험 먼저: 모바일에서도 DOM 순서 = 화면 순서(체험 카드 → 폼 카드)
-    def test_experience_card_comes_before_form_on_mobile(self) -> None:
-        exp_at = self.html.find('id="sgExperience"')
+    # ④ v91 — DOM 순서 = 화면 순서: 종목 진단(첫 인터랙션) → 번호 폼 → 체험 카드(신뢰 근거)
+    def test_diagnosis_comes_before_form_on_mobile(self) -> None:
+        diag_at = self.html.find('id="sgDiagnose"')
         card_at = self.html.find('id="sgFormCard"')
-        self.assertTrue(0 < exp_at < card_at, "체험 카드가 폼 카드보다 앞(위)에 있어야 합니다")
+        exp_at = self.html.find('id="sgExperience"')
+        self.assertTrue(0 < diag_at < card_at < exp_at,
+                        "종목 진단 → 번호 폼 → 체험 카드 순서여야 합니다")
         # v88의 flex order 로 폼을 위로 올리던 규칙은 v90에서 폐기됐다.
         self.assertNotIn("sg-hero-copy > #sgFormCard { order:", self.css)
         v90_css = self.css[self.css.find("v90 가입 화면"):]
@@ -296,11 +299,13 @@ class SignupV88BrowserTest(unittest.TestCase):
                                      f"(top={box['y']:.0f} bottom={box['y'] + box['height']:.0f})")
                 self.assertGreaterEqual(box["y"], 0)
             self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "인증번호 받기")
-            # ④ v90 — 체험 카드를 먼저 읽고, 폼 카드가 그 아래에 이어진다.
-            exp = page.locator("#sgExperience").bounding_box()
+            # ④ v91 — 첫 화면: 종목 진단 3칸 → 번호 폼, 체험 카드는 폼 아래 신뢰 근거.
+            diag = page.locator("#sgDiagnose").bounding_box()
             card = page.locator("#sgFormCard").bounding_box()
-            self.assertLess(exp["y"], card["y"], "체험 카드가 폼 카드보다 아래에 있습니다")
-            self.assertLessEqual(exp["y"] + exp["height"], card["y"], "체험 카드와 폼 카드가 겹칩니다")
+            exp = page.locator("#sgExperience").bounding_box()
+            self.assertLess(diag["y"], card["y"], "종목 진단이 번호 폼보다 위에 있어야 합니다")
+            self.assertLessEqual(diag["y"] + diag["height"], card["y"], "진단 카드와 폼 카드가 겹칩니다")
+            self.assertGreater(exp["y"], card["y"], "체험 카드는 폼 아래(신뢰 근거)에 옵니다")
             self.assertTrue(page.locator(".proof-ebook-thumb").is_visible())
             self.assertTrue(page.locator("#sgLiveTitle").inner_text().strip())
             SHOT_DIR.mkdir(parents=True, exist_ok=True)
@@ -316,10 +321,12 @@ class SignupV88BrowserTest(unittest.TestCase):
                 box = page.locator(sel).bounding_box()
                 self.assertIsNotNone(box, f"{label} 를 찾지 못했습니다")
                 self.assertLessEqual(box["y"] + box["height"], 900, f"{label} 가 첫 화면 밖입니다")
-            # 체험 카드는 데스크톱에서도 번호 입력 위에 온다(v90)
-            proof = page.locator("#sgExperience").bounding_box()
+            # v91 — 데스크톱도 첫 화면은 종목 진단 → 번호 입력, 체험 카드는 그 아래.
+            diag = page.locator("#sgDiagnose").bounding_box()
             phone = page.locator("#phone").bounding_box()
-            self.assertLess(proof["y"], phone["y"])
+            proof = page.locator("#sgExperience").bounding_box()
+            self.assertLess(diag["y"], phone["y"])
+            self.assertGreater(proof["y"], phone["y"])
             SHOT_DIR.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(SHOT_DIR / "signup-desktop.png"))
         finally:

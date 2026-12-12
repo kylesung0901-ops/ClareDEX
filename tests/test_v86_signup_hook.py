@@ -13,7 +13,7 @@
   2) 그 자리에는 한 줄 제목 `.sg-form-title`(`#signupFormTitle`)만 있다 — STEP 줄 아래, 번호 라벨 위.
   3) 카드에 네온 글로우(box-shadow 확산)·애니메이션이 없고, 히어로는 밝은 종이색 바탕이다.
   4) 그래도 첫 화면 계약은 남는다 — 390×844에서 체험 카드를 읽고 번호 입력이 첫 화면 안에 있다.
-  5) 에셋 버전은 ?v=20261212v90.
+  5) 에셋 버전은 ?v=20261212v91.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v86_signup_hook.py -q
@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v90"
-ASSET_VERSION = "20261212v90"
+ASSET_VERSION = "20261212v91"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -216,10 +216,13 @@ class SignupCardToneBrowserV90Test(_ServerCase):
                 const b = (sel) => { const el = document.querySelector(sel);
                     if (!el) return null; const r = el.getBoundingClientRect();
                     return {top: Math.round(r.top), bottom: Math.round(r.bottom)}; };
-                return {exp: b('#sgExperience'), card: b('#sgFormCard'), phone: b('#phone'),
-                        send: b('#sendSmsBtn'), title: b('#signupFormTitle'), label: b('.field-phone label')};
+                return {diag: b('#sgDiagnose'), exp: b('#sgExperience'), card: b('#sgFormCard'),
+                        phone: b('#phone'), send: b('#sendSmsBtn'),
+                        title: b('#signupFormTitle'), label: b('.field-phone label')};
             }""")
-            self.assertLess(boxes["exp"]["bottom"], boxes["card"]["top"], "체험 카드가 폼보다 위에 있다")
+            # v91 — 첫 화면은 종목 진단 카드 → 번호 폼, 체험 카드는 폼 아래(신뢰 근거).
+            self.assertLess(boxes["diag"]["bottom"], boxes["card"]["top"], "진단 카드가 폼보다 위에 있다")
+            self.assertGreater(boxes["exp"]["top"], boxes["card"]["bottom"], "체험 카드는 폼 아래에 있다")
             self.assertLess(boxes["title"]["top"], boxes["label"]["top"])
             self.assertLessEqual(boxes["phone"]["bottom"], 844, f"번호 입력이 첫 화면 밖: {boxes['phone']}")
             page.screenshot(path=str(SHOT_DIR / "signup-mobile-top.png"))
