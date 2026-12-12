@@ -4146,10 +4146,10 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "articleSection": category,
         "isBasedOn": source_url,
         "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
-                   "logo": origin + "/assets/logo-circle.png?v=20261212v92"},
+                   "logo": origin + "/assets/logo-circle.png?v=20261212v93"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
                       "alternateName": "클레어덱스", "url": origin + "/",
-                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261212v92",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261212v93",
                                "width": 512, "height": 512}},
     }
     if assets:
@@ -4176,7 +4176,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261212v92"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261212v93"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,

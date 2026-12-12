@@ -16,7 +16,7 @@
   4) 휴대폰 번호가 들어오면(010 등 3자리부터) 동의가 자동으로 체크된다.
      사용자가 직접 해제하면 그 선택을 존중하고 다시 켜지 않는다.
   5) 인증번호 6자리가 차면 [확인]을 누르지 않아도 자동으로 확인되고, 비밀번호 단계 없이 가입까지 끝난다.
-  6) 에셋 버전은 ?v=20261212v92.
+  6) 에셋 버전은 ?v=20261212v93.
 
 실행:
     python3 -m pytest tests/test_v85_signup_ux.py -q
@@ -45,7 +45,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8510-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v85"
-ASSET_VERSION = "20261212v92"
+ASSET_VERSION = "20261212v93"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -263,6 +263,11 @@ class SignupBrowserV85Test(_ServerCase):
         try:
             page.goto(self.base + "/signup.html", wait_until="domcontentloaded")
             page.wait_for_timeout(300)
+            # v93 — 번호 폼은 첫 화면에서 숨겨진 카드다. 건너뛰기로 열고 쓴다.
+            if page.locator("#sgFormCard").is_hidden():
+                page.click("#diagSkipBtn")
+                page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+                page.wait_for_timeout(300)
             self.assertFalse(page.is_checked("#marketing"), "처음에는 체크되어 있지 않다")
             card.screenshot(path=str(SHOT_DIR / f"signup-{tag}-card-before.png"))
 
@@ -336,6 +341,8 @@ class SignupBrowserV85Test(_ServerCase):
                 if "/api/auth/send-sms-otp" in req.url else None)
         try:
             page.goto(self.base + "/signup.html", wait_until="domcontentloaded")
+            page.click("#diagSkipBtn")  # v93 — 번호 폼 열기
+            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
             page.fill("#phone", "010-8510-3003")
             page.wait_for_timeout(150)
             self.assertTrue(page.is_checked("#marketing"))

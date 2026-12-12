@@ -1,4 +1,8 @@
-"""v69 — 가입 첫 화면 실측: 스크롤 없이 '휴대폰 번호 + 인증번호 받기'가 뷰포트 안에 있는지.
+"""v69 — 가입 첫 화면 실측: 스크롤 없이 '내 종목 진단'이 끝까지 읽히고, 번호 입력은 그다음에 오는지.
+
+v93(2026-12-12) — 첫 화면에서 번호 폼(#sgFormCard)을 숨겼다.
+  첫 화면은 히어로 + STEP 1 진단 3칸만. 번호 입력·[감시 켜고 인증번호 받기]는
+  진단 결과가 뜨거나 '건너뛰기'를 누른 뒤에 같은 뷰포트 안에 들어온다.
 
 배경(2026-12-07): 가입 화면 이탈률 80%가 번호 입력 전에 일어났다. 첫 화면(above the fold)을
 관심자산 10개 카드가 다 차지해 번호 입력란이 스크롤 아래에 있었기 때문이다.
@@ -6,8 +10,9 @@
 가입 완료 뒤 2단계 설정으로 이동.
 
 이 테스트는 Playwright 로 실제 뷰포트(모바일 390×844 · 데스크톱 1440×900)에서
-  · #phone 입력란과 #sendSmsBtn 버튼의 boundingBox 가 뷰포트 안에 있는지(스크롤 0)
-  · 버튼 문구가 '인증번호 받기'인지
+  · 스크롤 0 에서 #sgFormCard 가 숨겨져 있고 진단 카드가 뷰포트 안에 끝까지 보이는지
+  · '건너뛰기' 뒤 #phone 과 #sendSmsBtn 이 뷰포트 안에 들어오는지
+  · 버튼 문구가 '감시 켜고 인증번호 받기'인지
   · 포지션 진단 진입(from=position)에서 카드 상단 제목이 그 맥락으로 바뀌는지
 를 실측한다. 브라우저를 띄울 수 없는 환경에서는 skip 한다.
 
@@ -121,11 +126,27 @@ class SignupAboveFoldTest(unittest.TestCase):
         page.wait_for_timeout(500)
         return ctx, page
 
-    def test_phone_and_send_button_are_above_the_fold(self) -> None:
+    def test_first_screen_is_diagnosis_then_phone_after_skip(self) -> None:
         for name, (w, h) in VIEWPORTS.items():
             with self.subTest(viewport=name):
                 ctx, page = self._open(w, h)
                 try:
+                    # v93 — 첫 화면에는 번호 폼이 없다(진단 3칸만).
+                    self.assertTrue(page.locator("#sgFormCard").is_hidden(),
+                                    f"{name}: 첫 화면에 번호 입력 카드가 이미 보입니다")
+                    self.assertIsNone(page.locator("#phone").bounding_box())
+                    diag = page.locator("#sgDiagnose").bounding_box()
+                    self.assertIsNotNone(diag, "진단 카드를 찾지 못했습니다")
+                    self.assertGreaterEqual(diag["y"], 0, f"{name}: 진단 카드 y<0")
+                    self.assertLessEqual(diag["y"] + diag["height"], h,
+                                         f"{name}: 진단 카드가 뷰포트 아래로 잘립니다 {diag}")
+                    self.assertEqual(page.evaluate("window.scrollY"), 0,
+                                     f"{name}: 첫 화면이 스크롤된 상태로 열립니다")
+
+                    # 건너뛰기 → 같은 뷰포트 안으로 번호 입력과 버튼이 들어온다.
+                    page.click("#diagSkipBtn")
+                    page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+                    page.wait_for_timeout(700)
                     phone = page.locator("#phone").bounding_box()
                     btn = page.locator("#sendSmsBtn").bounding_box()
                     self.assertIsNotNone(phone, "휴대폰 번호 입력란을 찾지 못했습니다")
@@ -135,9 +156,8 @@ class SignupAboveFoldTest(unittest.TestCase):
                         self.assertLessEqual(box["y"] + box["height"], h,
                                              f"{name}: {label} 가 뷰포트 아래로 잘립니다 "
                                              f"(y={box['y']:.1f} h={box['height']:.1f} viewport={h})")
-                    self.assertEqual(page.evaluate("window.scrollY"), 0,
-                                     f"{name}: 첫 화면이 스크롤된 상태로 열립니다")
-                    self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "인증번호 받기")
+                    self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(),
+                                     "감시 켜고 인증번호 받기")
                 finally:
                     ctx.close()
 

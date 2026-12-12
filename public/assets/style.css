@@ -5464,3 +5464,30 @@ h1, h2, h3 { font-weight: 800; }
   .sg-diag-start { margin-top: 8px; }
   .sg-diag-skip { margin-top: 4px; }
 }
+
+/* ------------------------------------------------------------------ v93 가입 퍼널
+   ① 첫 화면 = 히어로 + 진단 3칸. STEP 2(번호 입력 카드)는 결과가 뜨거나 건너뛸 때만 열린다.
+   ② 잠금 목록에서 '실시간 감시(4)'가 맨 위 핵심, 전자책은 맨 아래 덤. */
+.sg-form-card.is-reveal { animation: sgCardReveal .45s ease-out both; }
+@keyframes sgCardReveal {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-form-card.is-reveal { animation: none; }
+}
+.sg-diag-locked li { align-items: baseline; }
+.sg-diag-locked li > span { min-width: 0; }
+.sg-diag-locked li.is-key { color: var(--ink); font-weight: 700; }
+.sg-diag-locked li.is-key b {
+  background: var(--navy); color: #fff; border-radius: 4px; padding: 1px 0;
+  box-shadow: inset 0 0 0 1px var(--navy);
+}
+.sg-diag-locked li.is-key em { font-style: normal; color: #1d7a46; font-weight: 800; }
+.sg-diag-locked.is-open li.is-key b { background: #1d7a46; color: #fff; }
+.sg-diag-locked li.is-bonus { color: var(--faint); font-weight: 500; }
+@media (max-width: 640px) {
+  .sg-form-card { margin-top: 10px; }
+  .sg-form-title { font-size: 13.6px; }
+  .sg-form-card .safe-line { font-size: 10.6px; line-height: 1.4; }
+}

@@ -13,8 +13,9 @@
      — v91 의 '내 구간/지금 고민을 골라 주세요' 안내가 그대로 살아 있다.
   4) 진입 맥락(from=position·derivatives·post)에서는 광고 문구가 화면을 덮어쓰지 않는다(v83 계약).
   5) 주소의 utm 값은 문구 매칭에만 쓰고 화면 텍스트로 옮기지 않는다.
-  6) 첫 화면 밀도 유지 — 390×844 에서 진단 카드·#phone·#sendSmsBtn 이 스크롤 0에 들어온다.
-  7) v91/v90/v88 계약 보존 — 진단기 3칸·API·OTP 퍼널 그대로, 에셋 버전 ?v=20261212v92.
+  6) v93 — 390×844 첫 화면은 진단 카드만(#sgFormCard 숨김). 진단 카드가 스크롤 0에 끝까지 들어오고,
+     번호 입력·[감시 켜고 인증번호 받기]는 건너뛰기/진단 결과 뒤에 화면 안으로 들어온다.
+  7) v91/v90/v88 계약 보존 — 진단기 3칸·API·OTP 퍼널 그대로, 에셋 버전 ?v=20261212v93.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v92_utm_diagnose_match.py -q
@@ -43,7 +44,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v92"
-ASSET_VERSION = "20261212v92"
+ASSET_VERSION = "20261212v93"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -150,7 +151,7 @@ class UtmDiagnoseCopyV92Test(unittest.TestCase):
                      "terms.html", "privacy.html", "offline.html"):
             text = config.PUBLIC_DIR.joinpath(name).read_text(encoding="utf-8")
             self.assertIn(ASSET_VERSION, text, name)
-            self.assertNotIn("20261212v91", text, name)
+            self.assertNotIn("20261212v92", text, name)
 
     def test_every_ad_has_diag_title_sub_and_single_concern(self) -> None:
         chunks = {}
@@ -356,10 +357,12 @@ class UtmDiagnoseBrowserV92Test(_UtmDiagnoseServerCase):
             self.assertEqual(data["pnl"], [], "내 구간은 추측해서 고르지 않는다")
             self.assertEqual(data["error"], "")
             self.assertEqual(errors, [], f"페이지 스크립트 오류: {errors}")
-            # 첫 화면 밀도 — 광고 문구가 붙어도 v91 측정선을 넘지 않는다
+            # 첫 화면 밀도 — 광고 문구가 붙어도 진단 카드는 첫 화면 안, 번호 폼은 숨김(v93)
             self.assertLessEqual(data["diag"]["bottom"], 844, data["diag"])
-            self.assertLessEqual(data["phone"]["bottom"], 844, data["phone"])
-            self.assertLessEqual(data["send"]["bottom"], 844, data["send"])
+            self.assertFalse(data["phone"] and data["phone"]["bottom"],
+                             "v93 — 첫 화면에 번호 칸이 남아 있습니다")
+            self.assertFalse(data["send"] and data["send"]["bottom"],
+                             "v93 — 첫 화면에 인증번호 버튼이 남아 있습니다")
             self.assertEqual(data["sw"], data["iw"], "가로 넘침")
             self.assertIn("김프", data["docTitle"])
             page.screenshot(path=str(SHOT_DIR / "utm08-mobile.png"))
@@ -389,7 +392,8 @@ class UtmDiagnoseBrowserV92Test(_UtmDiagnoseServerCase):
                 self.assertEqual(data["title"], want["title"], key)
                 self.assertEqual(data["concern"], [want["concern"]], key)
                 self.assertLessEqual(data["diag"]["bottom"], 844, f"{key}: {data['diag']}")
-                self.assertLessEqual(data["send"]["bottom"], 844, f"{key}: {data['send']}")
+                self.assertFalse(data["send"] and data["send"]["bottom"],
+                                 f"{key}: v93 첫 화면엔 번호 폼이 없어야 합니다")
                 self.assertEqual(data["sw"], data["iw"], f"{key}: 가로 넘침")
                 self.assertEqual(errors, [], f"{key}: {errors}")
             finally:
@@ -469,6 +473,9 @@ class UtmDiagnoseBrowserV92Test(_UtmDiagnoseServerCase):
     def test_desktop_08_shows_matching_diagnose_copy(self) -> None:
         ctx, page, errors = self._open(self._utm("08_지표구간_과열과바닥"), 1440, 900)
         try:
+            page.click("#diagSkipBtn")  # v93 — 번호 폼을 연 뒤 밀도를 잰다
+            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            page.wait_for_timeout(700)
             data = page.evaluate(_OPEN_JS)
             self.assertEqual(data["title"], EXPECTED["08_지표구간_과열과바닥"]["title"])
             self.assertEqual(data["concern"], ["stop_or_trim"])

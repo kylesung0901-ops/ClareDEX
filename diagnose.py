@@ -1,4 +1,4 @@
-"""v91 — 「내 종목 10초 무료 진단」 엔진 (서버 측 생성기).
+"""v93 — 「내 종목 10초 무료 진단」 엔진 (서버 측 생성기).
 
 가입 화면의 진단 퍼널이 쓰는 값을 **실제 posts DB** 에서 만든다.
   · 종목/코인 이름으로 최근 관련 공식 원문(공시·속보)을 찾고, 없으면 시장 전체 최신 원문을 맥락으로 쓴다.
@@ -9,6 +9,11 @@
   매수/매도 권유 · 목표가 · 수익 보장 · '호재/악재' 단정 표현을 쓰지 않는다.
   모든 단계는 **원문 숫자·접수 시각·과거 변동폭·본인 기준선과의 비교**라는 객관적 확인 항목이다.
   생성 문장은 마지막에 `banned_hits` 로 한 번 더 검사하고, 걸리면 그 문장을 사실 문장으로 바꾼다.
+
+v93(2026-12-12) — 1단계 문장을 '공시 나열'에서 '지금 확인하지 않으면 무엇을 놓치는지'로 바꿨다.
+  · 제목·요약·1단계 본문은 (내 구간 × 지금 고민) 9조합마다 다른 손실 회피 문장으로 시작한다.
+  · 뒤에는 실제 원문 숫자·접수 시각·최근 30일 건수만 붙인다(숫자를 만들지 않는다).
+  · 권유·단정·보장은 그대로 금지 — 문장은 '확인하지 않으면 ~하게 됩니다'라는 위험 서술까지만 쓴다.
 """
 from __future__ import annotations
 
@@ -291,30 +296,97 @@ def _risk(related_7d: int, related_30d: int, s_30d: int) -> tuple[str, str]:
     return "관찰 · 관련 원문 미확인", "low"
 
 
-def _first_checkpoint(latest: dict | None, market: dict | None, related_30d: int, pnl_label: str,
+# v93 — (내 구간 × 지금 고민) 9조합의 1단계 문장.
+#   title  : 결과 카드에서 가장 먼저 읽히는 한 줄 — '안 보면 무엇을 놓치는지'.
+#   warn   : 손실 회피 한 문장. 권유가 아니라 '확인하지 않았을 때의 위험'만 서술한다.
+#   compare: 실제 원문 숫자와 무엇을 나란히 놓아야 하는지(숫자 자체는 본문이 원문에서 채운다).
+FIRST_LEADS: dict[tuple[str, str], dict[str, str]] = {
+    ("loss_15_plus", "average_down"): {
+        "title": "평단을 낮추기 전, 같은 유형 공시가 또 접수됐을 때를 먼저 보세요",
+        "warn": ("과거 유사 원문을 확인하지 않고 평단을 낮추면, 같은 유형 공시가 한 번 더 접수될 때 "
+                 "추가 변동을 그대로 받습니다."),
+        "compare": "원문의 희석률·전환가액과 내 평단을 같은 표에 놓는 것",
+    },
+    ("loss_15_plus", "stop_or_trim"): {
+        "title": "기준선을 정하기 전에, 지난 같은 유형 공시의 1일·3일 변동부터",
+        "warn": ("내 기준선을 정하지 않은 채 버티면, 같은 유형 공시가 반복될 때마다 판단이 늦어집니다."),
+        "compare": "내 기준선(예: 평단 대비 -20%·-30%)과 원문 숫자를 나란히 놓는 것",
+    },
+    ("loss_15_plus", "disclosure_risk"): {
+        "title": "이 공시가 반복 유형인지 확인하지 않으면, 다음 접수에서야 원인을 알게 됩니다",
+        "warn": ("같은 유형(유상증자·전환사채·소송·단일판매계약)이 반복되는지 보지 않으면, "
+                 "다음 원문이 접수될 때까지 이유를 모른 채 남습니다."),
+        "compare": "최근 30일 원문 유형을 접수 시각 순으로 늘어놓고 숫자 크기를 비교하는 것",
+    },
+    ("flat", "average_down"): {
+        "title": "보합이라고 넘기면, 원문 숫자가 이미 반영된 뒤에 평단을 올리게 됩니다",
+        "warn": ("평단과 현재가가 같다고 원문이 반영되지 않은 것은 아닙니다. "
+                 "숫자를 보지 않으면 반영된 뒤에 평단을 올리게 됩니다."),
+        "compare": "공시 전후 3거래일 종가 범위와 원문 숫자를 함께 보는 것",
+    },
+    ("flat", "stop_or_trim"): {
+        "title": "보합일수록 손익보다 거래량이 먼저 움직입니다 — 원문 전후 3거래일",
+        "warn": "손익만 보고 있으면 거래량·거래대금이 먼저 움직인 사실을 놓칩니다.",
+        "compare": "접수 전후 3거래일 거래량 배수와 종가 범위를 같은 표에 놓는 것",
+    },
+    ("flat", "disclosure_risk"): {
+        "title": "공시가 이미 반영됐는지 확인하지 않으면, 같은 유형이 반복될 때 대응이 늦어집니다",
+        "warn": ("접수 시각과 당일 종가·거래량을 같이 보지 않으면, "
+                 "반영 여부를 나중에 추정하게 됩니다."),
+        "compare": "접수 시각·당일 종가·거래량을 원문 숫자와 같은 표에 놓는 것",
+    },
+    ("profit_15_plus", "average_down"): {
+        "title": "수익 중 추가 매입은 평단을 올립니다 — 원문 숫자로 새 평단부터 계산",
+        "warn": ("원문 숫자를 확인하지 않고 더 담으면, 되돌림에서 새 평단만큼 더 흔들립니다."),
+        "compare": "새 평단(두 가격의 산술평균)과 원문 숫자를 함께 계산하는 것",
+    },
+    ("profit_15_plus", "stop_or_trim"): {
+        "title": "고점 대비 되돌림 폭을 계산하지 않으면, 남은 비중이 어디까지 흔들리는지 모릅니다",
+        "warn": "수익 구간일수록 되돌림 폭과 남은 비중을 숫자로 두지 않으면 판단이 늦어집니다.",
+        "compare": "최근 고점 대비 되돌림 폭과 남은 비중을 원문 숫자로 계산하는 것",
+    },
+    ("profit_15_plus", "disclosure_risk"): {
+        "title": "수익 중에는 새 원문 한 건이 흐름을 바꿉니다 — 접수 시각과 1일·3일",
+        "warn": ("새 원문의 유형과 발표 뒤 1일·3일 변동을 보지 않으면, "
+                 "흐름이 바뀐 뒤에 알게 됩니다."),
+        "compare": "최근 30일 원문 유형과 발표 뒤 1일·3일 변동을 같은 표로 보는 것",
+    },
+}
+
+FIRST_LEAD_FALLBACK = {
+    "title": "원문 숫자와 접수 시각을 보지 않으면, 다음 원문에서야 이유를 알게 됩니다",
+    "warn": "원문 숫자를 확인하지 않으면 다음 원문이 접수될 때까지 이유를 모른 채 남습니다.",
+    "compare": "원문 숫자와 내 평단·기준선을 같은 표에 놓는 것",
+}
+
+
+
+def _first_lead(pnl_band: str, concern: str) -> dict[str, str]:
+    return FIRST_LEADS.get((pnl_band, concern), FIRST_LEAD_FALLBACK)
+
+
+def _first_checkpoint(latest: dict | None, market: dict | None, related_30d: int, pnl_band: str,
                       concern: str) -> dict[str, str]:
-    """무료 공개 1단계 — 최근 원문에서 지금 바로 볼 숫자 한 줄."""
+    """무료 공개 1단계 — 손실 회피 한 문장 + 지금 대조할 실제 원문 숫자·접수 시각."""
+    lead = _first_lead(pnl_band, concern)
     post = latest or market
     if post is None:
-        return {"title": "확인할 원문이 아직 없습니다",
-                "body": "오늘 수집된 공식 원문이 없어 숫자를 만들지 않았습니다. 원문이 접수되면 같은 순서로 확인할 수 있습니다."}
+        return {"title": lead["title"],
+                "body": ("지금 수집된 공식 원문이 없어 숫자를 만들지 않았습니다. "
+                         "원문이 접수되면 원문 숫자·접수 시각 순으로 같은 확인을 할 수 있습니다.")}
     ref = _post_ref(post)
     numbers = ref["numbers"]
-    lead = (f"최근 원문 {related_30d}건" if latest
-            else "관련 원문 0건 · 시장 최신 원문")
+    posting = f"{ref['when']} 접수" if latest else "시장 최신 원문"
+    title = _short_title(ref["title"], 34)
+    # 위 요약 문단이 손실 회피 문장을, 이 카드가 원문 숫자를 맡는다(같은 문장을 두 번 쓰지 않는다).
     if numbers:
         num_text = " · ".join(f"{n['label']} {n['display']}" for n in numbers)
-        head = (f"{lead} · 최신 {ref['when']} 「{_short_title(ref['title'], 34)}」 — "
-                f"원문 숫자는 {num_text}입니다.")
+        head = f"{posting} 「{title}」의 원문 숫자는 {num_text}입니다."
     else:
-        head = (f"{lead} · 최신 {ref['when']} 「{_short_title(ref['title'], 34)}」 — "
-                f"카드 숫자가 없는 원문이라 제목·출처·접수 시각만 확인됩니다.")
-    worry = {
-        "average_down": "추가 매입 여부를 정하기 전에 이 숫자와 내 평단을 나란히 놓고 봅니다.",
-        "stop_or_trim": "비중을 줄일지 정하기 전에 이 숫자가 내 기준선과 얼마나 떨어졌는지 봅니다.",
-        "disclosure_risk": "이 원문이 같은 유형으로 반복되는지 접수 시각 순으로 봅니다.",
-    }.get(concern, "이 숫자와 내 구간을 나란히 놓고 봅니다.")
-    return {"title": f"{pnl_label} · {worry}", "body": head}
+        head = (f"{posting} 「{title}」 — 카드 숫자가 없는 원문이라 "
+                "제목·출처·접수 시각만 확인됩니다.")
+    return {"title": lead["title"],
+            "body": f"{head} 확인은 {lead['compare']}부터."}
 
 
 def _checkpoint_two(case: dict[str, Any] | None) -> dict[str, Any]:
@@ -412,19 +484,18 @@ def build_preview(conn, ticker: Any, pnl_band: Any, concern: Any, *,
 
     ref_post = latest or market
     ref = _post_ref(ref_post) if ref_post else None
+    lead = _first_lead(band, worry)
     if latest:
-        summary = (f"{name} 관련 공식 원문 {related_30d}건이 최근 {RECENT_DAYS}일 안에 접수됐고, "
-                   f"가장 최근은 {ref['when']} 「{_short_title(ref['title'], 40)}」입니다. "
-                   f"{pnl_label} · {concern_label} 기준으로 먼저 볼 것은 원문 숫자와 접수 시각입니다.")
+        summary = (f"{lead['warn']} {name} 관련 원문 {related_30d}건 · 최신 {ref['when']} "
+                   f"「{_short_title(ref['title'], 40)}」.")
     elif market:
-        summary = (f"{name} 관련 공식 원문은 최근 글에 없습니다. "
-                   f"시장 전체 최신 원문({ref['when']} 「{_short_title(ref['title'], 36)}」)과 견줘 "
-                   f"{pnl_label} 구간에서 확인할 순서를 만들었습니다.")
+        summary = (f"{name} 관련 공식 원문은 최근 글에 없습니다. {lead['warn']} "
+                   f"시장 최신 원문({ref['when']} 「{_short_title(ref['title'], 36)}」)과 견줘 확인 순서를 만들었습니다.")
     else:
-        summary = (f"{name} 관련 공식 원문이 아직 없습니다. 지금 수집된 글이 없어 "
-                   "숫자를 만들지 않고, 원문이 접수되면 볼 순서만 정리했습니다.")
+        summary = (f"{name} 관련 공식 원문이 아직 없습니다. {lead['warn']} "
+                   "지금 수집된 글이 없어 숫자를 만들지 않고, 원문이 접수되면 볼 순서만 정리했습니다.")
 
-    checkpoint_1 = _first_checkpoint(latest, market, related_30d, pnl_label, worry)
+    checkpoint_1 = _first_checkpoint(latest, market, related_30d, band, worry)
     payload: dict[str, Any] = {
         "ok": True,
         "generated_at": config.iso_kst(),
