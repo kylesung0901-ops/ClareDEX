@@ -16,7 +16,7 @@
   4) 휴대폰 번호가 들어오면(010 등 3자리부터) 동의가 자동으로 체크된다.
      사용자가 직접 해제하면 그 선택을 존중하고 다시 켜지 않는다.
   5) 인증번호 6자리가 차면 [확인]을 누르지 않아도 자동으로 확인되고, 비밀번호 단계 없이 가입까지 끝난다.
-  6) 에셋 버전은 ?v=20261212v89.
+  6) 에셋 버전은 ?v=20261212v90.
 
 실행:
     python3 -m pytest tests/test_v85_signup_ux.py -q
@@ -45,7 +45,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8510-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v85"
-ASSET_VERSION = "20261212v89"
+ASSET_VERSION = "20261212v90"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -93,23 +93,23 @@ class SignupMarkupV85Test(unittest.TestCase):
         cls.html = (config.PUBLIC_DIR / "signup.html").read_text(encoding="utf-8")
         cls.css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
 
-    def test_consent_row_sits_at_the_very_bottom_below_push_line(self) -> None:
-        push_at = self.html.find("앱 설치 없이 웹 푸시로 받으며, 원할 때 언제든 바로 끌 수 있습니다.")
-        row_at = self.html.find('id="marketingConsentRow"')
-        self.assertGreater(push_at, 0)
-        self.assertGreater(row_at, push_at, "동의 줄은 푸시 안내 문구 바로 밑에 있어야 한다")
-        # 두 문구 사이에는 다른 문단·요소가 끼지 않는다 (주석만 허용)
-        p_end = self.html.find("</p>", push_at)
-        segment = self.html[p_end:self.html.rfind("<", p_end, row_at)]
-        self.assertNotIn("<p", segment)
-        self.assertNotIn("<div", segment)
-        self.assertNotIn("<button", segment)
+    def test_consent_row_sits_at_the_very_bottom_of_the_card(self) -> None:
+        """v90 — 안내문을 1줄로 줄인 뒤에도 동의 줄은 1단계 카드의 마지막 요소다."""
+        step = self.html[self.html.index('id="stepPhone"'):self.html.index('id="stepSetup"')]
+        note_at = step.find('class="fast-note"')
+        row_at = step.find('id="marketingConsentRow"')
+        self.assertGreater(note_at, 0)
+        self.assertGreater(row_at, note_at, "동의 줄은 안내 한 줄 바로 밑에 있어야 한다")
+        # 안내 문단은 1줄뿐 — v90에서 4줄짜리 깨알 안내를 합쳤다.
+        self.assertEqual(step.count('class="fast-note"'), 1)
+        self.assertEqual(step.count('class="safe-line"'), 1)
+        for gone in ("pw-off-note", "auth-push", "auth-fine", "auth-legal"):
+            self.assertNotIn(gone, step, f"1단계 카드에 안내 줄이 남아 있습니다: {gone}")
         # 동의 줄 뒤(카드 끝)에는 오류 문구만 남는다
-        row_end = self.html.find("</div>", self.html.find('id="viewConsent"'))
-        tail = self.html[row_end:self.html.find('id="stepSetup"')]
+        row_end = step.find("</div>", step.find('id="viewConsent"'))
+        tail = step[row_end:]
         self.assertIn('id="marketingErr"', tail)
-        for gone in ("auth-fine", "fast-note", "비밀번호 입력 없이", "앱 설치 없이"):
-            self.assertNotIn(gone, tail)
+        self.assertNotIn("<p", tail.replace('<p id="marketingErr" role="alert"></p>', ""))
 
     def test_consent_row_has_no_emphasis_box(self) -> None:
         self.assertIn('class="consent consent-line consent-plain"', self.html)
@@ -273,7 +273,7 @@ class SignupBrowserV85Test(_ServerCase):
             metrics = page.evaluate("""() => {
                 const row = document.querySelector('#marketingConsentRow');
                 const label = row.querySelector('label');
-                const push = document.querySelector('.auth-push');
+                const push = document.querySelector('.fast-note');  // v90: 안내는 1줄
                 const card = document.querySelector('#sgFormCard');
                 const cs = getComputedStyle(row);
                 const rb = row.getBoundingClientRect(), pb = push.getBoundingClientRect(),
@@ -290,9 +290,10 @@ class SignupBrowserV85Test(_ServerCase):
             self.assertIn(metrics["bg"], ("rgba(0, 0, 0, 0)", "transparent"), metrics)
             self.assertEqual(metrics["border"], "0px", metrics)
             self.assertEqual(metrics["shadow"], "none", metrics)
-            self.assertEqual(metrics["labelSize"], metrics["pushSize"], metrics)
+            # v90 — 강조 박스 없이, 안내 한 줄과 같은 작은 크기로 붙어 있다
+            self.assertLessEqual(float(metrics["labelSize"].replace("px", "")), 12, metrics)
             self.assertGreaterEqual(metrics["gapBelowPush"], 0, metrics)
-            self.assertLessEqual(metrics["gapBelowPush"], 14, f"푸시 문구 바로 밑이 아니다: {metrics}")
+            self.assertLessEqual(metrics["gapBelowPush"], 14, f"안내 문구 바로 밑이 아니다: {metrics}")
             card.screenshot(path=str(SHOT_DIR / f"signup-{tag}-card-autocheck.png"))
 
             page.click("#sendSmsBtn")

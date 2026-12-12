@@ -16,6 +16,7 @@ public/ 정적 파일 + JSON API.
   GET  /api/posts/<id>       글 1건 공개 JSON — 내부 필드(품질 플래그·원문 해시·품질 점수) 제외
   GET  /api/latency          내부 실측(모니터링·검증용) — 최근 20건의 발표→게시 지연 중앙값·출처별 실측 (v84: 고객 화면 비노출)
   GET  /api/stats            오늘(KST 자정 기준) 확인 건수 · 최근 확인 건수 · 오늘 국내 공시 유형별 건수
+  GET  /api/signup-proof     가입 화면 체험 카드 — 최신 공개 글 1건(제목·3초 결론·핵심 숫자) + 같은 유형 과거 사례 1건(실제 1일·3일)
   GET  /api/calendar         KST 공식 일정
   GET  /api/auth/channels    본인인증 발송 채널 상태 (SMTP/Resend/SMS 설정 여부·샌드박스 여부)
   POST /api/auth/send-email-otp   {email}            이메일 인증번호 발송 (가입은 이 API 없이 진행)
@@ -3642,6 +3643,104 @@ def load_public_post(post_id: int) -> dict | None:
     return post
 
 
+# ============================================ v90 가입 화면 '체험 먼저' 카드
+# 광고로 들어온 방문자에게 번호를 받기 전에 실제 가치 1건을 그대로 보여 준다.
+#   · 최신 공개 글의 제목·3초 결론·핵심 숫자 2개(DB 카드 값 그대로)
+#   · 같은 유형 과거 사례 1건의 발표일 종가 대비 1일·3일(실제 일봉 · history_insights 캐시)
+#   · 오늘 확인한 공식 원문 건수
+# 원칙: 값을 모르면 그 줄을 비운다(숫자를 지어내지 않는다). 외부 시세 호출은
+#       history_insights 의 30분 캐시를 그대로 쓰고, 이 응답도 10분 캐시한다.
+SIGNUP_PROOF_TTL_SECONDS = 600
+_signup_proof_cache: dict = {"at": 0.0, "payload": None}
+
+
+def _signup_proof_post(conn) -> dict | None:
+    """가입 화면에 보여 줄 글 — 가장 최근 공개 글 중 카드 숫자가 있는 글을 먼저 고른다."""
+    posts = db.list_posts(conn, limit=40)
+    fallback = posts[0] if posts else None
+    for post in posts:
+        card = post.get("card")
+        if isinstance(card, dict) and card.get("numbers"):
+            return post
+    return fallback
+
+
+def signup_proof_payload(now: float | None = None) -> dict:
+    """GET /api/signup-proof — 가입 화면 체험 카드용 실제 데이터(10분 캐시)."""
+    moment = time.time() if now is None else now
+    cached = _signup_proof_cache.get("payload")
+    if cached and (moment - float(_signup_proof_cache.get("at") or 0.0)) < SIGNUP_PROOF_TTL_SECONDS:
+        return cached
+
+    payload: dict = {
+        "ok": True,
+        "generated_at": config.iso_kst(),
+        "post": None,
+        "case": None,
+        "today": 0,
+        "note": "가입 전에 보여 드리는 실제 원문 1건 · 과거 사례는 발표일 종가 대비 실제 일봉입니다",
+    }
+    post: dict | None = None
+    candidates: list = []
+    try:
+        with db.session() as conn:
+            payload["today"] = int(db.confirmation_stats(conn).get("today") or 0)
+            post = _signup_proof_post(conn)
+            candidates = db.list_posts(conn, limit=300)
+    except Exception as exc:  # noqa: BLE001 — 글 목록이 없어도 화면은 떠야 한다
+        print(f"[가입 체험 카드] 글 조회 실패: {exc}")
+
+    if post:
+        card = post.get("card") if isinstance(post.get("card"), dict) else {}
+        # 예전 카드는 numbers 가 게이팅 결과(dict: {"items": [...]})로 저장돼 있다 — 둘 다 받아 준다.
+        raw_numbers = card.get("numbers")
+        if isinstance(raw_numbers, dict):
+            raw_numbers = raw_numbers.get("items") or []
+        if not isinstance(raw_numbers, list):
+            raw_numbers = []
+        numbers = []
+        for num in raw_numbers[:2]:
+            if not isinstance(num, dict):
+                continue
+            display = p2._num_display(num)
+            if not display:
+                continue
+            numbers.append({"label": str(num.get("label") or ""),
+                            "display": display,
+                            "compare": p2._compare_line(num) or str(num.get("derived") or "")})
+        level = str(post.get("importance") or config.IMPORTANCE_DEFAULT).upper()
+        payload["post"] = {
+            "id": post.get("id"),
+            "title": str(post.get("title") or ""),
+            "conclusion": str(card.get("one_line") or post.get("conclusion") or ""),
+            "numbers": numbers,
+            "importance": level if level in config.IMPORTANCE_LEVELS else config.IMPORTANCE_DEFAULT,
+            "source_name": str(post.get("source_name") or ""),
+            "verified_at": str(post.get("verified_at") or ""),
+            "url": f"/p/{post.get('id')}" if post.get("id") else "",
+        }
+        try:
+            cases = history_insights.build_cases(post, candidates, limit=1)
+        except Exception as exc:  # noqa: BLE001 — 시세를 못 받으면 과거 사례 줄만 비운다
+            print(f"[가입 체험 카드] 과거 사례 계산 실패: {exc}")
+            cases = []
+        if cases:
+            case = cases[0]
+            payload["case"] = {
+                "title": str(case.get("title") or ""),
+                "date": str(case.get("date") or ""),
+                "asset": str(case.get("asset") or ""),
+                "d1": case.get("d1"),
+                "d3": case.get("d3"),
+                "series": str(case.get("series") or "발표일 종가"),
+                "proxy": bool(case.get("proxy")),
+            }
+
+    _signup_proof_cache["at"] = moment
+    _signup_proof_cache["payload"] = payload
+    return payload
+
+
 def _ago_label(minutes: float | None) -> str:
     """발표 → 게시 지연을 사람이 읽는 문장으로. 계산 불가면 숨기지 않고 '확인 불가'."""
     if minutes is None:
@@ -3999,10 +4098,10 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "articleSection": category,
         "isBasedOn": source_url,
         "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
-                   "logo": origin + "/assets/logo-circle.png?v=20261212v89"},
+                   "logo": origin + "/assets/logo-circle.png?v=20261212v90"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
                       "alternateName": "클레어덱스", "url": origin + "/",
-                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261212v89",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261212v90",
                                "width": 512, "height": 512}},
     }
     if assets:
@@ -4029,7 +4128,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261212v89"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261212v90"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,
@@ -5420,6 +5519,10 @@ class Handler(BaseHTTPRequestHandler):
                                  "min": v["min"], "max": v["max"], "unit": v["unit"]}
                             for k, v in config.ALERT_METRICS.items()},
             }, 200)
+            return
+        if route == "/api/signup-proof":
+            # v90 가입 화면 '체험 먼저' 카드 — 번호를 받기 전에 실제 가치 1건을 그대로 보여 준다.
+            self._send_json(signup_proof_payload(), 200)
             return
         if route == "/api/posts":
             category = (qs.get("category") or [None])[0]

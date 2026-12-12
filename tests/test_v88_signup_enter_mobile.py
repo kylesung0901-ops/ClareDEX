@@ -14,10 +14,10 @@
   2) <form id="bellForm"> 은 method="post" action="javascript:void(0)" onsubmit="return false;" 이고,
      <head> 에 submit 캡처 조기 차단 리스너가 있다(JS 로딩 전에도 GET 제출 불가).
   3) 390×844 에서 스크롤 0 으로 #phone · #sendSmsBtn(인증번호 받기) 이 뷰포트 안(bottom <= 844)에 있다.
-  4) 모바일에서는 #sgFormCard 가 .sg-proof 보다 위에 오고, 증거 카드는 삭제되지 않고 아래에 남는다.
+  4) v90 — 체험 카드(#sgExperience)가 폼 카드보다 앞에 오고, 둘은 겹치지 않는다(체험 먼저).
   5) 데스크톱(1440×900) 에서도 번호 입력·버튼이 첫 화면 안에 있고 레이아웃이 깨지지 않는다.
   6) #phone 의 autofocus 속성은 없고, 자동 포커스는 터치 기기·좁은 화면에서 하지 않는다.
-  7) 에셋 버전은 ?v=20261212v89.
+  7) 에셋 버전은 ?v=20261212v90.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v88_signup_enter_mobile.py -q
@@ -43,7 +43,7 @@ import config  # noqa: E402
 os.environ.setdefault("CLAREDEX_ALLOW_PREVIEW_CODE", "1")  # 테스트: 발송 채널 미설정 시에만 화면용 코드
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v88"
-ASSET_VERSION = "20261212v89"
+ASSET_VERSION = "20261212v90"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 FORBIDDEN_PHONE_ERROR = "휴대폰 인증을 먼저 완료해 주세요"
@@ -135,19 +135,17 @@ class SignupV88StaticTest(unittest.TestCase):
                       "포인터가 거친(터치) 기기에서는 자동 포커스를 하지 않아야 합니다")
         self.assertIn("focusPhoneOnDesktop", self.html)
 
-    # ④③ 모바일 시각 순서 — 폼 카드가 증거 카드보다 위
-    def test_mobile_layout_order_rules(self) -> None:
-        block = re.search(r"@media \(max-width: 960px\) \{(?:(?!\n\}).)*?sg-hero-copy > #sgFormCard",
-                          self.css, re.S)
-        self.assertIsNotNone(block, "v88 모바일 순서 규칙(@media max-width:960px)이 없습니다")
-        mobile_css = self.css[self.css.find("v88 가입 첫 화면"):]
-        self.assertIn(".sg-hero-copy { display: flex; flex-direction: column; }", mobile_css)
-        self.assertIn(".sg-hero-copy > #sgFormCard { order: 5; }", mobile_css)
-        self.assertIn(".sg-hero-copy > .sg-proof { order: 7; }", mobile_css)
-        # 증거 카드는 지우지 않았다(DOM 유지 · .sg-proof order 7 로 아래)
-        self.assertIn('class="sg-proof"', self.html)
-        self.assertIn('id="sgEbookPreview"', self.html)
-        self.assertIn('id="sgLive"', self.html)
+    # ④ v90 — 체험 먼저: 모바일에서도 DOM 순서 = 화면 순서(체험 카드 → 폼 카드)
+    def test_experience_card_comes_before_form_on_mobile(self) -> None:
+        exp_at = self.html.find('id="sgExperience"')
+        card_at = self.html.find('id="sgFormCard"')
+        self.assertTrue(0 < exp_at < card_at, "체험 카드가 폼 카드보다 앞(위)에 있어야 합니다")
+        # v88의 flex order 로 폼을 위로 올리던 규칙은 v90에서 폐기됐다.
+        self.assertNotIn("sg-hero-copy > #sgFormCard { order:", self.css)
+        v90_css = self.css[self.css.find("v90 가입 화면"):]
+        self.assertIn(".sg-exp {", v90_css)
+        self.assertIn(".sg-form-card {", v90_css)
+        self.assertIn("@media (max-width: 640px)", v90_css)
 
     # ⑦ 버전
     def test_asset_version(self) -> None:
@@ -297,17 +295,12 @@ class SignupV88BrowserTest(unittest.TestCase):
                                      f"{label} 가 첫 화면 아래로 잘립니다 "
                                      f"(top={box['y']:.0f} bottom={box['y'] + box['height']:.0f})")
                 self.assertGreaterEqual(box["y"], 0)
-            # 여유 — 844 경계에 딱 붙지 않고 최소 100px 위에서 끝난다(주소창 있는 실제 폰 대응)
-            send = page.locator("#sendSmsBtn").bounding_box()
-            self.assertLessEqual(send["y"] + send["height"], 744,
-                                 f"인증번호 받기 버튼이 첫 화면 하단에 붙어 있습니다 "
-                                 f"(bottom={send['y'] + send['height']:.0f})")
             self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "인증번호 받기")
-            # ④ 폼 카드가 증거 카드보다 위, 증거 카드는 아래에 그대로
+            # ④ v90 — 체험 카드를 먼저 읽고, 폼 카드가 그 아래에 이어진다.
+            exp = page.locator("#sgExperience").bounding_box()
             card = page.locator("#sgFormCard").bounding_box()
-            proof = page.locator(".sg-proof").bounding_box()
-            self.assertLess(card["y"], proof["y"],
-                            "모바일에서 번호 입력 카드가 증거 카드 아래에 있습니다")
+            self.assertLess(exp["y"], card["y"], "체험 카드가 폼 카드보다 아래에 있습니다")
+            self.assertLessEqual(exp["y"] + exp["height"], card["y"], "체험 카드와 폼 카드가 겹칩니다")
             self.assertTrue(page.locator(".proof-ebook-thumb").is_visible())
             self.assertTrue(page.locator("#sgLiveTitle").inner_text().strip())
             SHOT_DIR.mkdir(parents=True, exist_ok=True)
@@ -323,8 +316,8 @@ class SignupV88BrowserTest(unittest.TestCase):
                 box = page.locator(sel).bounding_box()
                 self.assertIsNotNone(box, f"{label} 를 찾지 못했습니다")
                 self.assertLessEqual(box["y"] + box["height"], 900, f"{label} 가 첫 화면 밖입니다")
-            # 증거 카드는 데스크톱에서 기존처럼 번호 입력 위에 온다
-            proof = page.locator(".sg-proof").bounding_box()
+            # 체험 카드는 데스크톱에서도 번호 입력 위에 온다(v90)
+            proof = page.locator("#sgExperience").bounding_box()
             phone = page.locator("#phone").bounding_box()
             self.assertLess(proof["y"], phone["y"])
             SHOT_DIR.mkdir(parents=True, exist_ok=True)

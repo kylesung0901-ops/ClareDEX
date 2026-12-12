@@ -15,7 +15,7 @@
      비밀번호를 보낸 경우에만 해시 저장 · 이미 비밀번호가 있는 회원의 설정 저장은 비밀번호를 지우지 않는다.
      /api/login · /api/password-reset 계약(번호+비밀번호, 재설정 문자 1회)은 v72 그대로다.
   5) 가입 완료 시 Meta Pixel CompleteRegistration · 마케팅 동의 · UTM 저장 · stepSetup 전환이 한 번에 일어난다.
-  6) 에셋 버전은 ?v=20261212v89 (install.js 포함 — 배너 수정이 캐시에 가려지지 않게).
+  6) 에셋 버전은 ?v=20261212v90 (install.js 포함 — 배너 수정이 캐시에 가려지지 않게).
 
 실행:
     python3 -m pytest tests/test_v79_signup_friction.py -q
@@ -44,7 +44,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-7777-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v79"
-ASSET_VERSION = "20261212v89"
+ASSET_VERSION = "20261212v90"
 _LIB_CANDIDATES = (
     "/workspace/.pw-deps/usr/lib/x86_64-linux-gnu",
     str(Path.home() / ".pw-deps/usr/lib/x86_64-linux-gnu"),
@@ -244,7 +244,7 @@ class SignupMarkupTest(unittest.TestCase):
         self.assertLess(guard, self.install.find('window.addEventListener("beforeinstallprompt"'),
                         "배너를 잡는 이벤트 등록보다 먼저 return 해야 한다")
         self.assertLess(guard, self.install.find("function ensureBanner"))
-        self.assertIn("install.js?v=20261212v89", self.html,
+        self.assertIn("install.js?v=20261212v90", self.html,
                       "install.js 수정이 캐시에 가려지지 않게 버전을 올린다")
 
     def test_no_password_step_in_signup_flow(self) -> None:
@@ -264,21 +264,26 @@ class SignupMarkupTest(unittest.TestCase):
 
     def test_first_screen_has_real_post_and_ebook_preview(self) -> None:
         phone_at = self.html.find('id="phone"')
-        proof_at = self.html.find('class="sg-proof"')
-        self.assertTrue(0 < proof_at < phone_at, "미리보기는 번호 입력보다 위(첫 화면)에 있다")
+        proof_at = self.html.find('id="sgExperience"')
+        self.assertTrue(0 < proof_at < phone_at, "체험 카드는 번호 입력보다 위(첫 화면)에 있다")
         for needle in ('id="sgLive"', 'id="sgLiveTitle"', 'id="sgLiveWhy"',
                        'id="sgLiveTime"', 'id="sgLiveGrade"',
                        '「실전 매매 바로 적용 매매법」', "1장", 'class="proof-ebook-thumb"'):
             self.assertIn(needle, self.html, needle)
+        # v90 — 실제 값은 /api/signup-proof 로 받고, 없으면 예전 경로로 제목·결론만이라도 채운다.
+        self.assertIn('getJSON("/api/signup-proof", "data/signup-proof.json")', self.html)
         self.assertIn('getJSON("/api/posts?limit=1", "data/posts.json")', self.html)
+        self.assertIn("function loadSignupProof", self.html)
         self.assertIn("function loadLiveProof", self.html)
         # 실패해도 가짜 수치를 지어내지 않는 폴백
         self.assertIn("지금 올라오는 공식 공시·속보를 3초 결론으로 정리해 두었습니다", self.html)
-        self.assertIn(".proof-live-title", self.css)
-        self.assertIn(".proof-ebook", self.css)
+        self.assertIn(".sg-exp-title", self.css)
+        self.assertIn(".sg-exp-ebook", self.css)
 
     def test_no_password_copy_and_guide_present(self) -> None:
-        self.assertIn("비밀번호 입력 없이 가입됩니다", self.html)
+        # v90 — 가입 카드 깨알 안내는 한 줄로 합쳤다. 비밀번호 없이 가입한다는 사실은 그 한 줄과
+        #       가입 완료 화면(setup-pw-note) 두 곳에 남긴다.
+        self.assertIn("비밀번호 입력 없이 가입", self.html)
         self.assertIn("30일 유지", self.html)
         self.assertIn("비밀번호 재설정", self.html)
 

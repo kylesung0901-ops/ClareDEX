@@ -13,7 +13,7 @@
      하단 푸터의 이용약관·개인정보처리방침 링크는 유지된다.
   5) 390×844 모바일에서 두 줄 모두 정확히 1줄(줄바꿈 0 · 카드 밖 넘침 0)이고, 버튼 바로 아래에 붙어 있다.
   6) 금지어(목표가·호재/악재·보장·수익률·매수/매도) 0건.
-  7) 에셋 버전은 ?v=20261212v89.
+  7) 에셋 버전은 ?v=20261212v90.
 
 실행:
     python3 -m pytest tests/test_v87_signup_copy.py -q
@@ -37,9 +37,9 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v87"
-ASSET_VERSION = "20261212v89"
+ASSET_VERSION = "20261212v90"
 SAFE_LINE = "공식 원문 3초 요약 · 내 종목 급변 알림 무료"
-FAST_NOTE = "인증번호는 5분간 유효합니다 · 인증 즉시 바로 열람"
+FAST_NOTE = "인증번호는 5분간 유효합니다 · 인증 즉시 바로 열람"  # v90: 이 한 줄만 남긴다
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -255,7 +255,8 @@ class SignupCopyBrowserV87Test(_ServerCase):
                                  f"보조 줄은 강점 줄 바로 아래: {m['fast']['top'] - m['safe']['bottom']}")
             self.assertTrue(0 <= m["phone"]["top"] and m["phone"]["bottom"] <= m["vh"],
                             f"번호 입력이 첫 화면 안에 남는다: {m['phone']} / vh={m['vh']}")
-            self.assertLessEqual(m["send"]["top"], 836, f"인증번호 받기 버튼이 첫 화면 끝에 붙어 있다: {m['send']}")
+            self.assertLessEqual(m["send"]["bottom"], m["vh"],
+                                 f"인증번호 받기 버튼이 첫 화면 안에 있다: {m['send']} / vh={m['vh']}")
             page.screenshot(path=str(SHOT_DIR / "signup-mobile-390x844.png"))
             page.locator("#sgFormCard").screenshot(path=str(SHOT_DIR / "signup-mobile-card.png"))
             # 버튼 + 두 줄이 한 화면에 들어오도록 조금 내린 뒤 확대해 둔다(문구 다듬기 확인용).
