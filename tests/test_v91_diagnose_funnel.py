@@ -193,6 +193,11 @@ class DiagnoseMarkupV91Test(unittest.TestCase):
         self.assertIn("async function doSignup()", self.html)
         self.assertIn('id="verifySmsBtn"', self.html)
 
+    def test_static_preview_has_an_honest_note(self) -> None:
+        # 정적 미리보기(Vercel·Pages)에는 진단 API 가 없다 — 빨간 오류 대신 이유를 적는다.
+        self.assertIn("정적 미리보기에서는 진단이 서버에서 계산되지 않습니다", self.html)
+        self.assertIn("if (err && err.network) flow.previewMode = true;", self.html)
+
     def test_asset_version_bumped(self) -> None:
         for name in ("index.html", "signup.html", "briefing.html", "post.html",
                      "terms.html", "privacy.html", "offline.html"):
