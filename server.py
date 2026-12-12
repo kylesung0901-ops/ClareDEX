@@ -562,9 +562,15 @@ def read_audit(n: int = 20) -> list[dict]:
 
 # ------------------------------------------------------- 수집기 백그라운드 실행
 COLLECT_STATE_PATH = config.DATA_DIR / "collector_state.json"
+# v89: 실행 중 표시도 파일로 남긴다 — 컨테이너를 재시작하면 메모리(_collect_job)의
+#   running=True 가 사라져 '실행 중'이 영원히 남거나, 반대로 '기록 없음'만 보였다.
+#   크론(collect.sh)도 같은 파일을 쓰므로 자동 수집이 도는 동안 어드민에 그대로 보인다.
+COLLECT_JOB_PATH = config.DATA_DIR / "collector_job.json"
 COLLECT_MIN_INTERVAL = 30.0     # 연속 클릭 방지 (초)
 COLLECT_STEP_TIMEOUT = 420      # 단계별 최대 실행 시간 (초)
 COLLECT_LOG_KEEP = 80
+# 3단계 × 420초 + 여유. 이 시간을 넘긴 '실행 중' 은 죽은 실행으로 보고 실행을 풀어 준다.
+COLLECT_STALE_SECONDS = 3 * COLLECT_STEP_TIMEOUT + 120
 
 _collect_lock = threading.Lock()
 _collect_job: dict = {"running": False, "started_at": None, "trigger": None}
@@ -591,9 +597,93 @@ def collector_last_run() -> dict | None:
         return None
 
 
-def collector_state() -> dict:
+def write_collect_job(job: dict | None) -> None:
+    """실행 중 표시 파일(작은 JSON 한 개) — 실패해도 수집을 막지 않는다."""
+    try:
+        COLLECT_JOB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        if job is None:
+            COLLECT_JOB_PATH.unlink(missing_ok=True)
+            return
+        COLLECT_JOB_PATH.write_text(json.dumps(job, ensure_ascii=False) + "\n", encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[collect] 실행 상태 파일 기록 실패: {exc}")
+
+
+def read_collect_job() -> dict | None:
+    try:
+        data = json.loads(COLLECT_JOB_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _job_elapsed(job: dict | None) -> float | None:
+    ts = (job or {}).get("started_ts")
+    if not isinstance(ts, (int, float)):
+        return None
+    return max(0.0, time.time() - float(ts))
+
+
+def collect_job_view() -> dict:
+    """어드민에 보여 줄 '지금 실행' 상태 — 메모리 + 파일 + 크론 락을 합쳐 판단한다.
+
+    · 메모리 실행(이 서버가 시작한 작업)이 우선
+    · 그 밖에 크론이 남긴 job 파일이나 수집 락이 살아 있으면 '실행 중'으로 본다
+    · 시작 시각에서 COLLECT_STALE_SECONDS 를 넘기면 죽은 실행으로 표시(stale=True)
+    """
     with _collect_lock:
-        job = dict(_collect_job)
+        memory = dict(_collect_job)
+    job = None
+    if memory.get("running"):
+        job = {**memory, "source": "admin"}
+    else:
+        filed = read_collect_job()
+        if filed and filed.get("running"):
+            job = {**filed, "source": filed.get("source") or "cron"}
+    if job is None:
+        try:
+            import collector as _collector_mod
+
+            age = _collector_mod.run_lock_age()
+        except Exception:  # noqa: BLE001
+            age = None
+        if age is not None:
+            job = {"running": True, "source": "cron", "started_ts": time.time() - age,
+                   "started_at": job_started_at(time.time() - age), "trigger": "cron"}
+    if job is None:
+        return {"running": False, "source": None, "elapsed_s": None, "stale": False}
+    elapsed = _job_elapsed(job)
+    stale = bool(elapsed is not None and elapsed > COLLECT_STALE_SECONDS)
+    return {"running": not stale, "source": job.get("source"),
+            "started_at": job.get("started_at"), "trigger": job.get("trigger"),
+            "elapsed_s": round(elapsed) if elapsed is not None else None,
+            "stale": stale}
+
+
+def recover_collect_job() -> None:
+    """기동 시 이전 프로세스가 남긴 '실행 중' 파일을 정리한다.
+
+    프로세스가 죽으면 그 스레드도 사라지지만 파일은 남는다 — 그대로 두면 어드민이
+    영원히 '실행 중'으로 보이고 새 수집이 '이미 실행 중'으로 거부된다.
+    """
+    filed = read_collect_job()
+    if filed and filed.get("running"):
+        write_collect_job({"running": False, "interrupted_at": config.iso_kst(),
+                           "started_at": filed.get("started_at"),
+                           "trigger": filed.get("trigger")})
+        print(f"[collect] 이전 실행({filed.get('started_at') or '?'})이 끝나지 않은 채 종료되어 정리했습니다.")
+    try:
+        import collector as _collector_mod
+
+        age = _collector_mod.run_lock_age()
+        if age is not None and age > _collector_mod.COLLECT_LOCK_STALE_SECONDS:
+            _collector_mod.release_run_lock()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def collector_state() -> dict:
+    job = collect_job_view()
     last = collector_last_run()
     with db.session() as conn:
         stats = db.post_stats(conn)
@@ -703,6 +793,7 @@ def _run_collect_job(trigger: str) -> None:
         _collect_job = {"running": False, "started_at": _collect_job.get("started_at"),
                         "started_ts": _collect_job.get("started_ts"), "trigger": trigger,
                         "finished_at": state["last_run_at"], "ok": ok}
+    write_collect_job(None)
     print(f"[collect] 완료 · ok={ok} · {state['duration_s']}s · 신규 {state['new_posts']}건")
 
 
@@ -716,9 +807,22 @@ def job_started_at(ts: float | None) -> str | None:
 def start_collect(trigger: str = "admin") -> tuple[bool, str]:
     global _collect_job
     now = time.time()
+    view = collect_job_view()
+    if view.get("stale") and view.get("source") == "cron":
+        # 크론이 남긴 오래된 락 — 우리가 돌릴 수 있게 회수한다.
+        try:
+            import collector as _collector_mod
+
+            _collector_mod.release_run_lock()
+        except Exception:  # noqa: BLE001
+            pass
+        view = {**view, "running": False}
+    if view.get("running"):
+        via = "자동 수집(크론)" if view.get("source") == "cron" else "수집"
+        elapsed = view.get("elapsed_s")
+        tail = f" ({int(elapsed)}초 경과)" if isinstance(elapsed, (int, float)) else ""
+        return False, f"이미 {via}이(가) 실행 중입니다{tail}. 끝난 뒤 다시 시도해 주세요."
     with _collect_lock:
-        if _collect_job.get("running"):
-            return False, "이미 수집이 실행 중입니다. 끝난 뒤 다시 시도해 주세요."
         last = collector_last_run() or {}
         try:
             last_ts = config.parse_kst(last.get("last_run_at")).timestamp() if last.get("last_run_at") else 0
@@ -729,6 +833,8 @@ def start_collect(trigger: str = "admin") -> tuple[bool, str]:
             return False, f"방금 전 실행했습니다. {wait}초 뒤에 다시 시도해 주세요."
         _collect_job = {"running": True, "started_at": config.iso_kst(), "started_ts": now,
                         "trigger": trigger}
+        write_collect_job({"running": True, "started_at": _collect_job["started_at"],
+                           "started_ts": now, "trigger": trigger, "source": "admin"})
     threading.Thread(target=_run_collect_job, args=(trigger,), daemon=True).start()
     return True, "수집을 시작했습니다."
 
@@ -3893,10 +3999,10 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "articleSection": category,
         "isBasedOn": source_url,
         "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
-                   "logo": origin + "/assets/logo-circle.png?v=20261212v88"},
+                   "logo": origin + "/assets/logo-circle.png?v=20261212v89"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
                       "alternateName": "클레어덱스", "url": origin + "/",
-                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261212v88",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261212v89",
                                "width": 512, "height": 512}},
     }
     if assets:
@@ -3923,7 +4029,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261212v88"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261212v89"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,
@@ -7593,6 +7699,32 @@ def _resolve_covered_findings(conn, posts: list[dict], now: datetime) -> int:
             if key in event_ids or (key and any(key[:12] in title for title in titles)):
                 if db.resolve_finding(conn, int(finding["id"])):
                     resolved += 1
+        elif finding.get("kind") == "top_cap_filing_missing":
+            # v89: 공시 미수집 경고는 해소 경로가 없어 한 번 뜨면 손으로 닫기 전까지 계속 남았다.
+            #   그 회사 글이 경고 시점 전후로 올라왔으면 이미 다룬 것으로 보고 닫는다.
+            corp = ""
+            title = str(finding.get("title") or "")
+            if "—" in title:
+                corp = title.rsplit("—", 1)[-1].strip()
+            if not corp and ref.startswith("dart:"):
+                corp = ref[len("dart:"):].split(":", 1)[0]
+            if not corp:
+                continue
+            try:
+                detected = config.parse_kst(str(finding.get("detected_at") or ""))
+            except Exception:  # noqa: BLE001
+                detected = None
+            for post in posts:
+                if corp not in str(post.get("title") or ""):
+                    continue
+                try:
+                    when = config.parse_kst(str(post.get("published_at") or post.get("verified_at") or ""))
+                except Exception:  # noqa: BLE001
+                    when = None
+                if detected is None or when is None or when >= detected - timedelta(hours=6):
+                    if db.resolve_finding(conn, int(finding["id"])):
+                        resolved += 1
+                    break
     return resolved
 
 
@@ -7718,6 +7850,7 @@ def serve(port: int = 8000, host: str = "0.0.0.0") -> ThreadingHTTPServer:
         info = admin_auth_info()
         print(f"[admin] 비밀번호: {ADMIN_AUTH_PATH} 해시 사용 (갱신 {info.get('updated_at') or '—'})")
     db.init_db()
+    recover_collect_job()
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     return httpd

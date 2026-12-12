@@ -46,6 +46,91 @@ import thumbnail  # noqa: E402
 # 공포탐욕 직전 상태 — 매일 같은 구간에서 속보를 다시 올리지 않기 위한 기록(JSON 한 줄).
 FNG_STATE_PATH = config.DATA_DIR / "fng_state.json"
 
+# v89: 크론(collect.sh)과 어드민 '지금 수집 실행'이 겹치면 같은 수집을 두 번 돌려
+#   상태 파일·시세 캐시가 서로를 덮어쓴다. 실행 중 표시(pid·시각)를 파일로 남겨 겹침을 막는다.
+#   한 실행이 이보다 오래 걸리면 죽은 실행으로 보고 락을 회수한다(최대 단계 3 × 420초보다 길게).
+COLLECT_LOCK_PATH = config.DATA_DIR / "collector.lock"
+COLLECT_LOCK_STALE_SECONDS = 1800
+
+
+def _pid_alive(pid: int) -> bool:
+    """그 PID 가 아직 살아 있는가(권한이 없어도 존재하면 살아 있는 것으로 본다)."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _lock_is_stale(path: Path) -> bool:
+    """남아 있는 실행 락을 회수해도 되는가.
+
+    · 락을 쓴 프로세스가 살아 있지 않으면(=중간에 죽었으면) 바로 회수한다.
+      (프로세스가 죽으면 같은 파일을 쓰는 어드민에는 ‘실행 중’만 남았다.)
+    · PID 를 확인할 수 없을 때는 나이로 판단한다(최대 단계 3×420초보다 길게).
+    """
+    try:
+        age = time.time() - path.stat().st_mtime
+    except OSError:
+        return True
+    if age > COLLECT_LOCK_STALE_SECONDS:
+        return True
+    try:
+        pid = int(json.loads(path.read_text(encoding="utf-8")).get("pid") or 0)
+    except Exception:  # noqa: BLE001 — 내용이 이상한 락은 나이로만 판단한다
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    return not _pid_alive(pid)
+
+
+def acquire_run_lock() -> bool:
+    """수집 실행 락 — 이미 다른 실행이 돌고 있으면 False.
+
+    크론과 어드민이 동시에 부르면 한쪽만 수집한다. 남은 락이 오래된(죽은) 실행이면 회수한다.
+    """
+    CONFIG_DIR = COLLECT_LOCK_PATH.parent
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(COLLECT_LOCK_PATH), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        if not _lock_is_stale(COLLECT_LOCK_PATH):
+            return False
+        try:
+            COLLECT_LOCK_PATH.unlink()
+        except OSError:
+            return False
+        try:
+            fd = os.open(str(COLLECT_LOCK_PATH), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except OSError:
+            return False
+    except OSError:
+        # 락 파일을 만들 수 없는 환경(읽기 전용 등)에서는 수집을 막지 않는다.
+        return True
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"pid": os.getpid(), "started_at": config.iso_kst(),
+                             "cwd": str(config.BASE_DIR)}, ensure_ascii=False))
+    return True
+
+
+def release_run_lock() -> None:
+    try:
+        COLLECT_LOCK_PATH.unlink()
+    except OSError:
+        pass
+
+
+def run_lock_age() -> float | None:
+    """지금 남아 있는 실행 락의 나이(초) — 없으면 None(어드민이 '실행 중 · 경과' 표시에 쓴다)."""
+    try:
+        return max(0.0, time.time() - COLLECT_LOCK_PATH.stat().st_mtime)
+    except OSError:
+        return None
+
 
 class FetchError(RuntimeError):
     pass
@@ -2073,6 +2158,28 @@ def filter_shock_signals(conn, signals: list[dict], today: str | None = None) ->
 
 def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
         max_new: int | None = None, rss_limit: int = 5) -> dict:
+    """수집 1회 — 크론·어드민이 같이 불러도 한 번만 돌도록 실행 락을 먼저 잡는다.
+
+    락을 못 잡으면 아무 것도 건드리지 않고 skipped 를 돌려준다(상태 파일은 부른 쪽이 기록).
+    """
+    if not acquire_run_lock():
+        log("[수집] 다른 실행이 이미 진행 중입니다 — 이번 호출은 건너뜁니다.")
+        return {
+            "new": 0, "drafts": 0, "published": 0, "duplicates": 0, "deferred": 0,
+            "max_new": max_new, "total": None,
+            "source_status": {"run": "skip (다른 실행 진행 중)"},
+            "skipped": "already_running",
+        }
+    try:
+        return _run_once(fed_limit=fed_limit, sec_limit=sec_limit,
+                         collect_market_too=collect_market_too, max_new=max_new,
+                         rss_limit=rss_limit)
+    finally:
+        release_run_lock()
+
+
+def _run_once(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
+              max_new: int | None = None, rss_limit: int = 5) -> dict:
     config.ensure_dirs()
     db.init_db()
     verified_at = config.iso_kst()
@@ -2282,7 +2389,8 @@ def run(fed_limit: int = 5, sec_limit: int = 2, collect_market_too: bool = True,
             reasons = " · ".join(f"{k} {v}" for k, v in sorted(backfill["reasons"].items()))
             source_status["cards"] = (f"filled {backfill['filled']} / checked {backfill['checked']}"
                                       f" · skip {backfill['skipped']}" + (f" ({reasons})" if reasons else "")
-                                      + f" · fail {backfill['failed']} · 대기 {backfill['queue']}")
+                                      + f" · fail {backfill['failed']} · 대기 {backfill['queue']}"
+                                      + (f" · 공개 {backfill['promoted']}" if backfill.get("promoted") else ""))
     except Exception as exc:  # noqa: BLE001 — 백필 실패가 수집·발행을 막지 않는다
         source_status["cards"] = f"fail: {exc}"
         log(f"[카드 백필] 실패: {exc}")
@@ -2497,7 +2605,7 @@ def backfill_cards(conn, limit: int = 5, days: int = 10, state_path=None) -> dic
     import card as card_schema  # 순환 임포트 방지(카드 모듈은 표 파싱만 한다)
 
     result: dict = {"checked": 0, "filled": 0, "skipped": 0, "failed": 0, "reasons": {},
-                    "excluded": 0, "queue": 0}
+                    "excluded": 0, "queue": 0, "promoted": 0}
 
     def skip(reason: str, post_id=None) -> None:
         result["skipped"] += 1
@@ -2562,6 +2670,15 @@ def backfill_cards(conn, limit: int = 5, days: int = 10, state_path=None) -> dic
                 continue
             result["filled"] += 1
             state.pop(str(post.get("id")), None)
+            # v89: 카드만 채우고 초안으로 남기면 초안이 계속 쌓인다.
+            #   카드 게이트에서만 막혔던 초안이고 새 카드가 게이트를 통과했으면 바로 공개한다.
+            gate_codes = set(card_schema.GATE_LABELS)
+            other_flags = [f for f in (post.get("quality_flags") or [])
+                           if str(f) not in gate_codes and not str(f).startswith("gate:")]
+            if (str(post.get("status") or "") == "draft" and not other_flags
+                    and db.promote_gated_post(conn, int(post["id"]))):
+                result["promoted"] += 1
+                log(f"[카드 백필] #{post['id']} 초안 → 공개 (카드 게이트 통과)")
             log(f"[카드 백필] #{post['id']} {corp} — {card_obj.get('one_line')}")
         except Exception as exc:  # noqa: BLE001 — 한 건 실패가 나머지를 막지 않는다
             result["failed"] += 1

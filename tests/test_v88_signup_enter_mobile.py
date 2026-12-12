@@ -17,7 +17,7 @@
   4) 모바일에서는 #sgFormCard 가 .sg-proof 보다 위에 오고, 증거 카드는 삭제되지 않고 아래에 남는다.
   5) 데스크톱(1440×900) 에서도 번호 입력·버튼이 첫 화면 안에 있고 레이아웃이 깨지지 않는다.
   6) #phone 의 autofocus 속성은 없고, 자동 포커스는 터치 기기·좁은 화면에서 하지 않는다.
-  7) 에셋 버전은 ?v=20261212v88.
+  7) 에셋 버전은 ?v=20261212v89.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v88_signup_enter_mobile.py -q
@@ -43,7 +43,7 @@ import config  # noqa: E402
 os.environ.setdefault("CLAREDEX_ALLOW_PREVIEW_CODE", "1")  # 테스트: 발송 채널 미설정 시에만 화면용 코드
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v88"
-ASSET_VERSION = "20261212v88"
+ASSET_VERSION = "20261212v89"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 FORBIDDEN_PHONE_ERROR = "휴대폰 인증을 먼저 완료해 주세요"

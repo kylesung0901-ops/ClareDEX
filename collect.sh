@@ -17,6 +17,7 @@ case "$MAX_NEW" in ''|*[!0-9]*) MAX_NEW=5;; esac
 case "$NAVER_LIMIT" in ''|*[!0-9]*) NAVER_LIMIT=1;; esac
 APP_DIR="/root/claredex-v2"
 STATE_FILE="$APP_DIR/data/collector_state.json"
+JOB_FILE="$APP_DIR/data/collector_job.json"
 
 if ! docker inspect -f '{{.State.Running}}' claredex-v2 2>/dev/null | grep -q true; then
   echo "$LOG_TAG SKIP: claredex-v2 컨테이너가 실행 중이 아닙니다."
@@ -25,6 +26,12 @@ fi
 
 TMP="$(mktemp -d)"
 STARTED_AT="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+STARTED_EPOCH="$(date +%s)"
+# v89: 자동 수집이 도는 동안에도 어드민(#system)이 '실행 중'을 보도록 시작 표시를 남긴다.
+printf '{"running": true, "started_at": "%s", "started_ts": %s, "trigger": "cron", "source": "cron"}\n' \
+  "$STARTED_AT" "$STARTED_EPOCH" > "$JOB_FILE" 2>/dev/null || true
+cleanup_job() { rm -f "$JOB_FILE"; }
+trap cleanup_job EXIT
 
 echo "$LOG_TAG START collect (max_new=$MAX_NEW)"
 docker exec claredex-v2 python -c "import json, collector; print('__RESULT__' + json.dumps(collector.run(fed_limit=5, sec_limit=2, rss_limit=5, max_new=$MAX_NEW), ensure_ascii=False, default=str))" > "$TMP/1.out" 2>&1
@@ -65,11 +72,11 @@ for f in "$TMP"/1.out "$TMP"/2.out "$TMP"/3.out; do
   grep -v '^__RESULT__' "$f" 2>/dev/null | sed 's/^/[step] /'
 done
 
-python3 - "$TMP" "$rc1" "$rc2" "$rc3" "$MAX_NEW" "$NAVER_LIMIT" "$STARTED_AT" "$STATE_FILE" <<'PY'
+python3 - "$TMP" "$rc1" "$rc2" "$rc3" "$MAX_NEW" "$NAVER_LIMIT" "$STARTED_AT" "$STATE_FILE" "$STARTED_EPOCH" <<'PY'
 import json, sys, time
 from datetime import datetime, timezone, timedelta
 
-tmp, rc1, rc2, rc3, max_new, naver_limit, started_at, state_file = sys.argv[1:9]
+tmp, rc1, rc2, rc3, max_new, naver_limit, started_at, state_file, started_epoch = sys.argv[1:10]
 KST = timezone(timedelta(hours=9))
 
 names = [("collector.py", f"{tmp}/1.out", int(rc1)),
@@ -103,7 +110,9 @@ state = {
     "started_at": started_at,
     "trigger": "cron",
     "ok": all(rc == 0 for _, _, rc in names),
-    "duration_s": None,
+    # v89: 크론 실행도 소요 시간을 남긴다 — 지금까지 null 이라 어드민이 늘 '기록 없음'이었다.
+    "duration_s": round(max(0.0, time.time() - float(started_epoch or 0)), 1)
+    if str(started_epoch or "").strip().isdigit() else None,
     "steps": steps,
     "source_status": collector_result.get("source_status") or {},
     "new_posts": collector_result.get("new"),
@@ -123,4 +132,5 @@ print(f"[state] {state_file} 기록 · 신규 {state['new_posts']} · 네이버 
 PY
 
 rm -rf "$TMP"
+cleanup_job
 exit $(( rc1 != 0 || rc2 != 0 || rc3 != 0 ))
