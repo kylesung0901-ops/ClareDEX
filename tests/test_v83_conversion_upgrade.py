@@ -17,7 +17,7 @@
   4) 홈 히어로의 '텔레그램 실시간 속보' 이탈 버튼은 없다(CTA는 내 종목 알림 하나). 푸터 링크는 유지.
   5) 포지션 진단의 잠금 CTA 문구는 '휴대폰 인증(10초)으로 내 포지션 진단 전체 열기'이고,
      세부 핵심포인트·체크리스트는 인증 후 열린다(로그인 회원은 전체).
-  6) v81(전자책·핵심 안내 수신 동의 필수) · v82(원형 로고·OG)는 그대로다. 에셋 버전은 ?v=20261212v89.
+  6) v81(전자책·핵심 안내 수신 동의 필수) · v82(원형 로고·OG)는 그대로다. 에셋 버전은 ?v=20261212v90.
 
 실행:
     python3 -m pytest tests/test_v83_conversion_upgrade.py -q
@@ -46,7 +46,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8330-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v83"
-ASSET_VERSION = "20261212v89"
+ASSET_VERSION = "20261212v90"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 SEED_HASHES = ("v83-ui-gate-1", "v83-ui-gate-2")
@@ -223,19 +223,22 @@ class SignupMarkupV83Test(unittest.TestCase):
         self.assertIn("title.classList.add(\"is-ad\")", self.html)
         self.assertIn(".sg-hero h1.is-ad", self.css)
 
-    def test_evidence_blocks_sit_above_phone_with_blur_contract(self) -> None:
+    def test_evidence_card_sits_above_phone_with_unlocked_sample(self) -> None:
+        """v90 — 블러 대신 실제 값 1건을 열어 보여 준다(번호 입력보다 위)."""
         phone_at = self.html.find('id="phone"')
-        for needle in ('id="sgEbookPreview"', 'id="sgLive"', 'id="sgTrust"'):
+        for needle in ('id="sgExperience"', 'id="sgEbookPreview"', 'id="sgLive"', 'id="sgTrust"'):
             at = self.html.find(needle)
             self.assertTrue(0 < at < phone_at, f"{needle} 는 번호 입력보다 위에 있다")
-        self.assertIn("「실전 매매 바로 적용 매매법」 1장 핵심 발췌", self.html)
+        self.assertIn("「실전 매매 바로 적용 매매법」 1장", self.html)
         self.assertIn("‘희석률·납입일·전환가액’", self.html)
-        self.assertEqual(self.html.count('class="ev-clear'), 2, "앞 2줄은 선명하게")
-        self.assertEqual(self.html.count('class="ev-blur-line"'), 3, "핵심 수치 기준 3줄은 블러")
-        self.assertIn("10초 인증 후 1~3장 전체 열람", self.html)
-        self.assertIn("발표일 종가 대비", self.html)
-        self.assertIn("번호 인증 후 바로 열기", self.html)
-        self.assertIn("10초 휴대폰 간편 인증", self.html)
+        # 전자책 1장 문장 2줄은 블러 없이 그대로 보인다
+        self.assertEqual(self.html.count('class="ev-clear'), 2, "1장 실제 문장은 선명하게")
+        # 나머지 2항목·PDF 전체·실시간 알림만 잠금
+        self.assertIn("인증 후 바로 열람", self.html)
+        self.assertIn('id="sgCaseD1"', self.html)
+        self.assertIn('id="sgCaseD3"', self.html)
+        self.assertIn('id="sgLiveNumbers"', self.html)
+        self.assertIn("이 카드는 번호 없이 열려 있습니다", self.html)
         self.assertIn('id="trustToday"', self.html)
         self.assertIn('getJSON("/api/stats", "data/stats.json")', self.html)
         self.assertIn("function loadTrustBar()", self.html)
@@ -243,17 +246,24 @@ class SignupMarkupV83Test(unittest.TestCase):
         self.assertNotIn("발표→게시", self.html)
         self.assertNotIn("SOLAPI", self.html)
         self.assertNotIn('fetch("/api/latency"', self.html)
-        self.assertIn(".ev-blur-line", self.css)
-        self.assertIn(".proof-trust", self.css)
+        # v90 — 블러 마스크·번호 인증 후 열기 같은 '막아 둔' 장치는 첫 화면에서 사라졌다.
+        self.assertNotIn("ev-blur-line", self.html)
+        self.assertNotIn("ev-mask", self.html)
+        self.assertNotIn("번호 인증 후 바로 열기", self.html)
+        self.assertIn(".sg-exp-title", self.css)
+        self.assertIn(".sg-exp-ebook", self.css)
 
-    def test_blurred_lines_never_carry_invented_numbers(self) -> None:
-        block = self.html[self.html.find('id="sgEbookPreview"'):self.html.find('id="sgLive"')]
-        for line in re.findall(r'<span class="ev-blur-line">(.*?)</span>', block):
-            self.assertIsNone(re.search(r"\d", line), f"블러 줄에 숫자를 지어내지 않는다: {line}")
+    def test_sample_numbers_are_filled_only_from_server_values(self) -> None:
+        """v90 — 체험 카드의 숫자·과거 사례는 HTML에 박지 않는다(서버 값으로만 채운다)."""
+        numbers = self.html[self.html.find('id="sgLiveNumbers"'):]
+        numbers = numbers[:numbers.find("</ul>")]
+        self.assertIsNone(re.search(r"\d+(?:\.\d+)?\s*%", numbers), f"HTML에 지어낸 수치: {numbers!r}")
         case = self.html[self.html.find('id="sgCaseLine"'):]
         case = case[:case.find("</p>")]
-        self.assertIn("•••%", case)
-        self.assertIsNone(re.search(r"\d+(?:\.\d+)?%", case), "과거 사례 수치는 블러로만")
+        self.assertIsNone(re.search(r"\d+(?:\.\d+)?%", case), f"HTML에 지어낸 과거 사례: {case!r}")
+        self.assertIn("function renderProofNumbers", self.html)
+        self.assertIn("function renderProofCase", self.html)
+        self.assertIn('getJSON("/api/signup-proof", "data/signup-proof.json")', self.html)
 
     def test_home_hero_telegram_exit_is_gone(self) -> None:
         hero = self.index[self.index.find('<section class="hero"'):]
@@ -399,15 +409,16 @@ class _BrowserCase(_ServerCase):
                         self.assertIsNotNone(box, label)
                         self.assertLessEqual(box["y"] + box["height"], h, f"{name}: {label} 첫 화면 밖")
                     self.assertTrue(page.locator("#sgEbookPreview").is_visible())
-                    self.assertEqual(page.locator(".ev-blur-line").count(), 3)
-                    self.assertEqual(page.locator(".ev-mask").count(), 2)
+                    # v90 — 블러·마스크 없이 실제 값 1건이 그대로 열려 있다.
+                    self.assertEqual(page.locator(".ev-blur-line").count(), 0)
+                    self.assertEqual(page.locator(".ev-mask").count(), 0)
                     live = page.locator("#sgLiveTitle").inner_text().strip()
                     self.assertTrue(live)
                     self.assertNotIn("가져오는 중", live)
                     trust = page.locator("#sgTrust").inner_text()
                     # v84 — 내부·업체 용어 대신 고객 말만 남는다.
-                    self.assertIn("10초 휴대폰 간편 인증", trust)
-                    self.assertRegex(trust, r"오늘(?: \d+건)? 공식 원문 실시간 포착")
+                    self.assertIn("이 카드는 번호 없이 열려 있습니다", trust)
+                    self.assertRegex(trust, r"오늘(?: \d+건)? 공식 원문 (?:실시간 )?포착")
                     for dev_token in ("SOLAPI", "발표→게시", "실측"):
                         self.assertNotIn(dev_token, trust)
                     self.assertIsNone(re.search(r"▶\s*$", trust))

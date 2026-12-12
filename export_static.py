@@ -7,6 +7,7 @@
   ticker.json        ← GET /api/ticker (마지막 수집 스냅샷)
   calendar.json      ← GET /api/calendar
   stats.json         ← GET /api/stats (오늘·최근 확인 건수)
+  signup-proof.json  ← GET /api/signup-proof (가입 화면 체험 카드 · v90)
 
 **네이버 초안(`naver-drafts.json`)은 일부러 내보내지 않는다.**
 초안은 운영자 내부 자료이고 `/api/naver-drafts` 는 로그인 없이는 401 이므로, 공개 정적
@@ -120,6 +121,18 @@ def main() -> int:
         "recent": {"date": stats["recent_date"], "count": stats["recent_count"]},
         "total": stats["total"],
     })
+
+    # v90 — 가입 화면 체험 카드 스냅샷: 정적 미리보기(GitHub Pages)에서도 실제 원문 1건과
+    #       과거 사례 1건이 열린다. API 와 같은 함수를 쓰므로 서버 화면과 값이 같다.
+    try:
+        import server
+
+        proof = server.signup_proof_payload()
+        write("signup-proof.json", proof)
+        print(f"  signup-proof.json  글 {1 if proof.get('post') else 0}건 · "
+              f"과거 사례 {1 if proof.get('case') else 0}건")
+    except Exception as exc:  # noqa: BLE001 — 스냅샷 실패가 다른 내보내기를 막지 않는다
+        print(f"  signup-proof.json 생성 실패: {exc}")
 
     print(f"내보내기 완료 → {OUT_DIR}")
     print(f"  posts.json        {len(posts)}건")

@@ -14,9 +14,9 @@
   2) GET /api/latency 는 그대로 산다. 모니터링·검증 스크립트가 쓰므로 계약(window=20 ·
      median_minutes · sources)을 바꾸지 않는다.
   3) 가입(`/signup.html`) 신뢰 바에는 내부·업체 용어가 없다 — `발표→게시 N분`·`SOLAPI 본인인증`
-     대신 고객 말(`오늘 N건 공식 원문 실시간 포착` · `10초 휴대폰 간편 인증`)만 쓴다.
+     대신 고객 말(`오늘 N건 공식 원문 포착` · v90 `이 카드는 번호 없이 열려 있습니다`)만 쓴다.
      /api/latency 호출도 없애 로딩을 한 번 줄인다.
-  4) 에셋 버전은 ?v=20261212v89.
+  4) 에셋 버전은 ?v=20261212v90.
 
 실행:
     python3 -m pytest tests/test_v84_hide_dev_metrics.py -q
@@ -43,7 +43,7 @@ import config  # noqa: E402
 os.environ.setdefault("CLAREDEX_ALLOW_PREVIEW_CODE", "1")
 import db  # noqa: E402
 
-ASSET_VERSION = "20261212v89"
+ASSET_VERSION = "20261212v90"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v84"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
@@ -148,7 +148,7 @@ class StaticMarkupV84Test(unittest.TestCase):
     def test_signup_trust_bar_speaks_customer_language(self) -> None:
         for token in ("SOLAPI", "발표→게시", "trustSpeed", 'fetch("/api/latency"'):
             self.assertNotIn(token, self.signup, token)
-        self.assertIn("10초 휴대폰 간편 인증", self.signup)
+        self.assertIn("이 카드는 번호 없이 열려 있습니다", self.signup)  # v90 체험 카드 신뢰 줄
         self.assertIn('id="trustToday"', self.signup)
         self.assertIn("공식 원문 실시간 포착", self.signup)
         self.assertIn('getJSON("/api/stats", "data/stats.json")', self.signup)
@@ -245,7 +245,7 @@ class ServerV84Test(_ServerCase):
         html = raw.decode("utf-8")
         for token in DEV_METRIC_TOKENS:
             self.assertNotIn(token, html, token)
-        self.assertIn("10초 휴대폰 간편 인증", html)
+        self.assertIn("이 카드는 번호 없이 열려 있습니다", html)
 
 
 # ------------------------------------------------------------------ 3) 브라우저 실측 · 캡처
@@ -324,7 +324,7 @@ class BrowserV84Test(_ServerCase):
             sbody = spage.inner_text("body")
             for token in ("SOLAPI", "발표→게시", "Latency Ledger", "실측 중앙값"):
                 self.assertNotIn(token, sbody, token)
-            self.assertIn("10초 휴대폰 간편 인증", sbody)
+            self.assertIn("이 카드는 번호 없이 열려 있습니다", sbody)
             spage.screenshot(path=str(SHOT_DIR / "signup-mobile-full.png"), full_page=True)
             spage.screenshot(path=str(SHOT_DIR / "signup-mobile-first-screen.png"))
         finally:

@@ -16,7 +16,7 @@
   4) 비밀번호 분실·미설정: 문자 인증 1회 후 /api/password-reset 으로 새 비밀번호 → 그 비밀번호로 로그인.
   5) 화면: signup.html 에는 비밀번호 입력단계가 없고, 인증 직후 자동 가입 → stepSetup. index.html 로그인 모달은
      비밀번호 필수이며 OTP 로그인 경로가 없다.
-  6) 에셋 버전 ?v=20261212v89.
+  6) 에셋 버전 ?v=20261212v90.
 
 실행:
     python3 -m pytest tests/test_v72_password_required.py -q
@@ -342,8 +342,8 @@ class SignupPasswordMarkupTest(unittest.TestCase):
         for name in ("index.html", "signup.html", "briefing.html", "post.html"):
             text = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
             self.assertNotIn("20261207v71", text, name)
-        self.assertIn("style.css?v=20261212v89", self.html)
-        self.assertIn("app.js?v=20261212v89", self.index)
+        self.assertIn("style.css?v=20261212v90", self.html)
+        self.assertIn("app.js?v=20261212v90", self.index)
 
 
 class SignupPasswordBrowserTest(_ServerCase):

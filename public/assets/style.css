@@ -4944,6 +4944,15 @@ h1, h2, h3 { font-weight: 800; }
 .trust-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .trust-item + .trust-item::before { content: "·"; color: rgba(242, 201, 76, .62); }
 #trustToday { color: #f6d06a; font-weight: 700; }
+/* v90 — 광고(UTM) 소구점과 같은 블록을 조용히 강조한다(네온 링 아님, 1px 헤어라인) */
+.sg-exp [data-focus].is-focus {
+  box-shadow: inset 0 0 0 1px rgba(217, 197, 140, .5);
+  border-radius: 8px;
+}
+.sg-exp-case.is-focus {
+  margin-left: -6px; margin-right: -6px; padding-left: 6px; padding-right: 6px;
+  background: rgba(217, 197, 140, .1);
+}
 /* 광고(UTM)별 맛보기 강조 — 어떤 광고로 왔든 그 약속과 같은 증거를 먼저 보게 한다 */
 .sg-proof [data-focus].is-focus {
   box-shadow: 0 0 0 1px rgba(242, 201, 76, .8), 0 14px 28px -20px rgba(242, 201, 76, .75);
@@ -5000,182 +5009,251 @@ h1, h2, h3 { font-weight: 800; }
   .impact-line .impact-unlock, .detail-impact .impact-unlock { font-size: 11.5px; }
 }
 
-/* ------------------------------------------- v86 가입 카드 훅 — 네온사인 테두리 큰 제목
-   STEP 1 배지 아래·휴대폰 번호 입력 바로 위. 다크 카드 위에서 시선을 잡는 얇은 네온 테두리와
-   은은한 펄스(모션 최소화 설정에서는 끔). 제목 두 줄은 390px에서 정확히 2줄로 고정된다. */
-.sg-hook {
-  --neon-cyan: #7ef0ff;
-  --neon-gold: #ffd76a;
-  position: relative;
-  margin: 0 0 9px;
-  padding: 8px 12px 9px;
-  border: 1.5px solid rgba(126, 240, 255, .58);
-  border-radius: 12px;
-  background:
-    radial-gradient(130% 170% at 50% -25%, rgba(64, 214, 255, .20), rgba(64, 214, 255, 0) 66%),
-    linear-gradient(180deg, rgba(8, 16, 30, .94), rgba(5, 10, 20, .82));
-  box-shadow:
-    0 0 0 1px rgba(126, 240, 255, .10),
-    0 0 16px rgba(64, 212, 255, .28),
-    0 0 38px -12px rgba(64, 212, 255, .60),
-    inset 0 0 18px rgba(64, 212, 255, .10);
-  animation: sgHookPulse 4.4s ease-in-out infinite;
+/* ==========================================================================
+   v90 가입 화면 — 「체험 먼저」 + 단정한 데이터 서비스 톤
+   2026-12-12: 메타 광고 유입자가 4~246초 머물다 번호 칸을 누르지 않고 떠났다.
+     · 원인 1 — 공짜 가치 체험 0(전부 블러) 상태에서 다짜고짜 번호 + 필수 동의
+     · 원인 2 — 네온사인 테두리 · 선물 이모지 · 노란 버튼 · 깨알 안내 4줄 = '스팸/DB 수집 창'
+   v90 계약
+     1) 히어로 아래에 블러 없는 실제 가치 체험 카드 1건(원문 1건 전체 + 전자책 1장 문장 1개).
+     2) 네온 글로우·호버 차트·🎁 배지·노란 CTA 제거 → 종이색 바탕 · 먹색 타이포 · 1px 괘선.
+     3) 폼 카드 안내문은 1줄. 3종 고지·사업자 푸터는 그대로.
+     4) 모바일(390×844)에서 체험 카드를 읽고 바로 아래 번호 입력칸이 이어지게 밀도를 조인다.
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- 바탕·헤더 */
+.sg-page { background: var(--paper); }
+.sg-page .site-header {
+  background: rgba(250, 248, 244, .94);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+  -webkit-backdrop-filter: saturate(140%) blur(12px);
+  backdrop-filter: saturate(140%) blur(12px);
 }
-.sg-hook::before {
-  content: ""; position: absolute; left: 16px; right: 16px; top: -1.5px; height: 1.5px;
-  background: linear-gradient(90deg, rgba(126, 240, 255, 0), rgba(214, 250, 255, .95), rgba(126, 240, 255, 0));
-  filter: drop-shadow(0 0 6px rgba(126, 240, 255, .85));
+.sg-page .site-header .brand-name { color: var(--ink); letter-spacing: .02em; }
+.sg-page .site-header .main-nav a { color: var(--muted); }
+.sg-page .site-header .main-nav a:hover { color: var(--ink); }
+.sg-page .site-header .link-quiet { color: var(--ink-2); }
+.sg-page .site-header .link-quiet:hover { color: var(--ink); }
+
+.sg-hero {
+  background: var(--paper);
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
 }
-@keyframes sgHookPulse {
-  0%, 100% {
-    border-color: rgba(126, 240, 255, .5);
-    box-shadow:
-      0 0 0 1px rgba(126, 240, 255, .08),
-      0 0 13px rgba(64, 212, 255, .22),
-      0 0 30px -13px rgba(64, 212, 255, .48),
-      inset 0 0 15px rgba(64, 212, 255, .08);
-  }
-  50% {
-    border-color: rgba(160, 248, 255, .78);
-    box-shadow:
-      0 0 0 1px rgba(126, 240, 255, .14),
-      0 0 22px rgba(64, 212, 255, .38),
-      0 0 46px -10px rgba(64, 212, 255, .70),
-      inset 0 0 22px rgba(64, 212, 255, .13);
-  }
+.sg-hero::before { display: none; }
+.sg-hero h1 { color: var(--ink); letter-spacing: -0.04em; }
+.sg-hl { color: #6f5716; }
+.sg-hero .lead { color: var(--muted); }
+.sg-badge {
+  border: 1px solid var(--line-2); background: #fff; color: var(--ink-2);
+  font-weight: 700; letter-spacing: .01em;
 }
-@media (prefers-reduced-motion: reduce) {
-  .sg-hook { animation: none; }
+.sg-badge::before { background: var(--gold-deep); box-shadow: none; }
+.sg-hero .req-note { color: var(--ink-2); }
+
+/* ------------------------------------------------ 체험 카드(먼저 보여 주는 실제 가치 1건) */
+.sg-exp {
+  margin: 12px 0 0; max-width: 470px;
+  padding: 12px 14px 10px; border-radius: 13px;
+  background: var(--navy); color: #f2f5fa;
+  border: 1px solid var(--navy-2);
+  box-shadow: 0 18px 40px -34px rgba(11, 17, 32, .7);
 }
-.sg-hook-title {
-  margin: 0; font-family: var(--sans); font-weight: 900;
-  font-size: 19.5px; line-height: 1.2; letter-spacing: -0.045em;
+.sg-exp-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.sg-exp-kicker {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .01em; color: #d9c58c;
 }
-.sg-hook-line1, .sg-hook-line2 { display: block; white-space: nowrap; }
-.sg-hook-line1 {
-  color: #ffe9a8;
-  text-shadow: 0 0 9px rgba(242, 201, 76, .55), 0 0 20px rgba(242, 201, 76, .28);
+.sg-exp-time { font-family: var(--mono); font-size: 9.5px; color: rgba(233, 237, 246, .48); white-space: nowrap; }
+.sg-exp-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.sg-grade {
+  font-family: var(--mono); font-size: 9.5px; font-weight: 700; line-height: 1.2;
+  color: #1a1a1a; background: #e7c76a; border-radius: 3px; padding: 1px 5px;
 }
-.sg-hook-line2 {
-  color: #f2feff;
-  text-shadow: 0 0 8px rgba(126, 240, 255, .75), 0 0 22px rgba(80, 220, 255, .45);
+.sg-grade.g-A { background: #cfd8e6; color: #16202f; }
+.sg-grade.g-B { background: #aeb9c9; color: #16202f; }
+.sg-grade[hidden] { display: none; }
+.sg-exp-source { font-size: 10.5px; color: rgba(233, 237, 246, .6); }
+.sg-exp-title {
+  margin: 5px 0 0; font-size: 14px; font-weight: 700; line-height: 1.4;
+  letter-spacing: -0.02em; color: #fff;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.sg-hook-line2 b {
-  font-weight: 900; color: var(--neon-cyan);
-  text-shadow: 0 0 8px rgba(126, 240, 255, .95), 0 0 20px rgba(80, 220, 255, .6);
+.sg-exp-line {
+  margin: 4px 0 0; font-size: 11.8px; line-height: 1.5; color: rgba(233, 237, 246, .8);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.sg-hook-sub {
-  margin: 3px 0 0; font-size: 11px; line-height: 1.55;
-  color: rgba(214, 235, 250, .78); letter-spacing: -0.005em;
+.sg-exp-line b { color: #e7c76a; font-weight: 700; margin-right: 5px; }
+.sg-exp-numbers {
+  list-style: none; margin: 7px 0 0; padding: 0;
+  border-top: 1px solid rgba(255, 255, 255, .1);
 }
-/* 얻어가는 값 — 가치 배지 두 개(골드=전자책, 에메랄드=S등급 공시) */
-.sg-hook-value { display: flex; flex-wrap: wrap; gap: 5px; margin: 5px 0 0; }
-.sg-hook-chip {
-  display: inline-flex; align-items: center; gap: 4px;
-  font-size: 10.5px; font-weight: 800; line-height: 1.2; letter-spacing: -0.01em;
-  color: #ffe9a8; background: rgba(242, 201, 76, .10);
-  border: 1px solid rgba(242, 201, 76, .36); border-radius: 999px; padding: 3px 8px;
+.sg-exp-numbers[hidden] { display: none; }
+.sg-exp-numbers li {
+  display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 0 10px; align-items: baseline;
+  padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, .07);
 }
-.sg-hook-chip-em {
-  color: #9ff5cf; background: rgba(110, 231, 183, .10); border-color: rgba(110, 231, 183, .34);
+.sg-exp-numbers li:last-child { border-bottom: 0; padding-bottom: 2px; }
+.sg-exp-numbers .n-label { font-size: 10.3px; line-height: 1.35; color: rgba(233, 237, 246, .55); }
+.sg-exp-numbers .n-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; min-width: 0; }
+.sg-exp-numbers .n-value {
+  font-family: var(--mono); font-size: 12.4px; font-weight: 600; line-height: 1.35; color: #fff;
+  overflow-wrap: anywhere;
 }
-/* 모바일에서도 생동감이 느껴지는 미니 라이브 스파크라인 */
-.sg-hook-mini {
-  position: absolute; top: 10px; right: 14px; width: 56px; height: 20px;
-  opacity: .92; pointer-events: none;
+.sg-exp-numbers .n-compare { font-size: 9.8px; line-height: 1.35; color: rgba(233, 237, 246, .5); }
+.sg-exp-case {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px;
+  margin: 6px 0 0; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, .1);
+  font-size: 10.8px; color: rgba(233, 237, 246, .6);
 }
-.sg-hook-mini svg { display: block; overflow: visible; filter: drop-shadow(0 0 4px rgba(126, 240, 255, .55)); }
-/* 커서를 따라오는 반투명 유리 카드(호버 차트) */
-.sg-hook-chart {
-  position: fixed; left: 0; top: 0; z-index: 90; width: 208px;
-  padding: 9px 10px 10px; border-radius: 12px;
-  background: rgba(11, 18, 32, .78);
-  border: 1px solid rgba(126, 240, 255, .30);
-  box-shadow: 0 18px 40px -22px rgba(0, 0, 0, .92), 0 0 24px -10px rgba(64, 212, 255, .45);
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  pointer-events: none; opacity: 0; transform: translateY(4px) scale(.98);
-  transition: opacity .16s ease, transform .16s ease;
+.sg-case-label { color: rgba(233, 237, 246, .6); }
+.sg-exp-case b { color: #fff; font-weight: 600; }
+.sg-exp-case i { font-style: normal; font-family: var(--mono); color: #9ff0b8; }
+.sg-exp-case.is-down i { color: #f7a8a8; }
+.sg-exp-case em { margin-left: auto; font-style: normal; font-size: 9.5px; color: rgba(233, 237, 246, .4); }
+.sg-exp-case[hidden] { display: none; }
+
+.sg-exp-ebook { margin: 7px 0 0; padding-top: 7px; border-top: 1px solid rgba(255, 255, 255, .1); }
+/* v83의 금색 발췌 박스 배경은 쓰지 않는다(카드 안에서 한 번 더 강조하지 않게) */
+.sg-exp #sgEbookPreview { background: none; border: 0; padding: 0; box-shadow: none; }
+.sg-exp-ebook-head { display: flex; align-items: center; gap: 7px; }
+.sg-exp-ebook-head .proof-ebook-thumb {
+  width: 24px; height: auto; border-radius: 2px; outline: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: none; background: #f7f3e8;
 }
-.sg-hook-chart[hidden] { display: none; }
-.sg-hook-chart.is-on { opacity: 1; transform: translateY(0) scale(1); }
-.sg-hook-chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.sg-hook-chart-live {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-size: 10px; font-weight: 800; letter-spacing: .01em; color: #9ff5cf;
+.sg-exp-ebook-head b { font-size: 10.8px; font-weight: 700; color: #e8dcc0; letter-spacing: -0.01em; }
+.sg-exp-ebook-head span {
+  margin-left: auto; font-size: 9.5px; font-weight: 700; color: #d9c58c;
+  border: 1px solid rgba(217, 197, 140, .4); border-radius: 999px; padding: 1px 7px;
 }
-.sg-hook-chart-live i {
-  width: 5px; height: 5px; border-radius: 50%; background: #6ee7b7;
-  box-shadow: 0 0 8px rgba(110, 231, 183, .9); animation: sgHookDot 1.8s ease-in-out infinite;
+.sg-exp-ebook .ev-clear { margin: 5px 0 0; font-size: 11.2px; line-height: 1.45; color: #f4f6fa; }
+.sg-exp-ebook .ev-clear b { color: #e7c76a; font-weight: 700; }
+.sg-exp-ebook .ev-clear-sub { margin-top: 1px; font-size: 10.2px; line-height: 1.4; color: rgba(233, 237, 246, .66); }
+.sg-exp-locked { margin: 4px 0 0; font-size: 9.7px; line-height: 1.45; color: rgba(233, 237, 246, .5); }
+.sg-exp-locked b { color: #d9c58c; font-weight: 700; }
+.sg-exp-foot {
+  display: flex; flex-wrap: wrap; gap: 3px 10px;
+  margin: 7px 0 0; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, .1);
+  font-size: 9.8px; line-height: 1.45; color: rgba(233, 237, 246, .52);
 }
-@keyframes sgHookDot { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-.sg-hook-chart-tag {
-  font-family: var(--mono); font-size: 8.5px; font-weight: 700; line-height: 1;
-  color: #0b1120; background: #f2c94c; border-radius: 4px; padding: 2px 5px;
+.sg-exp-foot #trustToday { color: #d9c58c; font-weight: 600; }
+
+/* ---------------------------------------------------------------- 폼 카드 */
+.sg-form-card {
+  margin-top: 12px; max-width: 470px;
+  background: #fff; border: 1px solid var(--line-2); border-radius: 12px;
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+  padding: 13px 16px 11px;
 }
-.sg-hook-chart-svg { display: block; width: 100%; height: 56px; margin-top: 5px; overflow: visible; }
-.sg-hook-chart-foot { margin-top: 1px; font-size: 9.5px; line-height: 1.4; color: rgba(233, 237, 246, .62); letter-spacing: -0.01em; }
-@media (prefers-reduced-motion: reduce) {
-  .sg-hook-chart-live i { animation: none; }
-  .sg-hook-chart { transition: none; }
+.sg-form-card::before { display: none; }
+.sg-form-card .vf-step-head { margin-bottom: 6px; }
+.sg-form-card .vf-badge {
+  background: var(--paper-2); border: 1px solid var(--line);
+  color: var(--muted); font-weight: 600; letter-spacing: .02em;
 }
-@media (min-width: 641px) {
-  .sg-hook { margin-bottom: 12px; padding: 10px 15px 10px; }
-  .sg-hook-title { font-size: 21px; }
-  .sg-hook-sub { margin-top: 4px; font-size: 12px; }
-  .sg-hook-value { margin-top: 5px; }
-  .sg-hook-chip { font-size: 10.5px; padding: 3px 8px; }
-  .sg-hook-mini { top: 10px; right: 14px; }
+.sg-form-card .vf-step-note { color: var(--faint); }
+.sg-form-title {
+  margin: 0 0 8px; font-size: 14.5px; font-weight: 700; line-height: 1.35;
+  letter-spacing: -0.025em; color: var(--ink);
 }
-/* 세로가 짧은 데스크톱(노트북)에서는 카드 위 증거 블록과 여백을 조금 조여
-   휴대폰 번호 입력·인증번호 받기가 첫 화면 안에 남게 한다(스크롤 0 유지). */
-@media (min-width: 641px) and (max-height: 920px) {
-  .sg-hook { margin-bottom: 8px; padding: 7px 14px 7px; }
-  .sg-hook-title { font-size: 20px; }
-  .sg-hook-sub { margin-top: 3px; font-size: 11px; line-height: 1.45; }
-  .sg-hook-value { margin-top: 4px; gap: 4px; }
-  .sg-hook-chip { font-size: 10px; padding: 2px 7px; }
-  .sg-hook-mini { top: 9px; right: 13px; }
-  .sg-hero-inner { padding-top: 4px; }
-  .sg-hero h1 { margin-top: 8px; line-height: 1.22; }
-  .sg-hero .lead { margin-top: 4px; }
-  .sg-badge { padding: 5px 12px; }
-  .sg-proof { margin-top: 5px; gap: 3px; }
-  #sgEbookPreview { padding: 4px 10px 5px; }
-  .proof-live { padding: 7px 10px 8px; }
-  .sg-form-card { margin-top: 8px; padding-top: 13px; }
-  .vf-step-head { margin-bottom: 8px; }
+.sg-form-card .field { margin-bottom: 6px; }
+.sg-form-card .field label { color: var(--ink-2); font-weight: 600; margin-bottom: 5px; }
+.sg-form-card .field .err { min-height: 0; margin-top: 3px; }
+.sg-form-card .field .err:empty { display: none; }
+.sg-form-card .field input {
+  background: #fff; border-color: var(--line-2); color: var(--ink);
 }
-@media (max-width: 360px) {
-  .sg-hook-title { font-size: 18px; }
-  .sg-hook-sub { font-size: 10.5px; }
+.sg-form-card .field input::placeholder { color: #9aa4b2; }
+.sg-form-card .field input:focus { border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(11, 17, 32, .08); }
+.sg-form-card .field .err { color: var(--ruby-ink); }
+.sg-form-card .field .err.ok { color: #1d7a46; }
+/* 노란 CTA → 먹색 단일 버튼(대비는 높게, 이벤트 느낌은 없게) */
+.sg-form-card .btn-code-main,
+.btn-ink {
+  background: var(--navy); color: #fff;
+  border: 1px solid var(--navy);
+  box-shadow: none; font-weight: 700;
+}
+.sg-form-card .btn-code-main:hover,
+.btn-ink:hover { background: var(--navy-2); border-color: var(--navy-2); }
+.sg-form-card .btn-code-main[disabled] {
+  background: var(--paper-2); color: var(--muted); border-color: var(--line-2);
+}
+.sg-form-card .safe-line { margin: 8px 0 0; font-size: 11px; font-weight: 500; color: var(--muted); }
+.sg-form-card .safe-line::before { color: #2f6b4a; background: #eef7f1; border-color: #cfe4d8; }
+.sg-form-card .fast-note { margin: 2px 0 0; font-size: 10.6px; line-height: 1.5; color: var(--faint); }
+.sg-form-card .consent { margin: 8px 0 0; padding: 0; background: none; border: 0; }
+.sg-form-card .consent-plain label { font-size: 11px; color: var(--muted); }
+.sg-form-card .consent-req {
+  color: #6f5716; background: var(--paper-2); border: 1px solid var(--line-2);
+}
+.sg-form-card #marketingErr { color: var(--ruby-ink); font-size: 11px; }
+.sg-form-card .btn-view { border-color: var(--line-2); color: var(--muted); background: #fff; }
+.sg-form-card .btn-view:hover { border-color: var(--ink-2); color: var(--ink); }
+.sg-form-card .phone-verified-line { border-color: var(--line); background: var(--paper-2); }
+.sg-form-card .verified-pill { color: #1d7a46; }
+.sg-form-card .otp-box { background: var(--paper-2); border-color: var(--line); color: var(--body); }
+.sg-form-card .otp-box b { color: #6f5716; }
+.sg-form-card .otp-box .code { background: #fff; border-color: var(--line-2); color: var(--ruby-ink); }
+.sg-login { margin: 9px 0 0; font-size: 12px; color: var(--muted); }
+.sg-login a { color: var(--ink-2); border-bottom-color: var(--line-2); }
+.sg-login a:hover { color: var(--ink); border-bottom-color: var(--ink-2); }
+
+/* 폰 목업 캡션 — 밝은 바탕에서 읽히게 */
+.sg-phone-caption { color: var(--faint); }
+.sg-example {
+  color: #6f5716; border-color: var(--line-2); background: var(--paper-2);
 }
 
-/* ===================================================== v88 가입 첫 화면 — 모바일에서 번호 입력·인증번호 받기가
-   첫 화면(390×844)에 바로 들어오게 한다.
-   2026-12-12 실측: 전자책 발췌 카드 + 최근 공시 과거 사례 카드(276px)가 히어로 아래를 차지해
-   #phone 은 y=724, #sendSmsBtn 은 y=796~844 — 주소창이 있는 실제 폰에서는 보이지 않았다.
-   카드는 지우지 않고, 모바일(<=960px)에서만 시각 순서를 바꾼다:
-     배지 → 헤드라인 → 리드 → (여기!)#sgFormCard(네온 제목 · 번호 입력 · 인증번호 받기) → 로그인 → 증거 카드
-   DOM 순서는 그대로 두고 flex order 로만 옮긴다(데스크톱 레이아웃·기존 계약 불변). */
-@media (max-width: 960px) {
-  .sg-hero-copy { display: flex; flex-direction: column; }
-  .sg-hero-copy > .sg-badge { order: 1; align-self: flex-start; }
-  .sg-hero-copy > #signupTitle { order: 2; }
-  .sg-hero-copy > .lead { order: 3; }
-  .sg-hero-copy > .req-note { order: 4; }
-  .sg-hero-copy > #sgFormCard { order: 5; }
-  .sg-hero-copy > .sg-login { order: 6; }
-  .sg-hero-copy > .sg-proof { order: 7; }
-  /* 폼이 위로 올라온 만큼 위쪽 여백을 조여 번호 입력이 844px 안에 확실히 들어오게 한다 */
-  .sg-hero-inner { padding-top: 18px; }
-  .sg-hero h1 { margin-top: 8px; }
-  .sg-hero .lead { margin-top: 6px; }
-  .sg-form-card { margin-top: 14px; }
-  .sg-hook { margin-bottom: 8px; }
-  .sg-proof { margin-top: 14px; }
-}
+/* ------------------------------------------------ 모바일 밀도 (390×844 실측 기준)
+   체험 카드를 먼저 읽고, 스크롤 한 번이면 번호 입력칸이 이어진다.
+   증거 카드의 시각 순서를 되돌리던 v88 flex order 규칙은 v90에서 폐기한다(DOM 순서 = 화면 순서). */
 @media (max-width: 640px) {
-  .sg-hero-inner { padding-top: 12px; }
-  #sgFormCard { margin-top: 12px; }
-  #sgFormCard .vf-step-head { margin-bottom: 8px; }
+  .sg-hero-inner { padding-top: 12px; padding-bottom: 30px; gap: 18px; }
+  .sg-hero h1 { font-size: 22px; line-height: 1.36; margin-top: 8px; }
+  .sg-hero .lead { font-size: 13px; line-height: 1.6; margin-top: 6px; }
+  .sg-badge { font-size: 10.5px; padding: 4px 10px; }
+  .sg-exp { margin-top: 9px; padding: 10px 12px 9px; border-radius: 12px; }
+  .sg-exp-kicker { font-size: 9.8px; }
+  .sg-exp-title { font-size: 13.2px; line-height: 1.38; margin-top: 4px; }
+  .sg-exp-line { font-size: 11.2px; line-height: 1.48; margin-top: 3px; -webkit-line-clamp: 2; }
+  .sg-exp-numbers { margin-top: 6px; }
+  .sg-exp-numbers li { grid-template-columns: 68px minmax(0, 1fr); padding: 3px 0; }
+  .sg-exp-numbers .n-label { font-size: 9.8px; }
+  .sg-exp-numbers .n-value { font-size: 11.8px; }
+  .sg-exp-case { font-size: 10.2px; margin-top: 6px; padding-top: 6px; }
+  .sg-exp-case em { margin-left: 0; flex-basis: 100%; font-size: 9px; }
+  .sg-exp-ebook { margin-top: 6px; padding-top: 6px; }
+  .sg-exp-ebook-head b { font-size: 10.3px; }
+  .sg-exp-foot { font-size: 9.3px; margin-top: 6px; padding-top: 6px; }
+  .sg-form-card { margin-top: 9px; padding: 11px 12px 10px; border-radius: 11px; }
+  .sg-form-title { font-size: 13.6px; margin-bottom: 6px; }
+  .sg-form-card .vf-step-head { margin-bottom: 5px; }
+  .sg-form-card .consent { margin-top: 6px; }
+  .sg-form-card .field-phone .btn-code-main { margin-top: 6px; }
+  .sg-phone { max-width: 300px; }
+}
+@media (min-width: 900px) {
+  .sg-hero-inner { padding-top: 30px; padding-bottom: 44px; }
+  .sg-exp { max-width: 500px; }
+  .sg-form-card { max-width: 470px; }
+}
+/* 세로가 짧은 데스크톱(노트북 1280×800 등)에서도 번호 입력·인증번호 받기가 첫 화면에 남게 조인다.
+   실제 글 1건(숫자 2개 + 과거 사례)이 들어오면 체험 카드가 길어져 1280×800에서 26px 넘쳤다(2026-12-12 실측). */
+@media (min-width: 641px) and (max-height: 920px) {
+  .sg-hero-inner { padding-top: 10px; padding-bottom: 26px; gap: 40px; }
+  .sg-hero h1 { font-size: clamp(27px, 2.7vw, 35px); line-height: 1.26; margin-top: 8px; }
+  .sg-hero .lead { margin-top: 5px; font-size: 13.5px; line-height: 1.55; }
+  .sg-badge { padding: 4px 11px; font-size: 11px; }
+  .sg-exp { margin-top: 7px; padding: 10px 14px 9px; }
+  .sg-exp-title { margin-top: 4px; font-size: 13.6px; -webkit-line-clamp: 2; }
+  .sg-exp-line { margin-top: 3px; -webkit-line-clamp: 2; }
+  .sg-exp-numbers li { padding: 3px 0; }
+  .sg-exp-case { margin-top: 5px; padding-top: 5px; }
+  .sg-exp-ebook { margin-top: 6px; padding-top: 6px; }
+  .sg-exp-foot { margin-top: 6px; padding-top: 5px; }
+  .sg-form-card { margin-top: 7px; padding: 11px 16px 10px; }
+  .sg-form-title { margin-bottom: 7px; font-size: 14px; }
+  .sg-login { margin-top: 7px; }
 }
