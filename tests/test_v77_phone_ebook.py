@@ -74,7 +74,7 @@ class PhoneFormatAssetTest(unittest.TestCase):
     def test_pages_load_script_with_v77(self) -> None:
         for name in ("signup.html", "index.html"):
             html = _static(name)
-            self.assertIn('assets/phone-format.js?v=20261209v87', html, name)
+            self.assertIn('assets/phone-format.js?v=20261212v88', html, name)
             self.assertIn('<script src="assets/phone-format.js', html, name)
 
     def test_formatting_rules(self) -> None:

@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="클레어덱스">
 <title>내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" type="image/png" sizes="512x512" href="/assets/logo-circle.png?v=20261209v87">
+<link rel="icon" type="image/png" sizes="512x512" href="/assets/logo-circle.png?v=20261212v88">
 <meta name="description" content="DART·SEC·연준 원문 3초 결론, 같은 유형 과거 사례 3건의 1일·3일 실제 흐름, 내 포지션 핵심포인트·순서도, 잠든 사이 S등급 웹 푸시까지. 휴대폰 번호 하나로 10초 인증이면 바로 열립니다.">
 <meta name="robots" content="index, follow">
 <meta property="og:title" content="내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스">
@@ -20,7 +20,7 @@
 <meta property="og:url" content="https://www.claredex.com/signup.html">
 <meta property="og:site_name" content="클레어덱스">
 <meta property="og:locale" content="ko_KR">
-<meta property="og:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261209v87">
+<meta property="og:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261212v88">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -28,24 +28,36 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스">
 <meta name="twitter:description" content="원문 공시 3초 결론 · 과거 사례 1일·3일 실제 흐름 · 내 포지션 4단계 순서도 · 잠든 사이 S등급 웹 푸시.">
-<meta name="twitter:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261209v87">
+<meta name="twitter:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261212v88">
 <meta name="twitter:image:alt" content="클레어덱스 — 관심종목 공식 원문을 3초 안에, 야간 S등급 비상벨">
 <link rel="canonical" href="https://www.claredex.com/signup.html">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261209v87">
-<script src="assets/track.js?v=20261209v87" defer></script>
-<script src="assets/push.js?v=20261209v87" defer></script>
-<script src="assets/phone-format.js?v=20261209v87" defer></script>
-<script src="assets/install.js?v=20261209v87" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261212v88">
+<script src="assets/track.js?v=20261212v88" defer></script>
+<script src="assets/push.js?v=20261212v88" defer></script>
+<script src="assets/phone-format.js?v=20261212v88" defer></script>
+<script src="assets/install.js?v=20261212v88" defer></script>
+<script>
+/* v88 — 가입 폼(#bellForm)의 기본 제출(GET 새로고침)을 가장 먼저 막는다.
+   본문 스크립트가 에러로 죽어도, 인앱 브라우저가 폼을 먼저 제출해도 주소창에
+   ?phone=&smsCode= 가 붙은 채로 새 페이지가 열리지 않는다. */
+(function () {
+  function guard(e) {
+    var f = e && e.target;
+    if (f && f.id === "bellForm") e.preventDefault();
+  }
+  document.addEventListener("submit", guard, true);
+})();
+</script>
 </head>
 <body class="sg-page">
 
 <header class="site-header">
   <div class="wrap header-inner">
     <a class="brand" href="./" aria-label="클레어덱스 홈">
-      <img class="brand-mark" src="/assets/logo-circle.png?v=20261209v87" alt="" width="28" height="28" decoding="async">
+      <img class="brand-mark" src="/assets/logo-circle.png?v=20261212v88" alt="" width="28" height="28" decoding="async">
       <span class="brand-name">CLAREDEX</span>
     </a>
     <nav class="main-nav" aria-label="주요 메뉴">
@@ -79,7 +91,7 @@
         <div class="sg-proof" aria-label="전자책 발췌, 최근 공시 과거 사례, 실시간 수집 현황">
           <div class="proof-row proof-ebook" id="sgEbookPreview" data-focus="ebook">
             <div class="proof-ebook-top">
-              <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261209v87" alt="실전 매매 바로 적용 매매법 표지" width="30" height="42" loading="lazy">
+              <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261212v88" alt="실전 매매 바로 적용 매매법 표지" width="30" height="42" loading="lazy">
               <div class="proof-ebook-copy">
                 <b>「실전 매매 바로 적용 매매법」 1장 핵심 발췌</b>
                 <span>공시 숫자로 급등 전조 읽기</span>
@@ -121,7 +133,10 @@
         </div>
 
         <section class="sg-form-card sg-form-dark" id="sgFormCard" aria-live="polite">
-          <form id="bellForm" novalidate>
+          <!-- v88 — 이 폼은 절대 기본 제출(주소창 ?phone=&smsCode= 새로고침)로 나가지 않는다.
+               method="post" + action="javascript:void(0)" + onsubmit="return false;" 3중 방어:
+               스크립트 본체가 늦게 떠도 폼 기본 동작만은 브라우저가 직접 막는다. -->
+          <form id="bellForm" method="post" action="javascript:void(0)" novalidate onsubmit="return false;">
 
             <!-- ───────────── 1단계 · 첫 화면 전체: 휴대폰 번호 + 인증번호 받기 ───────────── -->
             <div id="stepPhone" class="fast-step">
@@ -154,7 +169,7 @@
               <div class="field field-phone">
                 <label for="phone">휴대폰 번호</label>
                 <div class="verify-row">
-                  <input id="phone" name="phone" type="tel" inputmode="tel" placeholder="010-1234-5678" autocomplete="tel" required autofocus>
+                  <input id="phone" name="phone" type="tel" inputmode="tel" placeholder="010-1234-5678" autocomplete="tel" required>
                   <button class="btn-code btn-code-main" type="button" id="sendSmsBtn" data-default-label="인증번호 받기">인증번호 받기</button>
                 </div>
                 <!-- v87 — 버튼 아래에서는 철회 안내를 꺼내지 않는다(본인이 나중에 알아서 하는 것). 클레어덱스 강점 한 줄로 채운다. -->
@@ -219,7 +234,7 @@
               </div>
 
               <div class="ebook-card" id="ebookCard">
-                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261209v87" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
+                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261212v88" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
                 <div>
                   <b>🎁 「실전 매매 바로 적용 매매법」 전자책 — 가입하면 바로</b>
                   <span id="ebookState">가입하신 번호로 담당자가 순차 발송해 드립니다</span>
@@ -489,7 +504,7 @@
   <section class="sg-section sg-ebook" id="ebook">
     <div class="sg-wrap sg-ebook-inner">
       <div class="sg-ebook-art">
-        <img src="assets/ebook-cover.png?v=20261209v87" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
+        <img src="assets/ebook-cover.png?v=20261212v88" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
       </div>
       <div class="sg-ebook-copy">
         <p class="sg-eyebrow">FREE E-BOOK · 회원 전용</p>
@@ -605,7 +620,7 @@
   <div class="col">
     <div class="footer-top">
       <a class="brand" href="./" aria-label="클레어덱스 홈">
-        <img class="brand-mark" src="/assets/logo-circle.png?v=20261209v87" alt="" width="28" height="28" decoding="async">
+        <img class="brand-mark" src="/assets/logo-circle.png?v=20261212v88" alt="" width="28" height="28" decoding="async">
         <span class="brand-name">CLAREDEX</span>
       </a>
       <p class="footer-line">정보의 출처부터, 판단의 근거까지.</p>
@@ -1671,6 +1686,20 @@
     if ($("#phone")) { $("#phone").focus(); try { $("#phone").select(); } catch (e) { /* noop */ } }
   });
 
+  /* -------------------------------------------- v88 자동 포커스 — 데스크톱에서만
+     예전에는 #phone 의 autofocus 가 모바일 인앱 브라우저(페북·인스타)에서 키보드를 먼저 띄우고
+     상단을 밀어 올리며 재로딩·뷰포트 튐을 만들었다(로드 직후 이미 스크롤된 상태로 열림).
+     터치 기기·좁은 화면에서는 자동 포커스를 하지 않고, 데스크톱은 예전과 같게 포커스한다
+     (이미 화면 안에 보이면 스크롤하지 않고, 짧은 노트북 화면처럼 아래에 있으면 예전처럼 끌어온다). */
+  (function focusPhoneOnDesktop() {
+    const phone = $("#phone");
+    if (!phone) return;
+    const coarse = window.matchMedia ? window.matchMedia("(pointer: coarse)").matches : false;
+    const narrow = window.innerWidth <= 768;
+    if (coarse || narrow) return;
+    try { phone.focus(); } catch (e) { /* noop */ }
+  })();
+
   /* ------------------------------------------------------- 제출 준비 상태 */
   function updateSubmitState() {
     /* v79 — 휴대폰 인증번호 확인만으로 가입이 끝난다. 버튼은 자동 가입이 실패했을 때만 다시 시도용으로 쓴다. */
@@ -2028,10 +2057,46 @@
     }
   }
 
+  /* ------------------------------------------------------- v88 빈번호 Enter = 다음 단계
+     증상(2026-12-12): 번호 칸에서 키보드 Enter(모바일은 키보드의 '완료')를 누르면
+     bellForm submit → doSignup() 이 먼저 돌아 "휴대폰 인증을 먼저 완료해 주세요" 만 떴다.
+     이제는 Enter/submit 이 곧우로 '인증번호 받기' → '인증번호 확인' 으로 이어진다.
+     반환값 true = 이 함수가 폼 제출을 대신 처리했다(더 이상 가입을 시도하지 않는다). */
+  function enterAdvancePhoneStep() {
+    if (flow.signedUp || flow.signingUp) return true;
+    if (flow.phoneVerified) return false;   /* 인증 완료 → 가입 제출로 넘긴다 */
+    const smsWrap = $("#smsCodeWrap");
+    if (!smsWrap || smsWrap.hidden) {
+      /* 1) 아직 인증번호를 받지 않았다 → '인증번호 받기' */
+      const sendBtn = $("#sendSmsBtn");
+      if (sendBtn && !sendBtn.disabled) sendBtn.click();
+      return true;
+    }
+    /* 2) 인증번호 칸이 열려 있다 → 6자리가 있으면 '확인' */
+    const code = (($("#smsCode") && $("#smsCode").value) || "").trim();
+    if (/^\d{6}$/.test(code)) {
+      const verifyBtn = $("#verifySmsBtn");
+      if (verifyBtn && !verifyBtn.disabled) verifyBtn.click();
+      return true;
+    }
+    setMsg("#smsCodeErr", "인증번호 6자리를 입력해 주세요.");
+    if ($("#smsCode")) $("#smsCode").focus();
+    return true;
+  }
+
+  /* 번호 칸의 Enter 는 폼 제출이 아니라 단계 진행이다(기본 제출은 언제나 막는다) */
+  $("#phone").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();
+    enterAdvancePhoneStep();
+  });
+
   /* 가입 폼 제출: 아직 가입 전이면 가입, 2단계 설정 화면에서는 설정 저장으로 넘긴다. */
   $("#bellForm").addEventListener("submit", (e) => {
     e.preventDefault();
     if (flow.signedUp) { saveSetup(); return; }
+    /* v88 — 인증 전 제출은 가입이 아니라 '인증번호 받기/확인' 이다(예전엔 여기서 에러만 냈다) */
+    if (!flow.phoneVerified) { enterAdvancePhoneStep(); return; }
     doSignup();
   });
 

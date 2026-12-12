@@ -15,7 +15,7 @@
   5) 데스크톱에서 배너에 커서를 올리면 커서 바로 위에 반투명 유리 카드(`position: fixed`,
      `pointer-events: none`, rgba(11,18,32,.78), blur(10px))가 따라다니고, 그 안의 SVG 파동이
      실제로 움직인다. 터치에서는 탭과 미니 스파크라인으로 생동감을 준다.
-  6) 에셋 버전은 ?v=20261209v87.
+  6) 에셋 버전은 ?v=20261212v88.
 
 실행:
     python3 -m pytest tests/test_v86_signup_hook.py -q
@@ -40,7 +40,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v86"
-ASSET_VERSION = "20261209v87"
+ASSET_VERSION = "20261212v88"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
