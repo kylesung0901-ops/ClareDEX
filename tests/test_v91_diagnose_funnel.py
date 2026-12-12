@@ -12,7 +12,7 @@
   4) 브라우저: 인기 칩 → 구간 → 고민 → '10초 무료 진단 시작' → 1차 결과 + 체크포인트 1 + 잠금 2~4 →
      바로 아래 번호 칸 → Enter 발송 → 6자리 자동 확인 → 가입 완료 화면에서 1~4단계가 실제로 열린다.
   5) v81/v85/v88/v90 계약 유지 — OTP 필수 · 동의 자동 체크 + [보기] · bellForm GET 새로고침 3중 차단 ·
-     Enter → 인증번호 받기 · 3종 고지 · 사업자 푸터 · ?v=20261212v91.
+     Enter → 인증번호 받기 · 3종 고지 · 사업자 푸터 · ?v=20261212v92.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v91_diagnose_funnel.py -q
@@ -40,7 +40,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v91"
-ASSET_VERSION = "20261212v91"
+ASSET_VERSION = "20261212v92"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
