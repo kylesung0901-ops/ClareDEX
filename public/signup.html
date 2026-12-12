@@ -1364,11 +1364,16 @@
       if (timeEl) timeEl.textContent = `${mdhm(post.verified_at) || "방금"} 확인`;
       if (post.id) $("#sgLive").setAttribute("data-post", String(post.id));
     } catch (e) {
-      /* 폴백 — 가짜 수치 없이 무엇을 보여 줄지만 분명하게 */
+      /* 폴백 — 가짜 수치 없이 무엇을 보여 줄지만 분명하게.
+         글을 못 받았는데 '원문 1건 전체 공개'라고 적어 두지 않는다(v90). */
       titleEl.textContent = "지금 올라오는 공식 공시·속보를 3초 결론으로 정리해 두었습니다";
       whyEl.innerHTML = "<b>3초 결론</b> 원문 숫자 · 확인 시각 · 같은 유형 과거 사례까지 한 화면에";
       if (timeEl) timeEl.textContent = "실시간";
       if (gradeEl) gradeEl.hidden = true;
+      const kicker = document.querySelector(".sg-exp-kicker");
+      if (kicker) kicker.textContent = "무료 체험 · 원문 요약이 이렇게 열립니다";
+      const sourceEl = $("#sgLiveSource");
+      if (sourceEl) sourceEl.textContent = "공식 원문";
     }
   }
 
