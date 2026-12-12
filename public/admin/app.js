@@ -2173,8 +2173,14 @@
     return [d.ticker, DIAG_PNL_LABEL[d.pnl_band] || "", DIAG_CONCERN_LABEL[d.concern] || ""]
       .filter(Boolean).join(" · ");
   }
+  /* 회원 행은 diagnosis_ticker/pnl_band/concern 컬럼을 쓴다(리드 행의 diagnosis 객체와 모양이 다르다). */
+  function diagUserLine(u) {
+    if (!u || !u.diagnosis_ticker) return "";
+    return [u.diagnosis_ticker, DIAG_PNL_LABEL[u.diagnosis_pnl_band] || "",
+            DIAG_CONCERN_LABEL[u.diagnosis_concern] || ""].filter(Boolean).join(" · ");
+  }
   function diagCell(u) {
-    const line = diagLine(u);
+    const line = diagUserLine(u);
     return line ? `<div class="cell-sub diag-sub" title="진단: ${esc(line)}">진단: ${esc(line)}</div>` : "";
   }
   async function loadLeads() {
