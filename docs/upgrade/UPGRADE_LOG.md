@@ -1654,3 +1654,50 @@ B-21(월요일 요약 공백)은 이번에 손대지 않았다. 원인을 확인
 - PR [#111](https://github.com/kylesung0901-ops/ClareDEX/pull/111) → `live-prod-snapshot` 머지 커밋 **`859fb54`** (2026-12-10 01:34 KST). 커밋 `0b1740b`. Vercel `clare-dex-8upp`·`claredex` 프리뷰 모두 SUCCESS.
 - 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
 - 배포 뒤 확인 값: 다음 급속보에서 `t.me/claredex_global/4` 에 사진 없이 영어 글 한 건, 김프 속보는 글로벌에 0건.
+
+## 가입 막힘 2종 · 모바일 첫 화면 번호 입력 · 2026-12-12 KST — PR #112 (v88)
+
+### 1. 요청
+> "가입이 막히는 버그 2개랑 모바일 첫 화면에서 번호 입력칸이 안 보이는 것 좀 고쳐줘"
+> "똑같은 일 번복하면 절대 안 되. 이거 심각한데?" — 같은 증상이 다시 나오지 않도록 **코드 테스트에 영구 포함** 요구.
+
+- 증상 ①: `#phone` 에 번호를 넣고 키보드 `Enter`(모바일 키보드 `완료`)를 누르면 `<form id="bellForm">` submit 이 먼저 발생해 `doSignup()` 이 돌고 **"휴대폰 인증을 먼저 완료해 주세요"** 만 떴다. 인증번호 발송이 시작되지 않았다.
+- 증상 ②: `<form id="bellForm">` 에 `method`·`action` 이 없어, JS 본문이 뜨기 전 제출은 `/signup.html?phone=&smsCode=…` **GET 새로고침**이 됐다(어드민 방문자 여정에 그 기록이 남아 있었다). `#phone` 의 `autofocus` 도 모바일 인앱 브라우저에서 키보드를 먼저 띄워 **로드 직후 페이지를 스크롤시킨 채** 열리게 했다.
+- 증상 ③: 390×844 에서 전자책 발췌 카드 + 최근 공시 과거 사례 카드(276px)가 히어로 아래를 차지해 `#phone` 은 y=724, `#sendSmsBtn` 은 y=796~**844(뷰포트 경계에 잘림)**. 주소창이 있는 실제 폰에서는 번호 입력이 보이지 않았다.
+
+### 2. 변경
+| 항목 | 파일 | 내용 |
+|---|---|---|
+| Enter = 다음 단계 | `public/signup.html` | `enterAdvancePhoneStep()` 추가. `#phone` keydown(Enter) 과 `#bellForm` submit 이 모두 `e.preventDefault()` 후 → `#smsCodeWrap` 닫힘 = `#sendSmsBtn.click()` / 열림 + `#smsCode` 6자리 = `#verifySmsBtn.click()` / 그 외 = "인증번호 6자리를 입력해 주세요". `flow.phoneVerified` 일 때만 `doSignup()` |
+| GET 제출 원천 차단 | `public/signup.html` | `<form id="bellForm" method="post" action="javascript:void(0)" novalidate onsubmit="return false;">` + `<head>` 에 submit **캡처 조기 차단** 리스너(본문 스크립트가 죽어도 방어) |
+| 자동 포커스 정리 | `public/signup.html` | `#phone` `autofocus` 속성 제거. `matchMedia("(pointer: coarse)")` 이거나 `innerWidth <= 768` 이면 자동 포커스 없음, 데스크톱은 기존과 같은 `focus()`(화면에 보이면 스크롤 없음) |
+| 모바일 첫 화면 | `public/assets/style.css` | `<=960px` 에서 `.sg-hero-copy{display:flex;flex-direction:column}` + `order`: 배지 1 → 헤드라인 2 → 리드 3 → **`#sgFormCard` 5** → 로그인 6 → `.sg-proof` 7. 카드는 삭제 없음. 상단 여백 18/12px 로 압축 |
+| 에셋 버전 | HTML 9 · `server.py` · `verify.py` · 테스트 23 | `?v=20261209v87` → **`?v=20261212v88`** |
+| 테스트 | `tests/test_v88_signup_enter_mobile.py` (신규 10건) | 아래 3항목 영구 포함 |
+| 스크린샷 도구 | `tools/shoot_v88.py` | 로컬 서버 + Playwright 로 390×844·1440×900 첫 화면 캡처 + `metrics.json` |
+
+### 3. 판단
+- **모바일은 순서만 바꾼다.** 증거 카드(전자책 발췌·과거 사례)는 v83 에서 "먼저 납득시키고 번호를 받는다"는 이유로 넣은 것이라 지우지 않고, 첫 화면 계약(`#phone`·`#sendSmsBtn` 0스크롤)을 우선해 폼 카드를 위로 올렸다. 데스크톱은 손대지 않는다(증거 카드가 위, 번호 입력이 아래 — 기존 그대로).
+- **DOM 순서는 그대로 둔다.** CSS `order` 만 바꿔 `test_v79` 의 "미리보기가 번호 입력보다 위(DOM)" 계약과 SEO·스크린리더 읽기 순서를 깨지 않는다.
+- **Enter 는 '가입'이 아니라 '다음 칸'이다.** 인증 전 제출은 실패가 아니라 진행이어야 한다. 폼 기본 제출은 어떤 경우에도 막는다(주소창에 번호가 남는 것 자체가 문제).
+
+### 4. 검증
+| 항목 | 결과 |
+|---|---|
+| `tests/test_v88_signup_enter_mobile.py` | **10 passed** (2회 연속 실행 동일) |
+| Enter 실측(390×844, Android UA) | `/api/auth/send-sms-otp` 요청 발생 · `#smsCodeWrap` 열림 · URL 에 `phone=`/`smsCode=` 0건 · "휴대폰 인증을 먼저 완료해 주세요" 0건 · 입력값 유지(리로드 없음) |
+| 정적 방어 | `method="post" action="javascript:void(0)" onsubmit="return false"` + `<head>` 조기 리스너 확인 |
+| 모바일 첫 화면(390×844, scrollY=0) | `#phone` **724→429**, `#sendSmsBtn` **796~844 → 501~549** (`bottom <= 744` 여유까지 확인) |
+| 데스크톱(1440×900) | `#phone`·`#sendSmsBtn` 793~851 그대로, 증거 카드가 위 — 회귀 없음 |
+| `python3 -m pytest -q` | **1,207 passed · 24 skipped · 9 failed** — 실패 9건은 같은 커밋의 클린 클론(`origin/live-prod-snapshot`)에서 **동일하게 9건** 실패(`test_g2_p2a_derivatives_radar_ics` 6건 = 지난 일정 `event_passed`, `test_p0_compliance_perf`·`test_p1_card_v1`·`test_p2_gating_personalization_admin` 3건 = 로컬 DB 글 0건) |
+| `python3 verify.py` | **818/839** — 클린 클론과 동일(21건 전부 "수집된 글 없음" 계열) |
+
+### 5. 머지·배포
+- PR [#112](https://github.com/kylesung0901-ops/ClareDEX/pull/112) → `live-prod-snapshot` 머지 커밋 **`e7473c4`** (2026-12-12 12:55 KST). 커밋 `e729450`. Vercel `clare-dex-8upp`·`claredex` 프리뷰 SUCCESS.
+- base 가 `main` 이 아니라 `live-prod-snapshot` 인 이유: 이 저장소의 앱(`server.py`·`public/`)은 v75~v87 모든 PR 과 VPS 배포(`DEPLOY.md` §2-1)가 `live-prod-snapshot` 기준이고 `main` 은 2026-04 의 별개 정적 템플릿 이력이다.
+- 배포 한 줄: `cd /root/claredex-v2 && git fetch origin live-prod-snapshot && git reset --hard origin/live-prod-snapshot && docker compose up -d --build`
+- 배포 뒤 확인: `curl -s https://www.claredex.com/signup.html | grep -c 20261212v88` → 13. 폰 390×844 에서 첫 화면에 `휴대폰 번호`+`인증번호 받기` 가 보이고, 번호 넣고 키보드 `완료` 를 누르면 인증번호가 발송된다(주소창에 `?phone=` 이 붙지 않는다).
+
+### 6. 남은 확인
+- 데스크톱 1366×768(짧은 노트북)은 기존과 같이 `autofocus` 로 살짝 스크롤된 채 열린다. 화면이 짧은 데스크톱도 첫 화면에 번호 입력을 두려면 v89 에서 데스크톱도 폼 카드를 위로 올리는 안이 필요하다(이번 범위 아님).
+- 라이브 반영은 VPS 재빌드 뒤에 확인한다.
