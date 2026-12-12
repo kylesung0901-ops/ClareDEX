@@ -627,6 +627,18 @@ def init_db(conn: sqlite3.Connection | None = None) -> None:
             if column not in user_cols:
                 conn.execute(ddl)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_users_utm ON users(utm_source)")
+        # v91 「내 종목 10초 무료 진단」 — 가입 직전에 고른 종목·구간·고민을 회원에 붙여 둔다.
+        #   운영자가 전화할 때 바로 맥락을 잡기 위한 값이라, 진단 없이 가입하면 NULL 로 남긴다(지어내지 않는다).
+        user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+        for column, ddl in (
+            ("diagnosis_ticker", "ALTER TABLE users ADD COLUMN diagnosis_ticker TEXT"),
+            ("diagnosis_pnl_band", "ALTER TABLE users ADD COLUMN diagnosis_pnl_band TEXT"),
+            ("diagnosis_concern", "ALTER TABLE users ADD COLUMN diagnosis_concern TEXT"),
+            ("diagnosis_risk_label", "ALTER TABLE users ADD COLUMN diagnosis_risk_label TEXT"),
+            ("diagnosis_at", "ALTER TABLE users ADD COLUMN diagnosis_at TEXT"),
+        ):
+            if column not in user_cols:
+                conn.execute(ddl)
         # S/A등급 속보 문자(PR #24): 같은 alert_logs 표에 글 단위 이력을 함께 쌓는다.
         # 기존 지표 조건 알림 기록은 그대로 두고 두 컬럼만 더한다(post_id 가 NULL 이면 기존 기록).
         alert_cols = {r[1] for r in conn.execute("PRAGMA table_info(alert_logs)")}
@@ -1686,6 +1698,68 @@ def upsert_user(
     )
     conn.commit()
     return get_user_by_id(conn, int(cur.lastrowid))  # type: ignore[return-value]
+
+
+def save_user_diagnosis(
+    conn: sqlite3.Connection,
+    *,
+    user_id: int | None = None,
+    phone: str | None = None,
+    ticker: str,
+    pnl_band: str,
+    concern: str,
+    risk_label: str | None = None,
+    at: str | None = None,
+) -> bool:
+    """가입 직전에 고른 진단 맥락(종목·구간·고민)을 회원에 붙인다.
+
+    회원 id 를 우선 쓰고, 없으면 휴대폰 번호로 찾는다. 어느 쪽으로도 회원이 없으면
+    아무것도 쓰지 않고 False 를 돌려준다(없는 회원에 값을 지어내지 않는다).
+    같은 회원이 다시 진단하고 가입·설정 저장을 하면 **마지막 진단으로 갱신**한다.
+    """
+    ticker = str(ticker or "").strip()
+    if not ticker:
+        return False
+    row = None
+    if user_id:
+        row = conn.execute("SELECT id FROM users WHERE id = ?", (int(user_id),)).fetchone()
+    if row is None and phone:
+        row = conn.execute("SELECT id FROM users WHERE phone = ? ORDER BY id DESC LIMIT 1",
+                           (str(phone).strip(),)).fetchone()
+    if row is None:
+        return False
+    conn.execute(
+        "UPDATE users SET diagnosis_ticker = ?, diagnosis_pnl_band = ?, diagnosis_concern = ?,"
+        " diagnosis_risk_label = ?, diagnosis_at = ? WHERE id = ?",
+        (ticker[:24], str(pnl_band or "")[:32], str(concern or "")[:32],
+         (str(risk_label or "").strip()[:60] or None), at or config.iso_kst(), int(row["id"])),
+    )
+    conn.commit()
+    return True
+
+
+def diagnosis_by_phones(conn: sqlite3.Connection, phones: list[str]) -> dict[str, dict[str, Any]]:
+    """휴대폰 번호 → 그 회원이 마지막으로 고른 진단 맥락 (리드 목록에 나란히 보여 줄 때)."""
+    wanted = [str(p or "").strip() for p in (phones or []) if str(p or "").strip()]
+    if not wanted:
+        return {}
+    marks = ",".join("?" for _ in wanted)
+    rows = conn.execute(
+        f"SELECT phone, diagnosis_ticker, diagnosis_pnl_band, diagnosis_concern,"
+        f" diagnosis_risk_label, diagnosis_at FROM users"
+        f" WHERE phone IN ({marks}) AND COALESCE(diagnosis_ticker, '') <> ''",
+        wanted,
+    ).fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        out[str(row["phone"] or "")] = {
+            "ticker": row["diagnosis_ticker"],
+            "pnl_band": row["diagnosis_pnl_band"],
+            "concern": row["diagnosis_concern"],
+            "risk_label": row["diagnosis_risk_label"],
+            "at": row["diagnosis_at"],
+        }
+    return out
 
 
 def list_users(
@@ -3515,6 +3589,10 @@ MICRO_STAGE_RANK = {
     "telegram_connect_start": 4,      # 텔레그램 연결 시작(알림 단계)
     "telegram_connect_complete": 5,   # 텔레그램 연결 완료(가입 다음 단계)
     "alert_opt_out": 1,               # 알림 끄기(설정을 되돌림)
+    # v91 — 내 종목 10초 무료 진단 퍼널 (진단 시작 → 1차 결과 확인)
+    "diagnose_start": 1,              # 종목·구간·고민을 고르고 '10초 무료 진단 시작'을 누름
+    "diagnose_result": 1,             # 진단 1차 결과(요약 + 체크포인트 1)를 실제로 봄
+    "diagnose_unlock": 5,             # 가입 완료 뒤 2~4단계 전체 리포트가 열림(가입 화면 단계)
 }
 MICRO_STAGE_LABELS = {
     "s_gate_hit": "가입 게이트 클릭",
@@ -3566,6 +3644,9 @@ MICRO_STAGE_LABELS = {
     "telegram_connect_start": "텔레그램 연결 시작",
     "telegram_connect_complete": "텔레그램 연결 완료",
     "alert_opt_out": "알림 끄기",
+    "diagnose_start": "종목 진단 시작",
+    "diagnose_result": "종목 진단 결과 확인",
+    "diagnose_unlock": "종목 진단 전체 열람",
 }
 MICRO_STAGE_SHORT = {
     "position_headline_view": "진단헤드라인",
@@ -3616,6 +3697,9 @@ MICRO_STAGE_SHORT = {
     "telegram_connect_start": "텔레그램시작",
     "telegram_connect_complete": "텔레그램연결",
     "alert_opt_out": "알림끄기",
+    "diagnose_start": "종목진단",
+    "diagnose_result": "진단결과",
+    "diagnose_unlock": "진단전체",
 }
 # 여정(breadcrumb)에 한 줄로 남기는 세부 단계. 체류 시간은 여정을 어지럽히므로 남기지 않는다.
 JOURNEY_MICRO_STAGES = (
@@ -3631,6 +3715,7 @@ JOURNEY_MICRO_STAGES = (
     "signup_page_view", "otp_sent", "watchlist_add", "alert_rule_save",
     "telegram_link_click", "telegram_link_complete", "click_cta",
     "push_permission_prompt", "push_permission_granted",
+    "diagnose_start", "diagnose_result", "diagnose_unlock",
 )
 # 가입 화면 안에서 '어디서 빠지는지'를 세는 세부 단계 순서(위→아래).
 SIGNUP_MICRO_ORDER = ("signup_view", "signup_phone_start", "signup_otp_sent", "signup_complete")

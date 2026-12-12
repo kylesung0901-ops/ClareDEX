@@ -473,7 +473,7 @@
     }
     body.innerHTML = items.map((u) => `
       <tr>
-        <td><span class="cell-title" title="${esc(u.email || u.phone)}">${u.name ? esc(u.name) : (u.email ? esc(u.email) : esc(u.phone || "휴대폰 가입"))}</span>
+        <td><span class="cell-title" title="${esc(u.email || u.phone)}">${u.name ? esc(u.name) : (u.email ? esc(u.email) : esc(u.phone || "휴대폰 가입"))}</span>${diagCell(u)}
             <span class="cell-sub">${u.name && (u.email || u.phone) ? esc(u.email || u.phone) + " · " : ""}${esc(PROVIDER_LABEL[u.provider] || u.provider || "")}${u.email && u.phone ? " · " + esc(u.phone) : ""}</span></td>
         <td><div class="tag-list">${(u.watchlist || []).slice(0, 3).map((t) => `<span class="tag">${esc(t)}</span>`).join("") || '<span class="cell-sub">—</span>'}${(u.watchlist || []).length > 3 ? `<span class="tag">+${u.watchlist.length - 3}</span>` : ""}</div></td>
         <td class="num">${esc(fmtDate(u.created_at))}</td>
@@ -934,7 +934,7 @@
           <td>${u.marketing_agreed
             ? `<span class="badge ok"><span class="pip"></span>동의</span>${u.marketing_agreed_at ? `<div class="cell-sub">${esc(fmtDate(u.marketing_agreed_at))}</div>` : ""}`
             : '<span class="badge muted">미동의</span>'}</td>
-          <td><div class="tag-list">${(u.watchlist || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("") || '<span class="cell-sub">미선택</span>'}</div></td>
+          <td><div class="tag-list">${(u.watchlist || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("") || '<span class="cell-sub">미선택</span>'}</div>${diagCell(u)}</td>
           <td><span class="badge muted">${esc(PROVIDER_LABEL[u.provider] || u.provider || "이메일")}</span></td>
           <td>${utmCell(u)}</td>
           <td class="num">${esc(fmtDate(u.created_at))}</td>
@@ -2161,6 +2161,22 @@
   const LEAD_KIND_CHIP = { pro_waitlist: "gold", inquiry: "navy", ebook_request: "signal" };
   const LEAD_STATUS_LABEL = { waiting: "대기", sent: "발송완료", replied: "답변함", done: "완료" };
 
+  const DIAG_PNL_LABEL = {
+    loss_15_plus: "-15% 이상 물림", flat: "본전·보합권", profit_15_plus: "+15% 이상 수익"
+  };
+  const DIAG_CONCERN_LABEL = {
+    average_down: "추가 매수 여부", stop_or_trim: "손절·비중 축소", disclosure_risk: "공시·급변 리스크"
+  };
+  /* v91 — 가입 직전에 고른 종목·구간·고민 한 줄 (전화할 때 바로 읽는 맥락) */
+  function diagLine(d) {
+    if (!d || !d.ticker) return "";
+    return [d.ticker, DIAG_PNL_LABEL[d.pnl_band] || "", DIAG_CONCERN_LABEL[d.concern] || ""]
+      .filter(Boolean).join(" · ");
+  }
+  function diagCell(u) {
+    const line = diagLine(u);
+    return line ? `<div class="cell-sub diag-sub" title="진단: ${esc(line)}">진단: ${esc(line)}</div>` : "";
+  }
   async function loadLeads() {
     const box = $("#leadRows");
     if (!state.leads.loaded) box.innerHTML = '<tr><td colspan="8" class="loading">리드를 불러오는 중…</td></tr>';
@@ -2202,7 +2218,7 @@
       return `<tr data-lead="${l.id}">
         <td class="nowrap">${esc(fmtDate(l.created_at))}<br><small class="lead-src">${esc(src)}</small></td>
         <td><span class="chip ${LEAD_KIND_CHIP[l.kind] || "navy"}">${esc(LEAD_KIND_LABEL[l.kind] || l.kind)}</span>${l.kind === "ebook_request" && l.status === "waiting" ? ' <span class="chip signal">보내기 전</span>' : ""}</td>
-        <td class="nowrap"><b>${esc(contact)}</b></td>
+        <td class="nowrap"><b>${esc(contact)}</b>${l.diagnosis ? `<div class="cell-sub diag-sub">진단: ${esc(diagLine(l.diagnosis))}</div>` : ""}</td>
         <td class="lead-interest">${esc(l.interest || "—")}</td>
         <td class="cell-title">${l.source_title ? esc(decodeEntities(l.source_title)) : "—"}</td>
         <td><select class="select select-sm" data-role="status">${Object.keys(LEAD_STATUS_LABEL).map((k) => `<option value="${k}"${(l.status === k ? " selected" : "")}>${LEAD_STATUS_LABEL[k]}</option>`).join("")}</select></td>

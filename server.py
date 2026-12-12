@@ -35,6 +35,10 @@ public/ 정적 파일 + JSON API.
   GET  /api/alerts           (세션 전용) 내 지표 알림 조건 · 전화번호는 마스킹 · 비로그인 401
   POST /api/alerts           (세션 전용) {alert_rule:{...}} | {active:false} — phone 파라미터 무시
 
+내 종목 10초 무료 진단 (v91)
+  POST /api/diagnose-preview  {ticker, pnl_band, concern, include_locked?}  실제 posts DB 원문으로 확인 순서 4단계
+                              (1단계는 누구나 · 2~4단계·과거 사례는 회원 세션에만 — 서버가 잠금을 지킨다)
+
 내 포지션 시장관점 진단 (5회차)
   POST /api/position/analyze {consent:true, image?|manual?, variant?}  차트 캡처 추출(확인 폼) 또는 확인값으로 결과
   GET  /api/market/quote?symbol=BTC&exchange=바이낸스   현재가 자동 채움 — 거래소 시세(실패 시 시장 캐시 환산)
@@ -122,6 +126,7 @@ import card as card_schema  # noqa: E402
 import collector  # noqa: E402
 import content  # noqa: E402
 import db  # noqa: E402
+import diagnose  # noqa: E402  (v91 내 종목 10초 무료 진단)
 import history_insights  # noqa: E402  (v70 잠금 보상 — 실제 과거 사례)
 import p2  # noqa: E402
 import position_diag  # noqa: E402  (5회차 내 포지션 시장관점 진단)
@@ -253,6 +258,7 @@ ENGAGEMENT_RATE_LIMITS: dict[str, tuple[int, float]] = {
     "leads": (5, 600.0),           # 10분에 리드 5건 — Pro 대기·문의 폼 도배를 막는다
     "position": (6, 600.0),        # 10분에 포지션 진단 6건 — 비전 호출 비용·도배를 막는다
     "account_lookup": (20, 300.0),  # 5분에 번호 가입 여부 조회 20회 — 회원 명부 수집(열거)을 늦춘다
+    "diagnose": (40, 600.0),       # 10분에 종목 진단 40건 — 여러 종목을 바꿔 보는 사람을 덮는다
 }
 ENGAGEMENT_RATE_MESSAGE = "잠시 후 다시 시도해 주세요."
 _engagement_rate_lock = threading.Lock()
@@ -1338,23 +1344,60 @@ def signup_alert_kind(existing: dict | None) -> str | None:
     return None
 
 
+def parse_diagnosis_context(raw: object) -> dict | None:
+    """가입 요청에 실린 진단 맥락 — 형식이 맞을 때만 받는다(가입을 막지 않는다).
+
+    화면이 보낸 값은 참고용이고, 종목·구간·고민이 모두 우리 키와 맞아야 저장한다.
+    맞지 않으면 None — 엉뚱한 문자열이 회원 기록에 남지 않게 한다.
+    """
+    if not isinstance(raw, dict):
+        return None
+    try:
+        ticker = diagnose.normalize_ticker(raw.get("ticker"))
+    except diagnose.DiagnoseError:
+        return None
+    band = str(raw.get("pnl_band") or "").strip()
+    concern = str(raw.get("concern") or "").strip()
+    if band not in diagnose.PNL_BANDS or concern not in diagnose.CONCERNS:
+        return None
+    return {"ticker": ticker, "pnl_band": band, "concern": concern,
+            "risk_label": (str(raw.get("risk_label") or "").strip()[:60] or None)}
+
+
+def diagnosis_alert_line(diagnosis: dict | None) -> str:
+    """텔레그램 · 어드민에 나란히 적는 한 줄 — [진단: 삼성전자 · -15% 이상 물림 · 추가 매수 여부]."""
+    data = diagnosis or {}
+    ticker = str(data.get("ticker") or "").strip()
+    if not ticker:
+        return "-"
+    band_label = diagnose.PNL_BANDS.get(str(data.get("pnl_band") or ""), {}).get("label", "")
+    concern_label = diagnose.CONCERNS.get(str(data.get("concern") or ""), {}).get("label", "")
+    parts = [ticker, band_label, concern_label]
+    return " · ".join(part for part in parts if part)
+
+
 def admin_signup_text(*, name: str | None = None, phone: str | None = None,
                       email: str | None = None, assets: list | None = None,
                       alert_summary: str | None = None, at: str | None = None,
                       marketing_agreed: bool | None = None,
                       attribution: dict | None = None,
+                      diagnosis: dict | None = None,
                       kind: str = "signup") -> str:
     """가입·전화번호 등록 알림 본문 — 값이 없으면 '-' 로 둔다.
 
     kind: 'signup'(새 회원) · 'phone'(기존 회원이 번호를 처음 붙임)
+    v91: 가입 직전에 고른 종목·구간·고민(diagnosis)을 함께 적어, 전화할 때 바로 맥락을 잡는다.
     """
     asset_text = ", ".join(str(a) for a in (assets or []) if str(a or "").strip()) or "-"
     title = ("📱 [클레어덱스 전화번호 등록]" if str(kind or "").strip() == "phone"
              else "🎉 [클레어덱스 신규 가입]")
+    diag_text = diagnosis_alert_line(diagnosis)
+    diag_line = f"[{diag_text}]" if diag_text and diag_text != "-" else "-"
     return "\n".join([
         title,
         f"· 휴대폰: {phone or '-'}",
         f"· 마케팅 동의: {'동의' if marketing_agreed else '미동의'}",
+        f"· 진단: {diag_line}",
         f"· 유입: {signup_attribution_text(attribution)}",
         f"· 시각: {_alert_time_label(at)}",
         f"· 성함/닉네임: {name or '-'}",
@@ -1551,6 +1594,8 @@ def admin_lead_text(lead: dict) -> str:
         lines.append(f"· 내용: {str(lead.get('interest'))[:80]}")
     if (lead or {}).get("utm_source"):
         lines.append(f"· 유입: {str(lead.get('utm_source'))[:60]}")
+    if (lead or {}).get("diagnosis"):
+        lines.append(f"· 진단: {diagnosis_alert_line(lead.get('diagnosis'))}")
     if (lead or {}).get("source_title"):
         lines.append(f"· 보고 있던 글: {str(lead.get('source_title'))[:60]}")
     lines.append(f"· 시각: {str((lead or {}).get('created_at') or config.iso_kst())}")
@@ -1937,7 +1982,10 @@ ADMIN_USER_FIELDS = ("id", "email", "name", "provider", "watchlist", "created_at
                      "delivery_mode", "briefing_subscribed", "plan", "alerts_enabled",
                      # v76 — 광고 유입 출처(어느 캠페인으로 가입했는가)
                      "utm_source", "utm_medium", "utm_campaign", "utm_content", "referrer",
-                     "attribution_at")
+                     "attribution_at",
+                     # v91 — 가입 직전에 고른 종목·구간·고민(운영자 전화 맥락)
+                     "diagnosis_ticker", "diagnosis_pnl_band", "diagnosis_concern",
+                     "diagnosis_risk_label", "diagnosis_at")
 
 # 회원 본인에게 돌려줘도 되는 항목만. 비밀번호 해시·캘린더 구독 토큰·텔레그램 chat id·
 #   세션 지문은 여기 없다 — 어떤 응답에도 실리지 않는다.
@@ -4098,10 +4146,10 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "articleSection": category,
         "isBasedOn": source_url,
         "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
-                   "logo": origin + "/assets/logo-circle.png?v=20261212v90"},
+                   "logo": origin + "/assets/logo-circle.png?v=20261212v91"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
                       "alternateName": "클레어덱스", "url": origin + "/",
-                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261212v90",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261212v91",
                                "width": 512, "height": 512}},
     }
     if assets:
@@ -4128,7 +4176,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261212v90"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261212v91"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,
@@ -4505,6 +4553,43 @@ class Handler(BaseHTTPRequestHandler):
         engagement_rate_record("track", self._client_ip())
         self._send_json({"ok": True, **result}, 200)
 
+    def _handle_diagnose(self, body: dict) -> None:
+        """POST /api/diagnose-preview — 내 종목·구간·고민으로 만든 4단계 확인 순서(v91).
+
+        1단계(요약 + 체크포인트 1)만 누구나 본다. include_locked=true 는 **회원 세션이 있을 때만**
+        적용해 2~4단계·과거 사례를 내려 준다(가입 전에는 서버가 잠금을 지킨다).
+        수치는 실제 posts DB 에서만 만들고, 없으면 그 단계를 비운다.
+        """
+        limited, retry_after = engagement_rate_status("diagnose", self._client_ip())
+        if limited:
+            self._send_json({"ok": False, "code": "rate_limited",
+                             "error": "잠시 후 다시 시도해 주세요.", "retry_after": retry_after},
+                            429, headers={"Retry-After": str(retry_after)})
+            return
+        raw_unlock = body.get("include_locked")
+        wants_locked = raw_unlock is True or str(raw_unlock).strip().lower() in ("1", "true", "yes", "on")
+        unlocked = False
+        if wants_locked:
+            try:
+                with db.session() as conn:
+                    unlocked = self._member_user(conn) is not None
+            except Exception as exc:  # noqa: BLE001 — 세션 확인이 실패하면 잠금으로 본다
+                print(f"[종목 진단] 회원 세션 확인 실패: {exc}")
+                unlocked = False
+        try:
+            with db.session() as conn:
+                payload = diagnose.build_preview(
+                    conn, body.get("ticker"), body.get("pnl_band"), body.get("concern"),
+                    unlocked=unlocked,
+                )
+        except diagnose.DiagnoseError as exc:
+            self._send_json({"ok": False, "code": exc.code, "error": str(exc),
+                             "allowed": {"pnl_band": list(diagnose.PNL_BANDS),
+                                         "concern": list(diagnose.CONCERNS)}}, 400)
+            return
+        engagement_rate_record("diagnose", self._client_ip())
+        self._send_json(payload, 200)
+
     def _handle_lead(self, body: dict) -> None:
         """POST /api/leads — Pro 대기 신청 · 1:1 문의를 DB 에 남긴다.
 
@@ -4580,6 +4665,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json({"ok": False, "code": "invalid_lead", "error": str(exc)}, 400)
             return
+        # v91 — 이 번호로 종목 진단을 하고 왔으면 운영자 알림에 맥락을 함께 적는다(진단은 회원에 붙어 있다).
+        if phone and not duplicate:
+            try:
+                with db.session() as conn:
+                    found = db.diagnosis_by_phones(conn, [phone]).get(phone)
+                if found:
+                    lead["diagnosis"] = found
+            except Exception as exc:  # noqa: BLE001 — 진단 조회가 리드 접수를 막지 않는다
+                print(f"[리드] 진단 맥락 조회 실패: {exc}")
         engagement_rate_record("leads", self._client_ip())
         # v77 — 새 리드·문의는 운영자 기기 푸시 + 텔레그램으로 즉시 알린다(응답을 기다리지 않음).
         if not duplicate:
@@ -5784,6 +5878,11 @@ class Handler(BaseHTTPRequestHandler):
             #   (동의받은 연락처를 바로 확인·내려받아 쓰는 것이 목적 · 비로그인은 위 _require_admin 에서 401.)
             for item in items:
                 item["phone_masked"] = db.mask_phone(item.get("phone"))
+            # v91 — 이 번호로 종목 진단을 하고 남긴 리드면 진단 맥락을 함께 내려 준다.
+            with db.session() as conn:
+                found = db.diagnosis_by_phones(conn, [str(i.get("phone") or "") for i in items])
+            for item in items:
+                item["diagnosis"] = found.get(str(item.get("phone") or ""))
             self._send_json({
                 "ok": True, "count": len(items), "items": items, "counts": counts,
                 "kinds": [{"key": k, "label": v} for k, v in db.LEAD_LABELS.items()],
@@ -5884,7 +5983,9 @@ class Handler(BaseHTTPRequestHandler):
                        "마케팅 동의", "마케팅 동의일시", "가입경로", "관심자산",
                        # v76 — 광고 효율(어느 캠페인이 가입을 만들었나)은 이 세 칸으로 본다.
                        "유입출처(utm_source)", "매체(utm_medium)", "유입캠페인(utm_campaign)",
-                       "유입콘텐츠(utm_content)", "첫 유입 주소", "가입일", "상태"]
+                       "유입콘텐츠(utm_content)", "첫 유입 주소", "가입일", "상태",
+                       # v91 — 전화 돌릴 때 바로 읽는 진단 맥락
+                       "진단 종목", "진단 구간", "진단 고민", "진단 시각"]
             lines = [",".join(_csv_cell(h) for h in headers)]
             for u in rows:
                 lines.append(",".join(_csv_cell(v) for v in (
@@ -5899,6 +6000,10 @@ class Handler(BaseHTTPRequestHandler):
                     u.get("referrer") or "",
                     u.get("created_at") or "",
                     "정지" if u.get("status") == "paused" else "활성",
+                    u.get("diagnosis_ticker") or "",
+                    diagnose.PNL_BANDS.get(str(u.get("diagnosis_pnl_band") or ""), {}).get("label", ""),
+                    diagnose.CONCERNS.get(str(u.get("diagnosis_concern") or ""), {}).get("label", ""),
+                    u.get("diagnosis_at") or "",
                 )))
             audit("members_csv", f"{len(rows)}건 · 연락처 전체 포함 · 마케팅 동의/일시 · 유입 출처 포함 · "
                   f"세션토큰·비밀번호 해시 제외", self._client_ip())
@@ -6376,6 +6481,11 @@ class Handler(BaseHTTPRequestHandler):
         # ---------------------------------------------------- 방문자 화면 추적 (공개 · 봇 제외)
         if route == "/api/track":
             self._handle_track(body)
+            return
+
+        # ---------------------------------------------------- 내 종목 10초 무료 진단 (v91 · 공개)
+        if route == "/api/diagnose-preview":
+            self._handle_diagnose(body)
             return
 
         # ---------------------------------------------------- 리드 · 문의 (공개 · 레이트리밋)
@@ -7150,6 +7260,8 @@ class Handler(BaseHTTPRequestHandler):
             #   v81: 문자열 "false"·0 같은 값이 bool("false")=True 로 새지 않게 값을 해석해 받는다.
             raw_marketing = body.get("marketing_agreed")
             marketing_agreed = _parse_consent_flag(raw_marketing)
+            # v91 — 가입 직전의 종목 진단 맥락(선택). 형식이 맞을 때만 회원에 붙인다.
+            diagnosis = parse_diagnosis_context(body.get("diagnosis_context"))
             # 재방문 로그인용 비밀번호 — v79(2026-12-09)부터 **선택**이다.
             #   가입은 휴대폰 번호 + 인증번호 6자리로 끝난다. 비밀번호를 보낸 경우에만 해시로 저장하고,
             #   이미 비밀번호가 있는 회원의 설정 저장 요청이 비밀번호를 지우지 않는다(빈 문자열 = 그대로).
@@ -7275,6 +7387,14 @@ class Handler(BaseHTTPRequestHandler):
                 if password:
                     db.set_user_password(conn, phone, password)
                     user = db.get_user_by_phone(conn, phone) or user
+                # v91 — 진단 맥락은 회원 행에 마지막 값으로 갱신한다(어드민·텔레그램이 이 값을 읽는다).
+                if diagnosis and user:
+                    db.save_user_diagnosis(
+                        conn, user_id=int(user["id"]), phone=phone,
+                        ticker=diagnosis["ticker"], pnl_band=diagnosis["pnl_band"],
+                        concern=diagnosis["concern"], risk_label=diagnosis.get("risk_label"),
+                    )
+                    user = db.get_user_by_id(conn, int(user["id"])) or user
             # 신규 가입·전화번호 등록 알림 — 운영자 텔레그램(설정된 경우에만, 응답을 기다리지 않음)
             if alert_kind:
                 notify_admin_signup(
@@ -7286,6 +7406,11 @@ class Handler(BaseHTTPRequestHandler):
                     alert_summary=_alert_summary_text(saved_alert),
                     marketing_agreed=bool((user or {}).get("marketing_agreed")),
                     attribution=_signup_attribution(user, attribution),
+                    diagnosis=({
+                        "ticker": (user or {}).get("diagnosis_ticker"),
+                        "pnl_band": (user or {}).get("diagnosis_pnl_band"),
+                        "concern": (user or {}).get("diagnosis_concern"),
+                    } if (user or {}).get("diagnosis_ticker") else None),
                 )
             # 이 기기에서는 30일 동안 로그인 상태 유지 (쿠키 + 화면용 회원 정보)
             token = make_member_token(int(user["id"]))

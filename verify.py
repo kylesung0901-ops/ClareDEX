@@ -68,7 +68,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261212v90"
+VERIFY_ASSET_VERSION = "20261212v91"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -1098,13 +1098,14 @@ def server_checks(port: int) -> None:
         phone_pos = signup_html.find('id="phone"')
         pw_at = signup_html.find('id="pwWrap"')
         proof_at = signup_html.find('id="sgExperience"')
+        diag_at = signup_html.find('id="sgDiagnose"')
         check(pw_at == -1 and 'id="password"' not in signup_html
               and "STEP 2 · 로그인 비밀번호" not in signup_html
               and "function showPasswordStep" not in signup_html
               and "await doSignup();" in signup_html,
               "v79 가입: 비밀번호 단계 제거 · 인증번호 확인 직후 자동 가입")
         style_signup = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
-        check(0 < proof_at < phone_pos
+        check(0 < diag_at < phone_pos and 0 < phone_pos < proof_at
               and 'id="sgLive"' in signup_html and 'id="sgLiveTitle"' in signup_html
               and 'id="sgLiveNumbers"' in signup_html and 'id="sgCaseLine"' in signup_html
               and "function loadSignupProof" in signup_html
@@ -1116,11 +1117,11 @@ def server_checks(port: int) -> None:
               and 'if route == "/api/signup-proof":' in server_src
               and "def signup_proof_payload(" in server_src
               and ".sg-exp-title" in style_signup and ".sg-exp-ebook" in style_signup,
-              "v90 첫 화면: 블러 없는 체험 카드(실제 원문 1건 + 전자책 1장 문장) — 번호 입력 바로 위 · 값은 /api/signup-proof")
+              "v90/v91 첫 화면: 종목 진단(#sgDiagnose) → 번호 입력 → 블러 없는 체험 카드(실제 원문 1건 + 전자책 1장) · 값은 /api/signup-proof")
         install_js = (config.PUBLIC_DIR / "assets" / "install.js").read_text(encoding="utf-8")
         check('if (/signup/i.test(String(location.pathname || ""))) return;' in install_js
-              and "install.js?v=20261212v90" in signup_html,
-              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261212v90)")
+              and "install.js?v=20261212v91" in signup_html,
+              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261212v91)")
         check("나중에 설정 · 선택" not in signup_html
               and "비워 두면 인증번호로 로그인" not in signup_html
               and "비밀번호는 선택" not in signup_html
@@ -1236,7 +1237,7 @@ def server_checks(port: int) -> None:
         check(status == 200 and headers.get("Content-Type") == "image/png", "GET /images/posts/1.png → 200 image/png")
 
         # PR #23 og:image — 공유 미리보기가 실제로 받아 가는 파일
-        status, headers, raw = http(base + "/assets/og-claredex.png?v=20261212v90")
+        status, headers, raw = http(base + "/assets/og-claredex.png?v=20261212v91")
         check(status == 200 and headers.get("Content-Type") == "image/png"
               and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) > 20_000,
               "GET /assets/og-claredex.png → 200 image/png (OG 공유 카드 · 메신저 미리보기)",
@@ -5023,14 +5024,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261212v90' in index_html and 'app.js?v=20261212v90' in index_html
-          and 'track.js?v=20261212v90' in index_html
-          and 'push.js?v=20261212v90' in index_html
-          and 'style.css?v=20261212v90' in signup_html
-          and 'track.js?v=20261212v90' in signup_html
-          and 'push.js?v=20261212v90' in signup_html
-          and 'admin.css?v=20261212v90' in admin_html_cache
-          and 'app.js?v=20261212v90' in admin_html_cache,
+    check('style.css?v=20261212v91' in index_html and 'app.js?v=20261212v91' in index_html
+          and 'track.js?v=20261212v91' in index_html
+          and 'push.js?v=20261212v91' in index_html
+          and 'style.css?v=20261212v91' in signup_html
+          and 'track.js?v=20261212v91' in signup_html
+          and 'push.js?v=20261212v91' in signup_html
+          and 'admin.css?v=20261212v91' in admin_html_cache
+          and 'app.js?v=20261212v91' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v78 (push.js · social.js · phone-format.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -5068,12 +5069,12 @@ def static_checks() -> None:
     check(all(f'property="{k}"' in signup_html for k in og_required)
           and 'name="twitter:card" content="summary_large_image"' in signup_html
           and 'name="twitter:image"' in signup_html
-          and 'https://www.claredex.com/assets/og-claredex.png?v=20261212v90' in signup_html,
+          and 'https://www.claredex.com/assets/og-claredex.png?v=20261212v91' in signup_html,
           "가입 화면: OpenGraph + Twitter summary_large_image 카드")
     check(all(f'property="{k}"' in index_html for k in og_required)
           and 'name="twitter:card" content="summary_large_image"' in index_html
           and 'name="twitter:image"' in index_html
-          and 'https://www.claredex.com/assets/og-claredex.png?v=20261212v90' in index_html,
+          and 'https://www.claredex.com/assets/og-claredex.png?v=20261212v91' in index_html,
           "메인: OpenGraph + Twitter summary_large_image 카드")
     check('id="dupPanel"' in admin_html and 'id="dupGroups"' in admin_html
           and "중복 글 정리" in admin_html,
@@ -5932,7 +5933,7 @@ def v77_checks(port: int) -> None:
         for path in ("/signup.html", "/"):
             status, _, raw = http(base + path)
             html = raw.decode("utf-8", "replace")
-            check(status == 200 and 'phone-format.js?v=20261212v90' in html
+            check(status == 200 and 'phone-format.js?v=20261212v91' in html
                   and '<script src="assets/phone-format.js' in html,
                   f"v77 {path}: phone-format.js v77 로드", f"HTTP {status}")
 
@@ -6145,7 +6146,7 @@ def v78_checks(port: int) -> None:
         check("투자일임" in terms and "수익을 보장하지 않으며" in terms
               and "대한민국 법령" in terms and "2026년 12월 9일" in terms,
               "v78 이용약관: 투자 정보 고지·준거법·시행일")
-        check('style.css?v=20261212v90' in terms and 'style.css?v=20261212v90' in privacy,
+        check('style.css?v=20261212v91' in terms and 'style.css?v=20261212v91' in privacy,
               "v78 약관·방침: 에셋 버전 v78")
         check("접속 IP" in privacy and "UTM" in privacy and "쿠키 저장을 거부" in privacy
               and "회원 탈퇴" in privacy,
@@ -6341,6 +6342,191 @@ def v81_checks(port: int) -> None:
         _stop()
 
 
+
+def v91_checks(port: int) -> None:
+    """v91 — 내 종목 10초 무료 진단 → 휴대폰 인증 퍼널.
+
+    확인하는 것: /api/diagnose-preview 가 실제 글에서 related_post·summary·checkpoint_1 을 만들고
+    2~4단계는 회원 세션에만 내려 준다(비회원 잠금) · 빈 종목/잘못된 구간은 400 ·
+    가입 시 diagnosis_context 가 users.diagnosis_* 에 저장되고 어드민 회원 목록에 실린다 ·
+    가입 화면에 진단 3칸(칩 6종·구간 3·고민 3)·잠금 표시·건너뛰기 링크가 있다.
+    """
+    print("\n─ v91 내 종목 10초 무료 진단 퍼널 ─────────────")
+    import sqlite3
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="claredex-v91-"))
+    db_path = tmp / "claredex.db"
+    base = f"http://127.0.0.1:{port}"
+    env = {**os.environ,
+           "CLAREDEX_DB_PATH": str(db_path),
+           "CLAREDEX_ADMIN_AUTH_FILE": str(tmp / "admin_auth.json"),
+           "CLAREDEX_ADMIN_AUDIT_FILE": str(tmp / "admin_audit.jsonl"),
+           "CLAREDEX_ADMIN_TOTP_FILE": str(tmp / "admin_totp.json"),
+           "CLAREDEX_MARKET_CACHE": str(tmp / "market_cache.json"),
+           "CLAREDEX_HISTORY_CACHE": str(tmp / "history_insights.json"),
+           "CLAREDEX_HISTORY_INSIGHTS": "0",
+           "CLAREDEX_ALLOW_PREVIEW_CODE": "1",
+           "CLAREDEX_STATS_FETCH": "0", "CLAREDEX_EVENT_REMINDERS": "0",
+           "CLAREDEX_ALERT_OPS": "0", "ADMIN_PASSWORD": VERIFY_ADMIN_PASSWORD}
+    subprocess.run([sys.executable, "-c", "import db; db.init_db()"], cwd=str(config.BASE_DIR),
+                   env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # 실제 글 1건(테스트 DB) — 진단이 참조할 원문
+    try:
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                "INSERT INTO posts (title, category, source_name, source_grade, source_url,"
+                " source_hash, verified_at, published_at, summary_lines, market_impact, tags,"
+                " created_at, importance, status, conclusion, key_numbers, affected_assets, card)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("v91 검증 · 삼성전자 유상증자 결정 공시", "kr-stock", "금감원 DART", "1차 공식",
+                 "https://dart.fss.or.kr", "v91-verify-seed", config.iso_kst(), config.iso_kst(),
+                 "[]", "", '["005930", "삼성전자"]', config.iso_kst(), "S", "published",
+                 "삼성전자, 유상증자 결정", "[]", '["005930"]',
+                 json.dumps({"one_line": "삼성전자, 유상증자 결정 — 희석률 12.4%",
+                             "numbers": [{"label": "희석률", "display": "12.4%"}]},
+                            ensure_ascii=False)))
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[v91] 시드 실패: {exc}")
+    proc = subprocess.Popen(
+        [sys.executable, "server.py", "--port", str(port), "--host", "127.0.0.1"],
+        cwd=str(config.BASE_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+    )
+
+    def _stop() -> None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _otp(phone: str) -> str | None:
+        status, _, raw = http(base + "/api/auth/send-sms-otp", "POST",
+                              {"phone": phone, "purpose": "signup"})
+        if status != 200:
+            return None
+        code = json.loads(raw).get("preview_code")
+        if not code:
+            return None
+        status, _, _ = http(base + "/api/auth/verify-sms-otp", "POST", {"phone": phone, "code": code})
+        return phone if status == 200 else None
+
+    try:
+        ready = False
+        for _ in range(120):
+            if proc.poll() is not None:
+                break
+            try:
+                status, _, _ = http(base + "/api/health", timeout=2)
+                if status == 200:
+                    ready = True
+                    break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.25)
+        if not check(ready, "v91 서버 기동 (임시 DB)"):
+            _stop()
+            return
+
+        # ---------- 1) 진단 1차 결과 — 실제 원문에서 나온다
+        status, _, raw = http(base + "/api/diagnose-preview", "POST",
+                              {"ticker": "삼성전자", "pnl_band": "loss_15_plus",
+                               "concern": "average_down"})
+        data = json.loads(raw) if raw else {}
+        post = data.get("related_post") or {}
+        check(status == 200 and data.get("ok") and data.get("related_post")
+              and "삼성전자" in str(post.get("title") or "")
+              and post.get("url", "").startswith("/p/")
+              and data.get("checkpoint_1", {}).get("body")
+              and data.get("locked_checkpoints_count") == 3
+              and data.get("pnl_label") == "-15% 이상 물림"
+              and data.get("concern_label") == "추가 매수 여부"
+              and "checkpoints" not in data,
+              "v91 POST /api/diagnose-preview: 종목 → 실제 원문·1차 요약·체크포인트 1 · 2~4단계 잠금",
+              f"HTTP {status} · {str(post.get('title'))[:30]}")
+
+        # ---------- 2) 빈 종목·잘못된 구간은 400
+        status, _, raw = http(base + "/api/diagnose-preview", "POST",
+                              {"ticker": " ", "pnl_band": "flat", "concern": "stop_or_trim"})
+        empty = json.loads(raw) if raw else {}
+        status2, _, raw2 = http(base + "/api/diagnose-preview", "POST",
+                                {"ticker": "BTC", "pnl_band": "moon", "concern": "average_down"})
+        bad = json.loads(raw2) if raw2 else {}
+        check(status == 400 and empty.get("code") == "ticker_required"
+              and status2 == 400 and bad.get("code") == "invalid_pnl_band",
+              "v91 진단 입력 검증: 빈 종목 · 잘못된 구간 → 400 + code",
+              f"{status}/{empty.get('code')} · {status2}/{bad.get('code')}")
+
+        # ---------- 3) 비회원은 2~4단계를 받지 못한다
+        status, _, raw = http(base + "/api/diagnose-preview", "POST",
+                              {"ticker": "삼성전자", "pnl_band": "profit_15_plus",
+                               "concern": "stop_or_trim", "include_locked": True})
+        locked = json.loads(raw) if raw else {}
+        check(status == 200 and locked.get("unlocked") is False and "checkpoints" not in locked,
+              "v91 비회원 include_locked: 잠금 유지(2~4단계 미전송)",
+              f"HTTP {status} · unlocked={locked.get('unlocked')}")
+
+        # ---------- 4) 가입 화면 — 진단 3칸 + 잠금 + 건너뛰기
+        status, _, raw = http(base + "/signup.html")
+        html = raw.decode("utf-8", "replace")
+        diag_at = html.find('id="sgDiagnose"')
+        phone_at = html.find('id="phone"')
+        check(status == 200 and 0 < diag_at < phone_at
+              and 'id="diagTicker"' in html and 'id="diagTickerChips"' in html
+              and html.count('data-ticker="') == 6
+              and html.count('data-pnl="') == 3 and html.count('data-concern="') == 3
+              and "10초 무료 진단 시작" in html
+              and "종목 진단 건너뛰고 바로 번호 입력" in html
+              and "인증 후 즉시 열람" in html
+              and 'id="diagUnlocked"' in html,
+              "v91 가입 화면: 히어로 아래 진단 3칸(칩 6·구간 3·고민 3) → 번호 폼 · 잠금 2~4 · 건너뛰기",
+              f"HTTP {status}")
+
+        # ---------- 5) 가입에 실린 진단 맥락이 DB·어드민에 남는다
+        phone = "010-9191-9101"
+        if _otp(phone):
+            status, headers, raw = http(base + "/api/signup", "POST",
+                                        {"phone": phone, "watchlist": ["삼성전자"],
+                                         "marketing_agreed": True,
+                                         "diagnosis_context": {"ticker": "삼성전자",
+                                                               "pnl_band": "loss_15_plus",
+                                                               "concern": "average_down"}})
+            signed = json.loads(raw) if raw else {}
+            cookie = (headers.get("Set-Cookie") or "").split(";")[0]
+            with sqlite3.connect(db_path) as conn:
+                row = conn.execute("SELECT diagnosis_ticker, diagnosis_pnl_band, diagnosis_concern"
+                                   " FROM users WHERE phone = ?", (phone,)).fetchone()
+            check(status == 201 and row and row[0] == "삼성전자" and row[1] == "loss_15_plus"
+                  and row[2] == "average_down",
+                  "v91 가입: diagnosis_context → users.diagnosis_* 저장",
+                  f"HTTP {status} · {row}")
+            # 회원 세션이 있으면 2~4단계가 실제로 열린다
+            status, _, raw = http(base + "/api/diagnose-preview", "POST",
+                                  {"ticker": "삼성전자", "pnl_band": "loss_15_plus",
+                                   "concern": "average_down", "include_locked": True},
+                                  cookie=cookie)
+            member = json.loads(raw) if raw else {}
+            cps = member.get("checkpoints") or []
+            check(status == 200 and member.get("unlocked") is True and len(cps) == 4
+                  and all(cp.get("body") for cp in cps),
+                  "v91 회원 include_locked: 1~4단계 전체 열림",
+                  f"HTTP {status} · checkpoints={len(cps)}")
+            status, admin_headers, _ = http(base + "/api/admin/login", "POST",
+                                            {"password": VERIFY_ADMIN_PASSWORD})
+            admin_cookie = (admin_headers.get("Set-Cookie") or "").split(";")[0]
+            status, _, raw = http(base + "/api/admin/users?q=" + phone, cookie=admin_cookie)
+            users = (json.loads(raw) if raw else {}).get("items") or []
+            check(status == 200 and users and users[0].get("diagnosis_ticker") == "삼성전자",
+                  "v91 어드민 회원 목록: 진단 종목·구간·고민이 함께 보인다",
+                  f"HTTP {status} · {users[0].get('diagnosis_ticker') if users else '없음'}")
+        else:
+            check(True, "실제 문자 발송 모드 — 인증번호 미노출로 v91 가입 저장 검사 건너뜀")
+    finally:
+        _stop()
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)
@@ -6370,6 +6556,7 @@ def main() -> int:
     v77_checks(port)
     v78_checks(port)
     v81_checks(port)
+    v91_checks(port)
     static_checks()
 
     passed = sum(1 for ok, _, _ in RESULTS if ok)

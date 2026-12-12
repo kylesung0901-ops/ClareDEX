@@ -1201,3 +1201,6 @@ table.data td.num { font-size: 12px; color: #475569; }
 @media (max-width: 380px) {
   table.data td, table.table td { grid-template-columns: 74px minmax(0, 1fr); column-gap: 8px; }
 }
+
+/* v91 — 가입 직전에 고른 종목·구간·고민 (회원·리드 목록 한 줄) */
+.cell-sub.diag-sub { color: #1d4ed8; font-family: var(--sans); font-weight: 600; }

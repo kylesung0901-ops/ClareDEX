@@ -180,7 +180,9 @@ class MessageFormatTest(unittest.TestCase):
         self.assertIn("성함/닉네임: 홍길동", text)
         self.assertIn("관심자산: BTC, NVDA", text)
         self.assertIn("https://www.claredex.com/admin/#members", text)
-        self.assertEqual(len(text.splitlines()), 10)
+        # v91 — 진단 맥락 한 줄이 더 붙는다(없으면 '· 진단: -')
+        self.assertIn("· 진단: -", text)
+        self.assertEqual(len(text.splitlines()), 11)
 
     def test_signup_text_defaults(self) -> None:
         text = server.admin_signup_text(phone="010-0000-0000")

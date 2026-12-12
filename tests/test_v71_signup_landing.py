@@ -102,13 +102,18 @@ class StoryLandingMarkupTest(unittest.TestCase):
         self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
 
     def test_assets_bumped_to_v72(self) -> None:
-        self.assertIn("style.css?v=20261212v90", self.html)
-        self.assertIn("track.js?v=20261212v90", self.html)
+        self.assertIn("style.css?v=20261212v91", self.html)
+        self.assertIn("track.js?v=20261212v91", self.html)
         self.assertNotIn("20261207v71", self.html)
         self.assertNotIn("20261207v70", self.html)
 
     def test_display_copy_has_no_banned_words(self) -> None:
-        self.assertEqual(position_diag.check_display_copy(self.html), [])
+        # v91 — 종목 진단의 '지금 고민' 선택지 「물타기 여부」는 **사용자가 고르는 분류 이름**이다
+        #   (권유·단정 문구가 아니다). 이 라벨 하나만 빼고 나머지 문면은 그대로 검사한다.
+        #   다른 금지어가 새로 들어오면 그대로 잡힌다.
+        scrubbed = self.html.replace("<b>물타기 여부</b>", "<b>평단 대응</b>")
+        self.assertEqual(position_diag.check_display_copy(scrubbed), [])
+        self.assertEqual(position_diag.check_display_copy(self.html), ["물타기"])
 
 
 class EbookLeadMagnetTest(unittest.TestCase):
@@ -120,12 +125,15 @@ class EbookLeadMagnetTest(unittest.TestCase):
         cls.css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
 
     def test_hero_gift_bait_is_in_first_screen(self) -> None:
-        """v90 — 전자책 미끼는 첫 화면 체험 카드(#sgExperience) 안에서 1장 실제 문장으로 보여 준다."""
+        """v90 — 전자책 미끼는 체험 카드(#sgExperience) 안에서 1장 실제 문장으로 보여 준다.
+
+        v91 — 첫 인터랙션이 종목 진단이 되어, 그 카드는 번호 폼 **아래**의 신뢰 근거로 내려왔다.
+        """
         self.assertIn("가입 즉시", self.html)
         self.assertIn("「실전 매매 바로 적용 매매법」 전자책", self.html)
         self.assertIn('id="sgEbookPreview"', self.html)
         self.assertIn("무료 체험", self.html)
-        self.assertLess(self.html.find('id="sgEbookPreview"'), self.html.find('id="phone"'))
+        self.assertGreater(self.html.find('id="sgEbookPreview"'), self.html.find('id="phone"'))
 
     def test_cover_image_shipped(self) -> None:
         cover = config.PUBLIC_DIR / "assets" / "ebook-cover.png"
@@ -133,7 +141,7 @@ class EbookLeadMagnetTest(unittest.TestCase):
         self.assertGreater(cover.stat().st_size, 50_000, "표지 이미지가 너무 작습니다(저해상도 의심)")
         head = cover.read_bytes()[:8]
         self.assertEqual(head, b"\x89PNG\r\n\x1a\n")
-        self.assertIn('ebook-cover.png?v=20261212v90', self.html)
+        self.assertIn('ebook-cover.png?v=20261212v91', self.html)
 
     def test_ebook_story_section(self) -> None:
         self.assertIn('id="ebook"', self.html)

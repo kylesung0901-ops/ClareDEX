@@ -5257,3 +5257,210 @@ h1, h2, h3 { font-weight: 800; }
   .sg-form-title { margin-bottom: 7px; font-size: 14px; }
   .sg-login { margin-top: 7px; }
 }
+
+/* =============================================================== v91 · 내 종목 10초 무료 진단
+   가입 화면 히어로 아래의 첫 인터랙션. v90의 종이색 바탕 · 먹색 타이포 · 1px 괘선 톤을 그대로 쓴다.
+   · STEP 1: 종목 입력 + 인기 칩 + 내 구간 3버튼 + 지금 고민 3버튼 + '10초 무료 진단 시작'
+   · STEP 2: 1차 요약 + 체크포인트 1은 선명하게, 2~4단계·과거 사례는 '인증 후 즉시 열람'
+   · 값을 모르면 그 줄을 비운다 — 화면은 숫자를 만들지 않는다. */
+.sg-diag {
+  margin: 12px 0 0; max-width: 470px;
+  background: #fff; border: 1px solid var(--line-2); border-radius: 13px;
+  color: var(--ink); padding: 12px 14px 11px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+}
+.sg-diag-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.sg-diag-kicker { font-size: 10.5px; font-weight: 800; letter-spacing: .01em; color: #6f5716; }
+.sg-diag-time {
+  font-family: var(--mono); font-size: 9.5px; color: var(--faint); white-space: nowrap;
+  border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; background: var(--paper-2);
+}
+.sg-diag-title {
+  margin: 7px 0 0; font-size: 16px; font-weight: 800; line-height: 1.32;
+  letter-spacing: -0.03em; color: var(--ink);
+}
+.sg-diag-sub { margin: 4px 0 0; font-size: 11.4px; line-height: 1.55; color: var(--muted); }
+.sg-diag-sub b { color: var(--ink-2); }
+.sg-diag-field { margin-top: 9px; }
+.sg-diag-label {
+  display: block; margin: 0 0 4px; font-size: 10.6px; font-weight: 700;
+  letter-spacing: .01em; color: var(--ink-2);
+}
+.sg-diag input#diagTicker {
+  width: 100%; height: 40px; padding: 0 11px;
+  border: 1px solid var(--line-2); border-radius: 9px; background: #fff; color: var(--ink);
+  font-family: var(--sans); font-size: 16px; font-weight: 600; letter-spacing: -0.01em;
+}
+.sg-diag input#diagTicker::placeholder { color: #9aa4b2; font-weight: 500; }
+.sg-diag input#diagTicker:focus {
+  outline: none; border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(11, 17, 32, .08);
+}
+.sg-diag-chips {
+  display: flex; gap: 5px; margin-top: 6px;
+  overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none;
+  padding-bottom: 1px;
+}
+.sg-diag-chips::-webkit-scrollbar { display: none; }
+.sg-chip {
+  flex: 0 0 auto; padding: 4px 9px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line-2); background: #fff; color: var(--ink-2);
+  font-family: var(--sans); font-size: 10.8px; font-weight: 600; line-height: 1.3;
+}
+.sg-chip:hover { border-color: var(--ink-2); }
+.sg-chip.is-on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.sg-diag-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.sg-opt {
+  display: block; text-align: left; cursor: pointer;
+  padding: 6px 7px; border-radius: 8px; border: 1px solid var(--line-2); background: #fff;
+  font-family: var(--sans); min-width: 0;
+}
+.sg-opt b {
+  display: block; font-size: 11px; font-weight: 700; line-height: 1.3; color: var(--ink);
+  letter-spacing: -0.01em; overflow-wrap: anywhere;
+}
+.sg-opt span { display: block; margin-top: 1px; font-size: 9.3px; line-height: 1.3; color: var(--faint); }
+.sg-opt:hover { border-color: var(--ink-2); }
+.sg-opt.is-on { border-color: var(--navy); background: rgba(11, 17, 32, .045); box-shadow: inset 0 0 0 1px var(--navy); }
+.sg-opt.is-on b { color: var(--navy); }
+.sg-opt.is-on span { color: var(--ink-2); }
+.sg-diag-start { margin-top: 11px; }
+.sg-diag-err { margin: 6px 0 0; font-size: 11px; line-height: 1.45; color: var(--ruby-ink); }
+.sg-diag-err:empty { display: none; }
+.sg-diag-skip {
+  display: block; width: 100%; margin: 7px 0 0; padding: 2px 0; cursor: pointer;
+  background: none; border: 0; font-family: var(--sans);
+  font-size: 10.8px; line-height: 1.4; color: var(--faint); text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sg-diag-skip:hover { color: var(--ink-2); }
+
+/* ---- STEP 2 · 결과 */
+.sg-diag-result[hidden] { display: none; }
+.sg-diag-result-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.sg-diag-risk {
+  font-size: 9.8px; font-weight: 800; letter-spacing: .01em; line-height: 1.3;
+  border-radius: 4px; padding: 2px 6px; white-space: nowrap;
+  color: #16202f; background: var(--paper-2); border: 1px solid var(--line-2);
+}
+.sg-diag-risk.is-high { color: #8a1c1c; background: #fdeeee; border-color: #f0cfcf; }
+.sg-diag-risk.is-mid { color: #6f5716; background: #fbf4e2; border-color: #ebe0c4; }
+.sg-diag-risk.is-low { color: var(--muted); }
+.sg-diag-result-ticker {
+  font-size: 10.8px; font-weight: 700; color: var(--ink-2); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sg-diag-again {
+  margin-left: auto; padding: 2px 7px; cursor: pointer;
+  border: 1px solid var(--line-2); border-radius: 999px; background: #fff;
+  font-family: var(--sans); font-size: 10.2px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.sg-diag-again:hover { border-color: var(--ink-2); color: var(--ink); }
+.sg-diag-summary { margin: 7px 0 0; font-size: 12.2px; line-height: 1.56; color: var(--ink); letter-spacing: -0.01em; }
+.sg-diag-related {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  margin: 5px 0 0; font-size: 10.6px; line-height: 1.45; color: var(--ink-2);
+  border-bottom: 1px solid var(--line-2); text-decoration: none;
+}
+.sg-diag-related[hidden] { display: none; }
+.sg-diag-related:hover { color: var(--navy); border-bottom-color: var(--ink-2); }
+.sg-diag-cp {
+  display: flex; gap: 8px; margin: 9px 0 0; padding: 8px 9px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--paper-2);
+}
+.sg-cp-n {
+  flex: 0 0 auto; font-family: var(--mono); font-size: 15px; font-weight: 700; line-height: 1.25;
+  color: #6f5716;
+}
+.sg-cp-body { min-width: 0; }
+.sg-cp-body b { display: block; font-size: 11.6px; font-weight: 700; line-height: 1.4; color: var(--ink); }
+.sg-cp-body p { margin: 3px 0 0; font-size: 11px; line-height: 1.55; color: var(--ink-2); }
+.sg-diag-locked {
+  margin: 8px 0 0; padding: 8px 9px; border: 1px dashed var(--line-2); border-radius: 9px; background: #fbfaf6;
+}
+.sg-diag-lock-label { margin: 0 0 4px; font-size: 9.8px; font-weight: 800; letter-spacing: .02em; color: #6f5716; }
+.sg-diag-locked.is-open { border-style: solid; border-color: #cfe4d8; background: #f4faf6; }
+.sg-diag-locked.is-open .sg-diag-lock-label { color: #1d7a46; }
+.sg-diag-locked.is-open li b { color: #1d7a46; }
+.sg-diag-locked ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.sg-diag-locked li { display: flex; gap: 6px; font-size: 10.8px; line-height: 1.4; color: var(--muted); }
+.sg-diag-locked li b {
+  flex: 0 0 auto; font-family: var(--mono); font-size: 9.6px; font-weight: 700; color: var(--ink-2);
+  min-width: 12px; text-align: center;
+}
+.sg-diag-result .btn-block { margin-top: 10px; }
+.sg-diag-foot { margin: 6px 0 0; font-size: 9.6px; line-height: 1.45; color: var(--faint); }
+/* 번호를 넣는 이유가 바로 위 결과와 이어지게 — 폼 카드에 얕은 먹색 테두리 */
+.sg-form-card.is-gate { border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(11, 17, 32, .06); }
+
+/* ---- 가입 완료 화면 · 진단 리포트 1~4단계 (실제로 열린 값) */
+.sg-diag-unlocked {
+  margin: 10px 0 0; padding: 11px 12px 10px;
+  border: 1px solid var(--line-2); border-radius: 11px; background: #fff;
+}
+.sg-diag-unlocked[hidden] { display: none; }
+.sg-du-head { margin: 0; font-size: 12.6px; font-weight: 800; letter-spacing: -0.02em; color: var(--ink); }
+.sg-du-head span {
+  font-size: 9.8px; font-weight: 700; color: #6f5716; background: var(--paper-2);
+  border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 7px; margin-left: 4px;
+}
+.sg-du-summary { margin: 5px 0 0; font-size: 11px; line-height: 1.55; color: var(--muted); }
+.sg-du-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.sg-du-list li { display: flex; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.sg-du-list li:first-child { border-top: 0; padding-top: 0; }
+.sg-du-list li > b {
+  flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--paper-2); border: 1px solid var(--line-2);
+  font-family: var(--mono); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; color: var(--ink-2);
+}
+.sg-du-list strong { display: block; font-size: 11.4px; font-weight: 700; line-height: 1.4; color: var(--ink); }
+.sg-du-list p { margin: 2px 0 0; font-size: 10.9px; line-height: 1.55; color: var(--ink-2); }
+.sg-du-case {
+  margin: 8px 0 0; padding-top: 7px; border-top: 1px solid var(--line);
+  font-size: 10.4px; line-height: 1.5; color: var(--muted);
+}
+.sg-du-case[hidden] { display: none; }
+.sg-du-note { margin: 7px 0 0; font-size: 9.5px; line-height: 1.45; color: var(--faint); }
+.sg-du-loading, .sg-du-fail { font-size: 10.8px; line-height: 1.5; color: var(--muted); padding: 0; border-top: 0; }
+.sg-du-fail { color: var(--ruby-ink); }
+
+@media (max-width: 640px) {
+  /* 390×844에서 진단 3칸을 읽고 바로 아래 #phone·#sendSmsBtn까지 스크롤 0으로 들어오게 조인다. */
+  .sg-diag { margin-top: 9px; padding: 9px 12px 8px; border-radius: 12px; }
+  .sg-diag-title { font-size: 15px; margin-top: 4px; }
+  .sg-diag-sub { font-size: 10.8px; margin-top: 2px; line-height: 1.45; }
+  .sg-diag-field { margin-top: 6px; }
+  .sg-diag-label { margin-bottom: 3px; font-size: 10.2px; }
+  .sg-diag input#diagTicker { height: 36px; }
+  .sg-diag-chips { margin-top: 5px; }
+  .sg-opt { padding: 4px 6px; }
+  .sg-opt b { font-size: 10.3px; line-height: 1.24; }
+  .sg-opt span { font-size: 8.7px; line-height: 1.24; }
+  .sg-diag-start { margin-top: 8px; }
+  .sg-diag-skip { margin-top: 4px; }
+  .sg-diag-result .btn-block { margin-top: 9px; }
+  .sg-form-card .field-phone .btn-code-main { margin-top: 4px; }
+}
+@media (min-width: 900px) {
+  .sg-diag { max-width: 500px; }
+  .sg-diag-title { font-size: 17px; }
+}
+
+/* 짧은 데스크톱(1280×800 등) — v91 진단 카드까지 첫 화면에 넣는다.
+   v91 기본 규칙이 파일 뒤에 있어서, 같은 규칙을 여기(마지막)에 다시 둔다. */
+@media (min-width: 641px) and (max-height: 920px) {
+  .sg-hero-inner { padding-top: 6px; }
+  .sg-hero h1 { font-size: clamp(24px, 2.4vw, 30px); line-height: 1.22; margin-top: 6px; }
+  .sg-hero .lead { margin-top: 4px; font-size: 12.8px; line-height: 1.45; }
+  .sg-badge { padding: 3px 10px; font-size: 10.5px; }
+  .sg-diag { margin-top: 7px; padding: 10px 14px 9px; }
+  .sg-diag-head { margin-bottom: 0; }
+  .sg-diag-title { font-size: 15.5px; margin-top: 5px; }
+  .sg-diag-sub { margin-top: 3px; font-size: 12px; line-height: 1.45; }
+  .sg-diag-field { margin-top: 6px; }
+  .sg-diag input#diagTicker { height: 38px; }
+  .sg-diag-chips { margin-top: 4px; }
+  .sg-opt { padding: 4px 6px; }
+  .sg-opt b { font-size: 11.2px; }
+  .sg-diag-start { margin-top: 8px; }
+  .sg-diag-skip { margin-top: 4px; }
+}

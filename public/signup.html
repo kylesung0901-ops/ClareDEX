@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="클레어덱스">
 <title>내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" type="image/png" sizes="512x512" href="/assets/logo-circle.png?v=20261212v90">
+<link rel="icon" type="image/png" sizes="512x512" href="/assets/logo-circle.png?v=20261212v91">
 <meta name="description" content="DART·SEC·연준 원문 3초 결론, 같은 유형 과거 사례 3건의 1일·3일 실제 흐름, 내 포지션 핵심포인트·순서도, 잠든 사이 S등급 웹 푸시까지. 휴대폰 번호 하나로 10초 인증이면 바로 열립니다.">
 <meta name="robots" content="index, follow">
 <meta property="og:title" content="내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스">
@@ -20,7 +20,7 @@
 <meta property="og:url" content="https://www.claredex.com/signup.html">
 <meta property="og:site_name" content="클레어덱스">
 <meta property="og:locale" content="ko_KR">
-<meta property="og:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261212v90">
+<meta property="og:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261212v91">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -28,17 +28,17 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스">
 <meta name="twitter:description" content="원문 공시 3초 결론 · 과거 사례 1일·3일 실제 흐름 · 내 포지션 4단계 순서도 · 잠든 사이 S등급 웹 푸시.">
-<meta name="twitter:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261212v90">
+<meta name="twitter:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261212v91">
 <meta name="twitter:image:alt" content="클레어덱스 — 관심종목 공식 원문을 3초 안에, 야간 S등급 비상벨">
 <link rel="canonical" href="https://www.claredex.com/signup.html">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261212v90">
-<script src="assets/track.js?v=20261212v90" defer></script>
-<script src="assets/push.js?v=20261212v90" defer></script>
-<script src="assets/phone-format.js?v=20261212v90" defer></script>
-<script src="assets/install.js?v=20261212v90" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261212v91">
+<script src="assets/track.js?v=20261212v91" defer></script>
+<script src="assets/push.js?v=20261212v91" defer></script>
+<script src="assets/phone-format.js?v=20261212v91" defer></script>
+<script src="assets/install.js?v=20261212v91" defer></script>
 <script>
 /* v88 — 가입 폼(#bellForm)의 기본 제출(GET 새로고침)을 가장 먼저 막는다.
    본문 스크립트가 에러로 죽어도, 인앱 브라우저가 폼을 먼저 제출해도 주소창에
@@ -57,7 +57,7 @@
 <header class="site-header">
   <div class="wrap header-inner">
     <a class="brand" href="./" aria-label="클레어덱스 홈">
-      <img class="brand-mark" src="/assets/logo-circle.png?v=20261212v90" alt="" width="28" height="28" decoding="async">
+      <img class="brand-mark" src="/assets/logo-circle.png?v=20261212v91" alt="" width="28" height="28" decoding="async">
       <span class="brand-name">CLAREDEX</span>
     </a>
     <nav class="main-nav" aria-label="주요 메뉴">
@@ -83,48 +83,88 @@
         <p class="lead" id="signupLead">기사가 나오기 전에, 공식 원문 3초 결론과 내 포지션 핵심포인트가 바로 열립니다.</p>
         <p class="req-note" id="requestNote" hidden></p>
 
-        <!-- v90 — 체험 먼저: 번호를 받기 전에 실제 가치 1건을 그대로 보여 준다.
-             ① 지금 접수된 공식 원문 1건 — 실제 3초 결론 + 핵심 숫자 + 같은 유형 과거 사례 1건의 실제 1일·3일
-             ② 전자책 1장 실제 문장 1개(블러 없음) — 나머지 항목·PDF 전체·실시간 알림만 '인증 후 바로 열람'
-             값은 /api/signup-proof 의 DB 값만 쓰고, 없으면 그 줄을 비운다(숫자를 지어내지 않는다).
-             네온 테두리·선물 이모지·호버 차트 팝업은 v90에서 걷어냈다. -->
-        <section class="sg-exp" id="sgExperience" aria-label="가입 전에 먼저 보는 실제 원문 1건">
-          <div class="sg-exp-head">
-            <span class="sg-exp-kicker">무료 체험 · 지금 접수된 원문 1건 전체 공개</span>
-            <span class="sg-exp-time" id="sgLiveTime">불러오는 중…</span>
+        <!-- v91 — 내 종목 10초 무료 진단 (번호를 받기 전에 '내 종목 맞춤'으로 대화를 시작한다)
+             STEP 1: 종목 + 내 구간 + 지금 고민 → '10초 무료 진단 시작'
+             STEP 2: 1차 요약 + 체크포인트 1은 블러 없이, 2~4단계·과거 사례·전자책 1~3장은
+                     '인증 후 즉시 열람'으로 두고 바로 아래 폼에서 번호를 받는다.
+             값은 /api/diagnose-preview 의 DB 원문 — 숫자를 만들지 않는다. -->
+        <section class="sg-diag" id="sgDiagnose" aria-labelledby="sgDiagTitle">
+          <div class="sg-diag-head">
+            <span class="sg-diag-kicker">STEP 1 · 내 종목 10초 무료 진단</span>
+            <span class="sg-diag-time" id="sgDiagTime">종목별 원문 대조</span>
           </div>
 
-          <article class="sg-exp-post" id="sgLive" data-focus="live">
-            <div class="sg-exp-meta">
-              <span class="sg-grade" id="sgLiveGrade" hidden></span>
-              <span class="sg-exp-source" id="sgLiveSource">공식 원문</span>
-            </div>
-            <h2 class="sg-exp-title" id="sgLiveTitle">지금 접수된 공식 원문을 가져오는 중…</h2>
-            <p class="sg-exp-line" id="sgLiveWhy"><b>3초 결론</b> 원문 숫자와 확인 시각으로 정리해 보여 드립니다</p>
-            <ul class="sg-exp-numbers" id="sgLiveNumbers" hidden></ul>
-            <p class="sg-exp-case" id="sgCaseLine">
-              <span class="sg-case-label">같은 유형 과거 사례</span>
-              <b>1일 <i id="sgCaseD1">—</i></b>
-              <b>3일 <i id="sgCaseD3">—</i></b>
-              <em id="sgCaseMeta">발표일 종가 기준</em>
-            </p>
-          </article>
+          <div class="sg-diag-step" id="diagStepOne">
+            <h2 class="sg-diag-title" id="sgDiagTitle">내 종목, 지금 무엇부터 확인할까요?</h2>
+            <p class="sg-diag-sub">종목과 내 구간만 고르면, 최근 공시·속보와 견줘 <b>확인 순서 4단계</b>를 만듭니다. 1단계 요약은 번호 없이 열립니다.</p>
 
-          <div class="sg-exp-ebook" id="sgEbookPreview" data-focus="ebook">
-            <div class="sg-exp-ebook-head">
-              <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261212v90" alt="실전 매매 바로 적용 매매법 표지" width="26" height="36" loading="lazy">
-              <b>「실전 매매 바로 적용 매매법」 1장</b>
-              <span>실제 문장</span>
+            <div class="sg-diag-field">
+              <label class="sg-diag-label" for="diagTicker">종목·코인</label>
+              <input id="diagTicker" type="text" inputmode="text" maxlength="24" autocomplete="off"
+                     enterkeyhint="search" placeholder="예) 삼성전자, BTC, 엔비디아" aria-label="진단할 종목이나 코인 이름">
+              <div class="sg-diag-chips" id="diagTickerChips" role="group" aria-label="인기 종목 빠른 선택">
+                <button type="button" class="sg-chip" data-ticker="삼성전자">삼성전자</button>
+                <button type="button" class="sg-chip" data-ticker="SK하이닉스">SK하이닉스</button>
+                <button type="button" class="sg-chip" data-ticker="BTC">BTC</button>
+                <button type="button" class="sg-chip" data-ticker="ETH">ETH</button>
+                <button type="button" class="sg-chip" data-ticker="엔비디아">엔비디아</button>
+                <button type="button" class="sg-chip" data-ticker="테슬라">테슬라</button>
+              </div>
             </div>
-            <p class="ev-clear">공시 원문에서 <b>‘희석률·납입일·전환가액’</b>을 먼저 보는 이유</p>
-            <p class="ev-clear ev-clear-sub">세 숫자가 함께 움직이면, 그 뒤에 확인할 항목이 달라집니다.</p>
-            <p class="sg-exp-locked">2장·3장, PDF 전체, 실시간 알림은 <b>인증 후 바로 열람</b></p>
+
+            <div class="sg-diag-field">
+              <span class="sg-diag-label" id="diagPnlLabel">내 구간</span>
+              <div class="sg-diag-row" id="diagPnl" role="group" aria-labelledby="diagPnlLabel">
+                <button type="button" class="sg-opt" data-pnl="loss_15_plus" aria-pressed="false"><b>-15% 이상 물림</b><span>본전까지 멀다</span></button>
+                <button type="button" class="sg-opt" data-pnl="flat" aria-pressed="false"><b>본전·보합권</b><span>-15~+15%</span></button>
+                <button type="button" class="sg-opt" data-pnl="profit_15_plus" aria-pressed="false"><b>+15% 이상 수익</b><span>일부 정리 고민</span></button>
+              </div>
+            </div>
+
+            <div class="sg-diag-field">
+              <span class="sg-diag-label" id="diagConcernLabel">지금 고민</span>
+              <div class="sg-diag-row" id="diagConcern" role="group" aria-labelledby="diagConcernLabel">
+                <button type="button" class="sg-opt" data-concern="average_down" aria-pressed="false"><b>물타기 여부</b><span>추가 매입 판단</span></button>
+                <button type="button" class="sg-opt" data-concern="stop_or_trim" aria-pressed="false"><b>손절·비중 축소</b><span>기준선 확인</span></button>
+                <button type="button" class="sg-opt" data-concern="disclosure_risk" aria-pressed="false"><b>공시·급변 리스크</b><span>원문 대조</span></button>
+              </div>
+            </div>
+
+            <button class="btn btn-ink btn-block sg-diag-start" type="button" id="diagStartBtn">10초 무료 진단 시작 →</button>
+            <p class="sg-diag-err" id="diagErr" role="alert"></p>
+            <button class="sg-diag-skip" type="button" id="diagSkipBtn">종목 진단 건너뛰고 바로 번호 입력 →</button>
           </div>
 
-          <p class="sg-exp-foot" id="sgTrust" data-focus="trust" aria-live="polite">
-            <span id="trustToday">오늘 공식 원문 포착 중</span>
-            <span>이 카드는 번호 없이 열려 있습니다</span>
-          </p>
+          <div class="sg-diag-result" id="diagResult" hidden aria-live="polite">
+            <div class="sg-diag-result-head">
+              <span class="sg-diag-risk" id="diagRisk">분석 중</span>
+              <span class="sg-diag-result-ticker" id="diagResultTicker"></span>
+              <button type="button" class="sg-diag-again" id="diagAgainBtn">다른 종목</button>
+            </div>
+            <p class="sg-diag-summary" id="diagSummary">최근 원문과 견주는 중…</p>
+            <a class="sg-diag-related" id="diagRelated" href="#" hidden></a>
+
+            <div class="sg-diag-cp is-open">
+              <span class="sg-cp-n">1</span>
+              <div class="sg-cp-body">
+                <b id="diagCp1Title">확인 순서 1</b>
+                <p id="diagCp1Body"></p>
+              </div>
+            </div>
+
+            <div class="sg-diag-locked">
+              <p class="sg-diag-lock-label">인증 후 즉시 열람</p>
+              <ul>
+                <li><b>2</b> 같은 유형 과거 원문의 실제 1일·3일</li>
+                <li><b>3</b> 내 구간에서 비교할 계산</li>
+                <li><b>4</b> 다음 급변 공시·일정과 알림</li>
+                <li><b>+</b> 과거 유사 사례 · 전자책 1~3장</li>
+              </ul>
+            </div>
+
+            <button class="btn btn-ink btn-block" type="button" id="diagUnlockCta">휴대폰 인증하고 2~4단계 열기 ↓</button>
+            <p class="sg-diag-foot">1단계는 번호 없이 열려 있습니다 · 2~4단계는 원문 숫자·과거 변동폭·계산 기준입니다</p>
+          </div>
         </section>
 
         <section class="sg-form-card" id="sgFormCard" aria-live="polite">
@@ -136,13 +176,15 @@
             <!-- ───────────── 1단계 · 첫 화면 전체: 휴대폰 번호 + 인증번호 받기 ───────────── -->
             <div id="stepPhone" class="fast-step">
               <div class="vf-step-head">
-                <span class="vf-badge">STEP 1 · 10초</span>
+                <span class="vf-badge" id="signupFormBadge">STEP 2 · 10초 인증</span>
                 <span class="vf-step-note">비밀번호 없이 · 번호 + 6자리면 끝</span>
               </div>
 
               <!-- v90 — 네온 테두리 큰 제목·선물 이모지 배지·미니 스파크라인은 걷어냈다.
-                   같은 내용을 단정한 한 줄 제목으로만 남긴다. -->
-              <p class="sg-form-title" id="signupFormTitle">이 원문의 다음 공시부터 내 폰으로</p>
+                   같은 내용을 단정한 한 줄 제목으로만 남긴다.
+                   v91 — 종목 진단을 마쳤으면 이 제목이 '[삼성전자] 진단 리포트 전체 열람 + 다음 급변 공시 알림 받기'로
+                   바뀌어, 번호를 넣는 이유가 바로 위 결과와 이어진다. -->
+              <p class="sg-form-title" id="signupFormTitle">내 종목 진단 리포트 전체 열람 + 다음 급변 공시 알림</p>
 
               <div class="field field-phone">
                 <label for="phone">휴대폰 번호</label>
@@ -195,6 +237,16 @@
                 </div>
               </div>
 
+              <!-- v91 — 방금 진단한 종목의 1~4단계를 가입 직후 실제로 연다(약속한 것을 그대로 준다).
+                   값은 가입 세션 쿠키로 /api/diagnose-preview(include_locked) 를 한 번 더 불러 채운다. -->
+              <div class="sg-diag-unlocked" id="diagUnlocked" hidden>
+                <p class="sg-du-head"><b id="diagUnlockedTicker">내 종목</b> 진단 리포트 · <span>4단계 전체</span></p>
+                <p class="sg-du-summary" id="diagUnlockedSummary"></p>
+                <ol class="sg-du-list" id="diagUnlockedList"></ol>
+                <p class="sg-du-case" id="diagUnlockedCase" hidden></p>
+                <p class="sg-du-note">원문 숫자와 접수 시각을 확인하는 순서이며, 매수·매도 권유나 목표가가 아닙니다.</p>
+              </div>
+
               <a class="btn btn-gold btn-block setup-return" id="returnToPost" href="/" hidden>보던 속보로 돌아가기 →</a>
 
               <!-- v76 — 인스타·페북 인앱 브라우저에서는 웹 푸시가 켜지지 않는다. 숨기지 않고 길을 준다. -->
@@ -210,7 +262,7 @@
               </div>
 
               <div class="ebook-card" id="ebookCard">
-                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261212v90" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
+                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261212v91" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
                 <div>
                   <b>「실전 매매 바로 적용 매매법」 전자책 — 가입하면 바로</b>
                   <span id="ebookState">가입하신 번호로 담당자가 순차 발송해 드립니다</span>
@@ -383,6 +435,50 @@
           </form>
         </section>
 
+        <!-- v91 — 신뢰 근거: 진단 아래·번호 폼 뒤에 실제 원문 1건을 컴팩트하게 둔다(v90 카드 유지).
+             ① 지금 접수된 공식 원문 1건 — 실제 3초 결론 + 핵심 숫자 + 같은 유형 과거 사례 1건의 실제 1일·3일
+             ② 전자책 1장 실제 문장 1개(블러 없음) — 나머지 항목·PDF 전체·실시간 알림만 '인증 후 바로 열람'
+             값은 /api/signup-proof 의 DB 값만 쓰고, 없으면 그 줄을 비운다(숫자를 지어내지 않는다).
+             네온 테두리·선물 이모지·호버 차트 팝업은 v90에서 걷어냈다. -->
+        <section class="sg-exp" id="sgExperience" aria-label="가입 전에 먼저 보는 실제 원문 1건">
+          <div class="sg-exp-head">
+            <span class="sg-exp-kicker">무료 체험 · 지금 접수된 원문 1건 전체 공개</span>
+            <span class="sg-exp-time" id="sgLiveTime">불러오는 중…</span>
+          </div>
+
+          <article class="sg-exp-post" id="sgLive" data-focus="live">
+            <div class="sg-exp-meta">
+              <span class="sg-grade" id="sgLiveGrade" hidden></span>
+              <span class="sg-exp-source" id="sgLiveSource">공식 원문</span>
+            </div>
+            <h2 class="sg-exp-title" id="sgLiveTitle">지금 접수된 공식 원문을 가져오는 중…</h2>
+            <p class="sg-exp-line" id="sgLiveWhy"><b>3초 결론</b> 원문 숫자와 확인 시각으로 정리해 보여 드립니다</p>
+            <ul class="sg-exp-numbers" id="sgLiveNumbers" hidden></ul>
+            <p class="sg-exp-case" id="sgCaseLine">
+              <span class="sg-case-label">같은 유형 과거 사례</span>
+              <b>1일 <i id="sgCaseD1">—</i></b>
+              <b>3일 <i id="sgCaseD3">—</i></b>
+              <em id="sgCaseMeta">발표일 종가 기준</em>
+            </p>
+          </article>
+
+          <div class="sg-exp-ebook" id="sgEbookPreview" data-focus="ebook">
+            <div class="sg-exp-ebook-head">
+              <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261212v91" alt="실전 매매 바로 적용 매매법 표지" width="26" height="36" loading="lazy">
+              <b>「실전 매매 바로 적용 매매법」 1장</b>
+              <span>실제 문장</span>
+            </div>
+            <p class="ev-clear">공시 원문에서 <b>‘희석률·납입일·전환가액’</b>을 먼저 보는 이유</p>
+            <p class="ev-clear ev-clear-sub">세 숫자가 함께 움직이면, 그 뒤에 확인할 항목이 달라집니다.</p>
+            <p class="sg-exp-locked">2장·3장, PDF 전체, 실시간 알림은 <b>인증 후 바로 열람</b></p>
+          </div>
+
+          <p class="sg-exp-foot" id="sgTrust" data-focus="trust" aria-live="polite">
+            <span id="trustToday">오늘 공식 원문 포착 중</span>
+            <span>이 카드는 번호 없이 열려 있습니다</span>
+          </p>
+        </section>
+
         <p class="auth-login-link sg-login">이미 가입하셨나요? <a href="/?login=1">휴대폰 번호로 로그인 →</a></p>
       </div>
 
@@ -480,7 +576,7 @@
   <section class="sg-section sg-ebook" id="ebook">
     <div class="sg-wrap sg-ebook-inner">
       <div class="sg-ebook-art">
-        <img src="assets/ebook-cover.png?v=20261212v90" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
+        <img src="assets/ebook-cover.png?v=20261212v91" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
       </div>
       <div class="sg-ebook-copy">
         <p class="sg-eyebrow">FREE E-BOOK · 회원 전용</p>
@@ -570,7 +666,7 @@
   <div class="col">
     <div class="footer-top">
       <a class="brand" href="./" aria-label="클레어덱스 홈">
-        <img class="brand-mark" src="/assets/logo-circle.png?v=20261212v90" alt="" width="28" height="28" decoding="async">
+        <img class="brand-mark" src="/assets/logo-circle.png?v=20261212v91" alt="" width="28" height="28" decoding="async">
         <span class="brand-name">CLAREDEX</span>
       </a>
       <p class="footer-line">정보의 출처부터, 판단의 근거까지.</p>
@@ -1388,6 +1484,9 @@
       const n = Number((stats && stats.today && stats.today.count) || 0);
       todayEl.textContent = n > 0 ? `오늘 ${n}건 공식 원문 실시간 포착` : "오늘 공식 원문 실시간 포착 중";
       todayEl.title = n > 0 ? `오늘(KST) 확인한 공식 원문 ${n}건` : "오늘 확인한 공식 원문을 집계 중입니다";
+      /* v91 — 진단 카드 우측에도 같은 실측을 작게 (없으면 그대로 둔다) */
+      const diagTime = $("#sgDiagTime");
+      if (diagTime && n > 0) diagTime.textContent = `오늘 ${n}건과 대조`;
     } catch (e) {
       todayEl.textContent = "공식 원문 실시간 포착";
     }
@@ -1518,6 +1617,212 @@
   });
   $("#alertMetric").addEventListener("change", () => { $("#alertErr").textContent = ""; });
   $("#alertOperator").addEventListener("change", () => { $("#alertErr").textContent = ""; });
+
+  /* ------------------------------------------------- v91 내 종목 10초 무료 진단
+     STEP 1에서 종목·구간·고민을 받아 /api/diagnose-preview 로 1차 결과(요약 + 체크포인트 1)를 받는다.
+     값은 전부 서버가 실제 posts DB 에서 만든 것이고, 화면은 문장을 만들지 않는다.
+     2~4단계·과거 사례는 가입 완료 뒤에만(회원 세션 쿠키) 서버가 내려 준다. */
+  const DIAG_TICKER_MAX = 24;
+  const diag = { pnl: "", concern: "", result: null, busy: false, unlocked: null };
+  const pctText = (v) => (typeof v === "number" && isFinite(v) ? (v >= 0 ? "+" : "") + v.toFixed(2) + "%" : "—");
+
+  function selectDiag(kind, value) {
+    const box = kind === "pnl" ? $("#diagPnl") : $("#diagConcern");
+    if (!box) return;
+    box.querySelectorAll(".sg-opt").forEach((btn) => {
+      const on = (btn.dataset[kind] || "") === value;
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    if (kind === "pnl") diag.pnl = value;
+    else diag.concern = value;
+    setMsg("#diagErr", "");
+  }
+
+  [["#diagPnl", "pnl"], ["#diagConcern", "concern"]].forEach(([sel, kind]) => {
+    const box = $(sel);
+    if (!box) return;
+    box.addEventListener("click", (e) => {
+      const btn = e.target.closest("button.sg-opt");
+      if (!btn) return;
+      selectDiag(kind, btn.dataset[kind] || "");
+    });
+  });
+
+  const diagChips = $("#diagTickerChips");
+  if (diagChips) diagChips.addEventListener("click", (e) => {
+    const chip = e.target.closest(".sg-chip");
+    if (!chip) return;
+    $("#diagTicker").value = chip.dataset.ticker || "";
+    diagChips.querySelectorAll(".sg-chip").forEach((c) => c.classList.toggle("is-on", c === chip));
+    setMsg("#diagErr", "");
+  });
+  const diagTickerEl = $("#diagTicker");
+  if (diagTickerEl) {
+    diagTickerEl.addEventListener("input", () => {
+      const value = diagTickerEl.value.trim();
+      if (diagChips) diagChips.querySelectorAll(".sg-chip").forEach((c) => c.classList.toggle("is-on", c.dataset.ticker === value));
+      setMsg("#diagErr", "");
+    });
+    diagTickerEl.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault();
+      const btn = $("#diagStartBtn");
+      if (btn) btn.click();
+    });
+  }
+
+  function diagFormCardTitle(text) {
+    const title = $("#signupFormTitle");
+    if (title) title.textContent = text;
+  }
+
+  function scrollToPhoneForm(label) {
+    trackCta("cta_click", label);
+    const card = $("#sgFormCard");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  function renderDiagnosis(data) {
+    diag.result = data;
+    const risk = $("#diagRisk");
+    if (risk) {
+      risk.textContent = data.risk_label || "진단 결과";
+      risk.className = "sg-diag-risk is-" + (data.risk_level || "mid");
+    }
+    const tickerLine = $("#diagResultTicker");
+    if (tickerLine) tickerLine.textContent = [data.ticker, data.pnl_label, data.concern_label].filter(Boolean).join(" · ");
+    const summary = $("#diagSummary");
+    if (summary) summary.textContent = data.summary_one_line || "";
+    const related = $("#diagRelated");
+    const post = data.related_post || data.market_context;
+    if (related) {
+      if (post && post.url) {
+        related.hidden = false;
+        related.href = post.url;
+        related.textContent = (data.related_post ? "관련 원문 " : "시장 최신 원문 ")
+          + post.when + " 「" + post.title + "」 · " + (post.source_name || "") + " ↗";
+      } else {
+        related.hidden = true;
+      }
+    }
+    const cp1 = data.checkpoint_1 || {};
+    const cp1Title = $("#diagCp1Title");
+    if (cp1Title) cp1Title.textContent = cp1.title || "확인 순서 1";
+    const cp1Body = $("#diagCp1Body");
+    if (cp1Body) cp1Body.textContent = cp1.body || "";
+    if ($("#diagStepOne")) $("#diagStepOne").hidden = true;
+    if ($("#diagResult")) $("#diagResult").hidden = false;
+    /* 번호를 넣는 이유를 바로 위 결과와 잇는다 */
+    diagFormCardTitle(data.ticker + " 진단 리포트 전체 열람 + 다음 급변 공시 알림 받기");
+    const card = $("#sgFormCard");
+    if (card) card.classList.add("is-gate");
+    const badge = $("#signupFormBadge");
+    if (badge) badge.textContent = "STEP 2 · 진단 리포트 열람";
+  }
+
+  async function startDiagnosis() {
+    if (diag.busy) return;
+    const ticker = ($("#diagTicker").value || "").trim();
+    if (!ticker) {
+      setMsg("#diagErr", "진단할 종목이나 코인 이름을 적어 주세요. 예) 삼성전자, BTC");
+      $("#diagTicker").focus();
+      return;
+    }
+    if (ticker.length > DIAG_TICKER_MAX) { setMsg("#diagErr", "종목 이름은 " + DIAG_TICKER_MAX + "자 이내로 적어 주세요."); return; }
+    if (!diag.pnl) { setMsg("#diagErr", "내 구간을 하나 골라 주세요."); return; }
+    if (!diag.concern) { setMsg("#diagErr", "지금 고민을 하나 골라 주세요."); return; }
+    diag.busy = true;
+    const btn = $("#diagStartBtn");
+    const label = btn ? btn.dataset.label || btn.textContent : "";
+    if (btn) { btn.dataset.label = label; btn.disabled = true; btn.textContent = "원문 대조 중…"; }
+    setMsg("#diagErr", "");
+    try {
+      if (window.ClareDEXTrack) window.ClareDEXTrack.stage("diagnose_start", { title: ticker.slice(0, 40), once: true });
+    } catch (e) { /* noop */ }
+    try {
+      const data = await apiCall("/api/diagnose-preview", { ticker: ticker, pnl_band: diag.pnl, concern: diag.concern });
+      /* 짧은 '분석 중' 상태 — 서버 계산은 이미 끝났고, 결과가 툭 튀어나오지 않게 한 박자만 둔다 */
+      await new Promise((resolve) => setTimeout(resolve, 420));
+      renderDiagnosis(data);
+      try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage("diagnose_result", { title: String(data.ticker || "").slice(0, 40), once: true }); } catch (e) { /* noop */ }
+    } catch (err) {
+      setMsg("#diagErr", (err && err.message) ? err.message : "진단을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.");
+    } finally {
+      diag.busy = false;
+      if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label || "10초 무료 진단 시작 →"; }
+    }
+  }
+
+  const diagStartEl = $("#diagStartBtn");
+  if (diagStartEl) diagStartEl.addEventListener("click", startDiagnosis);
+  const diagSkipEl = $("#diagSkipBtn");
+  if (diagSkipEl) diagSkipEl.addEventListener("click", () => scrollToPhoneForm("diag_skip"));
+  const diagUnlockEl = $("#diagUnlockCta");
+  if (diagUnlockEl) diagUnlockEl.addEventListener("click", () => scrollToPhoneForm("diag_unlock_cta"));
+  const diagAgainEl = $("#diagAgainBtn");
+  if (diagAgainEl) diagAgainEl.addEventListener("click", () => {
+    trackCta("cta_click", "diag_again");
+    if ($("#diagResult")) $("#diagResult").hidden = true;
+    if ($("#diagStepOne")) $("#diagStepOne").hidden = false;
+    diagFormCardTitle("내 종목 진단 리포트 전체 열람 + 다음 급변 공시 알림");
+    const card = $("#sgFormCard");
+    if (card) card.classList.remove("is-gate");
+    const badge = $("#signupFormBadge");
+    if (badge) badge.textContent = "STEP 2 · 10초 인증";
+    if ($("#diagTicker")) $("#diagTicker").focus();
+  });
+
+  /* 가입 완료 → 방금 진단한 종목의 1~4단계를 실제로 연다(회원 세션 쿠키로 서버가 내려 준다). */
+  async function loadUnlockedReport() {
+    if (!diag.result) return;
+    const box = $("#diagUnlocked");
+    const list = $("#diagUnlockedList");
+    if (!box || !list) return;
+    const tickerEl = $("#diagUnlockedTicker");
+    if (tickerEl) tickerEl.textContent = diag.result.ticker;
+    const summaryEl = $("#diagUnlockedSummary");
+    if (summaryEl) summaryEl.textContent = diag.result.summary_one_line || "";
+    box.hidden = false;
+    list.innerHTML = "<li class=\"sg-du-loading\">진단 리포트 2~4단계를 불러오는 중…</li>";
+    try {
+      const data = await apiCall("/api/diagnose-preview", {
+        ticker: diag.result.ticker,
+        pnl_band: diag.result.pnl_band,
+        concern: diag.result.concern,
+        include_locked: true
+      });
+      if (!data.unlocked || !Array.isArray(data.checkpoints) || !data.checkpoints.length) {
+        throw new Error("잠금이 풀리지 않았습니다");
+      }
+      list.innerHTML = data.checkpoints.map((cp) =>
+        "<li><b>" + esc(String(cp.n)) + "</b><div><strong>" + esc(cp.title) + "</strong><p>" + esc(cp.body) + "</p></div></li>"
+      ).join("");
+      const caseEl = $("#diagUnlockedCase");
+      if (caseEl) {
+        if (data.past_case) {
+          const c = data.past_case;
+          caseEl.hidden = false;
+          caseEl.textContent = "과거 사례 「" + c.title + "」(" + c.date + ") · 발표일 종가 대비 1일 "
+            + pctText(c.d1) + " · 3일 " + pctText(c.d3) + " (" + c.series + ")";
+        } else {
+          caseEl.hidden = true;
+        }
+      }
+      diag.unlocked = data;
+      /* 잠금 박스도 '열림'으로 바꾼다 — 위 카드가 계속 잠겨 보이면 약속을 안 지킨 것처럼 읽힌다. */
+      const lockedBox = document.querySelector(".sg-diag-locked");
+      if (lockedBox) {
+        lockedBox.classList.add("is-open");
+        const label = lockedBox.querySelector(".sg-diag-lock-label");
+        if (label) label.textContent = "전체 열람 열림 · 아래 리포트에 1~4단계";
+      }
+      try { if (window.ClareDEXTrack) window.ClareDEXTrack.stage("diagnose_unlock", { once: true }); } catch (e) { /* noop */ }
+    } catch (err) {
+      list.innerHTML = "<li class=\"sg-du-fail\">전체 리포트를 불러오지 못했습니다. "
+        + esc((err && err.message) ? err.message : "") + " — [다른 종목]으로 한 번 더 진단하면 다시 열립니다.</li>";
+    }
+  }
 
   /* ------------------------------------------------------------- OTP 공통 */
   function startCooldown(btnId, seconds) {
@@ -1728,18 +2033,15 @@
     if ($("#phone")) { $("#phone").focus(); try { $("#phone").select(); } catch (e) { /* noop */ } }
   });
 
-  /* -------------------------------------------- v88 자동 포커스 — 데스크톱에서만
-     예전에는 #phone 의 autofocus 가 모바일 인앱 브라우저(페북·인스타)에서 키보드를 먼저 띄우고
-     상단을 밀어 올리며 재로딩·뷰포트 튐을 만들었다(로드 직후 이미 스크롤된 상태로 열림).
-     터치 기기·좁은 화면에서는 자동 포커스를 하지 않고, 데스크톱은 예전과 같게 포커스한다
-     (이미 화면 안에 보이면 스크롤하지 않고, 짧은 노트북 화면처럼 아래에 있으면 예전처럼 끌어온다). */
-  (function focusPhoneOnDesktop() {
-    const phone = $("#phone");
-    if (!phone) return;
-    const coarse = window.matchMedia ? window.matchMedia("(pointer: coarse)").matches : false;
-    const narrow = window.innerWidth <= 768;
-    if (coarse || narrow) return;
-    try { phone.focus(); } catch (e) { /* noop */ }
+  /* -------------------------------------------- v88/v91 자동 포커스 — 하지 않는다
+     v88: 예전 #phone 의 autofocus 가 모바일 인앱 브라우저(페북·인스타)에서 키보드를 먼저 띄우고
+          상단을 밀어 올리며 재로딩·뷰포트 튐을 만들었다 → 포인터가 거친 기기에서는 자동 포커스 금지.
+     v91(2026-12-12): 첫 인터랙션이 '내 종목 10초 무료 진단'(#sgDiagnose)으로 바뀌었다.
+          데스크톱에서도 번호 칸으로 커서를 끌고 가지 않는다 — 페이지를 열자마자 #phone 에 포커스가
+          가면 ① 첫 화면이 번호 칸까지 스크롤되고 ② focus 이벤트가 '번호 입력 시작'으로 기록돼
+          진단 단계의 퍼널 숫자가 틀어진다. 번호 칸은 진단 결과 아래에서 직접 누른다. */
+  (function noAutoFocusOnLoad() {
+    return;
   })();
 
   /* ------------------------------------------------------- 제출 준비 상태 */
@@ -2038,6 +2340,15 @@
       marketing_agreed: $("#marketing").checked,
       provider: email ? "email" : "phone"
     };
+    /* v91 — 방금 진단한 종목·구간·고민을 회원 기록과 운영자 알림에 함께 남긴다 */
+    if (diag.result) {
+      payload.diagnosis_context = {
+        ticker: diag.result.ticker,
+        pnl_band: diag.result.pnl_band,
+        concern: diag.result.concern,
+        risk_label: diag.result.risk_label || ""
+      };
+    }
     if (alertRule) {
       payload.alert_rule = {
         metric: alertRule.metric,
@@ -2171,6 +2482,15 @@
       marketing_agreed: $("#marketing").checked,
       provider: email ? "email" : "phone"
     };
+    /* v91 — 방금 진단한 종목·구간·고민을 회원 기록과 운영자 알림에 함께 남긴다 */
+    if (diag.result) {
+      payload.diagnosis_context = {
+        ticker: diag.result.ticker,
+        pnl_band: diag.result.pnl_band,
+        concern: diag.result.concern,
+        risk_label: diag.result.risk_label || ""
+      };
+    }
     if (alertRule) {
       payload.alert_rule = {
         metric: alertRule.metric,
@@ -2314,6 +2634,7 @@
     writeMemberLocal(payload, user, list, savedAlert);
     renderSetupSummary(list, savedAlert || payload.alert_rule || null);
     showSuccess(list, payload, savedAlert);
+    loadUnlockedReport();
     linkPushAfterSignup();
   }
 
