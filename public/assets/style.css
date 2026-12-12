@@ -5149,3 +5149,33 @@ h1, h2, h3 { font-weight: 800; }
   .sg-hook-title { font-size: 18px; }
   .sg-hook-sub { font-size: 10.5px; }
 }
+
+/* ===================================================== v88 가입 첫 화면 — 모바일에서 번호 입력·인증번호 받기가
+   첫 화면(390×844)에 바로 들어오게 한다.
+   2026-12-12 실측: 전자책 발췌 카드 + 최근 공시 과거 사례 카드(276px)가 히어로 아래를 차지해
+   #phone 은 y=724, #sendSmsBtn 은 y=796~844 — 주소창이 있는 실제 폰에서는 보이지 않았다.
+   카드는 지우지 않고, 모바일(<=960px)에서만 시각 순서를 바꾼다:
+     배지 → 헤드라인 → 리드 → (여기!)#sgFormCard(네온 제목 · 번호 입력 · 인증번호 받기) → 로그인 → 증거 카드
+   DOM 순서는 그대로 두고 flex order 로만 옮긴다(데스크톱 레이아웃·기존 계약 불변). */
+@media (max-width: 960px) {
+  .sg-hero-copy { display: flex; flex-direction: column; }
+  .sg-hero-copy > .sg-badge { order: 1; align-self: flex-start; }
+  .sg-hero-copy > #signupTitle { order: 2; }
+  .sg-hero-copy > .lead { order: 3; }
+  .sg-hero-copy > .req-note { order: 4; }
+  .sg-hero-copy > #sgFormCard { order: 5; }
+  .sg-hero-copy > .sg-login { order: 6; }
+  .sg-hero-copy > .sg-proof { order: 7; }
+  /* 폼이 위로 올라온 만큼 위쪽 여백을 조여 번호 입력이 844px 안에 확실히 들어오게 한다 */
+  .sg-hero-inner { padding-top: 18px; }
+  .sg-hero h1 { margin-top: 8px; }
+  .sg-hero .lead { margin-top: 6px; }
+  .sg-form-card { margin-top: 14px; }
+  .sg-hook { margin-bottom: 8px; }
+  .sg-proof { margin-top: 14px; }
+}
+@media (max-width: 640px) {
+  .sg-hero-inner { padding-top: 12px; }
+  #sgFormCard { margin-top: 12px; }
+  #sgFormCard .vf-step-head { margin-bottom: 8px; }
+}

@@ -5,10 +5,10 @@
      완전 투명(alpha=0), 가운데는 불투명, 실제로 그려진 면적이 원(≈π/4)이다.
      public/assets/og-claredex.png 는 1200×630 PNG 이고 어두운 배경이다.
   B) 화면: 여섯 공개 페이지(index·signup·briefing·post·terms·privacy)의 상단 헤더와
-     하단 푸터가 모두 <img class="brand-mark" src="/assets/logo-circle.png?v=20261209v87">
+     하단 푸터가 모두 <img class="brand-mark" src="/assets/logo-circle.png?v=20261212v88">
      로 바뀌었고, 노란 마름모 span 은 남아 있지 않다. 파비콘도 원형 로고를 가리킨다.
   C) 공유: 모든 페이지의 og:image · twitter:image 가
-     https://www.claredex.com/assets/og-claredex.png?v=20261209v87 이고
+     https://www.claredex.com/assets/og-claredex.png?v=20261212v88 이고
      1200×630 규격 메타가 함께 있다. (briefing·terms·privacy 는 누락돼 있던 태그도 채움)
   D) 실서버: 위 에셋과 파비콘이 200 OK 로 서빙되고, 각 페이지 HTML 이 새 OG 를 담는다.
 
@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 PUBLIC = ROOT / "public"
-ASSET_VERSION = "20261209v87"
+ASSET_VERSION = "20261212v88"
 LOGO_SRC = f"/assets/logo-circle.png?v={ASSET_VERSION}"
 OG_SRC = f"https://www.claredex.com/assets/og-claredex.png?v={ASSET_VERSION}"
 PAGES = ("index.html", "signup.html", "briefing.html", "post.html", "terms.html", "privacy.html")
@@ -177,11 +177,11 @@ class OgMetaTest(unittest.TestCase):
 
     def test_post_default_og_points_to_new_asset(self) -> None:
         server = (ROOT / "server.py").read_text(encoding="utf-8")
-        self.assertIn('/assets/og-claredex.png?v=20261209v87', server)
+        self.assertIn('/assets/og-claredex.png?v=20261212v88', server)
 
     def test_jsonld_logo_uses_circle_logo(self) -> None:
         server = (ROOT / "server.py").read_text(encoding="utf-8")
-        self.assertIn('"logo": origin + "/assets/logo-circle.png?v=20261209v87"', server)
+        self.assertIn('"logo": origin + "/assets/logo-circle.png?v=20261212v88"', server)
         self.assertIn('"@type": "ImageObject"', server)
 
     @staticmethod
@@ -237,13 +237,13 @@ class LogoHttpTest(unittest.TestCase):
             self.skipTest("로컬 서버가 뜨지 않았습니다")
 
     def test_logo_circle_200(self) -> None:
-        status, headers, raw = self._get("/assets/logo-circle.png?v=20261209v87")
+        status, headers, raw = self._get("/assets/logo-circle.png?v=20261212v88")
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("Content-Type"), "image/png")
         self.assertEqual(struct.unpack(">II", raw[16:24]), (512, 512))
 
     def test_og_image_200(self) -> None:
-        status, headers, raw = self._get("/assets/og-claredex.png?v=20261209v87")
+        status, headers, raw = self._get("/assets/og-claredex.png?v=20261212v88")
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("Content-Type"), "image/png")
         self.assertEqual(struct.unpack(">II", raw[16:24]), (1200, 630))

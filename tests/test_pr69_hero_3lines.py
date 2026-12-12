@@ -138,7 +138,7 @@ class EditorialEditorTest(unittest.TestCase):
 class AssetVersionTest(unittest.TestCase):
     def test_v59(self) -> None:
         index = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertIn("style.css?v=20261209v87", index)
+        self.assertIn("style.css?v=20261212v88", index)
 
 
 if __name__ == "__main__":
