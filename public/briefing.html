@@ -34,6 +34,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/style.css?v=20261214v95">
 <script src="assets/track.js?v=20261214v95" defer></script>
+<script src="assets/gauge.js?v=20261214v95" defer></script>
 <script src="assets/install.js?v=20261214v95" defer></script>
 </head>
 <body class="briefing-page">
@@ -51,6 +52,17 @@
       <a href="./briefing" aria-current="page">아침 브리핑</a>
     </nav>
     <div class="header-actions">
+      <div class="bell-wrap">
+        <button class="bell-btn" id="cdBellBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="cdBellMenu" aria-label="새 공시 알림 열기">
+          <span class="bell-ico" aria-hidden="true">🔔</span><span class="bell-text">새 공시 알림</span>
+          <span class="bell-count" id="cdBellCount" hidden></span>
+        </button>
+        <div class="bell-menu" id="cdBellMenu" hidden>
+          <div class="bell-head"><b>최근 S·A등급 공시</b><span>원문 확인 후 게시</span></div>
+          <ul class="bell-list" id="cdBellList"><li class="bell-empty">알림을 불러오는 중…</li></ul>
+          <a class="bell-cta" href="/signup.html?from=alert_bell&amp;cta_id=bell_signup" data-cta="bell_signup">내 종목 실시간 알림 켜기 →</a>
+        </div>
+      </div>
       <a class="link-quiet" id="homeLink" href="./">속보 보러가기</a>
       <a class="btn btn-gold btn-sm" href="signup.html" data-cta="briefing_signup">무료 가입</a>
     </div>

@@ -164,6 +164,13 @@ class CalculatorMarkupV95Test(unittest.TestCase):
             self.assertIn('id="cdBellList"', text, name)
             self.assertIn("내 종목 실시간 알림 켜기", text, name)
             self.assertIn("gauge.js?v=" + ASSET_VERSION, text, name)
+        # 알림 종은 공통 헤더 — 브리핑·글 페이지에도 같은 버튼이 있다(게이지 바는 index·signup·calculator)
+        for name in ("briefing.html", "post.html"):
+            text = _html(name)
+            self.assertIn('id="cdBellBtn"', text, name)
+            self.assertIn('id="cdBellMenu"', text, name)
+            self.assertIn("gauge.js?v=" + ASSET_VERSION, text, name)
+            self.assertIn('data-cta="bell_signup"', text, name)
         # 알림 종 CTA 는 가입 화면으로
         self.assertIn("signup.html?from=alert_bell", self.index)
         self.assertIn("새 공시 알림", self.index)
