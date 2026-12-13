@@ -3702,15 +3702,73 @@ SIGNUP_PROOF_TTL_SECONDS = 600
 _signup_proof_cache: dict = {"at": 0.0, "payload": None}
 
 
+# v94 — 가입 화면 체험 카드는 '대표성'으로 고른다(최신순 하나를 그대로 쓰지 않는다).
+#   마이너 알트코인 입출금 공지가 맨 위에 오면 주식 투자자 유입과 결이 맞지 않는다(2026-12-14).
+PROOF_MAJOR_ASSETS = ("삼성전자", "005930", "sk하이닉스", "하이닉스", "000660",
+                      "비트코인", "btc", "bitcoin", "이더리움", "eth", "ethereum",
+                      "엔비디아", "nvidia", "nvda", "테슬라", "tesla", "tsla",
+                      "코스피", "kospi", "코스닥", "kosdaq", "나스닥", "nasdaq",
+                      "s&p", "s&p500", "다우", "환율", "원달러", "달러", "금리", "fomc", "cpi",
+                      "애플", "aapl", "마이크로소프트", "msft", "구글", "알파벳", "메타 플랫폼")
+PROOF_MINOR_COIN_WORDS = ("입출금", "입금 중지", "출금 중지", "거래지원", "상장폐지", "유의종목",
+                          "유통량", "에어드랍")
+
+
+def _signup_proof_card(post: dict) -> dict:
+    card = post.get("card")
+    if isinstance(card, str):
+        try:
+            card = json.loads(card)
+        except Exception:  # noqa: BLE001
+            card = None
+    return card if isinstance(card, dict) else {}
+
+
+def _signup_proof_has_numbers(post: dict) -> bool:
+    raw = _signup_proof_card(post).get("numbers")
+    if isinstance(raw, dict):
+        raw = raw.get("items") or []
+    return isinstance(raw, list) and any(isinstance(n, dict) and (n.get("display") or n.get("actual")) for n in raw)
+
+
+def _signup_proof_score(post: dict, index: int) -> float:
+    """체험 카드 우선순위 — 국내 대표 공시·주요 자산·높은 등급·숫자가 있는 글을 위로."""
+    title = str(post.get("title") or "").lower()
+    source = str(post.get("source_name") or "").lower()
+    hay = " ".join([title, source, str(post.get("tags") or "").lower(),
+                    str(post.get("affected_assets") or "").lower()])
+    score = 42.0 - index * 0.6  # 최신 글에 가점, 오래될수록 감점
+    if _signup_proof_has_numbers(post):
+        score += 30
+    if "dart" in hay or "금감원" in hay or "전자공시" in hay:
+        score += 34
+    level = str(post.get("importance") or "").strip().upper()
+    if level == "S":
+        score += 26
+    elif level == "A":
+        score += 10
+    if any(word in hay for word in PROOF_MAJOR_ASSETS):
+        score += 36
+    if any(word in hay for word in PROOF_MINOR_COIN_WORDS):
+        score -= 60  # 마이너 알트 입출금·유의종목 공지는 후순위
+    return score
+
+
 def _signup_proof_post(conn) -> dict | None:
-    """가입 화면에 보여 줄 글 — 가장 최근 공개 글 중 카드 숫자가 있는 글을 먼저 고른다."""
-    posts = db.list_posts(conn, limit=40)
-    fallback = posts[0] if posts else None
-    for post in posts:
-        card = post.get("card")
-        if isinstance(card, dict) and card.get("numbers"):
-            return post
-    return fallback
+    """가입 화면에 보여 줄 글 — 최근 60건을 대표성 점수로 정렬해 한 건을 고른다(v94).
+
+    같은 점수면 최신 글이 이긴다(목록이 최신순이므로 앞선 항목).
+    """
+    posts = db.list_posts(conn, limit=60)
+    if not posts:
+        return None
+    best = None
+    best_score = None
+    for index, post in enumerate(posts):
+        score = _signup_proof_score(post, index)
+        if best_score is None or score > best_score:
+            best, best_score = post, score
+    return best or posts[0]
 
 
 def signup_proof_payload(now: float | None = None) -> dict:
@@ -4146,10 +4204,10 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "articleSection": category,
         "isBasedOn": source_url,
         "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
-                   "logo": origin + "/assets/logo-circle.png?v=20261212v93"},
+                   "logo": origin + "/assets/logo-circle.png?v=20261214v94"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
                       "alternateName": "클레어덱스", "url": origin + "/",
-                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261212v93",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261214v94",
                                "width": 512, "height": 512}},
     }
     if assets:
@@ -4176,7 +4234,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261212v93"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261214v94"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,

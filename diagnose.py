@@ -14,6 +14,13 @@ v93(2026-12-12) — 1단계 문장을 '공시 나열'에서 '지금 확인하지
   · 제목·요약·1단계 본문은 (내 구간 × 지금 고민) 9조합마다 다른 손실 회피 문장으로 시작한다.
   · 뒤에는 실제 원문 숫자·접수 시각·최근 30일 건수만 붙인다(숫자를 만들지 않는다).
   · 권유·단정·보장은 그대로 금지 — 문장은 '확인하지 않으면 ~하게 됩니다'라는 위험 서술까지만 쓴다.
+
+v94(2026-12-14) — 1단계 본문을 '기계적 DB 복붙'에서 읽히는 해석으로 바꿨다.
+  · 라벨이 같은 숫자를 두 번 쓰지 않는다("원문 금액 20.84조원 · 원문 금액 19.02조원" 제거).
+    같은 라벨이 두 값이면 한 번만 쓰고 두 값을 이어 붙이며, 원문 칸을 구분해 봐야 한다고 적는다.
+  · 제목 키워드로 원문 유형(취득결정·유상증자·CB·공급계약·실적·소송·입출금 등)을 판별해
+    '이 원문이 무엇을 밝혔고 어떤 숫자를 어떻게 읽어야 하는지' 한 문장을 먼저 붙인다.
+  · 이어서 (내 구간 × 지금 고민)에 맞춘 확인 각도 한 문장 — 권유가 아니라 확인 항목이다.
 """
 from __future__ import annotations
 
@@ -365,10 +372,112 @@ def _first_lead(pnl_band: str, concern: str) -> dict[str, str]:
     return FIRST_LEADS.get((pnl_band, concern), FIRST_LEAD_FALLBACK)
 
 
+# v94 — 원문 유형 판별. 제목·태그·요약 어디에 있어도 걸리며, 앞에서부터 먼저 맞는 유형 하나를 쓴다.
+#   문장은 '이 원문이 무엇을 밝혔고 어떤 숫자를 어떻게 읽는지'만 적는다(권유·단정 없음).
+DISCLOSURE_KINDS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("취득결정", ("취득결정", "타법인주식", "출자증권", "지분취득"),
+     "다른 회사 주식이나 출자증권을 얼마에, 어디까지 가져가는지 밝히는 결정 공시입니다. "
+     "원문 표에는 취득 금액과 취득 뒤 지분율이 따로 적혀 두 숫자를 구분해 읽어야 규모가 잡힙니다."),
+    ("처분결정", ("처분결정", "지분처분"),
+     "보유 지분을 넘기는 결정을 밝힌 공시입니다. 처분 금액과 처분 뒤 남는 지분율이 핵심 숫자입니다."),
+    ("유상증자", ("유상증자", "3자배정", "제3자배정", "주주배정"),
+     "새 주식을 발행해 자금을 받는 결정 공시입니다. 발행가액·신주 수·기존 주주 희석률이 지분 계산을 바꿉니다."),
+    ("전환사채", ("전환사채", "신주인수권부사채", "cb ", "cb발행", "bw"),
+     "나중에 주식으로 바뀔 수 있는 사채를 발행하는 공시입니다. 전환가액과 전환 가능 주식 수가 희석 규모를 정합니다."),
+    ("공급계약", ("단일판매", "공급계약", "수주", "납품"),
+     "계약 상대와 금액·기간을 밝히는 공시입니다. 계약 금액이 최근 매출과 견줘 어느 정도인지가 체감 규모를 정합니다."),
+    ("실적", ("잠정실적", "영업이익", "매출액", "실적 공시", "분기 실적"),
+     "매출·영업이익·순이익이 직전 분기·전년 동기와 얼마나 달라졌는지 숫자로 밝히는 공시입니다."),
+    ("소송", ("소송", "가처분", "판결", "제소"),
+     "소송·판결 공시입니다. 청구 금액과 진행 단계(제기·1심·확정)가 핵심이고, 자기자본과 견줘 규모를 봅니다."),
+    ("최대주주", ("최대주주", "주요주주", "지분변동"),
+     "최대주주와 그 지분율이 바뀌는 공시입니다. 변경 전후 지분율과 변경 사유가 핵심 숫자입니다."),
+    ("자사주", ("자사주", "자기주식"),
+     "회사가 자기 주식을 사거나 넘기는 결정 공시입니다. 수량·금액과 취득 뒤 보유 비율이 핵심입니다."),
+    ("합병분할", ("합병", "회사분할", "영업양수", "영업양도", "물적분할"),
+     "합병·분할·영업양수도 공시입니다. 합병 비율과 존속·소멸 구조가 핵심이고, 비율 숫자를 원문 표에서 확인합니다."),
+    ("입출금", ("입출금", "입금 중지", "출금 중지", "거래지원", "상장폐지", "유의종목"),
+     "거래소가 이 자산의 입출금을 멈추거나 다시 연다는 공지입니다. 중지 사유와 재개 시각이 핵심 정보입니다."),
+    ("배당", ("배당", "현금배당", "주당배당"),
+     "배당 결정 공시입니다. 주당 배당금·배당 총액과 시가배당률이 핵심 숫자입니다."),
+    ("무상증자", ("무상증자",),
+     "주식 수만 늘리는 무상증자 공시입니다. 신주 배정 비율(1주당 0.xx주)과 상장 예정일이 핵심입니다."),
+    ("감자", ("감자", "자본감소"),
+     "자본을 줄이는 감자 공시입니다. 감자 비율과 줄어드는 주식 수, 자본금 변동이 핵심 숫자입니다."),
+    ("주총", ("주주총회", "소집"),
+     "주주총회 소집 공시입니다. 기준일·개최일과 올라온 안건이 핵심입니다."),
+)
+GENERIC_KIND_SENTENCE = ("공식 원문이 밝힌 숫자가 먼저입니다. 원문 표의 항목 이름과 값을 그대로 읽고, "
+                         "계산값은 원문에 근거가 있을 때만 봅니다.")
+
+# v94 — 내 구간 × 지금 고민에 맞춘 '확인 각도' 한 문장. 권유가 아니라 확인 항목이다.
+BAND_ANGLE: dict[tuple[str, str], str] = {
+    ("loss_15_plus", "average_down"):
+        "지금은 -15% 이상 물린 구간이라, 같은 금액이 한 번 더 나올 때 평단 계산이 어떻게 바뀌는지를 함께 봅니다.",
+    ("loss_15_plus", "stop_or_trim"):
+        "지금은 -15% 이상 물린 구간이라, 미리 정한 기준선(예: 평단 대비 -20%·-30%)과 이 숫자를 같은 표에 놓고 봅니다.",
+    ("loss_15_plus", "disclosure_risk"):
+        "지금은 -15% 이상 물린 구간이라, 같은 유형이 최근 30일에 몇 번 접수됐는지를 접수 시각 순으로 먼저 봅니다.",
+    ("flat", "average_down"):
+        "본전·보합권이라 손익만 보면 놓치기 쉬운데, 이 숫자가 이미 가격에 반영됐는지를 전후 3거래일 종가로 확인합니다.",
+    ("flat", "stop_or_trim"):
+        "본전·보합권에서는 손익보다 거래량이 먼저 움직이므로, 접수 전후 3거래일 거래량 배수를 같이 봅니다.",
+    ("flat", "disclosure_risk"):
+        "본전·보합권에서는 접수 시각과 당일 종가·거래량을 같은 표에 놓아 반영 여부를 확인합니다.",
+    ("profit_15_plus", "average_down"):
+        "수익 구간에서는 같은 수량을 더 담을 때 새 평단이 두 가격의 산술평균이 되므로, 이 숫자와 새 평단을 함께 계산합니다.",
+    ("profit_15_plus", "stop_or_trim"):
+        "수익 구간에서는 최근 고점 대비 되돌림 폭과 남은 비중을 이 숫자와 함께 계산합니다.",
+    ("profit_15_plus", "disclosure_risk"):
+        "수익 구간에서는 새 원문 한 건이 흐름을 바꾸므로, 이 유형의 발표 뒤 1일·3일 변동을 함께 봅니다.",
+}
+BAND_ANGLE_FALLBACK = "원문 숫자와 내 평단·기준선을 같은 표에 놓고 확인합니다."
+
+
+def _disclosure_kind(post: dict) -> str:
+    hay = " ".join(str(post.get(key) or "") for key in ("title", "tags", "summary_lines", "conclusion")).lower()
+    for _key, words, sentence in DISCLOSURE_KINDS:
+        if any(word.lower() in hay for word in words):
+            return sentence
+    return GENERIC_KIND_SENTENCE
+
+
+def _numbers_sentence(numbers: list[dict[str, str]]) -> str:
+    """원문 숫자 한 문장 — 라벨이 같은 값을 두 번 쓰지 않는다(v94).
+
+    '원문 금액 20.84조원 · 원문 금액 19.02조원'처럼 라벨을 반복하던 문장을
+    '원문 금액 칸에 20.84조원·19.02조원이 함께 적혀 있습니다'로 바꾼다.
+    """
+    groups: dict[str, list[str]] = {}
+    order: list[str] = []
+    for item in numbers:
+        label = str(item.get("label") or "").strip()
+        display = str(item.get("display") or "").strip()
+        if not display:
+            continue
+        if label not in groups:
+            groups[label] = []
+            order.append(label)
+        if display not in groups[label]:
+            groups[label].append(display)
+    if not order:
+        return ""
+    repeated = next((label for label in order if len(groups[label]) > 1), None)
+    if repeated is not None:
+        values = "·".join(groups[repeated])
+        count = len(groups[repeated])
+        where = f"'{repeated}' 칸" if repeated else "원문 표"
+        return (f"원문 표의 {where}에 {values} {count}개 값이 함께 적혀 있습니다. "
+                "같은 이름의 숫자가 둘 이상이라, 원문 칸 이름과 함께 어느 쪽이 무엇인지 확인해야 합니다.")
+    parts = [f"{label} {groups[label][0]}" if label else groups[label][0] for label in order]
+    return f"원문 표의 숫자는 {' · '.join(parts)}입니다."
+
+
 def _first_checkpoint(latest: dict | None, market: dict | None, related_30d: int, pnl_band: str,
                       concern: str) -> dict[str, str]:
-    """무료 공개 1단계 — 손실 회피 한 문장 + 지금 대조할 실제 원문 숫자·접수 시각."""
+    """무료 공개 1단계 — 원문 유형 해석 + 실제 원문 숫자·접수 시각 + 내 구간의 확인 각도."""
     lead = _first_lead(pnl_band, concern)
+    angle = BAND_ANGLE.get((pnl_band, concern), BAND_ANGLE_FALLBACK)
     post = latest or market
     if post is None:
         return {"title": lead["title"],
@@ -378,15 +487,13 @@ def _first_checkpoint(latest: dict | None, market: dict | None, related_30d: int
     numbers = ref["numbers"]
     posting = f"{ref['when']} 접수" if latest else "시장 최신 원문"
     title = _short_title(ref["title"], 34)
-    # 위 요약 문단이 손실 회피 문장을, 이 카드가 원문 숫자를 맡는다(같은 문장을 두 번 쓰지 않는다).
+    kind = _disclosure_kind(post)
     if numbers:
-        num_text = " · ".join(f"{n['label']} {n['display']}" for n in numbers)
-        head = f"{posting} 「{title}」의 원문 숫자는 {num_text}입니다."
+        body = f"{posting} 「{title}」 — {kind} {_numbers_sentence(numbers)} {angle}"
     else:
-        head = (f"{posting} 「{title}」 — 카드 숫자가 없는 원문이라 "
-                "제목·출처·접수 시각만 확인됩니다.")
-    return {"title": lead["title"],
-            "body": f"{head} 확인은 {lead['compare']}부터."}
+        body = (f"{posting} 「{title}」 — {kind} 카드 숫자가 없는 원문이라 제목·출처·접수 시각만 "
+                f"확인됩니다. {angle}")
+    return {"title": lead["title"], "body": body}
 
 
 def _checkpoint_two(case: dict[str, Any] | None) -> dict[str, Any]:

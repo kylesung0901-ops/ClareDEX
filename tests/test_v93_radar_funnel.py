@@ -9,14 +9,14 @@
   1) 첫 화면 = 히어로 + STEP 1 진단 3칸. 번호 입력 카드(#sgFormCard)는 hidden — #phone 은 레이아웃에 없다.
   2) '10초 무료 진단 시작' 결과(1단계)는 ① 손실 회피 한 문장 + ② 실제 원문 숫자·접수 시각 + ③
      무엇과 대조할지로 시작한다('공시 나열' 아님). 그 순간 번호 카드가 바로 아래에 열린다.
-     제목은 '[삼성전자] 실시간 공시·급변 감시 켜기 + 진단 리포트 열람'.
+     제목은 '방금 확인한 [삼성전자] 2~4단계 리포트 + S등급 알림 받기'.
   3) '종목 진단 건너뛰고 바로 번호 입력' → 카드가 열리고 #phone 으로 커서가 간다.
      Enter → 인증번호 발송 → 6자리 자동 확인 → 가입 완료.
   4) 잠금 목록(인증 후 즉시 열람)은 실시간 감시(4)가 맨 위 핵심, 과거 사례(2)·기준선(3)이 다음,
      전자책 PDF 는 맨 아래 덤. 버튼은 '감시 켜고 인증번호 받기'.
   5) 법적 안전선 — 매수/매도·목표가·보장·호재/악재·무조건·확실 0건(9조합 전부).
   6) v81/v85/v88/v90/v91/v92 계약 유지 — OTP 필수 · 동의 자동 체크 + [보기] · bellForm GET 3중 차단 ·
-     3종 고지 · 사업자 푸터 · utm_content 10종 1:1 · ?v=20261212v93.
+     3종 고지 · 사업자 푸터 · utm_content 10종 1:1 · ?v=20261214v94.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v93_radar_funnel.py -q
@@ -44,7 +44,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v93"
-ASSET_VERSION = "20261212v93"
+ASSET_VERSION = "20261214v94"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -120,14 +120,14 @@ class RadarMarkupV93Test(unittest.TestCase):
         self.assertIn("종목 진단 건너뛰고 바로 번호 입력", block)
 
     def test_radar_frame_copy(self) -> None:
-        self.assertIn('<p class="sg-form-title" id="signupFormTitle">내 종목 실시간 공시·급변 감시 켜기 + 진단 리포트</p>',
+        self.assertIn('<p class="sg-form-title" id="signupFormTitle">내 종목 2~4단계 리포트 열기 + 다음 S등급 공시 알림 받기</p>',
                       self.html)
-        self.assertIn('"] 실시간 공시·급변 감시 켜기 + 진단 리포트 열람"', self.html,
-                      "진단 뒤 제목은 '[종목] 실시간 공시·급변 감시 켜기 + 진단 리포트 열람'")
+        self.assertIn('방금 확인한 [" + data.ticker + "] 2~4단계 리포트 + S등급 알림 받기"', self.html,
+                      "진단 뒤 제목은 '방금 확인한 [종목] 2~4단계 리포트 + S등급 알림 받기'")
         self.assertIn('id="sendSmsBtn" data-default-label="감시 켜고 인증번호 받기">감시 켜고 인증번호 받기</button>',
                       self.html)
         self.assertIn("내 종목 S등급 공시·급변동 발생 시 기사보다 먼저 알림 · 언제든 수신 해제", self.html)
-        self.assertIn("감시 켜고 2~4단계 열기", self.html)
+        self.assertIn("방금 확인한 2~4단계 리포트 열기", self.html)
 
     def test_locked_list_puts_live_watch_on_top_and_ebook_as_bonus(self) -> None:
         block = self.html[self.html.find('class="sg-diag-locked"'):]
@@ -305,7 +305,9 @@ class RadarCopyWithFactV93Test(_RadarServerCase):
         self.assertIn("12.4%", cp1["body"], "실제 원문 숫자가 1단계에 그대로 붙는다")
         self.assertIn("12-11 09:12", cp1["body"], "접수 시각도 함께")
         self.assertIn(SEED_TITLE[:12], summary)
-        self.assertIn("확인은", cp1["body"])
+        # v94 — "확인은 …부터" 대신 유형 해석 + 내 구간 확인 각도 문장으로 바뀌었다
+        self.assertIn("새 주식을 발행", cp1["body"], "원문 유형 해석")
+        self.assertIn("평단 계산", cp1["body"], "내 구간에 맞춘 확인 각도")
         # v91 의 밋밋한 나열 문형은 사라졌다
         for gone in ("접수됐고, 가장 최근은", "기준으로 먼저 볼 것은 원문 숫자와 접수 시각입니다"):
             self.assertNotIn(gone, summary)
@@ -395,7 +397,8 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
     def test_diagnosis_reveals_radar_form_under_result(self) -> None:
         ctx, page, errors = self._open(390, 844)
         try:
-            page.click('.sg-chip[data-ticker="삼성전자"]')
+            # v94 — 인기 칩은 1탭 진단이므로 구간·고민을 먼저 고르는 흐름은 직접 입력으로 잰다.
+            page.fill("#diagTicker", "삼성전자")
             page.click('#diagPnl .sg-opt[data-pnl="loss_15_plus"]')
             page.click('#diagConcern .sg-opt[data-concern="average_down"]')
             page.click("#diagStartBtn")
@@ -415,7 +418,7 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
             # ③ 감시 프레임 제목·버튼
             title = page.locator("#signupFormTitle").inner_text()
             self.assertIn("[삼성전자]", title)
-            self.assertIn("실시간 공시·급변 감시 켜기", title)
+            self.assertIn("2~4단계 리포트", title)
             self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "감시 켜고 인증번호 받기")
             locked = page.locator(".sg-diag-locked").inner_text()
             self.assertIn("실시간 감시 ON", locked)
@@ -441,7 +444,7 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
             page.wait_for_timeout(700)
             self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "phone",
                              "건너뛰기 뒤에는 번호 칸으로 커서가 가야 합니다")
-            self.assertIn("내 종목 실시간 공시·급변 감시 켜기 + 진단 리포트",
+            self.assertIn("내 종목 2~4단계 리포트 열기 + 다음 S등급 공시 알림 받기",
                           page.locator("#signupFormTitle").inner_text())
             phone_no = "010-9393-1001"
             page.fill("#phone", phone_no)
@@ -463,14 +466,14 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
         ctx, page, errors = self._open(1440, 900)
         try:
             self.assertTrue(page.locator("#sgFormCard").is_hidden(), "데스크톱도 첫 화면은 진단 카드")
-            page.click('.sg-chip[data-ticker="삼성전자"]')
+            page.fill("#diagTicker", "삼성전자")
             page.click('#diagPnl .sg-opt[data-pnl="profit_15_plus"]')
             page.click('#diagConcern .sg-opt[data-concern="stop_or_trim"]')
             page.click("#diagStartBtn")
             page.wait_for_selector("#diagResult", state="visible", timeout=20000)
             page.wait_for_selector("#sgFormCard", state="visible", timeout=10000)
             page.wait_for_timeout(600)
-            self.assertIn("실시간 공시·급변 감시 켜기", page.locator("#signupFormTitle").inner_text())
+            self.assertIn("2~4단계 리포트", page.locator("#signupFormTitle").inner_text())
             self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),
                                  page.evaluate("window.innerWidth"))
             self.assertEqual(errors, [], f"페이지 스크립트 오류: {errors}")

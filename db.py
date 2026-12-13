@@ -3591,6 +3591,7 @@ MICRO_STAGE_RANK = {
     "alert_opt_out": 1,               # 알림 끄기(설정을 되돌림)
     # v91 — 내 종목 10초 무료 진단 퍼널 (진단 시작 → 1차 결과 확인)
     "diagnose_start": 1,              # 종목·구간·고민을 고르고 '10초 무료 진단 시작'을 누름
+    "diagnose_chip_onetap": 1,        # 인기 종목 칩 1탭으로 바로 진단(v94)
     "diagnose_result": 1,             # 진단 1차 결과(요약 + 체크포인트 1)를 실제로 봄
     "diagnose_unlock": 5,             # 가입 완료 뒤 2~4단계 전체 리포트가 열림(가입 화면 단계)
 }
@@ -3645,6 +3646,7 @@ MICRO_STAGE_LABELS = {
     "telegram_connect_complete": "텔레그램 연결 완료",
     "alert_opt_out": "알림 끄기",
     "diagnose_start": "종목 진단 시작",
+    "diagnose_chip_onetap": "인기 종목 1탭 진단",
     "diagnose_result": "종목 진단 결과 확인",
     "diagnose_unlock": "종목 진단 전체 열람",
 }
@@ -3698,6 +3700,7 @@ MICRO_STAGE_SHORT = {
     "telegram_connect_complete": "텔레그램연결",
     "alert_opt_out": "알림끄기",
     "diagnose_start": "종목진단",
+    "diagnose_chip_onetap": "1탭진단",
     "diagnose_result": "진단결과",
     "diagnose_unlock": "진단전체",
 }
@@ -3715,7 +3718,7 @@ JOURNEY_MICRO_STAGES = (
     "signup_page_view", "otp_sent", "watchlist_add", "alert_rule_save",
     "telegram_link_click", "telegram_link_complete", "click_cta",
     "push_permission_prompt", "push_permission_granted",
-    "diagnose_start", "diagnose_result", "diagnose_unlock",
+    "diagnose_start", "diagnose_chip_onetap", "diagnose_result", "diagnose_unlock",
 )
 # 가입 화면 안에서 '어디서 빠지는지'를 세는 세부 단계 순서(위→아래).
 SIGNUP_MICRO_ORDER = ("signup_view", "signup_phone_start", "signup_otp_sent", "signup_complete")

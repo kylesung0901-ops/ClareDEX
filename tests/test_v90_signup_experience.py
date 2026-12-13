@@ -18,7 +18,7 @@ v90 계약
      v91(2026-12-12) — 히어로 아래 첫 인터랙션이 '내 종목 10초 무료 진단'(#sgDiagnose) 으로 바뀌었고,
      이 체험 카드는 진단·번호 폼 **아래**의 신뢰 근거로 내려왔다. 카드 내용·잠금 문구 계약은 그대로다.
   5) v81/v85/v88 계약 유지 — OTP 필수 · 동의 자동 체크 + [보기] · Enter 발송 · GET 새로고침 차단 · 자동 포커스 없음.
-  6) 에셋 버전 ?v=20261212v93.
+  6) 에셋 버전 ?v=20261214v94.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v90_signup_experience.py -q
@@ -44,7 +44,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v90"
-ASSET_VERSION = "20261212v93"
+ASSET_VERSION = "20261214v94"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (

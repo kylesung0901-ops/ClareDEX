@@ -44,7 +44,7 @@ APP_JS = ROOT / "public" / "admin" / "app.js"
 CONSOLE_HTML = ROOT / "public" / "admin" / "console.html"
 ADMIN_INDEX = ROOT / "public" / "admin" / "index.html"
 
-V = "20261212v93"
+V = "20261214v94"
 ADMIN_PASSWORD = "v89-admin-test-2026"
 LONG_SHOCK = ("none (fng_fear(극단적 공포 구간(15 이하) 유지 · 직전 지수 5 "
               "(2026-12-12T14:05:00+09:00)))")

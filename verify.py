@@ -68,7 +68,7 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 2026-12-05 P0-7: 3종 고지는 초안에 들어간다(법정 문구). 대신 '신고 상태를 단정하는' 표현만 막는다.
 COMPLIANCE_BANNED = ("신고를 준비", "신고 준비 중", "신고 예정", "신고 완료했습니다", "신고번호:")
 # v74 커뮤니티 에셋 버전 — index·signup·briefing·post·admin 공통
-VERIFY_ASSET_VERSION = "20261212v93"
+VERIFY_ASSET_VERSION = "20261214v94"
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
@@ -1077,13 +1077,19 @@ def server_checks(port: int) -> None:
               and "잠든 사이 내 종목" in signup_html,
               "STEP 2 서브카피: 잠든 사이 · 커뮤니티·뉴스가 돌기 전 기준선")
         # --- 2026-12-12 v93: 첫 화면은 히어로 + 진단 3칸. 번호 입력 카드는 진단 결과/건너뛰기 때만 열린다.
+        # --- 2026-12-14 v94: 구간·고민 기본 선택(막히지 않음) + 인기 종목 1탭 진단 + '방금 확인한 [종목] 2~4단계'.
         check(re.search(r'<section class="sg-form-card" id="sgFormCard"[^>]*hidden', signup_html) is not None
-              and 'id="signupFormTitle">내 종목 실시간 공시·급변 감시 켜기 + 진단 리포트' in signup_html
+              and 'id="signupFormTitle">내 종목 2~4단계 리포트 열기 + 다음 S등급 공시 알림 받기' in signup_html
               and "function revealFormCard()" in signup_html
               and 'scrollToPhoneForm("diag_skip", { focusPhone: true })' in signup_html
-              and "실시간 공시·급변 감시 켜기 + 진단 리포트 열람" in signup_html
-              and "감시 켜고 2~4단계 열기" in signup_html,
-              "v93 가입 화면: 첫 화면엔 번호 폼 없음(진단 3칸) · 결과/건너뛰기 때 열림 · 제목은 실시간 감시 프레임")
+              and 'data-pnl="flat" aria-pressed="true"' in signup_html
+              and 'data-concern="disclosure_risk" aria-pressed="true"' in signup_html
+              and 'const DIAG_DEFAULT_PNL = "flat"' in signup_html
+              and 'const DIAG_DEFAULT_CONCERN = "disclosure_risk"' in signup_html
+              and "startDiagnosis({ fromChip: true })" in signup_html
+              and "2~4단계 리포트 + S등급 알림 받기" in signup_html
+              and "방금 확인한 2~4단계 리포트 열기" in signup_html,
+              "v93/v94 가입 화면: 첫 화면엔 번호 폼 없음(진단 3칸) · 결과/건너뛰기 때 열림 · 구간·고민 기본 선택 · 인기 종목 1탭 진단")
 
         # --- 2026-12-06: 휴대폰 번호·인증번호는 접히지 않은 필수 단계 (번호 없이 시작 우회 제거)
         m_phone = re.search(r'<input[^>]*id="phone"[^>]*>', signup_html)
@@ -1128,8 +1134,8 @@ def server_checks(port: int) -> None:
               "v90/v91 첫 화면: 종목 진단(#sgDiagnose) → 번호 입력 → 블러 없는 체험 카드(실제 원문 1건 + 전자책 1장) · 값은 /api/signup-proof")
         install_js = (config.PUBLIC_DIR / "assets" / "install.js").read_text(encoding="utf-8")
         check('if (/signup/i.test(String(location.pathname || ""))) return;' in install_js
-              and "install.js?v=20261212v93" in signup_html,
-              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261212v93)")
+              and "install.js?v=20261214v94" in signup_html,
+              "v79: 가입 화면 설치 배너 미노출(install.js 즉시 return · 버전 ?v=20261214v94)")
         check("나중에 설정 · 선택" not in signup_html
               and "비워 두면 인증번호로 로그인" not in signup_html
               and "비밀번호는 선택" not in signup_html
@@ -1245,7 +1251,7 @@ def server_checks(port: int) -> None:
         check(status == 200 and headers.get("Content-Type") == "image/png", "GET /images/posts/1.png → 200 image/png")
 
         # PR #23 og:image — 공유 미리보기가 실제로 받아 가는 파일
-        status, headers, raw = http(base + "/assets/og-claredex.png?v=20261212v93")
+        status, headers, raw = http(base + "/assets/og-claredex.png?v=20261214v94")
         check(status == 200 and headers.get("Content-Type") == "image/png"
               and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) > 20_000,
               "GET /assets/og-claredex.png → 200 image/png (OG 공유 카드 · 메신저 미리보기)",
@@ -5032,14 +5038,14 @@ def static_checks() -> None:
           and "/api/market" in index_html,
           "60초 자동 갱신: 탭이 보일 때만 시세·피드 폴링")
     admin_html_cache = admin_console_html()
-    check('style.css?v=20261212v93' in index_html and 'app.js?v=20261212v93' in index_html
-          and 'track.js?v=20261212v93' in index_html
-          and 'push.js?v=20261212v93' in index_html
-          and 'style.css?v=20261212v93' in signup_html
-          and 'track.js?v=20261212v93' in signup_html
-          and 'push.js?v=20261212v93' in signup_html
-          and 'admin.css?v=20261212v93' in admin_html_cache
-          and 'app.js?v=20261212v93' in admin_html_cache,
+    check('style.css?v=20261214v94' in index_html and 'app.js?v=20261214v94' in index_html
+          and 'track.js?v=20261214v94' in index_html
+          and 'push.js?v=20261214v94' in index_html
+          and 'style.css?v=20261214v94' in signup_html
+          and 'track.js?v=20261214v94' in signup_html
+          and 'push.js?v=20261214v94' in signup_html
+          and 'admin.css?v=20261214v94' in admin_html_cache
+          and 'app.js?v=20261214v94' in admin_html_cache,
           "캐시 갱신: 메인·가입·관리자 자산 쿼리 v78 (push.js · social.js · phone-format.js 포함)")
     css_text = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
     check(".prefs-modal" in css_text and ".prefs-chip" in css_text and ".new-pill" in css_text,
@@ -5077,12 +5083,12 @@ def static_checks() -> None:
     check(all(f'property="{k}"' in signup_html for k in og_required)
           and 'name="twitter:card" content="summary_large_image"' in signup_html
           and 'name="twitter:image"' in signup_html
-          and 'https://www.claredex.com/assets/og-claredex.png?v=20261212v93' in signup_html,
+          and 'https://www.claredex.com/assets/og-claredex.png?v=20261214v94' in signup_html,
           "가입 화면: OpenGraph + Twitter summary_large_image 카드")
     check(all(f'property="{k}"' in index_html for k in og_required)
           and 'name="twitter:card" content="summary_large_image"' in index_html
           and 'name="twitter:image"' in index_html
-          and 'https://www.claredex.com/assets/og-claredex.png?v=20261212v93' in index_html,
+          and 'https://www.claredex.com/assets/og-claredex.png?v=20261214v94' in index_html,
           "메인: OpenGraph + Twitter summary_large_image 카드")
     check('id="dupPanel"' in admin_html and 'id="dupGroups"' in admin_html
           and "중복 글 정리" in admin_html,
@@ -5941,7 +5947,7 @@ def v77_checks(port: int) -> None:
         for path in ("/signup.html", "/"):
             status, _, raw = http(base + path)
             html = raw.decode("utf-8", "replace")
-            check(status == 200 and 'phone-format.js?v=20261212v93' in html
+            check(status == 200 and 'phone-format.js?v=20261214v94' in html
                   and '<script src="assets/phone-format.js' in html,
                   f"v77 {path}: phone-format.js v77 로드", f"HTTP {status}")
 
@@ -6154,7 +6160,7 @@ def v78_checks(port: int) -> None:
         check("투자일임" in terms and "수익을 보장하지 않으며" in terms
               and "대한민국 법령" in terms and "2026년 12월 9일" in terms,
               "v78 이용약관: 투자 정보 고지·준거법·시행일")
-        check('style.css?v=20261212v93' in terms and 'style.css?v=20261212v93' in privacy,
+        check('style.css?v=20261214v94' in terms and 'style.css?v=20261214v94' in privacy,
               "v78 약관·방침: 에셋 버전 v78")
         check("접속 IP" in privacy and "UTM" in privacy and "쿠키 저장을 거부" in privacy
               and "회원 탈퇴" in privacy,

@@ -7,15 +7,15 @@
      · 07_유상증자_CB공시알림 → "내 종목, 유상증자·CB 공시 리스크 10초 확인"
      · 01_정보지체_원문먼저   → "기사 뜨기 전, 내 종목 원문부터 10초 대조"
      · 04_포지션진단_차트1장  → "내 구간 기준으로 지금 볼 순서 10초 정리"
-  2) 프리셋은 **고민 버튼 1개만** 미리 눌린 상태다. 내 구간은 사용자가 직접 고른다(추측 금지).
-     사용자는 언제든 다른 고민 버튼으로 바꿀 수 있다.
-  3) 광고 없이 들어온 기본 접속(utm_content 없음)과 모르는 utm 값은 지금까지처럼 **미선택**이다
-     — v91 의 '내 구간/지금 고민을 골라 주세요' 안내가 그대로 살아 있다.
+  2) 프리셋은 **고민 버튼 1개만** 미리 눌린 상태다. v94 부터 내 구간은 기본값(본전·보합권)이
+     미리 선택돼 있고, 사용자는 언제든 다른 구간·고민 버튼으로 바꿀 수 있다.
+  3) 광고 없이 들어온 기본 접속(utm_content 없음)과 모르는 utm 값은 v94 기본값
+     (구간 flat · 고민 disclosure_risk)으로 시작한다 — 구간·고민 때문에 alert 로 막히지 않는다.
   4) 진입 맥락(from=position·derivatives·post)에서는 광고 문구가 화면을 덮어쓰지 않는다(v83 계약).
   5) 주소의 utm 값은 문구 매칭에만 쓰고 화면 텍스트로 옮기지 않는다.
   6) v93 — 390×844 첫 화면은 진단 카드만(#sgFormCard 숨김). 진단 카드가 스크롤 0에 끝까지 들어오고,
      번호 입력·[감시 켜고 인증번호 받기]는 건너뛰기/진단 결과 뒤에 화면 안으로 들어온다.
-  7) v91/v90/v88 계약 보존 — 진단기 3칸·API·OTP 퍼널 그대로, 에셋 버전 ?v=20261212v93.
+  7) v91/v90/v88 계약 보존 — 진단기 3칸·API·OTP 퍼널 그대로, 에셋 버전 ?v=20261214v94.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v92_utm_diagnose_match.py -q
@@ -44,7 +44,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v92"
-ASSET_VERSION = "20261212v93"
+ASSET_VERSION = "20261214v94"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -176,14 +176,15 @@ class UtmDiagnoseCopyV92Test(unittest.TestCase):
             self.assertIn(title, self.ads, title)
         self.assertIn("최근 공포탐욕·김프·원문 흐름과 견줘", self.ads, "08 부제 문구")
 
-    def test_default_markup_is_unchanged(self) -> None:
+    def test_default_markup_has_v94_defaults(self) -> None:
         self.assertIn(DEFAULT_TITLE, self.html)
         block = self.html[self.html.index('id="sgDiagSub"'):]
-        self.assertIn("종목과 내 구간만 고르면", block[:400])
-        # 프리셋은 스크립트가 붙인다 — 마크업에 미리 눌린 버튼이 없다
-        self.assertNotIn('aria-pressed="true"', self.html)
+        self.assertIn("종목만 누르면", block[:400])
+        # v94 — 구간·고민 기본값은 마크업에도 미리 눌린 상태로 있다(첫 페인트부터 선택)
+        self.assertIn('data-pnl="flat" aria-pressed="true"', self.html)
+        self.assertIn('data-concern="disclosure_risk" aria-pressed="true"', self.html)
         for key in CONCERN_KEYS:
-            self.assertIn(f'data-concern="{key}" aria-pressed="false"', self.html, key)
+            self.assertIn(f'data-concern="{key}"', self.html, key)
 
     def test_preset_is_ad_only_and_skips_entry_contexts(self) -> None:
         self.assertIn("function applyAdConcernPreset()", self.html)
@@ -201,8 +202,10 @@ class UtmDiagnoseCopyV92Test(unittest.TestCase):
                        'id="diagStartBtn"', 'id="diagSkipBtn"', 'id="diagResult"',
                        'id="diagUnlockCta"', "10초 무료 진단 시작", "종목 진단 건너뛰고 바로 번호 입력"):
             self.assertIn(needle, self.html, needle)
-        self.assertIn("내 구간을 하나 골라 주세요.", self.html)
-        self.assertIn("지금 고민을 하나 골라 주세요.", self.html)
+        # v94 — 구간·고민은 기본 선택 + 자동 채움. alert 로 막는 문구는 남기지 않는다.
+        self.assertNotIn('setMsg("#diagErr", "내 구간을 하나 골라 주세요.")', self.html)
+        self.assertNotIn('setMsg("#diagErr", "지금 고민을 하나 골라 주세요.")', self.html)
+        self.assertIn('const DIAG_DEFAULT_PNL = "flat"', self.html)
         self.assertIn("/api/diagnose-preview", self.html)
 
 
@@ -354,7 +357,7 @@ class UtmDiagnoseBrowserV92Test(_UtmDiagnoseServerCase):
             self.assertIn("공포탐욕·김프", data["sub"])
             self.assertIn("<b>", data["subHTML"], "핵심 구절은 굵게")
             self.assertEqual(data["concern"], [want["concern"]], "고민 1개만 미리 선택")
-            self.assertEqual(data["pnl"], [], "내 구간은 추측해서 고르지 않는다")
+            self.assertEqual(data["pnl"], ["flat"], "v94 — 내 구간은 기본값(본전·보합권)이 선택돼 있다")
             self.assertEqual(data["error"], "")
             self.assertEqual(errors, [], f"페이지 스크립트 오류: {errors}")
             # 첫 화면 밀도 — 광고 문구가 붙어도 진단 카드는 첫 화면 안, 번호 폼은 숨김(v93)
@@ -379,7 +382,7 @@ class UtmDiagnoseBrowserV92Test(_UtmDiagnoseServerCase):
                 self.assertEqual(data["title"], want["title"], key)
                 self.assertTrue(data["sub"], key)
                 self.assertEqual(data["concern"], [want["concern"]], key)
-                self.assertEqual(data["pnl"], [], key)
+                self.assertEqual(data["pnl"], ["flat"], key)
                 self.assertEqual(errors, [], key)
             finally:
                 ctx.close()
@@ -399,18 +402,18 @@ class UtmDiagnoseBrowserV92Test(_UtmDiagnoseServerCase):
             finally:
                 ctx.close()
 
-    def test_no_utm_keeps_nothing_selected(self) -> None:
+    def test_no_utm_uses_defaults_and_never_blocks(self) -> None:
         ctx, page, errors = self._open("")
         try:
             data = page.evaluate(_OPEN_JS)
             self.assertEqual(data["title"], DEFAULT_TITLE)
-            self.assertEqual(data["concern"], [], "광고 없는 기본 접속은 고민 미선택")
-            self.assertEqual(data["pnl"], [])
-            # v91 안내 계약: 구간을 안 고르면 그 자리에서 멈춘다
+            self.assertEqual(data["concern"], ["disclosure_risk"], "v94 — 광고 없는 접속은 고민 기본값")
+            self.assertEqual(data["pnl"], ["flat"])
+            # v94 — 구간·고민이 비어 있어 alert 로 막히지 않는다. 기본값으로 바로 진단된다.
             page.fill("#diagTicker", "삼성전자")
             page.click("#diagStartBtn")
-            page.wait_for_timeout(400)
-            self.assertIn("내 구간을 하나 골라 주세요", page.evaluate(_OPEN_JS)["error"])
+            page.wait_for_selector("#diagResult", state="visible", timeout=20000)
+            self.assertEqual(page.evaluate(_OPEN_JS)["error"], "")
             self.assertEqual(errors, [])
         finally:
             ctx.close()
@@ -420,7 +423,7 @@ class UtmDiagnoseBrowserV92Test(_UtmDiagnoseServerCase):
         try:
             data = page.evaluate(_OPEN_JS)
             self.assertEqual(data["title"], DEFAULT_TITLE)
-            self.assertEqual(data["concern"], [], "모르는 광고 값으로 고민을 고르지 않는다")
+            self.assertEqual(data["concern"], ["disclosure_risk"], "모르는 광고 값은 v94 기본값")
             self.assertEqual(errors, [])
         finally:
             ctx.close()
@@ -447,7 +450,7 @@ class UtmDiagnoseBrowserV92Test(_UtmDiagnoseServerCase):
             page.click('#diagConcern .sg-opt[data-concern="average_down"]')
             self.assertEqual(page.evaluate(_OPEN_JS)["concern"], ["average_down"])
             page.click('#diagConcern .sg-opt[data-concern="stop_or_trim"]')
-            page.click('.sg-chip[data-ticker="삼성전자"]')
+            page.fill("#diagTicker", "삼성전자")
             page.click('#diagPnl .sg-opt[data-pnl="loss_15_plus"]')
             page.click("#diagStartBtn")
             page.wait_for_selector("#diagResult", state="visible", timeout=20000)
@@ -465,7 +468,7 @@ class UtmDiagnoseBrowserV92Test(_UtmDiagnoseServerCase):
         try:
             data = page.evaluate(_OPEN_JS)
             self.assertEqual(data["title"], DEFAULT_TITLE, "포지션 진단 복귀는 광고 문구를 덮지 않는다")
-            self.assertEqual(data["concern"], [], "복귀 맥락에서 고민을 미리 고르지 않는다")
+            self.assertEqual(data["concern"], ["disclosure_risk"], "복귀 맥락은 v94 기본값 그대로")
             self.assertEqual(errors, [])
         finally:
             ctx.close()
