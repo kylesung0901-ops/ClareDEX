@@ -12,7 +12,7 @@
   4) 브라우저: 인기 칩 → 구간 → 고민 → '10초 무료 진단 시작' → 1차 결과 + 체크포인트 1 + 잠금 2~4 →
      바로 아래 번호 칸 → Enter 발송 → 6자리 자동 확인 → 가입 완료 화면에서 1~4단계가 실제로 열린다.
   5) v81/v85/v88/v90 계약 유지 — OTP 필수 · 동의 자동 체크 + [보기] · bellForm GET 새로고침 3중 차단 ·
-     Enter → 감시 켜고 인증번호 받기 · 3종 고지 · 사업자 푸터 · ?v=20261212v93.
+     Enter → 감시 켜고 인증번호 받기 · 3종 고지 · 사업자 푸터 · ?v=20261214v94.
   6) v93 — 첫 화면은 진단 3칸만(번호 폼 #sgFormCard 숨김). 결과가 뜨거나 건너뛰기를 누르면
      카드가 열리고, 제목은 '[삼성전자] 실시간 공시·급변 감시 켜기 + 진단 리포트 열람'이 된다.
 
@@ -42,7 +42,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v91"
-ASSET_VERSION = "20261212v93"
+ASSET_VERSION = "20261214v94"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -139,12 +139,12 @@ class DiagnoseMarkupV91Test(unittest.TestCase):
         self.assertIn("실전 매매법 전자책 PDF 함께 열람", result)
         self.assertIn("실시간 감시 ON", result)
 
-    def test_form_title_switches_to_radar_frame(self) -> None:
-        # v93 — '전자책 받기'가 아니라 '내 종목 실시간 공시·급변 감시를 켠다'.
+    def test_form_title_switches_to_reprot_frame(self) -> None:
+        # v94 — 번호를 넣는 이유는 '방금 확인한 [종목] 2~4단계 리포트 + S등급 알림'이다.
         self.assertIn('id="signupFormTitle"', self.html)
-        self.assertIn("내 종목 실시간 공시·급변 감시 켜기 + 진단 리포트", self.html)
-        # 진단 뒤 JS 가 넣는 제목 — '[종목] 실시간 공시·급변 감시 켜기 + 진단 리포트 열람'
-        self.assertIn('"] 실시간 공시·급변 감시 켜기 + 진단 리포트 열람"', self.html)
+        self.assertIn("내 종목 2~4단계 리포트 열기 + 다음 S등급 공시 알림 받기", self.html)
+        # 진단 뒤 JS 가 넣는 제목 — '방금 확인한 [종목] 2~4단계 리포트 + S등급 알림 받기'
+        self.assertIn('방금 확인한 [" + data.ticker + "] 2~4단계 리포트 + S등급 알림 받기"', self.html)
         self.assertIn("감시 켜고 인증번호 받기", self.html)
         self.assertIn("다음 급변 공시·일정", self.html)
 
@@ -190,7 +190,7 @@ class DiagnoseMarkupV91Test(unittest.TestCase):
         db_src = (ROOT / "db.py").read_text(encoding="utf-8")
         for stage in ('"diagnose_start": 1', '"diagnose_result": 1', '"diagnose_unlock": 5'):
             self.assertIn(stage, db_src, stage)
-        self.assertIn('"diagnose_start", "diagnose_result", "diagnose_unlock"', db_src)
+        self.assertIn('"diagnose_start", "diagnose_chip_onetap", "diagnose_result", "diagnose_unlock"', db_src)
 
     def test_compliance_lines_and_footer_untouched(self) -> None:
         for text in ("유사투자자문업자로 정식 금융투자업자가 아닙니다",
@@ -574,8 +574,9 @@ class DiagnoseFunnelBrowserV91Test(_DiagnoseServerCase):
     def test_mobile_funnel_end_to_end(self) -> None:
         ctx, page, errors = self._open(390, 844)
         try:
-            # STEP 1 — 인기 칩 + 구간 + 고민
-            page.click('.sg-chip[data-ticker="삼성전자"]')
+            # STEP 1 — 종목 + 구간 + 고민
+            # v94 — 인기 칩은 1탭으로 바로 진단하므로, 구간·고민을 먼저 고르는 흐름은 직접 입력으로 잰다.
+            page.fill("#diagTicker", "삼성전자")
             self.assertEqual(page.locator("#diagTicker").input_value(), "삼성전자")
             page.click('#diagPnl .sg-opt[data-pnl="loss_15_plus"]')
             page.click('#diagConcern .sg-opt[data-concern="average_down"]')
@@ -589,10 +590,9 @@ class DiagnoseFunnelBrowserV91Test(_DiagnoseServerCase):
             locked_text = page.locator(".sg-diag-locked").inner_text()
             for n in ("2", "3", "4"):
                 self.assertIn(n, locked_text)
-            # 번호를 넣는 이유가 결과와 이어진다
+            # 번호를 넣는 이유가 결과와 이어진다 (v94 — '방금 확인한 [삼성전자] 2~4단계 리포트')
             self.assertIn("삼성전자", page.locator("#signupFormTitle").inner_text())
-            self.assertIn("실시간 공시·급변 감시 켜기", page.locator("#signupFormTitle").inner_text())
-            self.assertIn("진단 리포트 열람", page.locator("#signupFormTitle").inner_text())
+            self.assertIn("2~4단계 리포트", page.locator("#signupFormTitle").inner_text())
             # 번호 칸은 진단 결과 바로 아래에 이어진다
             res = page.locator("#diagResult").bounding_box()
             card = page.locator("#sgFormCard").bounding_box()
@@ -655,7 +655,7 @@ class DiagnoseFunnelBrowserV91Test(_DiagnoseServerCase):
             phone = page.locator("#phone").bounding_box()
             self.assertLess(diag["y"], phone["y"])
             self.assertLessEqual(phone["y"] + phone["height"], 900, f"desktop #phone: {phone}")
-            page.click('.sg-chip[data-ticker="삼성전자"]')
+            page.fill("#diagTicker", "삼성전자")
             page.click('#diagPnl .sg-opt[data-pnl="profit_15_plus"]')
             page.click('#diagConcern .sg-opt[data-concern="stop_or_trim"]')
             page.click("#diagStartBtn")
