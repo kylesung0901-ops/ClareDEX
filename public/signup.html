@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="클레어덱스">
 <title>내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" type="image/png" sizes="512x512" href="/assets/logo-circle.png?v=20261214v94">
+<link rel="icon" type="image/png" sizes="512x512" href="/assets/logo-circle.png?v=20261214v95">
 <meta name="description" content="DART·SEC·연준 원문 3초 결론, 같은 유형 과거 사례 3건의 1일·3일 실제 흐름, 내 포지션 핵심포인트·순서도, 잠든 사이 S등급 웹 푸시까지. 휴대폰 번호 하나로 10초 인증이면 바로 열립니다.">
 <meta name="robots" content="index, follow">
 <meta property="og:title" content="내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스">
@@ -20,7 +20,7 @@
 <meta property="og:url" content="https://www.claredex.com/signup.html">
 <meta property="og:site_name" content="클레어덱스">
 <meta property="og:locale" content="ko_KR">
-<meta property="og:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261214v94">
+<meta property="og:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261214v95">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -28,17 +28,18 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="내 포지션 흔들리는 이유, 아직도 기사 나온 뒤에 찾으세요? · 클레어덱스">
 <meta name="twitter:description" content="원문 공시 3초 결론 · 과거 사례 1일·3일 실제 흐름 · 내 포지션 4단계 순서도 · 잠든 사이 S등급 웹 푸시.">
-<meta name="twitter:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261214v94">
+<meta name="twitter:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261214v95">
 <meta name="twitter:image:alt" content="클레어덱스 — 관심종목 공식 원문을 3초 안에, 야간 S등급 비상벨">
 <link rel="canonical" href="https://www.claredex.com/signup.html">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=20261214v94">
-<script src="assets/track.js?v=20261214v94" defer></script>
-<script src="assets/push.js?v=20261214v94" defer></script>
-<script src="assets/phone-format.js?v=20261214v94" defer></script>
-<script src="assets/install.js?v=20261214v94" defer></script>
+<link rel="stylesheet" href="assets/style.css?v=20261214v95">
+<script src="assets/track.js?v=20261214v95" defer></script>
+<script src="assets/gauge.js?v=20261214v95" defer></script>
+<script src="assets/push.js?v=20261214v95" defer></script>
+<script src="assets/phone-format.js?v=20261214v95" defer></script>
+<script src="assets/install.js?v=20261214v95" defer></script>
 <script>
 /* v88 — 가입 폼(#bellForm)의 기본 제출(GET 새로고침)을 가장 먼저 막는다.
    본문 스크립트가 에러로 죽어도, 인앱 브라우저가 폼을 먼저 제출해도 주소창에
@@ -57,20 +58,40 @@
 <header class="site-header">
   <div class="wrap header-inner">
     <a class="brand" href="./" aria-label="클레어덱스 홈">
-      <img class="brand-mark" src="/assets/logo-circle.png?v=20261214v94" alt="" width="28" height="28" decoding="async">
+      <img class="brand-mark" src="/assets/logo-circle.png?v=20261214v95" alt="" width="28" height="28" decoding="async">
       <span class="brand-name">CLAREDEX</span>
     </a>
     <nav class="main-nav" aria-label="주요 메뉴">
       <a href="./#breaking">실시간 속보</a>
       <a href="./#calendar">공식 일정</a>
+      <a href="calculator.html">투자 계산기</a>
       <a href="./#plans">Pro 안내</a>
     </nav>
     <div class="header-actions">
+      <div class="bell-wrap">
+        <button class="bell-btn" id="cdBellBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="cdBellMenu" aria-label="새 공시 알림 열기">
+          <span class="bell-ico" aria-hidden="true">🔔</span><span class="bell-text">새 공시 알림</span>
+          <span class="bell-count" id="cdBellCount" hidden></span>
+        </button>
+        <div class="bell-menu" id="cdBellMenu" hidden>
+          <div class="bell-head"><b>최근 S·A등급 공시</b><span>원문 확인 후 게시</span></div>
+          <ul class="bell-list" id="cdBellList"><li class="bell-empty">알림을 불러오는 중…</li></ul>
+          <a class="bell-cta" href="signup.html?from=alert_bell&amp;cta_id=bell_signup" data-cta="bell_signup">내 종목 실시간 알림 켜기 →</a>
+        </div>
+      </div>
       <a class="link-quiet" href="./">속보 보러가기</a>
       <a class="link-quiet" href="/?login=1">로그인</a>
     </div>
   </div>
 </header>
+
+<!-- v95 — 상단 실시간 게이지 바(첫 화면을 32px만 밑어낸다) · 실제 수집 값만, 20초 갱신 -->
+<div class="gauge-bar" id="cdGauge" role="region" aria-label="실시간 시장·공시 게이지">
+  <div class="wrap gauge-inner" role="list">
+    <span class="gauge-live" aria-hidden="true"><span class="live-dot"></span>LIVE</span>
+    <span class="gauge-stamp" id="cdGaugeStamp">불러오는 중</span>
+  </div>
+</div>
 
 <main class="sg-main">
 
@@ -136,6 +157,7 @@
             <button class="btn btn-ink btn-block sg-diag-start" type="button" id="diagStartBtn">10초 무료 진단 시작 →</button>
             <p class="sg-diag-err" id="diagErr" role="alert"></p>
             <button class="sg-diag-skip" type="button" id="diagSkipBtn">종목 진단 건너뛰고 바로 번호 입력 →</button>
+            <p class="sg-diag-tool">평단가·손익비·청산가부터 계산 해 볼까요? <a href="/calculator.html?from=signup" data-cta="diag_calculator">투자 계산기 열기 →</a></p>
           </div>
 
           <div class="sg-diag-result" id="diagResult" hidden aria-live="polite">
@@ -195,6 +217,9 @@
                    v94 — 진단을 마치면 이 제목이 '방금 확인한 [삼성전자] 2~4단계 리포트 + S등급 알림 받기'로
                    바뀌어, 방금 본 결과의 다음 단계가 번호를 넣는 이유가 된다. -->
               <p class="sg-form-title" id="signupFormTitle">내 종목 2~4단계 리포트 열기 + 다음 S등급 공시 알림 받기</p>
+
+              <!-- v95 — 계산기에서 넘어온 경우: 방금 계산한 조건을 그대로 보여 주고 번호를 받는다 -->
+              <p class="sg-calc-context" id="calcContext" hidden></p>
 
               <div class="field field-phone">
                 <label for="phone">휴대폰 번호</label>
@@ -272,7 +297,7 @@
               </div>
 
               <div class="ebook-card" id="ebookCard">
-                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261214v94" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
+                <img class="ebook-thumb" src="assets/ebook-cover.png?v=20261214v95" alt="실전 매매 바로 적용 매매법 표지" width="60" height="82" loading="lazy">
                 <div>
                   <b>「실전 매매 바로 적용 매매법」 전자책 — 가입하면 바로</b>
                   <span id="ebookState">가입하신 번호로 담당자가 순차 발송해 드립니다</span>
@@ -474,7 +499,7 @@
 
           <div class="sg-exp-ebook" id="sgEbookPreview" data-focus="ebook">
             <div class="sg-exp-ebook-head">
-              <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261214v94" alt="실전 매매 바로 적용 매매법 표지" width="26" height="36" loading="lazy">
+              <img class="proof-ebook-thumb" src="assets/ebook-cover.png?v=20261214v95" alt="실전 매매 바로 적용 매매법 표지" width="26" height="36" loading="lazy">
               <b>「실전 매매 바로 적용 매매법」 1장</b>
               <span>실제 문장</span>
             </div>
@@ -586,7 +611,7 @@
   <section class="sg-section sg-ebook" id="ebook">
     <div class="sg-wrap sg-ebook-inner">
       <div class="sg-ebook-art">
-        <img src="assets/ebook-cover.png?v=20261214v94" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
+        <img src="assets/ebook-cover.png?v=20261214v95" alt="실전 매매 바로 적용 매매법 표지" width="520" height="712" loading="lazy">
       </div>
       <div class="sg-ebook-copy">
         <p class="sg-eyebrow">FREE E-BOOK · 회원 전용</p>
@@ -676,7 +701,7 @@
   <div class="col">
     <div class="footer-top">
       <a class="brand" href="./" aria-label="클레어덱스 홈">
-        <img class="brand-mark" src="/assets/logo-circle.png?v=20261214v94" alt="" width="28" height="28" decoding="async">
+        <img class="brand-mark" src="/assets/logo-circle.png?v=20261214v95" alt="" width="28" height="28" decoding="async">
         <span class="brand-name">CLAREDEX</span>
       </a>
       <p class="footer-line">정보의 출처부터, 판단의 근거까지.</p>
@@ -3041,6 +3066,78 @@
       sendEl.textContent = "문의 남기기";
     }
   });
+
+  /* ---------------------------------------------------------------- v95 — 계산기 맥락
+     /calculator.html 의 CTA 는 ?from=calculator&calc=avg|rr|liq&... 로 계산 요약을 넘긴다.
+     그 값을 그대로 보여 주고 STEP 2(번호 입력) 카드를 첫 화면에서 바로 연다 —
+     '계산 → 저장 → 도달 알림'이 한 동선으로 이어지게 한다. 없는 값은 만들지 않는다. */
+  function calcContextText() {
+    let q;
+    try { q = new URLSearchParams(location.search); } catch (e) { return ""; }
+    const calc = String(q.get("calc") || "").trim();
+    const won = (raw) => {
+      const n = Number(String(raw || "").replace(/,/g, ""));
+      return isFinite(n) && n > 0 ? Math.round(n).toLocaleString("ko-KR") + "원" : "";
+    };
+    const pct = (raw) => {
+      const n = Number(String(raw || "").replace(/,/g, ""));
+      return isFinite(n) ? (n > 0 ? "+" : "") + n.toFixed(2) + "%" : "";
+    };
+    if (calc === "avg") {
+      const avg = won(q.get("avg"));
+      const res = won(q.get("res"));
+      const need = pct(q.get("need"));
+      if (!avg || !res) return "";
+      return "방금 계산한 조건 · 평단 " + avg + " → " + res
+        + (need ? " · 본전까지 " + need : "")
+        + " — 이 조건을 저장하고, 도달하면 바로 알려드립니다.";
+    }
+    if (calc === "rr") {
+      const rr = String(q.get("rr") || "").trim();
+      const win = pct(q.get("win"));
+      if (!rr) return "";
+      return "방금 계산한 조건 · 손익비 1 : " + rr
+        + (win ? " · 손익분기 승률 " + win : "")
+        + " — 내가 정한 값에 닿으면 바로 알려드립니다.";
+    }
+    if (calc === "liq") {
+      const side = String(q.get("side") || "long").toLowerCase() === "short" ? "숏" : "롱";
+      const lev = String(q.get("lev") || "").trim();
+      const liq = won(q.get("liq"));
+      const gap = pct(q.get("gap"));
+      if (!liq) return "";
+      return "방금 계산한 조건 · " + side + " " + lev + "배 · 예상 청산가 " + liq
+        + (gap ? " (여유 " + gap + ")" : "")
+        + " — 여유가 줄어들면 미리 알려드립니다.";
+    }
+    return "";
+  }
+
+  function applyCalculatorContext() {
+    if (FROM !== "calculator") return;
+    let text = calcContextText();
+    if (!text) {
+      try {
+        const saved = JSON.parse(window.sessionStorage.getItem("claredex_calc_summary") || "null");
+        if (saved && saved.summary) text = "방금 계산: " + saved.summary + " — 이 조건을 저장하고 도달하면 바로 알려드립니다.";
+      } catch (e) { text = ""; }
+    }
+    if (!text) return;
+    const box = $("#calcContext");
+    if (box) { box.textContent = text; box.hidden = false; }
+    revealFormCard();
+    diagFormCardTitle("방금 계산한 조건 저장 + 목표가·S등급 도달 알림 받기");
+    const badge = $("#signupFormBadge");
+    if (badge) badge.textContent = "STEP 2 · 계산 조건 저장 + 알림";
+    const card = $("#sgFormCard");
+    if (card) card.classList.add("is-gate");
+    let reduce = false;
+    try { reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { reduce = false; }
+    window.setTimeout(() => {
+      if (card) card.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+    }, 420);
+  }
+  applyCalculatorContext();
 })();
 </script>
 
