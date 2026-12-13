@@ -131,6 +131,7 @@ import history_insights  # noqa: E402  (v70 잠금 보상 — 실제 과거 사�
 import p2  # noqa: E402
 import position_diag  # noqa: E402  (5회차 내 포지션 시장관점 진단)
 import push_service  # noqa: E402
+import seo_hub  # noqa: E402  (v96 날짜 고정 SEO 스니펫 · 공시 유형 허브)
 import sns_studio  # noqa: E402
 import telegram_alerts  # noqa: E402
 
@@ -3528,6 +3529,7 @@ def render_home_html(source: str, preload: dict, insight: dict | None = None,
                      kimp: float | None = None, taste_cases: list[dict] | None = None) -> str:
     """public/index.html 을 첫 데이터로 채워 돌려준다 (블록은 <!--ssr:name--> … <!--/ssr:name-->)."""
     posts = preload.get("posts") or []
+    counts = seo_hub.window_counts()
     stats = preload.get("stats") or {}
     ticker = preload.get("ticker") or {}
     calendar = preload.get("calendar") or {}
@@ -3546,6 +3548,7 @@ def render_home_html(source: str, preload: dict, insight: dict | None = None,
     featured_html = (_ssr_featured_editorial(today) if today.get("enabled") and today.get("title")
                      else _ssr_featured(featured))
     blocks = {
+        "seo-snippet": seo_hub.snippet_html("home", counts),
         "ticker": _ssr_ticker(ticker),
         "hero-main": _ssr_hero_main(hero.get("main") or HERO_DEFAULT_MAIN),
         "hero-sub": _ssr_esc(hero.get("sub") or HERO_DEFAULT_SUB),
@@ -3777,6 +3780,9 @@ def build_sitemap(base: str | None = None, limit: int = 2000) -> str:
         ("/calculator.html", today, "0.7", "monthly", ""),
         ("/briefing", today, "0.8", "daily", ""),
     ]
+    # v96 — 공시 유형별 검색 허브 6종(rights·contract·buyback·earnings·control·risk).
+    #   구조화 데이터(FAQPage·CollectionPage)가 붙은 SSR 페이지라 크롤링을 바로 받게 한다.
+    entries.extend(seo_hub.sitemap_entries(today))
     try:
         with db.session() as conn:
             posts = db.list_posts(conn, limit=limit)
@@ -3825,6 +3831,8 @@ def build_robots(base: str | None = None) -> str:
     return "\n".join([
         "User-agent: *",
         "Allow: /",
+        # v96 공시 유형별 허브 — 검색 유입 전용 페이지라 크롤러에 열어 둔다.
+        "Allow: /disclosure/",
         "Disallow: /admin/",
         "Disallow: /api/",
         "",
@@ -4309,7 +4317,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
     if not conclusion and summary:
         # 결론 필드가 없는 옛 글도 화면이 비지 않게 — 저장된 요약 첫 문장을 그대로 쓴다.
         conclusion = summary[0]
-    description = _text_short(conclusion or title, 160)
+    description = _text_short(seo_hub.post_description(post, conclusion or title), 160)
     level = _ssr_importance(post)
     category = config.CATEGORIES.get(post.get("category"), {}).get("label", post.get("category") or "속보")
     source_name = str(post.get("source_name") or "공식 원문")
@@ -4384,10 +4392,10 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "articleSection": category,
         "isBasedOn": source_url,
         "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
-                   "logo": origin + "/assets/logo-circle.png?v=20261214v95"},
+                   "logo": origin + "/assets/logo-circle.png?v=20261214v96"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
                       "alternateName": "클레어덱스", "url": origin + "/",
-                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261214v95",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261214v96",
                                "width": 512, "height": 512}},
     }
     if assets:
@@ -4398,6 +4406,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "TITLE_TEXT": _ssr_esc(title),
         "OG_TITLE": _ssr_esc(title),
         "DESCRIPTION": _ssr_esc(description),
+        "SEO_SNIPPET": seo_hub.build_post_snippet(post),
         "CANONICAL": _ssr_esc(canonical),
         "JSON_LD": _js_json(json_ld),
         "POST_ID": str(post_id),
@@ -4414,7 +4423,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261214v95"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261214v96"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,
@@ -4959,6 +4968,8 @@ class Handler(BaseHTTPRequestHandler):
             html = render_home_html(path.read_text(encoding="utf-8"), preload,
                                     insight=insight, kimp=_current_kimp(preload),
                                     taste_cases=taste_cases_for(taste_post, tier))
+            # v96 — 첫 문단에 날짜·시각 고정 SEO 요약(실제 DB 건수)을 서버에서 바로 박는다.
+            html = seo_hub.augment_page(html, "home")
             # v76 — 운영 설정에 메타 픽셀 ID가 있으면 첫 HTML에 PageView를 심는다.
             html = inject_meta_pixel(html)
         except Exception as exc:  # noqa: BLE001 — 프리로드가 깨져도 원본 HTML 로 내려보낸다
@@ -5019,6 +5030,98 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 — 템플릿이 깨져도 글 주소가 500 으로 죽지 않게
             print(f"[post] 렌더링 실패: {exc}")
             self._send_json({"ok": False, "error": "글 화면을 만들지 못했습니다."}, 500)
+            return
+        body = html.encode("utf-8")
+        ctype = "text/html; charset=utf-8"
+        payload, encoded = self._encoded_body(body, ctype)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def _send_ssr_page(self, name: str, kind: str) -> None:
+        """정적 HTML 한 장에 v96 날짜·시각 고정 SEO 스니펫을 서버에서 박아 보낸다.
+
+        브리핑·계산기처럼 한 장짜리 페이지도 검색엔진이 JS 없이 첫 문단을 읽을 수 있게 한다.
+        보정이 실패하면 원본 파일을 그대로 내려보낸다(화면이 깨지지 않게).
+        """
+        path = config.PUBLIC_DIR / name
+        if not path.is_file():
+            self._send_json({"ok": False, "error": "not found"}, 404)
+            return
+        try:
+            html = seo_hub.augment_page(path.read_text(encoding="utf-8"), kind)
+        except Exception as exc:  # noqa: BLE001 — 보정 실패 시 원본
+            print(f"[seo] {name} 렌더링 실패: {exc}")
+            self._send_file(path)
+            return
+        body = html.encode("utf-8")
+        ctype = "text/html; charset=utf-8"
+        payload, encoded = self._encoded_body(body, ctype)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def _send_hub_index(self) -> None:
+        """GET /disclosure — 공시 유형 허브 6종의 목차(내부 링크·검색 유입)."""
+        try:
+            html = seo_hub.render_hub_index()
+        except Exception as exc:  # noqa: BLE001 — 목차가 깨져도 500 을 내지 않는다
+            print(f"[seo] 허브 목차 렌더링 실패: {exc}")
+            self._send_json({"ok": False, "error": "공시 허브를 만들지 못했습니다."}, 500)
+            return
+        body = html.encode("utf-8")
+        ctype = "text/html; charset=utf-8"
+        payload, encoded = self._encoded_body(body, ctype)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def _send_hub_page(self, route: str) -> None:
+        """GET /disclosure/<slug> · /disclosures/<slug> — 공시 유형별 검색 허브(v96).
+
+        모르는 유형은 404(같은 안내 화면). canonical 은 언제나 /disclosure/<slug>.
+        """
+        slug = route.rstrip("/").rsplit("/", 1)[-1]
+        html = seo_hub.render_hub(slug) if slug in seo_hub.HUBS else None
+        if not html:
+            body = POST_NOT_FOUND_HTML.encode("utf-8")
+            payload, encoded = self._encoded_body(body, "text/html; charset=utf-8")
+            self.send_response(404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Robots-Tag", "noindex, follow")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Vary", "Accept-Encoding")
+            if encoded:
+                self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(payload)
             return
         body = html.encode("utf-8")
         ctype = "text/html; charset=utf-8"
@@ -6593,6 +6696,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send_text(build_robots(), cache="public, max-age=600")
             return
 
+        # v96 — 공시 유형별 검색 허브(/disclosure/<slug>, 별칭 /disclosures/<slug>).
+        #   SSR HTML + FAQPage·CollectionPage 구조화 데이터. 모르는 유형은 404.
+        if route in ("/disclosure", "/disclosure/", "/disclosures", "/disclosures/"):
+            self._send_hub_index()
+            return
+        if route.startswith(("/disclosure/", "/disclosures/")):
+            self._send_hub_page(route)
+            return
+
         # 정적 파일
         if route.startswith("/p/"):
             # 글 단위 고유 주소 — 서버가 3초 결론·수치·원문 시각까지 렌더링한다(OG·JSON-LD 포함).
@@ -6606,12 +6718,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send_file(config.PUBLIC_DIR / "signup.html")
             return
         if route in ("/calculator", "/calculator/", "/calculator.html"):
-            # v95 — 투자자 실용 계산기(물타기·손익비·청산가). 정적 페이지 한 장이다.
-            self._send_file(config.PUBLIC_DIR / "calculator.html")
+            # v95 — 투자자 실용 계산기(물타기·손익비·청산가). 한 장짜리 페이지(v96 첫 문단 SSR 보정).
+            self._send_ssr_page("calculator.html", "calculator")
             return
         if route in ("/briefing", "/briefing/"):
             # 아침 브리핑 · 주간 리포트 · 과거 반응 · 복기 (PR #44) — 로그인 없이도 열린다.
-            self._send_file(config.PUBLIC_DIR / "briefing.html")
+            self._send_ssr_page("briefing.html", "briefing")
             return
         if route in ("/terms", "/terms/", "/terms.html"):
             # 이용약관 (v78) — 주식회사 웨일파트너스 사업자 정보·투자 정보 고지 포함. 로그인 없이 열린다.

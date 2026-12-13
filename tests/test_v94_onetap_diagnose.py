@@ -21,7 +21,7 @@
      마이너 알트 입출금 공지는 후순위.
   5) v81/v88/v85 계약 유지 — 수신 동의 필수(서버 400 marketing_consent_required),
      자동 체크, OTP 발송 → 6자리 확인 → 가입 완료. 번호 DB 수집 구조는 그대로다.
-  6) 에셋 버전 ?v=20261214v95.
+  6) 에셋 버전 ?v=20261214v96.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v94_onetap_diagnose.py -q
@@ -48,7 +48,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v94"
-ASSET_VERSION = "20261214v95"
+ASSET_VERSION = "20261214v96"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (

@@ -15,7 +15,7 @@
   3) /api/gauge — 공포탐욕·김프·BTC 롱 비율·오늘 포착 건수 + 최근 S/A 5건.
      값은 실제 수집·DB 값뿐(없으면 null → '—'), 랜덤·임의 숫자 0건. 15~30초 폴링.
   4) index·signup·calculator 상단에 게이지 바(모바일 1줄 · 높이 60px 미만)와 알림 종.
-  5) 에셋 버전 ?v=20261214v95 · v94 계약(1탭 진단·OTP 필수) 유지.
+  5) 에셋 버전 ?v=20261214v96 · v94 계약(1탭 진단·OTP 필수) 유지.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v95_calculator_realtime_bar.py -q
@@ -43,7 +43,7 @@ if str(ROOT) not in sys.path:
 
 import config  # noqa: E402
 
-ASSET_VERSION = "20261214v95"
+ASSET_VERSION = "20261214v96"
 KST = timezone(timedelta(hours=9))
 _LIB_CANDIDATES = (
     "/workspace/.pw-deps/usr/lib/x86_64-linux-gnu",
