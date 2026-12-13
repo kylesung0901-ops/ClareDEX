@@ -15,7 +15,7 @@
   5) 주소의 utm 값은 문구 매칭에만 쓰고 화면 텍스트로 옮기지 않는다.
   6) v93 — 390×844 첫 화면은 진단 카드만(#sgFormCard 숨김). 진단 카드가 스크롤 0에 끝까지 들어오고,
      번호 입력·[감시 켜고 인증번호 받기]는 건너뛰기/진단 결과 뒤에 화면 안으로 들어온다.
-  7) v91/v90/v88 계약 보존 — 진단기 3칸·API·OTP 퍼널 그대로, 에셋 버전 ?v=20261214v95.
+  7) v91/v90/v88 계약 보존 — 진단기 3칸·API·OTP 퍼널 그대로, 에셋 버전 ?v=20261214v96.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v92_utm_diagnose_match.py -q
@@ -44,7 +44,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v92"
-ASSET_VERSION = "20261214v95"
+ASSET_VERSION = "20261214v96"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (

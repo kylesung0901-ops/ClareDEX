@@ -16,7 +16,7 @@
      전자책 PDF 는 맨 아래 덤. 버튼은 '감시 켜고 인증번호 받기'.
   5) 법적 안전선 — 매수/매도·목표가·보장·호재/악재·무조건·확실 0건(9조합 전부).
   6) v81/v85/v88/v90/v91/v92 계약 유지 — OTP 필수 · 동의 자동 체크 + [보기] · bellForm GET 3중 차단 ·
-     3종 고지 · 사업자 푸터 · utm_content 10종 1:1 · ?v=20261214v95.
+     3종 고지 · 사업자 푸터 · utm_content 10종 1:1 · ?v=20261214v96.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v93_radar_funnel.py -q
@@ -44,7 +44,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v93"
-ASSET_VERSION = "20261214v95"
+ASSET_VERSION = "20261214v96"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (

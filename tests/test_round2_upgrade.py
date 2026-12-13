@@ -190,7 +190,10 @@ class SitemapTest(unittest.TestCase):
             db.insert_post(conn, _post(title=f"속보 {i}", source_hash=f"sitemap-{i}-{time.time_ns()}"))
         conn.close()
         xml = server.build_sitemap(base="https://www.claredex.com")
-        self.assertEqual(xml.count("<loc>"), 4 + 230)  # v95: 계산기 페이지가 기본 항목에 추가
+        # v96 — 기본 4개(/, signup, calculator, briefing) + 공시 허브 7개(/disclosure + 6유형)
+        self.assertEqual(xml.count("<loc>"), 4 + 7 + 230)
+        for slug in ("rights", "contract", "buyback", "earnings", "control", "risk"):
+            self.assertIn(f"https://www.claredex.com/disclosure/{slug}</loc>", xml)
         self.assertIn("sitemap-image/1.1", xml)
         self.assertIn("<image:loc>", xml)
 
