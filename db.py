@@ -3760,6 +3760,12 @@ CTA_LABELS = {
     "inquiry_other": "기타 문의 클릭",
     "cta_other": "기타 CTA 클릭",
     "pro_waitlist": "Pro 대기 제출",
+    # v95 — 투자 계산기 · 알림 종
+    "calculator_signup": "계산기 · 조건 저장 + 문자 알림",
+    "calculator_diag": "계산기 · 내 종목 진단",
+    "calc_header": "계산기 헤더 · 무료 가입",
+    "diag_calculator": "가입 진단 · 투자 계산기",
+    "bell_signup": "알림 종 · 내 종목 알림",
 }
 _CTA_ID_RE = re.compile(r"^(?:cta:)?[a-z][a-z0-9_]{1,29}$")
 

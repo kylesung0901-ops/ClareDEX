@@ -1053,6 +1053,185 @@ def get_market_payload() -> dict:
     return payload
 
 
+# ---------------------------------------------------------------- v95 상단 실시간 게이지 바
+# 첫 화면 상단의 얇은 한 줄 — 공포탐욕·김프·BTC 롱 비율·오늘 포착 건수.
+#   값은 서버가 이미 수집한 실제 지표(get_market_payload)와 오늘 확인 건수(DB)뿐이다.
+#   수집이 실패한 지표는 None 으로 두고 화면이 '—' 로 그린다 — 임의·랜덤 숫자를 만들지 않는다.
+GAUGE_POLL_SECONDS = 20          # 화면 자동 갱신 간격(초) — 15~30초 범위
+GAUGE_ALERT_LIMIT = 5            # 알림 종 드롭다운에 보여 줄 최근 S/A등급 건수
+GAUGE_ALERT_FRESH_HOURS = 24     # '새 알림' 점 표시 기준
+
+
+def _gauge_number(value: object) -> float | None:
+    """숫자만 통과 — bool 은 숫자로 쓰지 않는다."""
+    return (float(value) if isinstance(value, (int, float)) and not isinstance(value, bool)
+            else None)
+
+
+def fng_band_key(value: float) -> tuple[str, str]:
+    """공포탐욕 값 → (구간 키, 화면 라벨). 표준 5구간 그대로, 임의 보정 없음."""
+    if value <= 24:
+        return "extreme-fear", "극단적 공포"
+    if value <= 44:
+        return "fear", "공포"
+    if value <= 55:
+        return "neutral", "중립"
+    if value <= 75:
+        return "greed", "탐욕"
+    return "extreme-greed", "극단적 탐욕"
+
+
+def gauge_items(market: dict | None, stats: dict | None) -> list[dict]:
+    """게이지 바 4칸 — 값·표시 문자열·막대 위치를 서버에서 한 번만 계산한다.
+
+    · fng    : 공포·탐욕 지수(0~100)
+    · kimp   : 김치 프리미엄(%, 가운데 0 기준)
+    · long   : BTC 롱 비율(%, 숏 비율은 100-롱)
+    · filings: 오늘 포착한 공시·속보 건수(오늘 확인 건수 + 국내 공시 건수)
+    """
+    market = market or {}
+    values = market.get("values") or {}
+    item_map = {i.get("key"): i for i in market.get("items") or [] if isinstance(i, dict)}
+
+    def pick(*keys: str) -> float | None:
+        for key in keys:
+            got = _gauge_number(values.get(key))
+            if got is not None:
+                return got
+            got = _gauge_number((item_map.get(key) or {}).get("value"))
+            if got is not None:
+                return got
+        return None
+
+    def clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
+        return max(low, min(high, value))
+
+    items: list[dict] = []
+
+    fng = pick("fear_greed", "fng")
+    band_key, band_label = fng_band_key(fng) if fng is not None else ("", "")
+    items.append({
+        "key": "fng", "label": "공포탐욕", "short": "공포탐욕",
+        "value": fng,
+        "display": f"{int(round(fng))}" if fng is not None else "—",
+        "band": band_label,
+        "tone": band_key or "none",
+        "pct": clamp(fng) if fng is not None else None,
+        "unit": "",
+        "title": "공포·탐욕 지수 — 0에 가까울수록 공포, 100에 가까울수록 탐욕",
+    })
+
+    kimp = pick("kimchi_premium", "kimp_pct")
+    items.append({
+        "key": "kimp", "label": "김프", "short": "김프",
+        "value": kimp,
+        "display": (f"{kimp:+.2f}%" if kimp is not None else "—"),
+        "band": "",
+        "tone": ("up" if kimp > 0 else "down" if kimp < 0 else "none") if kimp is not None else "none",
+        # 가운데(50)가 0% — ±5%를 막대 끝으로 본다. 실제 값이 없으면 막대도 없다.
+        "pct": clamp(50 + kimp * 10) if kimp is not None else None,
+        "unit": "%",
+        "title": "김치 프리미엄 — 국내 시세가 해외보다 높으면 +(업비트·바이낸스 비교)",
+    })
+
+    long_pct = pick("long_pct")
+    items.append({
+        "key": "long", "label": "BTC 롱", "short": "롱",
+        "value": long_pct,
+        "display": (f"{long_pct:.1f}%" if long_pct is not None else "—"),
+        "band": (f"숏 {100 - long_pct:.1f}%" if long_pct is not None else ""),
+        "tone": "none",
+        "pct": clamp(long_pct) if long_pct is not None else None,
+        "short_pct": clamp(100 - long_pct) if long_pct is not None else None,
+        "unit": "%",
+        "title": "BTC 선물 롱 비율 — 나머지는 숏(바이낸스 선물 계정 비율)",
+    })
+
+    stats = stats or {}
+    today = stats.get("today") or {}
+    kr = stats.get("kr_stock") or {}
+    count = today.get("count")
+    kr_count = kr.get("total")
+    items.append({
+        "key": "filings", "label": "오늘 포착", "short": "오늘",
+        "value": _gauge_number(count),
+        "display": (f"{int(count)}건" if _gauge_number(count) is not None else "—"),
+        "band": (f"공시 {int(kr_count)}" if _gauge_number(kr_count) is not None else ""),
+        "tone": "none",
+        "pct": None,
+        "unit": "건",
+        "title": "오늘(KST) 확인해 게시한 공시·속보 건수 — 국내 공시(DART) 건수는 옆에 표시",
+        "kr_count": _gauge_number(kr_count),
+    })
+    return items
+
+
+def _gauge_alert_items(conn, limit: int = GAUGE_ALERT_LIMIT) -> list[dict]:
+    """알림 종 드롭다운 — 최근 S/A등급 공개 글 5건. 없는 항목은 만들지 않는다."""
+    rows: list[dict] = []
+    for level in config.ALERT_IMPORTANCE:
+        rows.extend(db.list_posts(conn, limit=limit, importance=level))
+    rows.sort(key=lambda p: str(p.get("published_at") or p.get("verified_at") or ""),
+              reverse=True)
+    out: list[dict] = []
+    seen: set[int] = set()
+    for post in rows:
+        post_id = int(post.get("id") or 0)
+        if not post_id or post_id in seen:
+            continue
+        seen.add(post_id)
+        level = str(post.get("importance") or config.IMPORTANCE_DEFAULT).upper()
+        at = str(post.get("published_at") or post.get("verified_at") or "")
+        out.append({
+            "id": post_id,
+            "title": str(post.get("title") or ""),
+            "grade": level,
+            "grade_label": config.BREAKING_ALERT_API_LABELS.get(level, f"{level}등급"),
+            "source": str(post.get("source_name") or ""),
+            "category": str(post.get("category") or ""),
+            "at": at,
+            "time": _ssr_mdhm(at),
+            "url": f"/p/{post_id}",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def gauge_payload() -> dict:
+    """GET /api/gauge — 상단 게이지 바 + 알림 종 한 번에(가벼운 읽기 전용).
+
+    index·signup·calculator 가 15~30초마다 이 응답만 다시 받아 숫자를 갱신한다.
+    """
+    try:
+        market = get_market_payload()
+    except Exception as exc:  # noqa: BLE001 — 지표가 없어도 나머지 칸은 뜬다
+        market = {"ok": False, "values": {}, "items": [], "error": str(exc)}
+    with db.session() as conn:
+        stats = {"today": {"count": db.confirmation_stats(conn)["today"]},
+                 "kr_stock": db.kr_filing_stats(conn)}
+        alerts = _gauge_alert_items(conn)
+    now = config.now_kst()
+    fresh = 0
+    for alert in alerts:
+        try:
+            when = config.parse_kst(alert.get("at") or "")
+        except Exception:  # noqa: BLE001
+            continue
+        if (now - when).total_seconds() <= GAUGE_ALERT_FRESH_HOURS * 3600:
+            fresh += 1
+    return {
+        "ok": True,
+        "generated_at": config.iso_kst(),
+        "poll_seconds": GAUGE_POLL_SECONDS,
+        "stale": bool(market.get("stale")),
+        "market_as_of": market.get("served_at") or market.get("generated_at") or "",
+        "items": gauge_items(market, stats),
+        "alerts": alerts,
+        "alerts_new": fresh,
+    }
+
+
 def _reels_library_summary() -> dict:
     """릴스 재료(정지 밈 · GIPHY 클립) 현황 — 운영자가 미리보는 값."""
     summary: dict = {}
@@ -3595,6 +3774,7 @@ def build_sitemap(base: str | None = None, limit: int = 2000) -> str:
     entries: list[tuple[str, str, str, str, str]] = [
         ("/", today, "1.0", "daily", ""),
         ("/signup.html", today, "0.8", "weekly", ""),
+        ("/calculator.html", today, "0.7", "monthly", ""),
         ("/briefing", today, "0.8", "daily", ""),
     ]
     try:
@@ -4204,10 +4384,10 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "articleSection": category,
         "isBasedOn": source_url,
         "author": {"@type": "Organization", "name": "클레어덱스", "url": origin + "/",
-                   "logo": origin + "/assets/logo-circle.png?v=20261214v94"},
+                   "logo": origin + "/assets/logo-circle.png?v=20261214v95"},
         "publisher": {"@type": "Organization", "name": "웨일파트너스",
                       "alternateName": "클레어덱스", "url": origin + "/",
-                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261214v94",
+                      "logo": {"@type": "ImageObject", "url": origin + "/assets/logo-circle.png?v=20261214v95",
                                "width": 512, "height": 512}},
     }
     if assets:
@@ -4234,7 +4414,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "CARD_NEXT": _gated_next_html(gated) if gated else "",
         "CARD_META": _card_meta_html(post) if card else "",
         "CARD_RECAP": _recap_html(post.get("recap"), tier),
-        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261214v94"),
+        "OG_IMAGE": _ssr_esc(f"{origin}{post['image_path']}" if post.get("image_path") else f"{origin}/assets/og-claredex.png?v=20261214v95"),
         "ASSETS": assets_html,
         "SUMMARY": summary_html,
         "IMPACT": impact_html,
@@ -5603,6 +5783,10 @@ class Handler(BaseHTTPRequestHandler):
             # 가입 화면이 김프·공포탐욕·롱비율 현재 수치와 지표 프리셋을 그릴 때 쓴다.
             self._send_json(get_market_payload(), 200)
             return
+        if route == "/api/gauge":
+            # v95 — 상단 실시간 게이지 바 + 알림 종. 15~30초마다 이 응답만 다시 받는다.
+            self._send_json(gauge_payload(), 200)
+            return
         if route == "/api/market/history-insights":
             # v70 잠금 보상 — 비회원은 미리보기(구간·횟수)만, 회원 세션에만 실제 수치·사례.
             # 잠긴 수치는 비회원 응답 본문에 한 글자도 넣지 않는다.
@@ -6420,6 +6604,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route in ("/signup", "/signup/"):
             self._send_file(config.PUBLIC_DIR / "signup.html")
+            return
+        if route in ("/calculator", "/calculator/", "/calculator.html"):
+            # v95 — 투자자 실용 계산기(물타기·손익비·청산가). 정적 페이지 한 장이다.
+            self._send_file(config.PUBLIC_DIR / "calculator.html")
             return
         if route in ("/briefing", "/briefing/"):
             # 아침 브리핑 · 주간 리포트 · 과거 반응 · 복기 (PR #44) — 로그인 없이도 열린다.
