@@ -62,7 +62,7 @@
 ```
 pytest tests/test_sns_autopilot.py tests/test_sns_studio.py tests/test_pr_bgm_meme_variety.py \
        tests/test_utm.py tests/test_reels_issue_and_learning.py
-→ 143 passed, 2 skipped
+→ 148 passed (실행: python3 -m pytest …)
 ```
 
 - 신규 `tests/test_reels_issue_and_learning.py` — 55건(소재 우선순위·A급 최대이슈·하루 게이트·LLM 폴백·인사이트 조회·
