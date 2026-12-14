@@ -6,15 +6,15 @@
  클레어덱스 자랑할만한 텍스트로 그냥 한줄로 다시 채워줘" 라고 지시했다.
 
 이 파일이 지키는 계약(v87)
-  1) 초록 체크 줄(`.safe-line`)은 v93의 `내 종목 S등급 공시·급변동 발생 시 기사보다 먼저 알림 · 언제든 수신 해제`
-     — `수신 거부` 라는 말은 여전히 쓰지 않는다(철회는 '수신 해제'로만).
-  2) 바로 아래 보조 줄(`.fast-note`)은 `인증번호는 5분간 유효합니다 · 인증 즉시 바로 열람` — `수신 거부` 없음.
+  1) 한 줄 안내(`.safe-line`)는 v97의 `휴대폰 인증 10초 · 받기로 한 알림만 · 언제든 해지`
+     — `수신 거부` 라는 말은 여전히 쓰지 않는다(철회는 '해지'로만).
+  2) v97 — 버튼 아래 두 번째 깨알 안내 줄(`.fast-note`)은 걷어냈다. 번호 주변 안내는 이 한 줄뿐이다.
   3) [인증번호 받기] 버튼부터 수신 동의 줄까지, 즉 버튼 아래 첫 화면 영역에 `수신 거부` 가 한 번도 나오지 않는다.
   4) 법적 고지는 그대로다 — [보기] 동의 모달의 철회 안내·`6. 광고성 정보 전송 방법 및 수신 거부`,
      하단 푸터의 이용약관·개인정보처리방침 링크는 유지된다.
   5) 390×844 모바일에서 두 줄 모두 정확히 1줄(줄바꿈 0 · 카드 밖 넘침 0)이고, 버튼 바로 아래에 붙어 있다.
   6) 금지어(목표가·호재/악재·보장·수익률·매수/매도) 0건.
-  7) 에셋 버전은 ?v=20261214v96.
+  7) 에셋 버전은 ?v=20261214v97.
 
 실행:
     python3 -m pytest tests/test_v87_signup_copy.py -q
@@ -38,9 +38,8 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v87"
-ASSET_VERSION = "20261214v96"
-SAFE_LINE = "내 종목 S등급 공시·급변동 발생 시 기사보다 먼저 알림 · 언제든 수신 해제"  # v93: 감시 프레임
-FAST_NOTE = "인증번호는 5분간 유효합니다 · 인증 즉시 바로 열람"  # v90: 이 한 줄만 남긴다
+ASSET_VERSION = "20261214v97"
+SAFE_LINE = "휴대폰 인증 10초 · 받기로 한 알림만 · 언제든 해지"  # v97: 한 줄 안내
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -71,18 +70,17 @@ class SignupCopyMarkupV87Test(unittest.TestCase):
 
     def test_safe_line_is_strength_copy_without_unsubscribe(self) -> None:
         m = re.search(r'<p class="safe-line">([^<]*)</p>', self.html)
-        self.assertIsNotNone(m, "초록 체크 줄(.safe-line)이 있어야 한다")
+        self.assertIsNotNone(m, "한 줄 안내(.safe-line)가 있어야 한다")
         self.assertEqual(m.group(1).strip(), SAFE_LINE)
         self.assertNotIn("수신 거부", m.group(1))
         self.assertNotIn("원할 때 언제든", m.group(1))
-        self.assertIn("기사보다 먼저", m.group(1))
+        self.assertIn("받기로 한 알림만", m.group(1))
 
-    def test_fast_note_drops_repeated_unsubscribe(self) -> None:
-        m = re.search(r'<p class="fast-note">(인증번호는[^<]*)</p>', self.html)
-        self.assertIsNotNone(m, "인증번호 유효 안내 줄이 있어야 한다")
-        self.assertEqual(m.group(1).strip(), FAST_NOTE)
-        self.assertNotIn("수신 거부", m.group(1))
-        self.assertIn("5분", m.group(1), "인증번호 유효 시간 안내는 남긴다")
+    def test_second_fine_print_line_is_gone(self) -> None:
+        """v97 — 번호를 넣는 사람 앞에 깨알 안내를 두 줄 쌓지 않는다."""
+        card = self.html[self.html.find('id="sgFormCard"'):self.html.find('id="stepSetup"')]
+        self.assertNotIn('class="fast-note"', card)
+        self.assertIn("분 안에 입력해 주세요", self.html)
 
     def test_no_unsubscribe_word_under_the_send_button(self) -> None:
         start = self.html.find('id="phone"')
@@ -91,11 +89,10 @@ class SignupCopyMarkupV87Test(unittest.TestCase):
         block = self.html[start:end]
         self.assertNotIn("수신 거부", block,
                          "버튼 아래 첫 화면 영역에서는 '수신 거부'를 말하지 않는다")
-        # 두 문구가 버튼 바로 아래 순서로 붙어 있다
+        # 안내 한 줄이 버튼 바로 아래에 붙어 있다
         send_at = block.find('id="sendSmsBtn"')
         safe_at = block.find('class="safe-line"')
-        fast_at = block.find('class="fast-note"')
-        self.assertTrue(0 < send_at < safe_at < fast_at, "인증번호 받기 → 강점 줄 → 유효 안내 순서")
+        self.assertTrue(0 < send_at < safe_at, "인증번호 받기 → 한 줄 안내 순서")
 
     def test_legal_unsubscribe_notice_stays(self) -> None:
         self.assertIn("동의 후에도 언제든지 마이페이지 또는 메시지·메일의 수신 거부 안내", self.html)
@@ -115,7 +112,6 @@ class SignupCopyMarkupV87Test(unittest.TestCase):
     def test_copy_has_no_banned_marketing_words(self) -> None:
         for banned in ("목표가", "호재", "악재", "보장", "수익률", "오를 것", "매수", "매도", "리딩방"):
             self.assertNotIn(banned, SAFE_LINE, banned)
-            self.assertNotIn(banned, FAST_NOTE, banned)
 
     def test_assets_bumped_to_v87(self) -> None:
         for name in ("index.html", "signup.html", "briefing.html", "post.html",
@@ -220,7 +216,7 @@ class SignupCopyBrowserV87Test(_ServerCase):
                 return tops.size;
             };
             const safe = document.querySelector('.safe-line');
-            const fast = document.querySelector('.fast-note');
+            const fast = document.querySelector('.fast-note') || safe;  // v97: 두 번째 줄은 없다
             const card = document.querySelector('#sgFormCard');
             const cs = getComputedStyle(safe);
             return {
@@ -242,23 +238,17 @@ class SignupCopyBrowserV87Test(_ServerCase):
         try:
             page.goto(self.base + "/signup.html", wait_until="domcontentloaded")
             page.wait_for_timeout(700)
-            self.assertTrue(page.locator("#sgFormCard").is_hidden(), "v93 — 첫 화면엔 번호 폼이 없다")
-            page.click("#diagSkipBtn")
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            self.assertTrue(page.locator("#sgFormCard").is_visible(), "v97 — 첫 화면에 번호 폼이 있다")
             page.wait_for_timeout(600)
             m = self._metrics(page)
             self.assertEqual(m["safeText"], SAFE_LINE)
-            self.assertEqual(m["fastText"], FAST_NOTE)
-            self.assertIn(m["safeLines"], (1, 2), f"초록 줄은 390px에서 2줄 이내: {m['safe']}")
-            self.assertEqual(m["fastLines"], 1, f"보조 줄도 1줄: {m['fast']}")
+            self.assertIn(m["safeLines"], (1, 2), f"한 줄 안내는 390px에서 2줄 이내: {m['safe']}")
+            self.assertEqual(page.locator(".fast-note").count(), 0, "v97 — 두 번째 줄은 없다")
             self.assertTrue(all(v <= 1 for v in m["overflow"]), f"카드 밖으로 넘치지 않는다: {m['overflow']}")
             self.assertLessEqual(m["safe"]["right"], m["card"]["right"])
-            self.assertLessEqual(m["fast"]["right"], m["card"]["right"])
-            self.assertGreater(m["safe"]["top"], m["send"]["bottom"], "강점 줄은 버튼 아래")
+            self.assertGreater(m["safe"]["top"], m["send"]["bottom"], "한 줄 안내는 버튼 아래")
             self.assertLessEqual(m["safe"]["top"] - m["send"]["bottom"], 16,
                                  f"버튼과 붙어 있다: {m['safe']['top'] - m['send']['bottom']}")
-            self.assertLessEqual(m["fast"]["top"] - m["safe"]["bottom"], 20,
-                                 f"보조 줄은 강점 줄 바로 아래: {m['fast']['top'] - m['safe']['bottom']}")
             self.assertTrue(0 <= m["phone"]["top"] and m["phone"]["bottom"] <= m["vh"],
                             f"번호 입력이 첫 화면 안에 남는다: {m['phone']} / vh={m['vh']}")
             self.assertLessEqual(m["send"]["bottom"], m["vh"],
@@ -281,12 +271,9 @@ class SignupCopyBrowserV87Test(_ServerCase):
         try:
             page.goto(self.base + "/signup.html", wait_until="domcontentloaded")
             page.wait_for_timeout(600)
-            page.click("#diagSkipBtn")
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
-            page.wait_for_timeout(600)
+            self.assertTrue(page.locator("#sgFormCard").is_visible())
             m = self._metrics(page)
             self.assertIn(m["safeLines"], (1, 2), f"360px에서도 2줄 이내: {m['safe']}")
-            self.assertEqual(m["fastLines"], 1, f"360px에서도 한 줄: {m['fast']}")
             self.assertTrue(all(v <= 1 for v in m["overflow"]), m["overflow"])
             page.locator("#sgFormCard").screenshot(path=str(SHOT_DIR / "signup-mobile-360-card.png"))
         finally:
@@ -298,12 +285,9 @@ class SignupCopyBrowserV87Test(_ServerCase):
         try:
             page.goto(self.base + "/signup.html", wait_until="domcontentloaded")
             page.wait_for_timeout(600)
-            page.click("#diagSkipBtn")
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
-            page.wait_for_timeout(600)
+            self.assertTrue(page.locator("#sgFormCard").is_visible())
             m = self._metrics(page)
             self.assertIn(m["safeLines"], (1, 2))
-            self.assertEqual(m["fastLines"], 1)
             self.assertTrue(all(v <= 1 for v in m["overflow"]), m["overflow"])
             page.locator("#sgFormCard").screenshot(path=str(SHOT_DIR / "signup-desktop-card.png"))
         finally:

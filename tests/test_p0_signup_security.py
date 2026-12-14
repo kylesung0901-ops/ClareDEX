@@ -511,7 +511,8 @@ class SignupPagePhoneOtpContractTest(unittest.TestCase):
 
     def test_otp_flow_visible_from_start(self) -> None:
         # v79 — 첫 화면은 번호·인증번호만. 인증번호 확인 직후 비밀번호 없이 가입이 끝난다.
-        self.assertIn("인증번호는 5분간 유효합니다", self.html)
+        # v97 — 번호 옆 안내는 한 줄(유효 시간은 발송 응답이 알려 준다).
+        self.assertIn("휴대폰 인증 10초 · 받기로 한 알림만 · 언제든 해지", self.html)
         self.assertIn('id="sendSmsBtn"', self.html)
         self.assertIn('id="verifySmsBtn"', self.html)
         self.assertIn("인증번호 6자리", self.html)

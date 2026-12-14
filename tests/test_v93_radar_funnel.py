@@ -16,7 +16,7 @@
      전자책 PDF 는 맨 아래 덤. 버튼은 '감시 켜고 인증번호 받기'.
   5) 법적 안전선 — 매수/매도·목표가·보장·호재/악재·무조건·확실 0건(9조합 전부).
   6) v81/v85/v88/v90/v91/v92 계약 유지 — OTP 필수 · 동의 자동 체크 + [보기] · bellForm GET 3중 차단 ·
-     3종 고지 · 사업자 푸터 · utm_content 10종 1:1 · ?v=20261214v96.
+     3종 고지 · 사업자 푸터 · utm_content 10종 1:1 · ?v=20261214v97.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v93_radar_funnel.py -q
@@ -44,7 +44,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v93"
-ASSET_VERSION = "20261214v96"
+ASSET_VERSION = "20261214v97"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -97,12 +97,12 @@ class RadarMarkupV93Test(unittest.TestCase):
         cls.css = (config.PUBLIC_DIR / "assets" / "style.css").read_text(encoding="utf-8")
         cls.diagnose = (ROOT / "diagnose.py").read_text(encoding="utf-8")
 
-    def test_step_two_card_is_hidden_on_first_load(self) -> None:
+    def test_phone_card_is_open_on_first_load(self) -> None:
+        """v97 — 번호 입력 카드는 첫 화면에 열려 있다(숙제 없이 번호 1단계)."""
         tag = re.search(r"<section[^>]*id=\"sgFormCard\"[^>]*>", self.html)
         self.assertIsNotNone(tag, "번호 입력 카드(#sgFormCard)가 있어야 합니다")
-        self.assertIn("hidden", tag.group(0),
-                      "v93 — 첫 화면에서는 번호 입력 카드를 숨긴다('가입 낚시 폼' 인상 제거)")
-        # 카드가 열리는 길은 두 가지뿐 — 진단 결과 / 건너뛰기
+        self.assertNotIn("hidden", tag.group(0),
+                         "v97 — 번호 입력 카드는 첫 화면에 그대로 보인다")
         self.assertIn("function revealFormCard()", self.html)
         self.assertIn("revealFormCard();", self.html)
         self.assertIn('diagSkipEl.addEventListener("click", () => scrollToPhoneForm("diag_skip", { focusPhone: true }))',
@@ -110,23 +110,25 @@ class RadarMarkupV93Test(unittest.TestCase):
         # 건너뛰기는 번호 칸으로 커서를 보낸다
         self.assertIn("phone.focus({ preventScroll: true })", self.html)
 
-    def test_first_screen_copy_is_diagnosis_only(self) -> None:
+    def test_first_screen_copy_has_no_homework(self) -> None:
+        """v97 — 첫 화면은 체험 카드 → 번호 입력. 진단은 아래 접이식(STEP 표기 없음)."""
         block = self.html[self.html.find('id="sgHero"'):] if 'id="sgHero"' in self.html else self.html
-        diag_at = block.find('id="sgDiagnose"')
         card_at = block.find('id="sgFormCard"')
-        self.assertTrue(0 < diag_at < card_at, "히어로 → 진단 → (숨긴) 번호 카드 순서여야 합니다")
-        self.assertIn("STEP 1 · 내 종목 10초 무료 진단", block)
+        diag_at = block.find('id="sgDiagnose"')
+        self.assertTrue(0 < card_at < diag_at, "번호 카드 → (접이식) 진단 순서여야 합니다")
+        self.assertIn("무료 체험 · 오늘 접수된 원문 1건", block)
         self.assertIn("10초 무료 진단 시작", block)
-        self.assertIn("종목 진단 건너뛰고 바로 번호 입력", block)
+        self.assertIn("번호 입력칸으로 돌아가기 ↑", block)
+        self.assertIn("내 종목 직접 진단해보기", block)
 
     def test_radar_frame_copy(self) -> None:
-        self.assertIn('<p class="sg-form-title" id="signupFormTitle">내 종목 2~4단계 리포트 열기 + 다음 S등급 공시 알림 받기</p>',
+        self.assertIn('<p class="sg-form-title" id="signupFormTitle">내 종목 S등급 공시·급변, 기사보다 먼저 받기</p>',
                       self.html)
         self.assertIn('방금 확인한 [" + data.ticker + "] 2~4단계 리포트 + S등급 알림 받기"', self.html,
                       "진단 뒤 제목은 '방금 확인한 [종목] 2~4단계 리포트 + S등급 알림 받기'")
-        self.assertIn('id="sendSmsBtn" data-default-label="감시 켜고 인증번호 받기">감시 켜고 인증번호 받기</button>',
+        self.assertIn('id="sendSmsBtn" data-default-label="무료 알림 시작하기 →">무료 알림 시작하기 →</button>',
                       self.html)
-        self.assertIn("내 종목 S등급 공시·급변동 발생 시 기사보다 먼저 알림 · 언제든 수신 해제", self.html)
+        self.assertIn("휴대폰 인증 10초 · 받기로 한 알림만 · 언제든 해지", self.html)
         self.assertIn("방금 확인한 2~4단계 리포트 열기", self.html)
 
     def test_locked_list_puts_live_watch_on_top_and_ebook_as_bonus(self) -> None:
@@ -159,7 +161,7 @@ class RadarMarkupV93Test(unittest.TestCase):
         self.assertIn('id="bellForm" method="post" action="javascript:void(0)" novalidate onsubmit="return false;"',
                       self.html)
         self.assertIn('id="marketing"', self.html)
-        self.assertIn("전자책 발송 및 핵심 안내 수신 동의", self.html)
+        self.assertIn("알림 수신 및 이용 안내 동의", self.html)
         self.assertIn('id="viewConsent"', self.html)
         self.assertIn("function autoCheckConsent()", self.html)
         self.assertIn("enterAdvancePhoneStep", self.html)
@@ -364,7 +366,7 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
         if getattr(self, "browser", None) is None:
             self.skipTest("playwright chromium 실행 불가 — 브라우저 실측을 건너뜁니다")
 
-    def _open(self, width: int, height: int):
+    def _open(self, width: int, height: int, open_fold: bool = True):
         ctx = self.browser.new_context(
             viewport={"width": width, "height": height}, device_scale_factor=2,
             is_mobile=width < 600, has_touch=width < 600,
@@ -374,19 +376,22 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.goto(self.base + "/signup.html", wait_until="load")
         page.wait_for_timeout(1500)
+        if open_fold:
+            # v97 — 진단 폼은 히어로 아래 접이식이다. 진단을 만지는 실측은 펼친 뒤에 한다.
+            page.click("#diagFold summary")
+            page.wait_for_timeout(400)
         return ctx, page, errors
 
-    def test_initial_screen_has_no_phone_form(self) -> None:
-        ctx, page, errors = self._open(390, 844)
+    def test_initial_screen_has_phone_form(self) -> None:
+        ctx, page, errors = self._open(390, 844, open_fold=False)
         try:
             self.assertEqual(page.evaluate("window.scrollY"), 0)
-            self.assertTrue(page.locator("#sgFormCard").is_hidden(), "v93 — 첫 화면에 번호 폼이 보입니다")
-            self.assertIsNone(page.locator("#phone").bounding_box())
-            diag = page.locator("#sgDiagnose").bounding_box()
-            self.assertLessEqual(diag["y"] + diag["height"], 844, f"진단 카드가 잘립니다: {diag}")
-            text = page.locator("#sgDiagnose").inner_text()
-            self.assertIn("STEP 1", text)
-            self.assertNotIn("휴대폰 번호", text)
+            self.assertTrue(page.locator("#sgFormCard").is_visible(), "v97 — 첫 화면에 번호 폼")
+            phone = page.locator("#phone").bounding_box()
+            send = page.locator("#sendSmsBtn").bounding_box()
+            self.assertLessEqual(phone["y"] + phone["height"], 844, f"번호 칸이 잘립니다: {phone}")
+            self.assertLessEqual(send["y"] + send["height"], 844, f"시작 버튼이 잘립니다: {send}")
+            self.assertFalse(page.locator("#diagFold").evaluate("el => el.open"), "진단은 접힌 채로")
             self.assertEqual(page.evaluate("document.documentElement.scrollWidth"),
                              page.evaluate("window.innerWidth"), "가로 넘침")
             self.assertEqual(errors, [], f"페이지 스크립트 오류: {errors}")
@@ -408,7 +413,7 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
             page.wait_for_timeout(600)
             res = page.locator("#diagResult").bounding_box()
             card = page.locator("#sgFormCard").bounding_box()
-            self.assertLess(res["y"], card["y"], "결과 카드가 폼 위에 있어야 합니다")
+            self.assertGreater(res["y"], card["y"], "v97 — 결과 카드는 번호 카드 아래(접이식 안)에 있습니다")
             # ② 1단계 = 손실 회피 + 원문 숫자
             summary = page.locator("#diagSummary").inner_text()
             cp1 = page.locator("#diagCp1Body").inner_text()
@@ -419,7 +424,7 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
             title = page.locator("#signupFormTitle").inner_text()
             self.assertIn("[삼성전자]", title)
             self.assertIn("2~4단계 리포트", title)
-            self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "감시 켜고 인증번호 받기")
+            self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "무료 알림 시작하기 →")
             locked = page.locator(".sg-diag-locked").inner_text()
             self.assertIn("실시간 감시 ON", locked)
             self.assertIn("실전 매매법 전자책 PDF 함께 열람", locked)
@@ -440,11 +445,10 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
         page.on("request", lambda r: sent.append(r.url) if "/api/auth/send-sms-otp" in r.url else None)
         try:
             page.click("#diagSkipBtn")
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
             page.wait_for_timeout(700)
             self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "phone",
-                             "건너뛰기 뒤에는 번호 칸으로 커서가 가야 합니다")
-            self.assertIn("내 종목 2~4단계 리포트 열기 + 다음 S등급 공시 알림 받기",
+                             "번호 입력칸으로 돌아가기 뒤에는 번호 칸으로 커서가 가야 한다")
+            self.assertIn("내 종목 S등급 공시·급변, 기사보다 먼저 받기",
                           page.locator("#signupFormTitle").inner_text())
             phone_no = "010-9393-1001"
             page.fill("#phone", phone_no)
@@ -465,7 +469,7 @@ class RadarFunnelBrowserV93Test(_RadarServerCase):
     def test_desktop_shows_radar_form_after_diagnosis(self) -> None:
         ctx, page, errors = self._open(1440, 900)
         try:
-            self.assertTrue(page.locator("#sgFormCard").is_hidden(), "데스크톱도 첫 화면은 진단 카드")
+            self.assertTrue(page.locator("#sgFormCard").is_visible(), "v97 — 첫 화면에 번호 폼")
             page.fill("#diagTicker", "삼성전자")
             page.click('#diagPnl .sg-opt[data-pnl="profit_15_plus"]')
             page.click('#diagConcern .sg-opt[data-concern="stop_or_trim"]')

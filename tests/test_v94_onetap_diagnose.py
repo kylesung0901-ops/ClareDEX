@@ -21,7 +21,7 @@
      마이너 알트 입출금 공지는 후순위.
   5) v81/v88/v85 계약 유지 — 수신 동의 필수(서버 400 marketing_consent_required),
      자동 체크, OTP 발송 → 6자리 확인 → 가입 완료. 번호 DB 수집 구조는 그대로다.
-  6) 에셋 버전 ?v=20261214v96.
+  6) 에셋 버전 ?v=20261214v97.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v94_onetap_diagnose.py -q
@@ -48,7 +48,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v94"
-ASSET_VERSION = "20261214v96"
+ASSET_VERSION = "20261214v97"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -123,19 +123,19 @@ class OneTapMarkupV94Test(unittest.TestCase):
             self.assertIn(f'data-ticker="{chip}"', block, chip)
 
     def test_step_two_copy_points_at_the_next_step(self) -> None:
-        self.assertIn("내 종목 2~4단계 리포트 열기 + 다음 S등급 공시 알림 받기", self.html)
+        self.assertIn("내 종목 S등급 공시·급변, 기사보다 먼저 받기", self.html)
         self.assertIn('방금 확인한 [" + data.ticker + "] 2~4단계 리포트 + S등급 알림 받기"', self.html)
         self.assertIn("방금 확인한 2~4단계 리포트 열기", self.html)
-        # 전자책·동의 줄은 그대로 둔다(필수 동의 정책 유지)
-        self.assertIn("전자책 발송 및 핵심 안내 수신 동의", self.html)
-        self.assertIn('<span class="consent-req">필수</span>', self.html)
+        # v97 — 필수 동의 줄은 담백한 한 줄로 바뀌었고 구조(체크 + [보기])는 그대로다.
+        self.assertIn("알림 수신 및 이용 안내 동의", self.html)
+        self.assertIn('<span class="consent-req">(필수)</span>', self.html)
 
     def test_consent_and_otp_flow_untouched(self) -> None:
         self.assertIn('id="marketing" name="marketing"', self.html)
         self.assertIn("function autoCheckConsent()", self.html)
         self.assertIn("function enterAdvancePhoneStep()", self.html)
         self.assertIn("async function doSignup()", self.html)
-        self.assertIn('data-default-label="감시 켜고 인증번호 받기"', self.html)
+        self.assertIn('data-default-label="무료 알림 시작하기 →"', self.html)
         self.assertIn("marketing_agreed", self.html)
 
     def test_asset_version_bumped(self) -> None:
@@ -398,6 +398,9 @@ class OneTapMobileV94Test(_V94ServerCase):
         page.on("pageerror", lambda err: errors.append(str(err)))
         page.goto(self.base + "/signup.html", wait_until="load")
         page.wait_for_timeout(1500)
+        # v97 — 진단 폼은 히어로 아래 접이식이다. 진단을 만지는 실측은 펼친 뒤에 한다.
+        page.click("#diagFold summary")
+        page.wait_for_timeout(400)
         return ctx, page, errors
 
     def test_one_chip_tap_opens_result_and_phone_form(self) -> None:
@@ -425,7 +428,7 @@ class OneTapMobileV94Test(_V94ServerCase):
             self.assertIn("새 주식을 발행", page.locator("#diagCp1Body").inner_text())
             page.wait_for_selector("#sgFormCard", state="visible", timeout=10000)
             self.assertIn("삼성전자", page.locator("#signupFormTitle").inner_text())
-            self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "감시 켜고 인증번호 받기")
+            self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "무료 알림 시작하기 →")
             self.assertEqual(errors, [], f"페이지 스크립트 오류: {errors}")
             page.evaluate("""() => {
                 const card = document.querySelector('#sgFormCard').getBoundingClientRect();

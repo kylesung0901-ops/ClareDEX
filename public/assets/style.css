@@ -5968,3 +5968,82 @@ h1, h2, h3 { font-weight: 800; }
 @media (max-width: 640px) {
   .hub-idx-grid { grid-template-columns: 1fr; }
 }
+
+/* =============================================================== v97 · 가입 첫 화면 단순화
+   390×844 첫 화면 = [헤드라인 → 오늘 실제 원문 1건 → 휴대폰 번호 + 무료 알림 시작].
+   진단 폼은 히어로 아래 접이식('내 종목 직접 진단해보기')으로 내리고,
+   번호 옆 안내는 한 줄만, 필수 동의는 담백한 한 줄로 정리했다. */
+.sg-exp-top { margin-top: 10px; }
+.sg-form-inline { box-shadow: 0 12px 30px -26px rgba(11, 17, 32, .5); }
+
+/* 알림 받을 종목(선택) 칩 */
+.sg-watch { margin: 9px 0 2px; }
+.sg-watch-label {
+  display: block; margin: 0 0 5px; font-size: 10.6px; font-weight: 700;
+  letter-spacing: .01em; color: var(--ink-2);
+}
+.sg-watch-label em { margin-left: 3px; font-style: normal; font-weight: 600; color: var(--faint); }
+.sg-watch-chips { margin-top: 0; }
+/* 인증번호를 받은 뒤에는 종목 칩을 접어 인증번호 한 칸에만 집중한다 */
+.fast-step.is-sent .sg-watch,
+.fast-step.is-verified .sg-watch { display: none; }
+
+/* 필수 동의 — 작고 담백한 한 줄(전문은 [보기] 모달) */
+.sg-form-card .consent-plain { margin-top: 9px; }
+.sg-form-card .consent-plain label {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 500; color: var(--muted);
+}
+.sg-form-card .consent-req { padding: 0 3px; font-size: 9.8px; font-weight: 600; }
+.sg-form-card .consent-plain .btn-view { margin-left: 2px; padding: 1px 5px; font-size: 10px; }
+
+/* 접이식 진단 섹션 — 첫 화면 밖, 원하는 사람만 펼친다 */
+.sg-diag-section { padding: 22px 0 10px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.sg-diag-fold {
+  background: #fff; border: 1px solid var(--line-2); border-radius: 13px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+}
+.sg-diag-fold > summary {
+  display: flex; align-items: center; gap: 8px; padding: 13px 15px;
+  cursor: pointer; list-style: none;
+}
+.sg-diag-fold > summary::-webkit-details-marker { display: none; }
+.sg-diag-fold-title {
+  flex: 0 0 auto; font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em;
+  color: var(--ink); white-space: nowrap;
+}
+.sg-diag-fold-note {
+  min-width: 0; font-size: 10.8px; color: var(--faint);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sg-diag-fold-arrow { margin-left: auto; color: var(--ink-2); font-weight: 700; transition: transform .16s ease; }
+.sg-diag-fold[open] .sg-diag-fold-arrow { transform: rotate(90deg); }
+.sg-diag-fold-body .sg-diag {
+  max-width: none; margin: 0; padding: 12px 15px 12px;
+  border: 0; border-top: 1px solid var(--line); border-radius: 0 0 13px 13px; box-shadow: none;
+}
+
+/* 전자책 1장 발췌 — 어두운 체험 카드에서 전자책 섹션(밝은 바탕)으로 옮겼다 */
+.sg-ebook-proof {
+  margin: 0 0 14px; padding: 11px 13px 10px; border-radius: 12px;
+  background: #fff; border: 1px solid var(--line-2);
+}
+.sg-ebook-proof .sg-exp-ebook-head b { color: var(--ink); }
+.sg-ebook-proof .sg-exp-ebook-head span { color: #6f5716; border-color: var(--line-2); background: var(--paper-2); }
+.sg-ebook-proof .ev-clear { color: var(--ink); }
+.sg-ebook-proof .ev-clear b { color: #6f5716; }
+.sg-ebook-proof .ev-clear-sub { color: var(--muted); }
+.sg-ebook-proof .sg-exp-locked { color: var(--muted); }
+.sg-ebook-proof .sg-exp-locked b { color: #6f5716; }
+
+@media (max-width: 640px) {
+  .sg-exp-top { margin-top: 9px; }
+  .sg-watch { margin-top: 7px; }
+  .sg-watch-label { font-size: 10.2px; margin-bottom: 4px; }
+  .sg-form-card .consent-plain label { font-size: 10.6px; }
+  .sg-diag-section { padding: 16px 0 8px; }
+  .sg-diag-fold > summary { padding: 11px 12px; }
+  .sg-diag-fold-note { font-size: 10px; }
+  .sg-diag-fold-body .sg-diag { padding: 10px 12px 11px; }
+  .sg-ebook-proof { margin-bottom: 13px; }
+}

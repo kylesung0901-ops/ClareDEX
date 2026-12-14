@@ -17,7 +17,7 @@
   4) 홈 히어로의 '텔레그램 실시간 속보' 이탈 버튼은 없다(CTA는 내 종목 알림 하나). 푸터 링크는 유지.
   5) 포지션 진단의 잠금 CTA 문구는 '휴대폰 인증(10초)으로 내 포지션 진단 전체 열기'이고,
      세부 핵심포인트·체크리스트는 인증 후 열린다(로그인 회원은 전체).
-  6) v81(전자책·핵심 안내 수신 동의 필수) · v82(원형 로고·OG)는 그대로다. 에셋 버전은 ?v=20261214v96.
+  6) v81(전자책·핵심 안내 수신 동의 필수) · v82(원형 로고·OG)는 그대로다. 에셋 버전은 ?v=20261214v97.
 
 실행:
     python3 -m pytest tests/test_v83_conversion_upgrade.py -q
@@ -46,7 +46,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8330-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v83"
-ASSET_VERSION = "20261214v96"
+ASSET_VERSION = "20261214v97"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 SEED_HASHES = ("v83-ui-gate-1", "v83-ui-gate-2")
@@ -226,14 +226,17 @@ class SignupMarkupV83Test(unittest.TestCase):
     def test_evidence_card_sits_above_phone_with_unlocked_sample(self) -> None:
         """v90 — 블러 대신 실제 값 1건을 열어 보여 준다.
 
-        v91 — 첫 인터랙션은 종목 진단으로 바뀌었고, 이 체험 카드는 번호 폼 **뒤**의 신뢰 근거로 내려왔다.
+        v97 — 체험 카드는 첫 화면(번호 입력 **위**)으로 올라왔고, 종목 진단은 아래 접이식으로 내려갔다.
+        전자책 1장 발췌는 전자책 섹션으로 옮겼다.
         """
         phone_at = self.html.find('id="phone"')
         diag_at = self.html.find('id="sgDiagnose"')
-        self.assertTrue(0 < diag_at < phone_at, "종목 진단이 번호 입력보다 위에 있다")
-        for needle in ('id="sgExperience"', 'id="sgEbookPreview"', 'id="sgLive"', 'id="sgTrust"'):
-            at = self.html.find(needle)
-            self.assertTrue(phone_at < at, f"{needle} 는 번호 폼 뒤에 있다")
+        proof_at = self.html.find('id="sgExperience"')
+        self.assertTrue(0 < proof_at < phone_at, "체험 카드가 번호 입력보다 위에 있다")
+        self.assertTrue(phone_at < diag_at, "종목 진단은 번호 입력 아래에 있다")
+        for needle in ('id="sgLive"', 'id="sgTrust"', 'id="sgCaseD1"', 'id="sgCaseD3"'):
+            self.assertGreater(self.html.find(needle), 0, needle)
+        self.assertGreater(self.html.find('id="sgEbookPreview"'), phone_at, "전자책 1장 발췌는 아래 섹션")
         self.assertIn("「실전 매매 바로 적용 매매법」 1장", self.html)
         self.assertIn("‘희석률·납입일·전환가액’", self.html)
         # 전자책 1장 문장 2줄은 블러 없이 그대로 보인다
@@ -296,8 +299,8 @@ class SignupMarkupV83Test(unittest.TestCase):
         self.assertIn("세부 체크리스트·순서도는 인증 후", self.position)
 
     def test_v81_and_v82_contracts_still_hold(self) -> None:
-        self.assertIn("전자책 발송 및 핵심 안내 수신 동의", self.html)
-        self.assertIn('<span class="consent-req">필수</span>', self.html)
+        self.assertIn("알림 수신 및 이용 안내 동의", self.html)
+        self.assertIn('<span class="consent-req">(필수)</span>', self.html)
         self.assertIn("function requireMarketingConsent()", self.html)
         self.assertNotIn("광고 전화", self.html)
         self.assertIn("/assets/logo-circle.png?v=" + ASSET_VERSION, self.html)
@@ -409,12 +412,8 @@ class _BrowserCase(_ServerCase):
                     page.goto(self.base + "/signup.html", wait_until="load")
                     page.wait_for_timeout(1200)
                     self.assertEqual(page.evaluate("window.scrollY"), 0)
-                    # v93 — 첫 화면은 진단 카드만. 번호 폼은 건너뛰기 뒤에 열린다.
-                    self.assertTrue(page.locator("#sgFormCard").is_hidden(), name)
-                    diag = page.locator("#sgDiagnose").bounding_box()
-                    self.assertLessEqual(diag["y"] + diag["height"], h, f"{name}: 진단 카드 첫 화면 밖")
-                    page.click("#diagSkipBtn")
-                    page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+                    # v97 — 첫 화면에 번호 폼이 바로 열려 있고, 진단은 아래 접이식이다.
+                    self.assertTrue(page.locator("#sgFormCard").is_visible(), name)
                     page.wait_for_timeout(700)
                     for label, sel in (("휴대폰 번호", "#phone"), ("인증번호 받기", "#sendSmsBtn")):
                         box = page.locator(sel).bounding_box()
