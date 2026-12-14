@@ -179,6 +179,38 @@ def topic_used(now: datetime | None = None, topic: str = "",
     return topic in topics_today(plan)
 
 
+# ------------------------------------------------ 릴스 전용 최대이슈 (2026-12-14)
+# ±5% 급변이 없는 날에도 하루 한 편은 올린다 — 같은 날 같은 이슈로 두 번 올리지 않는 게이트.
+def reels_issue_keys(now: datetime | None = None, path: str | Path | None = None) -> list[str]:
+    """오늘 '릴스 전용 최대이슈'로 이미 쓴 사건 key 목록."""
+    now = now or config.now_kst()
+    plan = load_state(path)["days"].get(now.date().isoformat()) or {}
+    keys: list[str] = []
+    for entry in used_today(plan):
+        if str(entry.get("kind") or "") != "reels_issue":
+            continue
+        key = str(entry.get("key") or "")
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def reels_issue_used(now: datetime | None = None, path: str | Path | None = None,
+                     key: str = "") -> bool:
+    """그 이슈를 오늘 이미 릴스로 썼는가 — key 가 비면 오늘 한 편이라도 썼는지만 본다."""
+    used = reels_issue_keys(now, path)
+    return bool(used) if not key else key in used
+
+
+def mark_reels_issue(now: datetime | None = None, *, key: str = "", headline: str = "",
+                     topic: str = "", channels: dict | None = None,
+                     path: str | Path | None = None) -> dict:
+    """릴스 전용 최대이슈 발행을 게이트 원장에 남긴다(하루 중복 방지)."""
+    return record(now, owner="autopilot", kind="reels_issue", topic=topic or "reels_issue",
+                  headline=headline, channels=channels or {"instagram": "published"},
+                  key=key, path=path)
+
+
 def last_publish_at(now: datetime | None = None, path: str | Path | None = None) -> datetime | None:
     now = now or config.now_kst()
     state = load_state(path)
@@ -186,6 +218,9 @@ def last_publish_at(now: datetime | None = None, path: str | Path | None = None)
     for plan in (state.get("days") or {}).values():
         for entry in plan.get("used") or []:
             if not isinstance(entry, dict):
+                continue
+            # 릴스 전용 최대이슈는 급속보가 아니다 — 급속보 최소 간격을 잡아먹지 않는다.
+            if str(entry.get("kind") or "") == "reels_issue":
                 continue
             try:
                 stamps.append(config.parse_kst(str(entry.get("at"))))

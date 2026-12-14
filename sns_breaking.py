@@ -52,6 +52,24 @@ URGENT_POST_WORDS = (
     "circuit", "halt", "crash", "plunge", "soar", "bankrupt", "hack",
 )
 
+# 2026-12-14 — 매일 '최대이슈'를 고르는 기준. 숫자 ±%보다 시장을 흔든 사건이 먼저다.
+#   값이 클수록 그날의 최대이슈·긴급속보 1순위에 가깝다(공시·속보 → 가격 급변 → 김프 순).
+MARKET_SHOCK_KEYWORDS: dict[str, float] = {
+    "연준": 3.0, "fomc": 3.0, "서킷": 3.0, "기준금리": 3.0, "블랙먼데이": 3.0,
+    "금리 인하": 2.8, "금리인하": 2.8, "금리 인상": 2.8, "금리인상": 2.8, "금리": 2.2,
+    "cpi": 2.6, "소비자물가": 2.6, "물가": 2.0, "고용지표": 2.4, "비농업": 2.4,
+    "고용": 1.8, "실업": 2.0, "관세": 2.4, "무역협상": 2.0, "환율": 1.6,
+    "전쟁": 2.6, "전면전": 2.8, "미사일": 2.0, "휴전": 2.0, "제재": 2.0,
+    "해킹": 2.6, "상폐": 2.6, "상장폐지": 2.6, "디폴트": 2.8, "파산": 2.6, "셧다운": 2.4,
+    "etf": 2.0, "청산": 2.2, "강제청산": 2.4, "유상증자": 1.8, "전환사채": 1.6,
+    "공시": 1.6, "감자": 1.8, "무상증자": 1.4, "횡령": 2.2, "배임": 2.2,
+    "rate hike": 2.8, "rate cut": 2.8, "tariff": 2.4, "war": 2.6, "halt": 2.6,
+    "hack": 2.6, "delist": 2.6, "liquidat": 2.2, "bankrupt": 2.6, "crash": 2.4,
+    "plunge": 2.2, "circuit": 3.0, "federal reserve": 2.8,
+}
+ISSUE_WINDOW_HOURS = 24.0       # 최대이슈는 '오늘' 하루 안의 소재에서 고른다
+ISSUE_MIN_SHOCK = 1.4           # A급이라도 이만큼은 시장을 흔든 키워드가 있어야 최대이슈 후보
+
 ASSET_KR = {"BTC": "비트코인", "ETH": "이더리움"}
 
 
@@ -117,21 +135,170 @@ def _mmdd_hhmm(now: datetime) -> str:
     return config.fmt_kst(now, "%m.%d %H:%M")
 
 
+# ------------------------------------------------------------------ 소재 발굴
+def shock_keywords(text: Any, limit: int = 3) -> list[str]:
+    """제목·본문에서 시장을 흔든 키워드만 뽑는다(긴 키워드를 먼저 — '금리 인하' > '금리').
+
+    앞선 키워드에 포함되는 짧은 키워드('금리')는 두 번 세지 않는다.
+    """
+    low = str(text or "").lower()
+    if not low.strip():
+        return []
+    found: list[str] = []
+    for word in sorted(MARKET_SHOCK_KEYWORDS, key=len, reverse=True):
+        needle = word.lower()
+        if needle in low and not any(needle in kept.lower() for kept in found):
+            found.append(word.strip())
+            if len(found) >= max(1, int(limit)):
+                break
+    return found
+
+
+def shock_score(text: Any) -> float:
+    """시장 충격 점수 — 키워드 가중치 합(긴 키워드 우선, 중복 없음)."""
+    low = str(text or "").lower()
+    if not low.strip():
+        return 0.0
+    score = 0.0
+    counted: list[str] = []
+    for word in sorted(MARKET_SHOCK_KEYWORDS, key=len, reverse=True):
+        needle = word.lower()
+        if needle in low and not any(needle in kept.lower() for kept in counted):
+            counted.append(word.strip())
+            score += float(MARKET_SHOCK_KEYWORDS[word])
+    return round(score, 2)
+
+
+def _item_text(item: Any) -> str:
+    """속보·인사이트 dict 을 한 문장 문자열로 — 제목·요약·핵심 포인트."""
+    if not isinstance(item, dict):
+        return ""
+    parts = [str(item.get("title") or item.get("headline") or "")]
+    for raw in item.get("summary_lines") or []:
+        parts.append(str(raw or ""))
+    for raw in item.get("key_points") or []:
+        parts.append(str(raw or ""))
+    for key in ("summary", "body", "caption"):
+        if item.get(key):
+            parts.append(str(item.get(key))[:400])
+    return " ".join(part for part in parts if part).strip()
+
+
+def _recent_issue_posts(posts: Sequence[dict] | None, now: datetime,
+                        *, hours: float = ISSUE_WINDOW_HOURS, grades=("S", "A"),
+                        limit: int = 12) -> list[dict]:
+    """최근 하루 안의 S/A급 공시·속보 — 최신 순."""
+    picked: list[tuple[float, dict]] = []
+    for post in posts or []:
+        if str(post.get("importance") or "").upper() not in {g.upper() for g in grades}:
+            continue
+        if str(post.get("topic") or "") == "market-shock":
+            continue
+        try:
+            stamp = config.parse_kst(str(post.get("published_at") or post.get("verified_at") or ""))
+        except Exception:  # noqa: BLE001
+            continue
+        age = (now - stamp).total_seconds() / 3600.0
+        if age < -1.0 or age > hours:
+            continue
+        picked.append((age, post))
+    picked.sort(key=lambda pair: pair[0])
+    return [post for _, post in picked[:limit]]
+
+
+def issue_cause(signal: dict | None = None, posts: Sequence[dict] | None = None,
+                insights: Sequence[dict] | None = None, now: datetime | None = None,
+                *, limit: int = 2) -> dict:
+    """가격이 움직인 이유 — 그 시각 최신 속보·인사이트에서 원인 키워드를 찾는다.
+
+    반환: {keywords: [...], text: 'FOMC·금리 이슈', source: 'post|insight|headline', item: {...}}
+    숫자만 띄우지 않고 '왜'를 붙이기 위한 재료다. 못 찾으면 빈 keywords.
+    """
+    now = now or config.now_kst()
+    signal = signal or {}
+    own = _item_text(signal.get("item")) or str(signal.get("headline") or "")
+    best = {"keywords": shock_keywords(own, limit=limit), "source": "headline" if own else "",
+            "item": None, "score": shock_score(own)}
+    if not best["keywords"]:
+        best["source"] = ""
+    for source, items in (("post", _recent_issue_posts(posts, now)),
+                          ("insight", list(insights or []))):
+        for item in items:
+            text = _item_text(item)
+            keywords = shock_keywords(text, limit=limit)
+            if not keywords:
+                continue
+            score = shock_score(text)
+            if score <= float(best.get("score") or 0.0):
+                continue
+            best = {"keywords": keywords, "source": source, "item": item, "score": score}
+    best["text"] = (" · ".join(best["keywords"]) + " 이슈") if best["keywords"] else ""
+    return best
+
+
 # --------------------------------------------------------------------------- 급변 감지
 def _items(market: dict | None) -> dict[str, dict]:
     return {str(i.get("key")): i for i in (market or {}).get("items") or [] if isinstance(i, dict)}
+
+
+def _post_signal(post: dict, now: datetime, *, market: dict | None = None,
+                 grades: Sequence[str] = ("S",),
+                 window_minutes: float = POST_WINDOW_MINUTES,
+                 require_shock: bool = False,
+                 key_prefix: str = "breaking:post") -> dict | None:
+    """공시·속보 글 하나 → 속보 신호. 조건에 안 맞으면 None."""
+    importance = str(post.get("importance") or "").upper()
+    if importance not in {str(g).upper() for g in grades}:
+        return None
+    if str(post.get("topic") or "") == "market-shock":
+        return None
+    title = str(post.get("title") or "").strip()
+    if not title:
+        return None
+    shock = shock_score(f"{title} {_item_text(post)}")
+    if require_shock:
+        if shock <= 0:
+            return None
+    elif not any(word.lower() in title.lower() for word in URGENT_POST_WORDS):
+        return None
+    stamp_raw = post.get("published_at") or post.get("verified_at") or ""
+    try:
+        stamp = config.parse_kst(str(stamp_raw))
+    except Exception:  # noqa: BLE001
+        stamp = now
+    age = (now - stamp).total_seconds() / 60.0
+    if age > float(window_minutes) or age < -10:
+        return None
+    ident = post.get("source_hash") or post.get("id") or title[:24]
+    return {
+        "kind": "post", "symbol": "", "topic": str(post.get("topic") or "macro"),
+        "importance": importance,
+        "rule_id": "urgent_post" if importance == "S" else "top_issue",
+        "headline": title[:80], "observed": None, "price": None, "item": post,
+        "values": dict((market or {}).get("values") or {}), "at": config.iso_kst(stamp),
+        "key": f"{key_prefix}:{ident}",
+        "shock_score": shock, "cause_keywords": shock_keywords(f"{title} {_item_text(post)}"),
+    }
 
 
 def detect(market: dict | None = None, posts: Sequence[dict] | None = None,
            now: datetime | None = None, move: float | None = None) -> dict | None:
     """지금 급속보로 내보낼 사건 하나 — 없으면 None.
 
-    우선순위: BTC/ETH ±5% 급변 → S등급 김프 급변 → 긴급 키워드의 S급 속보.
+    우선순위(2026-12-14 개편): 시장을 흔든 S급 공시·속보 → BTC/ETH ±5% 급변 →
+    나머지 S급 속보 → 김프 급변. ±5% 에는 그 움직임의 원인 키워드(cause_*)를 붙인다.
     """
     now = now or config.now_kst()
     threshold = move_pct() if move is None else abs(float(move))
     market = market or {}
     items = _items(market)
+    scored: list[tuple[float, dict]] = []
+
+    for post in posts or []:
+        signal = _post_signal(post, now, market=market)
+        if signal is None:
+            continue
+        scored.append((70.0 + 10.0 * float(signal.get("shock_score") or 0.0), signal))
 
     for key, symbol in (("btc_krw", "BTC"), ("eth_krw", "ETH")):
         item = items.get(key)
@@ -143,7 +310,7 @@ def detect(market: dict | None = None, posts: Sequence[dict] | None = None,
             continue
         direction = "급락" if delta < 0 else "급등"
         topic = "btc_move" if symbol == "BTC" else "eth_move"
-        return {
+        scored.append((90.0 + min(abs(delta), 20.0), {
             "kind": "price", "symbol": symbol, "topic": topic,
             "importance": "S", "rule_id": f"{topic}_breaking",
             "headline": f"{ASSET_KR.get(symbol, symbol)} {delta:+.2f}% {direction}",
@@ -151,14 +318,14 @@ def detect(market: dict | None = None, posts: Sequence[dict] | None = None,
             "item": item, "values": dict(market.get("values") or {}),
             "at": config.iso_kst(now),
             "key": f"breaking:{topic}:{now.date().isoformat()}",
-        }
+        }))
 
     kimp = _num((market.get("values") or {}).get("kimchi_premium"))
     if kimp is None:
         kimp = _num((items.get("kimchi_premium") or {}).get("value"))
     if kimp is not None and (kimp >= KIMP_SURGE_DEFAULT or kimp <= KIMP_DISCOUNT_DEFAULT):
         btc = _num((items.get("btc_krw") or {}).get("value"))
-        return {
+        scored.append((60.0, {
             "kind": "kimp", "symbol": "BTC", "topic": "kimp", "importance": "S",
             "rule_id": "kimp_high" if kimp >= 0 else "kimp_low",
             "headline": (f"김치프리미엄 {kimp:+.2f}%"
@@ -166,32 +333,100 @@ def detect(market: dict | None = None, posts: Sequence[dict] | None = None,
             "observed": float(kimp), "price": btc, "item": items.get("kimchi_premium") or {},
             "values": dict(market.get("values") or {}), "at": config.iso_kst(now),
             "key": f"breaking:kimp:{now.date().isoformat()}",
-        }
+        }))
 
-    for post in posts or []:
-        if str(post.get("importance") or "").upper() != "S":
+    if not scored:
+        return None
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    signal = scored[0][1]
+    if str(signal.get("kind")) == "price":
+        # 숫자만 띄우지 않는다 — 그 시각 최신 속보에서 '왜'를 붙인다.
+        cause = issue_cause(signal, posts, now=now)
+        signal["cause_keywords"] = cause.get("keywords") or []
+        signal["cause_line"] = cause.get("text") or ""
+        signal["cause_source"] = cause.get("source") or ""
+    return signal
+
+
+def _topic_weight(weights: dict | None, topic: Any) -> float:
+    """이슈별 학습 가중치(0.25~1.55) — 없으면 1.0."""
+    key = str(topic or "")
+    if not key or not isinstance(weights, dict):
+        return 1.0
+    try:
+        value = float(weights.get(key) or 1.0)
+    except (TypeError, ValueError):
+        return 1.0
+    return max(0.2, min(2.0, value))
+
+
+def max_issue(posts: Sequence[dict] | None = None, market: dict | None = None,
+              now: datetime | None = None, *, insights: Sequence[dict] | None = None,
+              grades: Sequence[str] = ("S", "A"),
+              window_hours: float = ISSUE_WINDOW_HOURS,
+              min_shock: float = ISSUE_MIN_SHOCK,
+              topic_weights: dict | None = None) -> dict | None:
+    """그날 시장에서 가장 큰 이슈 하나 — ±5% 급변이 없어도 릴스 소재로 쓸 수 있다.
+
+    S급 속보는 키워드와 무관하게 후보, A급은 시장 충격 키워드(min_shock 이상)가 있을 때만.
+    온체인 인사이트(insights)는 낮은 우선순위로 함께 본다. 하루 중복은 호출부가 key 로 막는다.
+    `topic_weights` 는 ig_reels_learn 이 배운 이슈(topic)별 성과 배수 — 잘 나온 이슈가 앞선다.
+    """
+    now = now or config.now_kst()
+    market = market or {}
+    rank = {"S": 40.0, "A": 20.0}
+    best: tuple[float, dict] | None = None
+
+    for post in _recent_issue_posts(posts, now, hours=window_hours, grades=grades, limit=24):
+        importance = str(post.get("importance") or "").upper()
+        signal = _post_signal(post, now, market=market, grades=(importance,),
+                              window_minutes=window_hours * 60.0,
+                              require_shock=importance != "S",
+                              key_prefix="reels:issue")
+        if signal is None:
             continue
-        if str(post.get("topic") or "") == "market-shock":
+        shock = float(signal.get("shock_score") or 0.0)
+        if importance != "S" and shock < float(min_shock):
             continue
-        title = str(post.get("title") or "").strip()
-        if not title or not any(word.lower() in title.lower() for word in URGENT_POST_WORDS):
+        if importance != "S" and not signal.get("cause_keywords"):
             continue
-        stamp_raw = post.get("published_at") or post.get("verified_at") or ""
         try:
-            stamp = config.parse_kst(str(stamp_raw))
+            age = (now - config.parse_kst(str(signal.get("at")))).total_seconds() / 3600.0
         except Exception:  # noqa: BLE001
-            stamp = now
-        age = (now - stamp).total_seconds() / 60.0
-        if age > POST_WINDOW_MINUTES or age < -10:
+            age = 0.0
+        score = rank.get(importance, 10.0) + 4.0 * shock + max(0.0, 6.0 - age)
+        score *= _topic_weight(topic_weights, signal.get("topic"))
+        if best is None or score > best[0]:
+            best = (score, signal)
+
+    for insight in insights or []:
+        text = _item_text(insight)
+        keywords = shock_keywords(text)
+        if not keywords:
             continue
-        return {
-            "kind": "post", "symbol": "", "topic": "macro", "importance": "S",
-            "rule_id": "urgent_post", "headline": title[:80],
-            "observed": None, "price": None, "item": post,
-            "values": dict(market.get("values") or {}), "at": config.iso_kst(stamp),
-            "key": f"breaking:post:{post.get('source_hash') or post.get('id') or title[:24]}",
-        }
-    return None
+        score = (10.0 + 3.0 * shock_score(text)) * _topic_weight(topic_weights, "onchain")
+        if best is not None and score <= best[0]:
+            continue
+        ident = insight.get("id") or insight.get("url") or str(insight.get("title") or "")[:24]
+        best = (score, {
+            "kind": "insight", "symbol": str(insight.get("asset") or ""), "topic": "onchain",
+            "importance": "A", "rule_id": "top_insight",
+            "headline": str(insight.get("title") or text)[:80], "observed": None,
+            "price": None, "item": insight, "values": dict(market.get("values") or {}),
+            "at": config.iso_kst(now), "key": f"reels:issue:{ident}",
+            "shock_score": shock_score(text), "cause_keywords": keywords,
+        })
+
+    if best is None:
+        return None
+    signal = best[1]
+    signal["reels_only"] = True
+    if signal.get("cause_keywords"):
+        signal["cause_line"] = " · ".join(signal["cause_keywords"]) + " 이슈"
+    else:
+        signal["cause_line"] = ""
+    signal["issue_score"] = round(best[0], 2)
+    return signal
 
 
 # --------------------------------------------------------------------------- 실시세 분봉
