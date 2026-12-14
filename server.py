@@ -8256,6 +8256,26 @@ ALERT_OPS_TICK_SECONDS = 60.0
 
 MISSED_EVENT_SCAN_SECONDS = 1800.0   # 30분 주기
 
+# 2026-12-14 — 인스타 릴스 조회수 수집·학습 (ig_reels_learn). 1시간 주기.
+REELS_LEARNING_TICK_SECONDS = 3600.0
+
+
+def run_reels_learning_tick(now: datetime | None = None) -> dict:
+    """인스타 릴스 6h/24h/72h 인사이트 수집 + 가중치 갱신 1회. 어떤 예외도 올리지 않는다.
+
+    토큰이 없거나 학습할 릴스가 없으면 조용히 skipped 를 돌려준다(루프는 계속 돈다).
+    """
+    flag = str(os.environ.get("CLAREDEX_REELS_LEARNING", "1")).strip().lower()
+    if flag in ("0", "false", "no", "off"):
+        return {"ok": False, "reason": "disabled"}
+    try:
+        import ig_reels_learn
+
+        return ig_reels_learn.safe_collect_insights_and_learn(now=now)
+    except Exception as exc:  # noqa: BLE001 — 학습 실패가 알림·운영 루프를 멈추지 않는다
+        print(f"[릴스 학습] 건너뜀: {exc}")
+        return {"ok": False, "reason": "exception", "error": str(exc)}
+
 
 def _resolve_covered_findings(conn, posts: list[dict], now: datetime) -> int:
     """이미 글이 나온 경고를 자동으로 닫는다 — 목록이 실제 상태와 어긋나지 않게.
@@ -8352,7 +8372,8 @@ def start_alert_ops_loop(interval: float = ALERT_OPS_TICK_SECONDS):
     if flag in ("0", "false", "no", "off"):
         return None
 
-    state = {"last_telegram_poll": 0.0, "last_missed_scan": 0.0}
+    state = {"last_telegram_poll": 0.0, "last_missed_scan": 0.0,
+             "last_reels_learning": 0.0}
 
     def loop() -> None:
         while True:
@@ -8377,6 +8398,15 @@ def start_alert_ops_loop(interval: float = ALERT_OPS_TICK_SECONDS):
                     with db.session() as conn:
                         telegram_alerts.poll_updates(conn, now=now)
                     state["last_telegram_poll"] = time.time()
+                # 인스타 릴스 인사이트 수집·학습 — 1시간마다. 따로 감싸서 이 실패가 위 작업을 막지 않게.
+                if time.time() - state["last_reels_learning"] > REELS_LEARNING_TICK_SECONDS:
+                    state["last_reels_learning"] = time.time()
+                    try:
+                        learned = run_reels_learning_tick(now=now)
+                        if learned.get("updated"):
+                            print(f"[릴스 학습] 인사이트 갱신 {learned['updated']}편")
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[릴스 학습] 확인 실패: {exc}")
             except Exception as exc:  # noqa: BLE001 — 루프는 어떤 오류에도 멈추지 않는다
                 print(f"[알림 운영] 확인 실패: {exc}")
             time.sleep(max(10.0, float(interval)))

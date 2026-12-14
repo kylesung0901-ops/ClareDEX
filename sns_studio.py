@@ -68,6 +68,8 @@ THREAD_FORMATS: tuple[dict[str, str], ...] = (
 )
 
 FONT_CANDIDATES = (
+    # 2026-12-14 — Linux 컨테이너에는 .otf 가 없고 .ttf 만 있다(폰트 없음 오류 방지).
+    "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.ttf",
     "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
@@ -658,6 +660,17 @@ REEL_SCENARIOS: tuple[dict[str, Any], ...] = (
     },
 )
 
+# 2026-12-14 — 속보·최대이슈를 '투자자 1인칭 공감 상황극' 3컷으로 바꾸는 훅 스타일.
+#   릴스 학습(ig_reels_learn)이 스타일별 성과를 재고, 잘 되는 스타일이 먼저 선택된다.
+HOOK_STYLES: dict[str, str] = {
+    "friend_vs_me": "나 vs 친구 — 친구는 벌고 나는 물린 상황",
+    "stock_vs_coin": "주식러 vs 코인러 — 서로 안 부러운 척",
+    "scalper_me": "단타 시작한 나 — 손절은 내일부터",
+    "fomo_me": "못 산 사람 심정 — 지금이라도 사야 하나",
+    "news_vs_account": "뉴스는 좋다는데 내 계좌는 — 기사와 계좌의 괴리",
+    "number_only": "단순 ±% 숫자 나열 — 제목·배지만 있고 서사 없음",
+}
+
 # BGM 프리셋 — 레퍼런스 1·3번(LONOWN · AVANGARD (Slowed), WUYS · GOAT) 같은 묵직한 비트.
 AUDIO_PRESETS: dict[str, dict[str, Any]] = {
     "slowed_phonk": {"bpm": 66.0, "kick": 0.95, "hat": 0.05, "bass": 0.46,
@@ -726,13 +739,15 @@ def _bgm_recent_rank(name: str, recent: Sequence[str]) -> int:
 
 def choose_bgm_track(preset: str | None = None, *, recent: Sequence[str] = (),
                      seed: str = "", tags: Iterable[str] | None = None,
-                     directory: str | Path | None = None) -> dict[str, Any] | None:
+                     directory: str | Path | None = None,
+                     weights: dict[str, float] | None = None) -> dict[str, Any] | None:
     """프리셋·분위기 태그에 맞는 트랙을 고르되 **최근 쓴 트랙은 피한다**.
 
     · 프리셋(시나리오 mood)에 맞는 트랙이 있으면 그 안에서만 고른다.
     · `recent`(최근 사용 순, 뒤가 가장 최근)에 없는 트랙을 먼저 쓴다.
       모든 트랙을 이미 썼다면 가장 오래전에 쓴 트랙부터 다시 쓴다 — 같은 트랙 연속 금지.
     · 분위기 태그가 2개 이상의 후보에 걸리면 그 안에서 고른다(1개뿐이면 무시).
+    · `weights`(ig_reels_learn 의 BGM 별 학습 가중치)가 있으면 성과 좋은 트랙을 먼저 쓴다.
     · `seed` 가 있으면 같은 상태에서 같은 선택(테스트·재현용), 없으면 매번 다르게.
     """
     tracks = available_bgm_tracks(directory)
@@ -749,6 +764,17 @@ def choose_bgm_track(preset: str | None = None, *, recent: Sequence[str] = (),
                        for m in t.get("moods") or () for tag in wanted)]
         if len(hits) >= 2:
             pool = hits
+    if weights:
+        def _weight(track: dict[str, Any]) -> float:
+            try:
+                return float(weights.get(str(track.get("name"))) or 1.0)
+            except (TypeError, ValueError):
+                return 1.0
+
+        best = max(_weight(track) for track in pool)
+        liked = [track for track in pool if _weight(track) >= best - 0.05]
+        if liked:
+            pool = liked
     fresh = [t for t in pool if str(t["name"]) not in {str(x) for x in (recent or ())}]
     if not fresh:
         oldest = sorted(pool, key=lambda t: (_bgm_recent_rank(t["name"], recent), t["name"]))
@@ -804,12 +830,13 @@ def extract_bgm_track(track: dict[str, Any], out: str | Path, duration: float, *
 def build_reel_audio(tmp: str | Path, duration: float, *, preset: str | None = None,
                      punch_at: float = 0.0, recent: Sequence[str] = (), seed: str = "",
                      tags: Iterable[str] | None = None,
-                     bgm: bool = True) -> tuple[Path | None, dict[str, Any]]:
+                     bgm: bool = True,
+                     weights: dict[str, float] | None = None) -> tuple[Path | None, dict[str, Any]]:
     """릴스 오디오 트랙 하나 — 실제 BGM 라이브러리 우선, 실패하면 합성 비트."""
     target = Path(tmp) / "beat.wav"
     info: dict[str, Any] = {"source": "synth", "track": "", "start": 0.0, "reason": ""}
     if bgm:
-        track = choose_bgm_track(preset, recent=recent, seed=seed, tags=tags)
+        track = choose_bgm_track(preset, recent=recent, seed=seed, tags=tags, weights=weights)
         if track is None:
             info["reason"] = "no_bgm_files"
         else:
@@ -862,8 +889,13 @@ def select_scenario(day: date, market_data: dict | None = None, *,
                     scenario_id: str | None = None,
                     recent: Sequence[str] | None = None,
                     context: Iterable[str] | None = None,
-                    seed: str | None = None) -> dict:
-    """맥락 점수 + 최근 사용 회피 + 날짜 로테이션으로 시나리오 하나를 고른다."""
+                    seed: str | None = None,
+                    learning_weights: dict[str, float] | None = None) -> dict:
+    """맥락 점수 + 최근 사용 회피 + 날짜 로테이션 + 학습 가중치로 시나리오 하나를 고른다.
+
+    `learning_weights` 는 ig_reels_learn 이 계산한 시나리오별 배수(template_id → 0.25~1.55).
+    낮은 패턴(예: 단순 ±% 숫자 나열형)은 배수가 작아 선택되기 어렵고, 0 이면 후보에서 뺀다.
+    """
     if scenario_id:
         found = scenario_by_id(scenario_id)
         if found:
@@ -872,6 +904,8 @@ def select_scenario(day: date, market_data: dict | None = None, *,
     ctx = _scene_tags(m, context)
     recent_ids = [str(x) for x in (recent or [])]
     recent_set = set(recent_ids)
+    weights = {str(k): float(v) for k, v in (learning_weights or {}).items()
+               if isinstance(v, (int, float))}
 
     def score(item: dict) -> float:
         overlap = len({t.lower() for t in item.get("tags") or ()} & ctx)
@@ -879,11 +913,12 @@ def select_scenario(day: date, market_data: dict | None = None, *,
         for depth, used in enumerate(reversed(recent_ids)):
             if used == item["id"]:
                 penalty += 6.0 + depth * 0.5
-        return 1.6 * overlap - penalty
+        return (1.6 * overlap - penalty) + 3.0 * (weights.get(str(item["id"]), 1.0) - 1.0)
 
     scored = [(item, score(item)) for item in REEL_SCENARIOS]
-    fresh = [pair for pair in scored if pair[0]["id"] not in recent_set]
-    pool = fresh or scored
+    allowed = [pair for pair in scored if weights.get(str(pair[0]["id"]), 1.0) > 0]
+    fresh = [pair for pair in allowed if pair[0]["id"] not in recent_set]
+    pool = fresh or allowed or scored
     best = max(value for _, value in pool)
     top = [item for item, value in pool if value >= best - 0.2]
     digest = hashlib.sha1(
@@ -911,19 +946,32 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
                        assets: Sequence[Any] | None = None,
                        title_lines: Sequence[str] | None = None,
                        accent: str | None = None,
-                       accent_color: str = "blue") -> dict:
+                       accent_color: str = "blue",
+                       story: dict | None = None,
+                       hook_style: str | None = None,
+                       learning_weights: dict[str, float] | None = None) -> dict:
     """릴스 한 편의 대본 — 검은 화면 제목 1~2줄 + GIPHY 밈 3컷 + 알약 배지 + 한 줄 자막.
 
     `title_lines`·`accent` 를 주면 그 속보의 실제 숫자를 제목과 배지에 얹는다
-    (예: 제목 "비트코인 -8.53%" / 배지 "-8.53%"). 밈·자막은 시나리오 그대로다.
+    (예: 제목 "비트코인 -8.53%" / 배지 "-8.53%").
+
+    `story` 를 주면 그날 이슈에 맞는 3컷(자막·알약·밈 검색어)을 시나리오 대신 쓴다.
+      story = {template_id, mood, hook_style, title_lines: [...],
+               scenes: [{caption, labels: [{text, pos, style}], query, tags}, x3]}
+    형식(3컷·9:16 검은 화면·알약 배지·BGM 로테이션)은 그대로 유지하고 문구만 동적으로 바뀌다.
     """
     import giphy_clips
 
     day = day or config.now_kst().date()
     m = normalize_market(market_data)
-    scenario = select_scenario(day, m, scenario_id=template_id, recent=recent_templates,
-                               context=context, seed=seed)
-    titles = [str(x).strip() for x in (title_lines or _title_lines(scenario, f"{day}|{scenario['id']}|{seed or ''}")) if str(x).strip()]
+    story = story if isinstance(story, dict) else {}
+    story_scenes = [item for item in (story.get("scenes") or []) if isinstance(item, dict)]
+    scenario = select_scenario(day, m, scenario_id=story.get("template_id") or template_id,
+                               recent=recent_templates, context=context, seed=seed,
+                               learning_weights=learning_weights)
+    story_titles = [str(x).strip() for x in (story.get("title_lines") or []) if str(x).strip()]
+    titles = [str(x).strip() for x in (story_titles or title_lines
+                                       or _title_lines(scenario, f"{day}|{scenario['id']}|{seed or ''}")) if str(x).strip()]
     if not titles:
         titles = [str(scenario.get("name") or "")]
     titles = titles[:2]
@@ -931,20 +979,27 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
     scenes: list[dict] = []
     signal_query = giphy_clips.query_for_text(" ".join(str(c) for c in (context or ())))
     for index, scene in enumerate(scenario.get("scenes") or ()):
-        labels = [dict(label) for label in scene.get("labels") or () if label.get("text")]
+        overlay = story_scenes[index] if index < len(story_scenes) else {}
+        overlay_labels = [dict(label) for label in (overlay.get("labels") or [])
+                          if isinstance(label, dict) and label.get("text")]
+        if not overlay_labels and overlay.get("pill"):
+            overlay_labels = [{"text": str(overlay["pill"])[:16], "pos": "mc", "style": "light"}]
+        labels = overlay_labels or [dict(label) for label in scene.get("labels") or ()
+                                    if label.get("text")]
         if index == 0 and accent and accent.strip():
             labels.append({"text": accent.strip(), "pos": "tr", "style": "accent",
                            "color": accent_color})
-        tags = [str(t) for t in (scene.get("tags") or ())]
+        tags = [str(t) for t in (overlay.get("tags") or scene.get("tags") or ())]
         # 같은 대본·태그라도 회차(날짜·템플릿·시드)마다 다른 검색어를 쓴다 — 밈 반복 방지.
-        base_query = str(scene.get("query") or giphy_clips.query_for_tags(tags))
+        base_query = str(overlay.get("query") or scene.get("query") or giphy_clips.query_for_tags(tags))
         query = giphy_clips.vary_query(
             base_query, f"{day.isoformat()}|{scenario['id']}|{seed or ''}|{index}")
-        if signal_query and index == 1:
+        if signal_query and index == 1 and not overlay.get("query"):
             query = signal_query   # 급등·급락·공포·etf·금리·btc 같은 오늘 시그널을 밈으로
+        caption = str(overlay.get("caption") or scene.get("caption") or "")[:28]
         scenes.append({
             "prompt": "",
-            "caption": str(scene.get("caption") or "")[:28],
+            "caption": caption,
             "labels": labels,
             "tags": tags,
             "giphy_query": query,
@@ -955,13 +1010,16 @@ def build_reels_script(day: date | None = None, market_data: dict | None = None,
     if accent:
         caption_lines.insert(1, str(accent))
     text = "\n".join(line for line in caption_lines if line is not None).strip()
+    mood = str(story.get("mood") or scenario.get("mood") or "trap")
     return {
         "date": day.isoformat(),
         "weekday": WEEKDAY_KR[day.weekday()],
         "template_id": scenario["id"],
         "template_name": scenario["name"],
-        "mood": scenario.get("mood") or "trap",
-        "audio_preset": scenario.get("mood") or "trap",
+        "hook_style": str(story.get("hook_style") or hook_style or ""),
+        "story_source": str(story.get("source") or ("story" if story else "scenario")),
+        "mood": mood,
+        "audio_preset": mood if mood in AUDIO_PRESETS else "trap",
         "bgm_tags": sorted({str(t).lower() for t in (scenario.get("tags") or ())}
                            | {str(c).lower() for c in (context or ())}),
         "title_lines": titles,
@@ -2573,7 +2631,8 @@ def generate_reels_video(out_path: str | Path, script: dict | None = None,
             wav_path, bgm_info = build_reel_audio(
                 tmp, duration, preset=str(script.get("audio_preset") or "trap"),
                 punch_at=punch_at, recent=recent, seed=bgm_seed,
-                tags=script.get("bgm_tags") or (), bgm=bgm)
+                tags=script.get("bgm_tags") or (), bgm=bgm,
+                weights=script.get("bgm_weights") or None)
             # 일레븐랩스 키가 있으면 실제 나레이션을 깔고 비트는 낮게 믹스한다.
             if voice and elevenlabs_key() and elevenlabs_voice_text_enabled():
                 text = narration_text(script)

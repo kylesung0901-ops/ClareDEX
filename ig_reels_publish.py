@@ -445,6 +445,125 @@ def publish_file(mp4_path: str | Path, caption: str, **kwargs) -> dict:
     return publish_reels_to_instagram(staged, caption, **kwargs)
 
 
+# ------------------------------------------------------------------ 인사이트 조회
+# 2026-12-14 — 조회수 학습 루프(ig_reels_learn)가 읽는 값. 메타 Graph API v21.0 기준.
+INSIGHT_METRICS = ("views", "reach", "likes", "comments", "shares", "saved")
+INSIGHT_METRICS_WITH_PLAYS = ("plays", "reach", "likes", "comments", "shares", "saved")
+MEDIA_FIELDS = ("id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count")
+
+
+def _metric_values(payload: dict) -> dict:
+    """Graph 인사이트 응답 → {views: 123, likes: 4, ...}.
+
+    응답은 `data: [{name, values: [{value}]}]` 또는 `{name, total_value: {value}}` 두 모양이
+    섞여 온다. 둘 다 읽고, 못 읽은 값은 넣지 않는다(0 으로 채우지 않는다).
+    """
+    out: dict[str, float] = {}
+    for item in payload.get("data") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        value: Any = None
+        total = item.get("total_value")
+        if isinstance(total, dict) and total.get("value") is not None:
+            value = total.get("value")
+        elif isinstance(total, (int, float)):
+            value = total
+        if value is None:
+            values = item.get("values") or []
+            if values and isinstance(values[0], dict):
+                value = values[0].get("value")
+        if value is None:
+            continue
+        try:
+            out[name] = float(value)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def fetch_reels_insights(media_id: str, *, token: str | None = None,
+                         ig_user_id: str | None = None,
+                         metrics: tuple[str, ...] | None = None,
+                         opener: Opener | None = None) -> dict:
+    """특정 릴스(media_id)의 인사이트 — 조회·도달·좋아요·댓글·공유·저장.
+
+    토큰이 없으면 크래시 없이 skipped dict 를 돌려준다. `opener` 는 테스트 주입용.
+    반환: {ok, status, media_id, metrics: {...}, raw: {...}}
+    """
+    media_id = str(media_id or "").strip()
+    if not media_id:
+        return {"ok": False, "status": "skipped", "reason": "missing_media_id",
+                "media_id": "", "metrics": {}}
+    wanted = tuple(metrics or INSIGHT_METRICS)
+    token = _access_token(token)
+    missing = missing_credentials(token, ig_user_id)
+    if missing:
+        return {"ok": False, "status": "skipped", "reason": "missing_credentials",
+                "missing": missing, "media_id": media_id, "metrics": {}}
+
+    opener = opener or default_opener
+    base = graph_base(token)
+    attempts: list[tuple[str, ...]] = [wanted]
+    if "views" in wanted:            # 옛 미디어는 plays 만 지원한다
+        attempts.append(tuple("plays" if name == "views" else name for name in wanted))
+    errors: list[str] = []
+    for names in attempts:
+        try:
+            payload = opener("GET", f"{base}/{media_id}/insights",
+                             {"metric": ",".join(names), "access_token": token})
+        except GraphError as exc:
+            errors.append(f"{exc.code or ''}: {exc}".strip())
+            continue
+        except Exception as exc:  # noqa: BLE001
+            errors.append(str(exc))
+            continue
+        values = _metric_values(payload if isinstance(payload, dict) else {})
+        if not values:
+            errors.append("empty_insights")
+            continue
+        if "views" not in values and "plays" in values:
+            values["views"] = values["plays"]     # 학습은 views 한 이름으로 읽는다
+        return {"ok": True, "status": "ok", "media_id": media_id, "metrics": values,
+                "raw": payload, "errors": errors}
+    return {"ok": False, "status": "error", "reason": "insights_failed", "media_id": media_id,
+            "metrics": {}, "error": "; ".join(errors)[:300]}
+
+
+def list_recent_media(limit: int = 25, *, token: str | None = None,
+                      ig_user_id: str | None = None,
+                      fields: str = MEDIA_FIELDS,
+                      opener: Opener | None = None) -> dict:
+    """최근 게시물 목록 — 어떤 릴스가 올라가 있는지(media_id·시각·캡션·링크).
+
+    토큰이 없으면 크래시 없이 skipped dict. `opener` 는 테스트 주입용.
+    """
+    token = _access_token(token)
+    missing = missing_credentials(token, ig_user_id)
+    if missing:
+        return {"ok": False, "status": "skipped", "reason": "missing_credentials",
+                "missing": missing, "items": []}
+    opener = opener or default_opener
+    base = graph_base(token)
+    _, user = credentials(token, ig_user_id)
+    try:
+        payload = opener("GET", f"{base}/{user}/media",
+                         {"fields": fields, "limit": max(1, int(limit)),
+                          "access_token": token})
+    except GraphError as exc:
+        return {"ok": False, "status": "error", "reason": "media_list_failed",
+                "error": str(exc), "code": exc.code, "items": []}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "status": "error", "reason": "media_list_failed",
+                "error": str(exc), "items": []}
+    items = [dict(item) for item in (payload.get("data") or []) if isinstance(item, dict)]
+    return {"ok": True, "status": "ok", "items": items,
+            "reels": [item for item in items
+                      if str(item.get("media_product_type") or "").upper() == "REELS"]}
+
+
 # -------------------------------------------------------------------------- CLI
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ClareDEX 인스타그램 릴스 업로더")
@@ -453,7 +572,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--caption", default="", help="릴스 캡션")
     parser.add_argument("--no-feed", action="store_true", help="share_to_feed=false")
     parser.add_argument("--verify-url", action="store_true", help="공개 주소 HEAD 확인")
+    parser.add_argument("--insights", metavar="MEDIA_ID", help="그 릴스의 인사이트만 조회")
+    parser.add_argument("--media-list", action="store_true", help="최근 게시물 목록만 조회")
     args = parser.parse_args(argv)
+
+    if args.insights:
+        print(json.dumps(fetch_reels_insights(args.insights), ensure_ascii=False, indent=2))
+        return 0
+    if args.media_list:
+        print(json.dumps(list_recent_media(), ensure_ascii=False, indent=2))
+        return 0
 
     if args.check or not args.video:
         print(json.dumps(check_setup() if args.check else
