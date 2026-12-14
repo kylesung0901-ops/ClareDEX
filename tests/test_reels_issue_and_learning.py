@@ -138,6 +138,50 @@ class IssueSelectionTest(unittest.TestCase):
         self.assertEqual(weighted["topic"], "onchain")
         self.assertEqual(weighted["key"], "reels:issue:2")
 
+    # --- 2026-12-14 2차: 소형 개별주 공시보다 코인·거시·대형주를 먼저 고른다 ---------
+    def test_public_interest_topic_scores_above_small_cap_disclosure(self) -> None:
+        disclosure = sb.shock_score("프리티 유상증자 결정")
+        for headline in ("비트코인 1억 돌파", "삼성전자 4분기 실적 발표", "연준 FOMC 금리 동결",
+                         "엔비디아 신제품 공개"):
+            self.assertGreater(sb.shock_score(headline), disclosure, headline)
+        self.assertTrue(sb.is_small_stock_disclosure("프리티, [기재정정] 유상증자 결정"))
+        self.assertTrue(sb.is_small_stock_disclosure("○○테크 단일판매·공급계약 체결"))
+        # 대형주가 주체면 같은 공시라도 대중 소재다(이름이 있으면 조회수가 붙는 소재).
+        self.assertFalse(sb.is_small_stock_disclosure("삼성전자 유상증자 결정"))
+        self.assertFalse(sb.is_small_stock_disclosure("연준 FOMC 금리 동결"))
+
+    def test_small_cap_disclosure_loses_to_large_cap_issue(self) -> None:
+        posts = [post("프리티, [기재정정] 유상증자 결정", importance="A", ident=1, topic="kr-filing"),
+                 post("삼성전자 4분기 실적 발표", importance="A", ident=2, topic="earnings")]
+        issue = sb.max_issue(posts, CALM_MARKET, NOW)
+        self.assertIsNotNone(issue)
+        self.assertEqual(issue["key"], "reels:issue:2")
+        self.assertEqual(issue["issue_tier"], "public")
+
+    def test_small_cap_disclosure_loses_to_coin_issue(self) -> None:
+        posts = [post("프리티 [기재정정] 주요사항보고서 유상증자결정 전환사채권발행",
+                      importance="A", ident=1, topic="kr-filing"),
+                 post("비트코인 ETF에 기관 자금 순유입", importance="A", ident=2, topic="onchain")]
+        issue = sb.max_issue(posts, CALM_MARKET, NOW)
+        self.assertIsNotNone(issue)
+        self.assertEqual(issue["key"], "reels:issue:2")
+        self.assertTrue(issue["public_interest"])
+
+    def test_small_cap_disclosure_does_not_beat_public_insight(self) -> None:
+        issue = sb.max_issue([post("프리티 유상증자 결정에 급락", importance="S", ident=1)],
+                             CALM_MARKET, NOW,
+                             insights=[{"id": "i3", "title": "고래 지갑 비트코인 매집 지속"}])
+        self.assertIsNotNone(issue)
+        self.assertEqual(issue["kind"], "insight")
+        self.assertEqual(issue["issue_tier"], "public")
+
+    def test_small_cap_disclosure_alone_is_still_allowed(self) -> None:
+        issue = sb.max_issue([post("프리티 유상증자 결정에 급락", importance="S", ident=3)],
+                             CALM_MARKET, NOW)
+        self.assertIsNotNone(issue)
+        self.assertEqual(issue["key"], "reels:issue:3")
+        self.assertEqual(issue["issue_tier"], "disclosure")
+
     def test_reels_issue_script_previews_without_publishing(self) -> None:
         preview = sa.reels_issue_script(posts=[post("연준 FOMC 금리 동결", importance="A")],
                                         market=CALM_MARKET, now=NOW, load_insights=False)
@@ -632,6 +676,140 @@ class ServerLoopHookTest(unittest.TestCase):
         import server
 
         self.assertGreaterEqual(server.REELS_LEARNING_TICK_SECONDS, 60.0)
+
+
+# --------------------------------------------------- G. 기존 릴스 백필(초기 학습)
+class ReelsBackfillTest(unittest.TestCase):
+    """이미 올라가 있던 릴스를 장부에 편입해 문법을 배우는지 (2026-12-14 2차)."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="claredex-backfill-")
+        self.path = Path(self.tmp.name) / "reels_learning.json"
+        self._env = {key: os.environ.get(key)
+                     for key in (learn.FILE_ENV, learn.ENABLE_ENV, ig.TOKEN_ENV, ig.USER_ENV)}
+        os.environ[learn.FILE_ENV] = str(self.path)
+        os.environ.pop(learn.ENABLE_ENV, None)
+
+    def tearDown(self) -> None:
+        for key, value in self._env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def listing(self, limit: int = 30) -> dict:
+        """인스타에 이미 올라가 있던 릴스 6편 — 터진 상황극 3편 + 시세 나열 3편."""
+        now = config.now_kst()
+
+        def item(media_id: str, caption: str, days: float) -> dict:
+            return {"id": media_id, "media_product_type": "REELS", "media_type": "VIDEO",
+                    "caption": caption, "permalink": f"https://instagram.com/p/{media_id}",
+                    "timestamp": config.iso_kst(now - timedelta(days=days)),
+                    "like_count": 1000, "comments_count": 20}
+
+        return {"ok": True, "status": "ok", "items": [
+            item("hit1", "억단위 계좌 인증\n친구는 벌고 나는 물렸다", 3.0),
+            item("hit2", "코인러 vs 주식러\n서로 안 부러운 척", 2.0),
+            item("hit3", "단타 시작한 나\n손절은 내일부터", 1.5),
+            item("weak1", "비트코인 -8.53%\n이더리움 -6.20%", 3.0),
+            item("weak2", "오늘도 같이 맞은 우리\n안 산 사람 손", 2.0),
+            item("weak3", "비트코인 +3.20%", 1.0),
+            {"id": "feed1", "media_product_type": "FEED", "media_type": "IMAGE",
+             "caption": "공지", "timestamp": config.iso_kst(now)},
+        ][:max(1, int(limit))]}
+
+    def fetch(self, media_id: str) -> dict:
+        views = 250_000 if media_id.startswith("hit") else 150
+        return {"ok": True, "metrics": {"views": views, "reach": views * 0.8,
+                                        "likes": views * 0.05, "comments": views * 0.01,
+                                        "shares": views * 0.01, "saved": views * 0.02}}
+
+    def backfill(self) -> dict:
+        return learn.backfill_recent_reels(limit=30, list_media=self.listing,
+                                          fetch=self.fetch, token="EAA-test", ig_user_id="1789")
+
+    def test_backfill_imports_existing_reels_and_scores_them(self) -> None:
+        result = self.backfill()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["found"], 6)          # FEED(공지)는 릴스가 아니다
+        self.assertEqual(len(result["backfilled"]), 6)
+        self.assertEqual(result["scored"], 6)
+        state = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertTrue(state[learn.BACKFILL_KEY])
+        self.assertTrue(state["reels"]["hit1"]["backfilled"])
+        self.assertEqual(state["reels"]["hit1"]["hook_style"], "friend_vs_me")
+        self.assertEqual(state["reels"]["hit2"]["hook_style"], "stock_vs_coin")
+        self.assertEqual(state["reels"]["hit3"]["hook_style"], "scalper_me")
+        self.assertEqual(state["reels"]["hit1"]["topic"], "macro")
+        self.assertEqual(state["reels"]["hit1"]["title_lines"][0], "억단위 계좌 인증")
+        self.assertGreater(state["reels"]["hit1"]["score"], 0)
+        # 3일 전 릴스는 72h 구간까지 한 번에 닫는다(다시 조회하지 않게).
+        self.assertEqual(state["reels"]["hit1"]["checkpoints"], ["6h", "24h", "72h"])
+        self.assertEqual(state["reels"]["hit1"]["score_checkpoint"], "72h")
+
+    def test_backfill_flags_price_repeat_reels_and_learns_they_are_weak(self) -> None:
+        self.backfill()
+        state = json.loads(self.path.read_text(encoding="utf-8"))
+        for media_id in ("weak1", "weak2", "weak3"):
+            self.assertEqual(state["reels"][media_id]["hook_style"], "price_repeat", media_id)
+            self.assertTrue(state["reels"][media_id]["backfill_inferred"]["price_repeat"])
+        weights = state["weights"]
+        # 터진 상황극은 올리고, 사연 없이 시세만 나열한 릴스는 사실상 제외 수준으로 내린다.
+        for style in ("friend_vs_me", "stock_vs_coin", "scalper_me"):
+            self.assertGreaterEqual(weights["hook_style"][style], 1.2, style)
+        self.assertLessEqual(weights["hook_style"]["price_repeat"], 0.3)
+
+    def test_backfill_twice_only_adds_new_reels(self) -> None:
+        self.backfill()
+        again = self.backfill()
+        self.assertEqual(again["known"], 6)
+        self.assertEqual(len(again["backfilled"]), 0)
+
+    def test_backfill_skips_without_token(self) -> None:
+        with mock.patch.dict(os.environ, {ig.TOKEN_ENV: "", ig.USER_ENV: ""}):
+            result = learn.backfill_recent_reels(list_media=self.listing, fetch=self.fetch)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "missing_credentials")
+        self.assertFalse(self.path.exists())
+
+    def test_collect_backfills_existing_reels_only_once(self) -> None:
+        first = learn.collect_insights_and_learn(list_media=self.listing, fetch=self.fetch,
+                                                token="EAA-test", ig_user_id="1789")
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["backfill"]["status"], "done")
+        self.assertEqual(first["backfill"]["backfilled"], 6)
+        self.assertEqual(len(json.loads(self.path.read_text(encoding="utf-8"))["reels"]), 6)
+        second = learn.collect_insights_and_learn(list_media=self.listing, fetch=self.fetch,
+                                                 token="EAA-test", ig_user_id="1789")
+        self.assertEqual(second["backfill"]["reason"], "already_synced")
+        self.assertEqual(second["backfill"]["backfilled"], 0)
+
+    def test_backfill_uses_graph_api_when_opener_given(self) -> None:
+        def opener(method, url, params=None):
+            if url.endswith("/media"):
+                return {"data": [{"id": "g1", "media_product_type": "REELS",
+                                  "caption": "코인러 vs 주식러", "permalink": "p",
+                                  "timestamp": config.iso_kst(
+                                      config.now_kst() - timedelta(days=2))}]}
+            if url.endswith("/insights"):
+                return {"data": [{"name": "views", "values": [{"value": 1200}]},
+                                 {"name": "likes", "values": [{"value": 40}]}]}
+            return {}
+
+        result = learn.backfill_recent_reels(opener=opener, token="EAA-test", ig_user_id="1789")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["scored"], 1)
+        self.assertEqual(result["errors"], [])
+        entry = learn.load_learning()["reels"]["g1"]
+        self.assertEqual(entry["hook_style"], "stock_vs_coin")
+        self.assertEqual(entry["metrics"]["24h"]["views"], 1200)
+
+    def test_backfill_cli_command_is_wired(self) -> None:
+        with mock.patch.object(learn, "backfill_recent_reels",
+                               return_value={"ok": True}) as patched:
+            self.assertEqual(learn.main(["backfill"]), 0)
+        self.assertTrue(patched.called)
 
 
 if __name__ == "__main__":

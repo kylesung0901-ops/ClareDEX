@@ -19,6 +19,10 @@
 CLI
     python3 sns_breaking.py check                 # 지금 급속보인지
     python3 sns_breaking.py sample --out tmp      # 샘플 본문 + 이미지 생성(발행 없음)
+
+소재 우선순위(2026-12-14 2차)
+  · 코인·거시·미국장/대형주 이슈가 하나라도 있으면 소형 개별주 공시(유상증자·전환사채·
+    단일판매계약 등)는 그날의 최대이슈로 뽑히지 않는다 — 사람들이 궁금해하는 순서대로 고른다.
 """
 from __future__ import annotations
 
@@ -69,6 +73,46 @@ MARKET_SHOCK_KEYWORDS: dict[str, float] = {
 }
 ISSUE_WINDOW_HOURS = 24.0       # 최대이슈는 '오늘' 하루 안의 소재에서 고른다
 ISSUE_MIN_SHOCK = 1.4           # A급이라도 이만큼은 시장을 흔든 키워드가 있어야 최대이슈 후보
+
+# 2026-12-14 2차 — 소형 개별주 공시가 코인·거시·대형주 뉴스를 밀어내던 문제.
+#   대중이 실제로 검색·클릭하는 소재(코인·거시·미국장·대형주)에는 뚜렷한 가산점을 주고,
+#   개별 종목 공시(유상증자·전환사채·단일판매계약 등)는 위 키워드가 없으면 크게 낮춘다.
+#   MARKET_SHOCK_KEYWORDS 와 겹치는 단어는 여기에 다시 넣지 않는다(합산 시 이중 계산 방지).
+PUBLIC_INTEREST_KEYWORDS: dict[str, float] = {
+    # 코인 — 대중이 바로 반응하는 소재(가중치는 ISSUE_KEYWORDS 에서 시장 충격 값이 이긴다)
+    "비트코인": 2.4, "이더리움": 2.2, "솔라나": 2.0, "리플": 2.0, "도지코인": 1.6,
+    "알트코인": 1.8, "코인": 1.8, "가상자산": 1.8, "업비트": 1.8, "빗썸": 1.6,
+    "바이낸스": 2.0, "김프": 1.8, "김치프리미엄": 1.8, "온체인": 1.8, "고래": 1.8,
+    "반감기": 2.0, "스테이블코인": 1.6, "스테이킹": 1.4, "btc": 2.2, "eth": 2.0,
+    "xrp": 1.8, "bitcoin": 2.2, "crypto": 1.6,
+    # 코인·거시에서 시장 충격 키워드와 겹치는 것 — '대중 관심사' 판별에도 쓴다.
+    "etf": 2.0, "청산": 2.2, "강제청산": 2.4,
+    # 거시 — 금리·물가·고용·환율·정치 변수, 미국장·한국장 지수
+    "연준": 3.0, "fomc": 3.0, "금리": 2.2, "cpi": 2.6, "소비자물가": 2.6, "물가": 2.0,
+    "pce": 2.4, "고용지표": 2.4, "비농업": 2.4, "고용": 1.8, "실업": 2.0,
+    "트럼프": 2.4, "관세": 2.4, "환율": 1.6, "달러": 1.6, "원화": 1.6,
+    "나스닥": 2.2, "s&p500": 2.0, "s&p": 2.0, "다우": 1.8,
+    "코스피": 2.2, "코스닥 지수": 1.8, "한국은행": 2.2, "국채": 1.8, "경기침체": 2.2,
+    "미국장": 2.0, "뉴욕증시": 2.0, "엔캐리": 1.8, "달러인덱스": 1.6, "소비심리": 1.4,
+    "inflation": 2.4, "recession": 2.2,
+    # 주요 대형주 — 개별 종목이라도 대중이 아는 이름
+    "엔비디아": 2.4, "테슬라": 2.2, "애플": 2.0, "마이크로소프트": 2.0, "아마존": 1.8,
+    "메타": 1.8, "구글": 1.6, "알파벳": 1.6, "삼성전자": 2.2, "sk하이닉스": 2.2,
+    "현대차": 1.6, "브로드컴": 1.6, "팔란티어": 1.6,
+    "nvidia": 2.4, "tesla": 2.2, "apple": 2.0,
+}
+
+# 개별 종목 공시 표지 — 대중 키워드가 함께 없으면 '소형주 공시'로 보고 크게 낮춘다.
+STOCK_DISCLOSURE_MARKERS: tuple[str, ...] = (
+    "[기재정정]", "기재정정", "주요사항보고서", "유상증자결정", "유상증자", "전환사채권발행",
+    "전환사채", "신주인수권", "단일판매", "공급계약", "무상증자", "감자결정", "최대주주변경",
+    "주식양수도", "타법인주식", "소송등의제기", "조회공시", "불성실공시", "코스닥", "코넥스",
+)
+DISCLOSURE_SHOCK_FACTOR = 0.35     # shock_score 감산 배수 — 소형주 공시는 '시장 충격'이 아니다
+DISCLOSURE_ISSUE_FACTOR = 0.45     # max_issue 점수 배수 — 대중 이슈가 하나라도 있으면 밀린다
+
+# 소재 점수를 매길 때 쓰는 전체 키워드 표 — 같은 단어는 시장 충격 가중치를 우선한다.
+ISSUE_KEYWORDS: dict[str, float] = {**PUBLIC_INTEREST_KEYWORDS, **MARKET_SHOCK_KEYWORDS}
 
 ASSET_KR = {"BTC": "비트코인", "ETH": "이더리움"}
 
@@ -136,36 +180,79 @@ def _mmdd_hhmm(now: datetime) -> str:
 
 
 # ------------------------------------------------------------------ 소재 발굴
-def shock_keywords(text: Any, limit: int = 3) -> list[str]:
-    """제목·본문에서 시장을 흔든 키워드만 뽑는다(긴 키워드를 먼저 — '금리 인하' > '금리').
-
-    앞선 키워드에 포함되는 짧은 키워드('금리')는 두 번 세지 않는다.
-    """
+def _hits_in(text: Any, table: dict[str, float], limit: int | None = None) -> list[str]:
+    """표(table)의 키워드 중 본문에 있는 것 — 긴 키워드 먼저, 포함된 짧은 키워드는 빼고."""
     low = str(text or "").lower()
     if not low.strip():
         return []
     found: list[str] = []
-    for word in sorted(MARKET_SHOCK_KEYWORDS, key=len, reverse=True):
+    for word in sorted(table, key=len, reverse=True):
         needle = word.lower()
         if needle in low and not any(needle in kept.lower() for kept in found):
             found.append(word.strip())
-            if len(found) >= max(1, int(limit)):
+            if limit is not None and len(found) >= max(1, int(limit)):
                 break
     return found
 
 
-def shock_score(text: Any) -> float:
-    """시장 충격 점수 — 키워드 가중치 합(긴 키워드 우선, 중복 없음)."""
+def _score_in(text: Any, table: dict[str, float]) -> float:
+    """표(table)의 키워드 가중치 합 — 같은 단어를 두 번 세지 않는다."""
     low = str(text or "").lower()
     if not low.strip():
         return 0.0
     score = 0.0
-    counted: list[str] = []
-    for word in sorted(MARKET_SHOCK_KEYWORDS, key=len, reverse=True):
-        needle = word.lower()
-        if needle in low and not any(needle in kept.lower() for kept in counted):
-            counted.append(word.strip())
-            score += float(MARKET_SHOCK_KEYWORDS[word])
+    for word in _hits_in(text, table):
+        score += float(table[word])
+    return round(score, 2)
+
+
+def shock_keywords(text: Any, limit: int = 3) -> list[str]:
+    """제목·본문에서 **시장을 흔든** 키워드만 뽑는다(긴 키워드를 먼저 — '금리 인하' > '금리').
+
+    가격이 움직인 '이유'를 붙일 때 쓰는 목록이라 코인·대형주 이름은 넣지 않는다
+    (비트코인이 움직인 이유가 '비트코인'인 것은 아니다 — 대중 소재 판별은 public_interest_keywords).
+    앞선 키워드에 포함되는 짧은 키워드('금리')는 두 번 세지 않는다.
+    """
+    return _hits_in(text, MARKET_SHOCK_KEYWORDS, limit)
+
+
+def keyword_hits(text: Any, limit: int = 3) -> list[str]:
+    """소재 키워드 — 시장 충격 + 코인·거시·대형주를 함께(최대이슈 후보의 원인 줄)."""
+    return _hits_in(text, ISSUE_KEYWORDS, limit)
+
+
+def public_interest_keywords(text: Any, limit: int | None = None) -> list[str]:
+    """코인·거시·미국장/대형주처럼 대중이 관심 갖는 키워드만."""
+    return _hits_in(text, PUBLIC_INTEREST_KEYWORDS, limit)
+
+
+def stock_disclosure_hits(text: Any) -> list[str]:
+    """개별 종목 공시 표지(유상증자·전환사채·단일판매계약 등)."""
+    low = str(text or "").lower()
+    if not low.strip():
+        return []
+    return [marker for marker in STOCK_DISCLOSURE_MARKERS if marker.lower() in low]
+
+
+def is_small_stock_disclosure(text: Any) -> bool:
+    """소형 개별주 공시인가 — 공시 표지는 있는데 코인·거시·대형주 키워드가 하나도 없다."""
+    if not stock_disclosure_hits(text):
+        return False
+    return not public_interest_keywords(text)
+
+
+def shock_score(text: Any) -> float:
+    """시장 충격 점수 — 키워드 가중치 합(긴 키워드 우선, 중복 없음).
+
+    코인·거시·대형주 키워드는 가산점(ISSUE_KEYWORDS)을 받고,
+    대중 키워드 없는 소형주 공시는 DISCLOSURE_SHOCK_FACTOR 만큼 깎인다.
+    """
+    low = str(text or "").lower()
+    if not low.strip():
+        return 0.0
+    score = _score_in(text, ISSUE_KEYWORDS)
+    if is_small_stock_disclosure(text):
+        score = round(score * DISCLOSURE_SHOCK_FACTOR, 2)
     return round(score, 2)
 
 
@@ -277,7 +364,7 @@ def _post_signal(post: dict, now: datetime, *, market: dict | None = None,
         "headline": title[:80], "observed": None, "price": None, "item": post,
         "values": dict((market or {}).get("values") or {}), "at": config.iso_kst(stamp),
         "key": f"{key_prefix}:{ident}",
-        "shock_score": shock, "cause_keywords": shock_keywords(f"{title} {_item_text(post)}"),
+        "shock_score": shock, "cause_keywords": keyword_hits(f"{title} {_item_text(post)}"),
     }
 
 
@@ -371,11 +458,15 @@ def max_issue(posts: Sequence[dict] | None = None, market: dict | None = None,
     S급 속보는 키워드와 무관하게 후보, A급은 시장 충격 키워드(min_shock 이상)가 있을 때만.
     온체인 인사이트(insights)는 낮은 우선순위로 함께 본다. 하루 중복은 호출부가 key 로 막는다.
     `topic_weights` 는 ig_reels_learn 이 배운 이슈(topic)별 성과 배수 — 잘 나온 이슈가 앞선다.
+
+    우선순위(2026-12-14 2차): **코인·거시·미국장/대형주 이슈가 하나라도 있으면 소형 개별주 공시는
+    고르지 않는다.** 대중 관심사 후보가 하나도 없을 때만 공시가 후보가 된다(점수도 크게 깎임).
     """
     now = now or config.now_kst()
     market = market or {}
     rank = {"S": 40.0, "A": 20.0}
-    best: tuple[float, dict] | None = None
+    best: tuple[float, dict, bool] | None = None     # (점수, 신호, 대중 관심사 여부)
+    candidates: list[tuple[float, dict, bool]] = []
 
     for post in _recent_issue_posts(posts, now, hours=window_hours, grades=grades, limit=24):
         importance = str(post.get("importance") or "").upper()
@@ -394,19 +485,38 @@ def max_issue(posts: Sequence[dict] | None = None, market: dict | None = None,
             age = (now - config.parse_kst(str(signal.get("at")))).total_seconds() / 3600.0
         except Exception:  # noqa: BLE001
             age = 0.0
+        text = f"{post.get('title') or ''} {_item_text(post)}"
+        public = bool(public_interest_keywords(text))
+        disclosure = is_small_stock_disclosure(text)
         score = rank.get(importance, 10.0) + 4.0 * shock + max(0.0, 6.0 - age)
+        if disclosure:
+            score *= DISCLOSURE_ISSUE_FACTOR
         score *= _topic_weight(topic_weights, signal.get("topic"))
-        if best is None or score > best[0]:
-            best = (score, signal)
+        signal["public_interest"] = public
+        signal["stock_disclosure"] = disclosure
+        candidates.append((score, signal, public))
+
+    if candidates:
+        # 대중 관심사(코인·거시·대형주) 후보가 있으면 그중에서만 고른다.
+        pool = [row for row in candidates if row[2]] or candidates
+        pool.sort(key=lambda row: row[0], reverse=True)
+        best = pool[0]
 
     for insight in insights or []:
         text = _item_text(insight)
-        keywords = shock_keywords(text)
+        keywords = keyword_hits(text)
         if not keywords:
             continue
+        public = bool(public_interest_keywords(text))
         score = (10.0 + 3.0 * shock_score(text)) * _topic_weight(topic_weights, "onchain")
-        if best is not None and score <= best[0]:
-            continue
+        if best is not None:
+            if best[2]:                      # 이미 대중 이슈가 있으면 점수로만 겨룬다
+                if score <= best[0]:
+                    continue
+            elif not public:                 # 양쪽 다 공시성 소재면 점수로만 겨룬다
+                if score <= best[0]:
+                    continue
+            # best 가 공시성 소재이고 이 인사이트가 대중 소재면 인사이트가 이긴다
         ident = insight.get("id") or insight.get("url") or str(insight.get("title") or "")[:24]
         best = (score, {
             "kind": "insight", "symbol": str(insight.get("asset") or ""), "topic": "onchain",
@@ -415,17 +525,19 @@ def max_issue(posts: Sequence[dict] | None = None, market: dict | None = None,
             "price": None, "item": insight, "values": dict(market.get("values") or {}),
             "at": config.iso_kst(now), "key": f"reels:issue:{ident}",
             "shock_score": shock_score(text), "cause_keywords": keywords,
-        })
+            "public_interest": public, "stock_disclosure": is_small_stock_disclosure(text),
+        }, public)
 
     if best is None:
         return None
-    signal = best[1]
+    score, signal, public = best
     signal["reels_only"] = True
+    signal["issue_tier"] = "public" if public else "disclosure"
     if signal.get("cause_keywords"):
         signal["cause_line"] = " · ".join(signal["cause_keywords"]) + " 이슈"
     else:
         signal["cause_line"] = ""
-    signal["issue_score"] = round(best[0], 2)
+    signal["issue_score"] = round(score, 2)
     return signal
 
 
