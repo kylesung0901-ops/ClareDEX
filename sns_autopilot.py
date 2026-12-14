@@ -25,14 +25,17 @@ CLI
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
 import config
+import ig_reels_learn
 import ig_reels_publish
 import sns_breaking
 import sns_studio
@@ -190,25 +193,403 @@ def _accepts_kwarg(func: Callable[..., Any], name: str) -> bool:
 
 
 def meme_title(signal: dict) -> tuple[list[str], str, str]:
-    """속보 → 벤치마크 릴스식 제목 1~2줄 + 숫자 배지. (제목, 배지, 색)"""
+    """속보 → 벤치마크 릴스식 제목 1~2줄 + 숫자 배지. (제목, 배지, 색)
+
+    2026-12-14 — 고정 문구("오늘도 같이 맞은 우리" / "안 산 사람 손") 복붙을 없앴다.
+    둘째 줄은 ① 그날 속보의 원인 키워드(FOMC·금리·해킹 …) ② 후킹 문구 로테이션으로 만든다.
+    """
     kind = str(signal.get("kind") or "price")
     delta = sns_breaking._num(signal.get("observed"))  # noqa: SLF001
+    cause = [str(x) for x in (signal.get("cause_keywords") or []) if str(x).strip()]
     if kind == "price":
         symbol = str(signal.get("symbol") or "BTC")
         name = sns_breaking.ASSET_KR.get(symbol, symbol)
-        if delta is not None and delta < 0:
-            return ([f"{name} -{abs(delta):.2f}%", "오늘도 같이 맞은 우리"],
-                    f"{delta:+.2f}%", "red")
         if delta is not None:
-            return ([f"{name} +{abs(delta):.2f}%", "안 산 사람 손"], f"+{abs(delta):.2f}%",
-                    "blue")
+            down = delta < 0
+            first = f"{name} {delta:+.2f}%" if down else f"{name} +{abs(delta):.2f}%"
+            second = _price_hook(signal, cause, down)
+            color = "red" if down else "blue"
+            accent = f"{delta:+.2f}%" if down else f"+{abs(delta):.2f}%"
+            return [first, second], accent, color
     if kind == "kimp" and delta is not None:
-        return ([f"김프 {delta:+.1f}%", "국내가가 더 비싸다고?"], f"{delta:+.1f}%", "blue")
+        second = _rotate(PRICE_HOOKS["kimp"], signal, suffix=str(abs(delta)))
+        return [f"김프 {delta:+.1f}%", second], f"{delta:+.1f}%", "blue"
     title = str(signal.get("headline") or "").strip()
-    if len(title) > 14:
-        cut = title[:14]
-        return ([cut, title[14:26]], "", "blue")
+    if title:
+        first, second = _issue_title(signal, title)
+        badge = f"{delta:+.1f}%" if delta is not None else ""
+        return [first, second], badge, "red" if (delta or 0) < 0 else "blue"
     return ([title], "", "blue")
+
+
+# 숫자만 띄우지 않기 위한 후킹 문구 로테이션 — 같은 날 같은 사건이면 같은 문구, 사건이 바뀌면 바뀈다.
+PRICE_HOOKS: dict[str, tuple[str, ...]] = {
+    "down": ("왜 떨어졌는지 봤어?", "뉴스 보고 샀어야 했나", "손절 버튼 누구 눌렀어?",
+             "내 계좌만 빨간 이유", "물타기 또 시작", "새벽에 깨어있는 이유"),
+    "up": ("지금이라도 살까", "팔까 말까 3시간째", "초록불 보고 심장 뛴다",
+           "내 계좌 드디어 초록", "익절 타이밍 놓친 사람?"),
+    "kimp": ("국내가만 비싼 이유?", "역프되면 사야 하나", "같은 코인 다른 가격"),
+    "issue": ("내 계좌는 왜?", "뉴스는 좋다는데", "이거 보고 나만 진상", "오늘도 나만 몰렀어"),
+}
+
+
+def _rotate(options: Sequence[str], seed_source: Any, *, suffix: str = "") -> str:
+    """문구 회전 — 사건 키·제목·숫자로 고르므로 같은 사건은 같은 문구가 나온다."""
+    if not options:
+        return ""
+    text = (f"{suffix}|" + "|".join(str(seed_source.get(k) or "") for k in
+                                     ("key", "headline", "topic", "at", "symbol"))
+            if isinstance(seed_source, dict) else f"{suffix}|{seed_source}")
+    digest = hashlib.sha1(text.encode("utf-8")).digest()
+    return str(options[int(digest[0]) % len(options)])
+
+
+def _price_hook(signal: dict, cause: Sequence[str], down: bool) -> str:
+    """±% 제목의 둘째 줄 — 원인 키워드가 있으면 그것으로, 없으면 한층 로테이션."""
+    if cause:
+        return f"{cause[0]} 때문?"[:22]
+    return _rotate(PRICE_HOOKS["down" if down else "up"], signal)
+
+
+def _issue_title(signal: dict, headline: str) -> tuple[str, str]:
+    """공시·속보 제목 → 릴스 제목 1~2줄 + 후킹 둘째 줄."""
+    clean = re.sub(r"\s+", " ", headline).strip()
+    first = clean[:16]
+    if len(clean) > 16:
+        cut = clean[:16]
+        space = cut.rfind(" ")
+        if space >= 8:
+            first = cut[:space]
+    second = _rotate(PRICE_HOOKS["issue"], signal)
+    return first, second
+
+
+# --------------------------------------------- 3컷 이슈 상황극 대본 (LLM + 동적 템플릿)
+# 2026-12-14 — 터진 릴스(51만·41만·25만) 문법은 그대로 두고, 고정 자막 한 줄을 반복하는 대신
+#   그날 속보·최대이슈의 실제 내용으로 제목·3컷 자막·알약 배지·밈 검색어를 만든다.
+#   GEMINI_API_KEY/GOOGLE_API_KEY(우선) 또는 OPENAI_API_KEY 가 있으면 LLM, 없거나 실패하면 템플릿.
+STORY_TIMEOUT = 12.0
+STORY_MODEL_GEMINI = "gemini-2.5-flash"
+STORY_MODEL_OPENAI = "gpt-4o-mini"
+STORY_CAPTION_MAX = 28
+STORY_TITLE_MAX = 18
+
+STORY_STYLES_PRICE = {
+    "down": ("friend_vs_me", "scalper_me", "stock_vs_coin"),
+    "up": ("fomo_me", "friend_vs_me", "stock_vs_coin"),
+}
+STORY_STYLES_ISSUE = ("news_vs_account", "stock_vs_coin", "friend_vs_me")
+
+STORY_PROMPT = (
+    "너는 한국 주식·코인 투자자용 인스타그램 릴스(9:16, 9초, 3컷) 대본 작가다. "
+    "주어진 오늘의 속보 사실만 쓴다. 숫자·사실을 지어내지 않는다. "
+    "투자자 1인칭 공감 상황극(나 vs 친구, 주식러 vs 코인러, 단타 시작한 나 등)으로 쓴다. "
+    "주소·브랜드명·해시태그·투자권유 표현은 넣지 않는다. "
+    "출력은 아래 JSON 만, 다른 글은 쓰지 않는다:\n"
+    '{"title_lines": ["첫째 줄(16자 이내)", "둘째 줄(16자 이내)"], '
+    '"scenes": [{"caption": "밈 자막(22자 이내)", "pill": "인물/대상(8자 이내)", '
+    '"query": "GIPHY 영어 검색어"}, 3개], "hook_style": "friend_vs_me|stock_vs_coin|'
+    'scalper_me|fomo_me|news_vs_account"}'
+)
+
+
+def story_provider() -> str:
+    """대본 생성에 쓸 수 있는 모델 — 'gemini' | 'openai' | ''."""
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        if str(os.environ.get(name) or "").strip():
+            return "gemini"
+    if str(os.environ.get("OPENAI_API_KEY") or "").strip():
+        return "openai"
+    return ""
+
+
+def _http_json(url: str, payload: dict, headers: dict | None = None,
+               timeout: float = STORY_TIMEOUT) -> dict:
+    import urllib.request
+
+    request = urllib.request.Request(
+        url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 — 고정 https
+        return json.loads(response.read().decode("utf-8") or "{}")
+
+
+def _gemini_story(prompt: str, *, http_json_fn=None) -> str:
+    key = str(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+           f"{STORY_MODEL_GEMINI}:generateContent?key={key}")
+    payload = {"contents": [{"parts": [{"text": STORY_PROMPT}, {"text": prompt}]}],
+               "generationConfig": {"temperature": 0.8, "maxOutputTokens": 700,
+                                    "responseMimeType": "application/json"}}
+    data = (http_json_fn or _http_json)(url, payload, {})
+    parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+    return "".join(str(part.get("text") or "") for part in parts)
+
+
+def _openai_story(prompt: str, *, http_json_fn=None) -> str:
+    key = str(os.environ.get("OPENAI_API_KEY") or "").strip()
+    payload = {"model": STORY_MODEL_OPENAI, "temperature": 0.8,
+               "response_format": {"type": "json_object"},
+               "messages": [{"role": "system", "content": STORY_PROMPT},
+                            {"role": "user", "content": prompt}]}
+    data = (http_json_fn or _http_json)("https://api.openai.com/v1/chat/completions", payload,
+                                        {"Authorization": f"Bearer {key}"})
+    return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+
+
+def _story_brief(issue: dict, scene_query: str = "") -> str:
+    """LLM 에 넘길 사실만 정리한 문장 — 없는 숫자를 지어내지 않게."""
+    kind = str(issue.get("kind") or "").lower()
+    headline = str(issue.get("headline") or "")
+    delta = sns_breaking._num(issue.get("observed"))  # noqa: SLF001
+    parts = [f"오늘 이슈: {headline or '(없음)'}"]
+    if kind == "price" and delta is not None:
+        symbol = str(issue.get("symbol") or "BTC")
+        parts.append(f"자산: {sns_breaking.ASSET_KR.get(symbol, symbol)}")
+        parts.append(f"등략: {delta:+.2f}%")
+    cause = [str(x) for x in (issue.get("cause_keywords") or []) if str(x).strip()]
+    if cause:
+        parts.append("원인 키워드: " + ", ".join(cause))
+    if issue.get("importance"):
+        parts.append(f"중요도: {issue.get('importance')}")
+    if scene_query:
+        parts.append(f"첫 컷 밈 검색어 후보: {scene_query}")
+    return " | ".join(parts)
+
+
+def _clean_story(payload: Any, *, hook_style: str = "") -> dict | None:
+    """LLM 응답 JSON → 검증된 story. 3컷·길이·금지 요소를 만족 못하면 None(폴백)."""
+    if not isinstance(payload, dict):
+        return None
+    titles = [re.sub(r"\s+", " ", str(x)).strip() for x in (payload.get("title_lines") or [])]
+    titles = [title[:24] for title in titles if title]
+    if not titles or len(titles) > 2:
+        return None
+    raw_scenes = payload.get("scenes") or []
+    if not isinstance(raw_scenes, list) or len(raw_scenes) < 3:
+        return None
+    scenes: list[dict] = []
+    for item in raw_scenes[:3]:
+        if not isinstance(item, dict):
+            return None
+        caption = re.sub(r"\s+", " ", str(item.get("caption") or "")).strip()
+        if not caption or len(caption) > STORY_CAPTION_MAX:
+            return None
+        pill = re.sub(r"\s+", " ", str(item.get("pill") or "")).strip()[:12]
+        scenes.append({"caption": caption, "pill": pill,
+                       "query": str(item.get("query") or "").strip()[:60],
+                       "labels": [{"text": pill, "pos": "mc", "style": "light"}] if pill else []})
+    blob = " ".join(titles + [scene["caption"] for scene in scenes])
+    if sns_breaking.check_copy(blob):       # 주소·브랜드·해시태그가 섞이면 통째로 버린다
+        return None
+    style = str(payload.get("hook_style") or hook_style or "").strip()
+    return {"title_lines": titles, "scenes": scenes, "hook_style": style, "source": "llm"}
+
+
+def _llm_story(issue: dict, *, hook_style: str, llm: Callable[[str], Any] | None = None,
+               scene_query: str = "") -> dict | None:
+    """LLM 3컷 대본 — 키가 없거나 호출·파싱이 실패하면 None 을 돌려 폴백하게 한다."""
+    prompt = _story_brief(issue, scene_query)
+    try:
+        if llm is not None:
+            raw = llm(prompt)
+            payload = raw if isinstance(raw, dict) else _parse_story_json(str(raw))
+        else:
+            provider = story_provider()
+            if provider == "gemini":
+                payload = _parse_story_json(_gemini_story(prompt))
+            elif provider == "openai":
+                payload = _parse_story_json(_openai_story(prompt))
+            else:
+                return None
+    except Exception as exc:  # noqa: BLE001 — 타임아웃·오류는 템플릿으로 넘긴다
+        log(f"릴스 대본 LLM 실패 — 템플릿 폴백: {exc}")
+        return None
+    return _clean_story(payload, hook_style=hook_style)
+
+
+def _parse_story_json(text: str) -> dict | None:
+    body = str(text or "").strip()
+    body = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", body).strip()
+    if not body:
+        return None
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError:
+        start, end = body.find("{"), body.rfind("}")
+        if start < 0 or end <= start:
+            return None
+        try:
+            parsed = json.loads(body[start:end + 1])
+        except json.JSONDecodeError:
+            return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+ISSUE_CUT_INITIALS = ("방금 속보 떴다", "이거 보고 멈췄다", "또 뭐가 터진 거야", "뉴스부터 확인해")
+
+
+def _display_kw(keyword: Any, text: Any) -> str:
+    """키워드를 원문 표기 그대로 — 'fomc' → 'FOMC', '금리 인하' → '금리 인하'."""
+    key = str(keyword or "").strip()
+    body = str(text or "")
+    if key and key.lower() in body.lower():
+        start = body.lower().index(key.lower())
+        return body[start:start + len(key)]
+    if key.isascii() and key.isalpha() and len(key) <= 6:
+        return key.upper()
+    return key
+
+
+def _short(text: Any, limit: int = 26) -> str:
+    value = re.sub(r"\s+", " ", str(text or "")).strip()
+    return value if len(value) <= limit else value[:limit - 1].rstrip() + "…"
+
+
+def _template_story(issue: dict, *, hook_style: str, titles: Sequence[str],
+                    accent: str, accent_color: str, scene_query: str = "") -> dict:
+    """API 키가 없거나 LLM 이 실패해도 자연스러운 3컷 — 이슈·등략·원인을 녹인 동적 템플릿."""
+    kind = str(issue.get("kind") or "").lower()
+    delta = sns_breaking._num(issue.get("observed"))  # noqa: SLF001
+    symbol = str(issue.get("symbol") or "BTC")
+    name = sns_breaking.ASSET_KR.get(symbol, symbol)
+    cause = [str(x) for x in (issue.get("cause_keywords") or []) if str(x).strip()]
+    cause_first = cause[0] if cause else ""
+    headline = _short(issue.get("headline") or "", 26)
+    delta_text = f"{delta:+.2f}%" if delta is not None else ""
+    down = (delta or 0) < 0
+    mid_query = scene_query or ("panic" if down else "money rain")
+    # 첫 컷 자막이 제목 첫째 줄과 똑같이 반복되지 않게 — 원인 키워드로 반응형 문구를 만든다.
+    first_kw = _display_kw(cause[0], issue.get("headline")) if cause else ""
+    first_cut = (f"{first_kw} 속보 떴다" if first_kw
+                 else _rotate(ISSUE_CUT_INITIALS, issue))
+
+    if hook_style == "number_only":
+        cuts = [
+            {"caption": _short(f"{name} {delta_text}"), "pill": "지금", "query": mid_query},
+            {"caption": _short(f"{cause_first} 이슈" if cause_first else "오늘의 숫자"),
+             "pill": "차트", "query": "chart"},
+            {"caption": "숫자만 보면 이게 다야", "pill": "나", "query": "numbers"},
+        ]
+    elif kind == "price" and down:
+        if hook_style == "stock_vs_coin":
+            cuts = [
+                {"caption": "주식은 버텼는데", "pill": "주식러", "query": "smug"},
+                {"caption": _short(f"코인 {delta_text}에 멘탈 뽀개짐"), "pill": "코인러",
+                 "query": mid_query},
+                {"caption": "서로 안 부러운 척", "pill": "둘 다", "query": "this is fine"},
+            ]
+        elif hook_style == "scalper_me":
+            cuts = [
+                {"caption": "단타 시작한 지 3일", "pill": "나", "query": "thinking"},
+                {"caption": _short(f"방금 추매했는데 {delta_text}"), "pill": "차트",
+                 "query": mid_query},
+                {"caption": "손절은 내일부터", "pill": "내 계좌", "query": "this is fine"},
+            ]
+        else:
+            cuts = [
+                {"caption": "친구: 어제 샀다더라", "pill": "친구", "query": "friends laughing"},
+                {"caption": _short(f"{cause_first}에 다 같이 물렸지" if cause_first
+                                   else f"{delta_text} 한 방에"), "pill": "나", "query": mid_query},
+                {"caption": "장기투자니까 ㅇㅈ?", "pill": "내 계좌", "query": "this is fine"},
+            ]
+    elif kind == "price":
+        if hook_style == "fomo_me":
+            cuts = [
+                {"caption": "친구: 너 팔았어?", "pill": "친구", "query": "friends laughing"},
+                {"caption": _short(f"{cause_first}에 더 오를 듯" if cause_first
+                                   else f"{delta_text} 보고 심장 뛰었어"), "pill": "나",
+                 "query": mid_query},
+                {"caption": "안 팔았어... 아직", "pill": "내 계좌", "query": "this is fine"},
+            ]
+        else:
+            cuts = [
+                {"caption": "오늘 살 걸 그랬나", "pill": "나", "query": "thinking"},
+                {"caption": _short(f"{cause_first} 터지고 {delta_text}" if cause_first
+                                   else f"{delta_text} 수직 상승"), "pill": "차트", "query": mid_query},
+                {"caption": "왜 나만 없어", "pill": "내 계좌", "query": "crying"},
+            ]
+    else:
+        if hook_style == "stock_vs_coin":
+            cuts = [
+                {"caption": first_cut, "pill": "속보", "query": mid_query or "wall street"},
+                {"caption": "코인은 왜 반대로 가", "pill": "코인러", "query": "confused"},
+                {"caption": "둘 다 사놓고 둘 다 물림", "pill": "나", "query": "this is fine"},
+            ]
+        elif hook_style == "friend_vs_me":
+            cuts = [
+                {"caption": first_cut, "pill": "속보", "query": mid_query or "wall street"},
+                {"caption": "친구: 이거 호재라며", "pill": "친구", "query": "friends laughing"},
+                {"caption": "내 계좌는 왜 빨간색", "pill": "내 계좌", "query": "crying"},
+            ]
+        else:
+            cuts = [
+                {"caption": first_cut, "pill": "속보", "query": mid_query or "wall street"},
+                {"caption": _short(f"{cause_first}까지 겹쳤다" if cause_first
+                                   else "호재라고 했는데"), "pill": "나", "query": "confused"},
+                {"caption": "결국 나만 빨간색", "pill": "내 계좌", "query": "this is fine"},
+            ]
+    for cut in cuts:
+        cut["labels"] = [{"text": cut.pop("pill"), "pos": "mc", "style": "light"}] if cut.get("pill") else []
+    return {"title_lines": [str(x) for x in titles if str(x).strip()][:2],
+            "scenes": cuts, "hook_style": hook_style, "source": "template",
+            "accent": accent, "accent_color": accent_color}
+
+
+def issue_story(issue: dict | None, market: dict | None, day, *, copy: dict | None = None,
+                llm: Callable[[str], Any] | None = None, seed: str | None = None,
+                weights: dict | None = None, hook_style: str | None = None,
+                use_llm: bool = True) -> dict:
+    """그날 속보·최대이슈 → 3컷 대본(story). LLM 우선, 실패하거나 키가 없으면 템플릿."""
+    issue = issue or {}
+    day = day or config.now_kst().date()
+    titles, accent, accent_color = meme_title(issue)
+    kind = str(issue.get("kind") or "").lower()
+    delta = sns_breaking._num(issue.get("observed"))  # noqa: SLF001
+    cause_text = " ".join(str(x) for x in (issue.get("cause_keywords") or [])) + " " + str(issue.get("headline") or "")
+    import giphy_clips
+
+    scene_query = giphy_clips.query_for_text(cause_text)
+    candidates = (STORY_STYLES_PRICE["down"] if (delta or 0) < 0 else STORY_STYLES_PRICE["up"]) \
+        if kind == "price" else STORY_STYLES_ISSUE
+    style = hook_style or ig_reels_learn.pick_hook_style(
+        list(candidates), weights=weights, seed=f"{day.isoformat()}|{issue.get('key') or issue.get('headline') or ''}|{seed or ''}")
+    story = None
+    injected = llm
+    if injected is None and use_llm and story_provider():
+        injected = None
+    if use_llm and (injected is not None or story_provider()):
+        story = _llm_story(issue, hook_style=style, llm=injected, scene_query=scene_query)
+    if story is None:
+        story = _template_story(issue, hook_style=style, titles=titles, accent=accent,
+                                accent_color=accent_color, scene_query=scene_query)
+    else:
+        story["accent"] = accent
+        story["accent_color"] = accent_color
+        story.setdefault("accent", accent)
+    story["issue_key"] = str(issue.get("key") or "")
+    story["topic"] = str(issue.get("topic") or "")
+    story["title_lines"] = [str(x) for x in (story.get("title_lines") or titles) if str(x).strip()][:2]
+    return story
+
+
+def _issue_context(issue: dict) -> list[str]:
+    """시나리오·BGM 선택에 쓰는 태그 — 제목과 원인 키워드에서 뽑다."""
+    context: list[str] = []
+    headline = str(issue.get("headline") or "")
+    for tag in ("공포탐욕", "김프", "FOMC", "한국은행", "급락", "급등", "숏", "ETF", "금리"):
+        if tag.lower() in headline.lower():
+            context.append(tag)
+    for keyword in issue.get("cause_keywords") or []:
+        text = str(keyword).strip()
+        if text and text not in context:
+            context.append(text)
+    if str(issue.get("kind") or "") == "price":
+        context.append("shock")
+        delta = sns_breaking._num(issue.get("observed"))  # noqa: SLF001
+        if delta is not None:
+            context.append("급락" if delta < 0 else "급등")
+    return context
 
 
 def prepare_reels_script(issue: dict | None, market: dict | None, day, *,
@@ -218,36 +599,137 @@ def prepare_reels_script(issue: dict | None, market: dict | None, day, *,
                          template_id: str | None = None,
                          seed: str | None = None,
                          copy: dict | None = None,
+                         story: dict | None = None,
+                         llm: Callable[[str], Any] | None = None,
+                         weights: dict | None = None,
+                         use_learning: bool = True,
                          **_ignored) -> dict:
-    """급속보 릴스 대본 — 벤치마크 3편 형식(제목·GIPHY 밈 3컷·알약 배지·한 줄 자막).
+    """급속보·최대이슈 릴스 대본 — 벤치마크 3편 형식(제목·GIPHY 밈 3컷·알약 배지·한 줄 자막).
 
-    실데이터는 제목과 배지에만 얹는다(예: "비트코인 -8.53%" / "-8.53%").
-    밈·자막은 시나리오 그대로 두고, 캡션은 링크·해시태그 없는 속보 본문이다.
+    고정 자막을 반복하지 않는다: 그날 이슈의 원인·등략·핵심 내용으로 제목 1~2줄과 3컷 자막·
+    알약 배지·밈 검색어를 만든다(LLM 우선, 실패하면 동적 템플릿). 캡션은 링크·해시태그 없는 속보 본문.
     """
     issue = issue or {}
     day = day or config.now_kst().date()
-    titles, accent, accent_color = meme_title(issue)
-    context: list[str] = []
-    headline = str(issue.get("headline") or "")
-    for tag in ("공포탐욕", "김프", "FOMC", "한국은행", "급락", "급등", "숏"):
-        if tag in headline:
-            context.append(tag)
-    if issue.get("kind") == "price":
-        context.append("shock")
+    if weights is None and use_learning:
+        try:
+            weights = ig_reels_learn.pattern_weights()
+        except Exception:  # noqa: BLE001 — 학습 장부를 못 읽어도 대본은 만든다
+            weights = {}
+    weights = weights or {}
+    story = story if isinstance(story, dict) else issue_story(
+        issue, market, day, copy=copy, llm=llm, seed=seed, weights=weights)
+    titles = [str(x) for x in (story.get("title_lines") or []) if str(x).strip()][:2]
+    accent = str(story.get("accent") or "")
+    accent_color = str(story.get("accent_color") or "blue")
+    context = _issue_context(issue)
     script = sns_studio.build_reels_script(
         day, market, template_id=template_id, recent_templates=recent_templates,
         recent_memes=recent_memes, recent_giphy=recent_giphy, context=context, seed=seed,
-        title_lines=titles, accent=accent or None, accent_color=accent_color)
+        title_lines=titles or None, accent=accent or None, accent_color=accent_color,
+        story=story, hook_style=story.get("hook_style"),
+        learning_weights=(weights or {}).get("template_id") or None)
     copy = copy or sns_breaking.build_copy(issue)
     lines = [str(line) for line in copy.get("lines") or [] if str(line).strip()]
     script["caption"] = "\n".join(lines)
     script["brand"] = ""
     script["breaking"] = True
+    script["topic"] = str(issue.get("topic") or "")
+    script["issue_key"] = str(issue.get("key") or "")
+    script["bgm_weights"] = dict((weights or {}).get("bgm_track") or {})
     return script
 
 
 def reel_stem(now: datetime) -> str:
     return f"reels_{now.strftime('%Y%m%d_%H%M')}"
+
+
+# ----------------------------------------------------- 오늘의 최대이슈 (릴스 전용 경로)
+def daily_issue(posts: Sequence[dict] | None = None, market: dict | None = None,
+                now: datetime | None = None, *, insights: Sequence[dict] | None = None,
+                exclude_keys: Sequence[str] = (), load_insights: bool = False) -> dict | None:
+    """릴스 소재 — 급변＋±5% 가 있으면 그 속보, 없으면 그날 가장 큰 이슈(S/A급 속보·인사이트).
+
+    ±5% 가격 급변이 없는 날에도 하루 최소 1편을 올릴 수 있게 하는 경로다.
+    이미 쓴 사건이면 `exclude_keys` 로 걸러 다음 후보를 고른다(하루 중복 방지).
+    """
+    now = now or config.now_kst()
+    if posts is None:
+        posts = _db_posts(limit=40)
+    posts = list(posts or [])
+    exclude = {str(key) for key in (exclude_keys or []) if str(key).strip()}
+    topic_weights: dict = {}
+    try:  # 학습한 이슈별 성과 배수 — 잘 나온 소재를 먼저 고른다
+        topic_weights = dict(ig_reels_learn.pattern_weights().get("topic") or {})
+    except Exception:  # noqa: BLE001
+        topic_weights = {}
+    signal = sns_breaking.detect(market, posts, now)
+    insights_loaded: list[dict] | None = list(insights) if insights else None
+    if insights is None and load_insights:
+        try:  # 캐시된 온체인 인사이트만 — 네트워크 수집은 하지 않는다
+            import insights_collector
+
+            fresh = insights_collector.freshest_for_reels(fetch=False, chart=False)
+            insights_loaded = [fresh] if fresh else []
+        except Exception as exc:  # noqa: BLE001
+            log(f"인사이트 재료 확인 실패: {exc}")
+            insights_loaded = []
+    if signal is not None and str(signal.get("kind")) == "price" \
+            and not signal.get("cause_keywords") and insights_loaded:
+        # 속보에 원인이 없으면 온체인 인사이트에서라도 '왜'를 채운다.
+        cause = sns_breaking.issue_cause(signal, posts, insights_loaded, now=now)
+        if cause.get("keywords"):
+            signal["cause_keywords"] = cause["keywords"]
+            signal["cause_line"] = cause.get("text") or ""
+            signal["cause_source"] = cause.get("source") or "insight"
+    if signal is not None and str(signal.get("key") or "") not in exclude:
+        return signal
+    issue = sns_breaking.max_issue(posts, market, now, insights=insights_loaded,
+                                  topic_weights=topic_weights)
+    if issue is not None and str(issue.get("key") or "") in exclude:
+        filtered = []
+        for post in posts:
+            ident = post.get("source_hash") or post.get("id") or str(post.get("title") or "")[:24]
+            if f"reels:issue:{ident}" not in exclude:
+                filtered.append(post)
+        issue = sns_breaking.max_issue(filtered, market, now,
+                                      insights=[i for i in (insights_loaded or [])
+                                                if f"reels:issue:{i.get('id') or i.get('url') or ''}"
+                                                not in exclude],
+                                  topic_weights=topic_weights)
+    return issue
+
+
+def reels_issue_script(*, posts: Sequence[dict] | None = None, market: dict | None = None,
+                       now: datetime | None = None, exclude_keys: Sequence[str] = (),
+                       llm: Callable[[str], Any] | None = None,
+                       load_insights: bool = True,
+                       use_schedule_gate: bool = True) -> dict:
+    """오늘의 최대이슈 → 릴스 대본 한 편(발행 없이 미리보기·검수 용도).
+
+    급변도 최대이슈도 없으면 {ok: False, reason: 'no_issue'} 를 돌려준다.
+    `use_schedule_gate` 면 오늘 이미 릴스로 쓴 이슈(sns_schedule 원장)는 건너뛴다.
+    """
+    now = now or config.now_kst()
+    day = now.date()
+    keys = [str(k) for k in (exclude_keys or []) if str(k).strip()]
+    if use_schedule_gate:
+        try:
+            import sns_schedule
+
+            keys += [key for key in sns_schedule.reels_issue_keys(now) if key not in keys]
+        except Exception as exc:  # noqa: BLE001 — 게이트를 못 읽어도 대본은 만든다
+            log(f"릴스 이슈 게이트 확인 실패: {exc}")
+    issue = daily_issue(posts, market, now, exclude_keys=keys, load_insights=load_insights)
+    if issue is None:
+        return {"ok": False, "status": "empty", "reason": "no_issue",
+                "summary": "오늘은 급변도 최대이슈도 없습니다 — 아무것도 올리지 않는다"}
+    bundle = market_bundle(market, posts, live=False)
+    copy = build_content(issue, bundle, day)
+    script = prepare_reels_script(issue, bundle, day, copy=copy, llm=llm)
+    return {"ok": True, "status": "ready", "issue": issue, "script": script,
+            "reels_only": bool(issue.get("reels_only")),
+            "summary": f"릴스 소재: {issue.get('headline') or issue.get('topic')}"}
 
 
 def generate_reel(issue: dict | None, market: dict | None, day, *,
@@ -297,6 +779,10 @@ def generate_reel(issue: dict | None, market: dict | None, day, *,
         "image_models": info.get("image_models") or [],
         "image_errors": info.get("image_errors") or [],
         "hook": script.get("hook"),
+        "title_lines": script.get("title_lines") or [],
+        "hook_style": script.get("hook_style") or "",
+        "topic": script.get("topic") or str(issue.get("topic") or ""),
+        "issue_key": script.get("issue_key") or "",
         "punch_data": script.get("punch_data"),
         "punch_line": script.get("punch_line"),
         "template_id": info.get("template_id") or script.get("template_id"),
@@ -607,6 +1093,34 @@ def _remember_reel(state: dict, video_meta: dict) -> None:
     state["recent_bgm_tracks"] = [t for t in tracks if t][-REEL_BGM_KEEP:]
 
 
+def _record_reel_learning(result: dict, video: dict, video_meta: dict | None = None,
+                          *, issue: dict | None = None, now: datetime | None = None) -> dict:
+    """인스타 발행 성공(media_id 확보) → 조회수 학습 장부에 릴스 메타를 기록한다.
+
+    학습 장부가 고장나도 발행은 되돌리지 않는다 — 조용히 건너뛰고 로그만 남긴다.
+    """
+    if not isinstance(result, dict) or not result.get("media_id"):
+        return {"ok": False, "reason": "no_media_id"}
+    meta = video_meta if isinstance(video_meta, dict) else {}
+    issue = issue or {}
+    try:
+        return ig_reels_learn.record_published(
+            media_id=str(result.get("media_id") or ""),
+            published_at=(result.get("published_at") or result.get("at")
+                         or config.iso_kst(now or config.now_kst())),
+            template_id=str(meta.get("template_id") or video.get("template_id") or ""),
+            hook_style=str(meta.get("hook_style") or video.get("hook_style") or ""),
+            topic=str(meta.get("topic") or video.get("topic") or issue.get("topic") or ""),
+            title_lines=list(meta.get("title_lines") or video.get("title_lines") or []),
+            bgm_track=str(meta.get("bgm_track") or video.get("bgm_track") or ""),
+            giphy_ids=list(meta.get("giphy_ids") or video.get("giphy_ids") or []),
+            caption=str(video.get("caption") or ""),
+            permalink=str(result.get("permalink") or ""))
+    except Exception as exc:  # noqa: BLE001 — 학습 기록 실패가 발행을 막지 않는다
+        log(f"릴스 학습 기록 실패 — 건너뜀: {exc}")
+        return {"ok": False, "reason": "exception", "error": str(exc)}
+
+
 def _reel_step(*, issue: dict, bundle: dict, day, now: datetime, state: dict,
                ready: dict, publishers: dict[str, Callable[..., dict]],
                video_dir: str | Path | None, render_video: Callable[..., dict] | None,
@@ -641,7 +1155,8 @@ def _reel_step(*, issue: dict, bundle: dict, day, now: datetime, state: dict,
                                             "size_bytes", "image_source", "image_models",
                                             "template_id", "giphy_ids", "meme_ids",
                                             "scene_sources", "audio_ok", "audio_levels",
-                                            "bgm", "bgm_track", "panels")}
+                                            "bgm", "bgm_track", "panels", "hook_style",
+                                            "title_lines", "topic", "issue_key")}
     bgm_name = str(video.get("bgm_track") or (video.get("bgm") or {}).get("track") or "")
     log(f"릴스 렌더: {video.get('status')} · 이미지 {video.get('image_source') or '?'}"
         f" · BGM {bgm_name or 'synth'}")
@@ -654,6 +1169,7 @@ def _reel_step(*, issue: dict, bundle: dict, day, now: datetime, state: dict,
             results["instagram"] = {"ok": False, "status": "error", "error": str(exc)}
         log(f"인스타: {results['instagram'].get('status')} "
             f"{results['instagram'].get('error') or results['instagram'].get('media_id') or ''}".strip())
+        _record_reel_learning(results["instagram"], video, video_meta, issue=issue, now=now)
     elif video.get("ok"):
         results["instagram"] = {"ok": False, "status": "skipped",
                                 "reason": "missing_credentials",
@@ -972,8 +1488,30 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--dry-run", action="store_true", help="네트워크·상태 변경 없이 미리보기")
     run_parser.add_argument("--with-video", action="store_true", help="dry-run 에서도 MP4 렌더")
     run_parser.add_argument("--ignore-cooldown", action="store_true", help="(호환용, 무시됨)")
+    reels_parser = sub.add_parser("reels", help="오늘의 최대이슈로 릴스 대본 미리보기")
+    reels_parser.add_argument("--render", action="store_true", help="MP4 렌더까지(업로드 없음)")
+    reels_parser.add_argument("--out", default="", help="MP4 출력 경로(기본 public/media/reels)")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.command == "reels":
+        preview = reels_issue_script()
+        if getattr(args, "render", False) and preview.get("ok"):
+            now = config.now_kst()
+            preview["video"] = generate_reel(
+                preview["issue"], market_bundle(live=False), now.date(),
+                out_dir=(Path(args.out) if args.out else None), stem=reel_stem(now))
+        if args.json:
+            print(json.dumps(preview, ensure_ascii=False, indent=2, default=str))
+        else:
+            script = preview.get("script") or {}
+            print(preview.get("summary") or preview.get("reason") or "")
+            print("제목: " + " / ".join(script.get("title_lines") or []))
+            for scene in script.get("scenes") or []:
+                pills = ", ".join(label.get("text", "") for label in scene.get("labels") or [])
+                print(f"  · {scene.get('caption')}  [{pills}]  ({scene.get('giphy_query')})")
+            print("캡션:\n" + str(script.get("caption") or ""))
+        return 0 if preview.get("ok") else 1
 
     if args.command in ("status", "check", None):
         info = status()
