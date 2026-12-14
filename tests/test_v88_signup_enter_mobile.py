@@ -18,7 +18,7 @@
   4) v90 — 체험 카드(#sgExperience)가 폼 카드보다 앞에 오고, 둘은 겹치지 않는다(체험 먼저).
   5) 데스크톱(1440×900) 에서도 번호 입력·버튼이 첫 화면 안에 있고 레이아웃이 깨지지 않는다.
   6) #phone 의 autofocus 속성은 없고, 첫 로드에서 자동 포커스를 하지 않는다(건너뛰기 클릭 때만 포커스).
-  7) 에셋 버전은 ?v=20261214v96.
+  7) 에셋 버전은 ?v=20261214v97.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v88_signup_enter_mobile.py -q
@@ -44,7 +44,7 @@ import config  # noqa: E402
 os.environ.setdefault("CLAREDEX_ALLOW_PREVIEW_CODE", "1")  # 테스트: 발송 채널 미설정 시에만 화면용 코드
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v88"
-ASSET_VERSION = "20261214v96"
+ASSET_VERSION = "20261214v97"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 FORBIDDEN_PHONE_ERROR = "휴대폰 인증을 먼저 완료해 주세요"
@@ -142,8 +142,9 @@ class SignupV88StaticTest(unittest.TestCase):
         diag_at = self.html.find('id="sgDiagnose"')
         card_at = self.html.find('id="sgFormCard"')
         exp_at = self.html.find('id="sgExperience"')
-        self.assertTrue(0 < diag_at < card_at < exp_at,
-                        "종목 진단 → 번호 폼 → 체험 카드 순서여야 합니다")
+        # v97 — 체험 카드 → 번호 폼(첫 화면) → 접이식 종목 진단 순서.
+        self.assertTrue(0 < exp_at < card_at < diag_at,
+                        "체험 카드 → 번호 폼 → 종목 진단 순서여야 합니다")
         # v88의 flex order 로 폼을 위로 올리던 규칙은 v90에서 폐기됐다.
         self.assertNotIn("sg-hero-copy > #sgFormCard { order:", self.css)
         v90_css = self.css[self.css.find("v90 가입 화면"):]
@@ -239,8 +240,7 @@ class SignupV88BrowserTest(unittest.TestCase):
         sent: list[str] = []
         page.on("request", lambda r: sent.append(r.url) if "/api/auth/send-sms-otp" in r.url else None)
         try:
-            page.click("#diagSkipBtn")  # v93 — 건너뛰기로 번호 폼을 연다
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            self.assertTrue(page.locator("#sgFormCard").is_visible())  # v97 — 첫 화면부터 열려 있다
             page.wait_for_timeout(400)
             phone = _unique_phone()
             page.fill("#phone", phone)
@@ -272,8 +272,7 @@ class SignupV88BrowserTest(unittest.TestCase):
     def test_submit_with_six_digit_code_verifies_instead_of_error(self) -> None:
         ctx, page = self._open(390, 844, ua=ANDROID_UA)
         try:
-            page.click("#diagSkipBtn")  # v93
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            self.assertTrue(page.locator("#sgFormCard").is_visible())  # v97
             page.wait_for_timeout(400)
             page.fill("#phone", _unique_phone(7))
             page.click("#sendSmsBtn")
@@ -298,34 +297,21 @@ class SignupV88BrowserTest(unittest.TestCase):
         ctx, page = self._open(390, 844, ua=ANDROID_UA)
         try:
             self.assertEqual(page.evaluate("window.scrollY"), 0, "첫 화면이 스크롤된 상태로 열립니다")
-            # v93 — 첫 화면에는 번호 폼 카드가 없다(가입 낚시 폼 인상 제거).
-            self.assertTrue(page.locator("#sgFormCard").is_hidden(), "첫 화면에 번호 폼이 보입니다")
-            self.assertIsNone(page.locator("#phone").bounding_box())
-            diag = page.locator("#sgDiagnose").bounding_box()
-            self.assertIsNotNone(diag, "진단 카드를 찾지 못했습니다")
-            self.assertGreaterEqual(diag["y"], 0)
-            self.assertLessEqual(diag["y"] + diag["height"], 844, f"진단 카드가 잘립니다: {diag}")
-            exp = page.locator("#sgExperience").bounding_box()
-            self.assertGreater(exp["y"], diag["y"], "체험 카드는 진단 카드 아래(신뢰 근거)에 옵니다")
-            self.assertTrue(page.locator(".proof-ebook-thumb").is_visible())
+            # v97 — 첫 화면에 체험 카드와 번호 입력이 함께 있다. 진단은 아래 접이식.
+            self.assertTrue(page.locator("#sgFormCard").is_visible(), "첫 화면에 번호 폼이 있어야 합니다")
+            self.assertTrue(page.locator("#sgExperience").is_visible())
             self.assertTrue(page.locator("#sgLiveTitle").inner_text().strip())
             SHOT_DIR.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(SHOT_DIR / "signup-mobile-first.png"))
-
-            # 건너뛰기 → 번호 입력·버튼이 화면 안으로 들어온다
-            page.click("#diagSkipBtn")
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
             page.wait_for_timeout(700)
-            for label, sel in (("휴대폰 번호", "#phone"), ("감시 켜고 인증번호 받기", "#sendSmsBtn")):
+            for label, sel in (("휴대폰 번호", "#phone"), ("무료 알림 시작하기", "#sendSmsBtn")):
                 box = page.locator(sel).bounding_box()
                 self.assertIsNotNone(box, f"{label} 를 찾지 못했습니다")
                 self.assertLessEqual(box["y"] + box["height"], 844,
                                      f"{label} 가 화면 아래로 잘립니다 "
                                      f"(top={box['y']:.0f} bottom={box['y'] + box['height']:.0f})")
                 self.assertGreaterEqual(box["y"], 0)
-            self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "감시 켜고 인증번호 받기")
-            self.assertEqual(page.evaluate("document.activeElement && document.activeElement.id"), "phone",
-                             "v93 — 건너뛰기 뒤에는 번호 칸으로 커서가 간다")
+            self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(), "무료 알림 시작하기 →")
         finally:
             ctx.close()
 
@@ -333,19 +319,15 @@ class SignupV88BrowserTest(unittest.TestCase):
     def test_desktop_starts_with_diagnosis_then_phone(self) -> None:
         ctx, page = self._open(1440, 900)
         try:
-            self.assertTrue(page.locator("#sgFormCard").is_hidden(), "데스크톱도 첫 화면은 진단 카드")
-            page.click("#diagSkipBtn")
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            self.assertTrue(page.locator("#sgFormCard").is_visible(), "데스크톱도 첫 화면에 번호 입력")
             page.wait_for_timeout(700)
-            for label, sel in (("휴대폰 번호", "#phone"), ("감시 켜고 인증번호 받기", "#sendSmsBtn")):
+            for label, sel in (("휴대폰 번호", "#phone"), ("무료 알림 시작하기", "#sendSmsBtn")):
                 box = page.locator(sel).bounding_box()
                 self.assertIsNotNone(box, f"{label} 를 찾지 못했습니다")
                 self.assertLessEqual(box["y"] + box["height"], 900, f"{label} 가 화면 밖입니다")
-            diag = page.locator("#sgDiagnose").bounding_box()
             phone = page.locator("#phone").bounding_box()
             proof = page.locator("#sgExperience").bounding_box()
-            self.assertLess(diag["y"], phone["y"])
-            self.assertGreater(proof["y"], phone["y"])
+            self.assertLess(proof["y"], phone["y"], "체험 카드는 번호 입력 위에 있다")
             SHOT_DIR.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(SHOT_DIR / "signup-desktop.png"))
         finally:

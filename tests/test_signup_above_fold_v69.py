@@ -1,8 +1,8 @@
 """v69 — 가입 첫 화면 실측: 스크롤 없이 '내 종목 진단'이 끝까지 읽히고, 번호 입력은 그다음에 오는지.
 
-v93(2026-12-12) — 첫 화면에서 번호 폼(#sgFormCard)을 숨겼다.
-  첫 화면은 히어로 + STEP 1 진단 3칸만. 번호 입력·[감시 켜고 인증번호 받기]는
-  진단 결과가 뜨거나 '건너뛰기'를 누른 뒤에 같은 뷰포트 안에 들어온다.
+v97(2026-12-14) — v93에서 첫 화면에 두었던 진단 폼(#sgDiagnose)을 페이지 아래 접이식으로 내리고,
+  첫 화면은 [헤드라인 → 오늘 실제 원문 1건 → 휴대폰 번호 + '무료 알림 시작하기 →']로 바꿨다.
+  광고 유입이 첫 화면의 '숙제(진단 3칸)'에서 나갔기 때문이다.
 
 배경(2026-12-07): 가입 화면 이탈률 80%가 번호 입력 전에 일어났다. 첫 화면(above the fold)을
 관심자산 10개 카드가 다 차지해 번호 입력란이 스크롤 아래에 있었기 때문이다.
@@ -126,38 +126,33 @@ class SignupAboveFoldTest(unittest.TestCase):
         page.wait_for_timeout(500)
         return ctx, page
 
-    def test_first_screen_is_diagnosis_then_phone_after_skip(self) -> None:
+    def test_first_screen_is_phone_input_without_any_homework(self) -> None:
         for name, (w, h) in VIEWPORTS.items():
             with self.subTest(viewport=name):
                 ctx, page = self._open(w, h)
                 try:
-                    # v93 — 첫 화면에는 번호 폼이 없다(진단 3칸만).
-                    self.assertTrue(page.locator("#sgFormCard").is_hidden(),
-                                    f"{name}: 첫 화면에 번호 입력 카드가 이미 보입니다")
-                    self.assertIsNone(page.locator("#phone").bounding_box())
-                    diag = page.locator("#sgDiagnose").bounding_box()
-                    self.assertIsNotNone(diag, "진단 카드를 찾지 못했습니다")
-                    self.assertGreaterEqual(diag["y"], 0, f"{name}: 진단 카드 y<0")
-                    self.assertLessEqual(diag["y"] + diag["height"], h,
-                                         f"{name}: 진단 카드가 뷰포트 아래로 잘립니다 {diag}")
+                    # v97 — 첫 화면에 번호 폼이 바로 열려 있다(진단 숙제 없이).
+                    self.assertTrue(page.locator("#sgFormCard").is_visible(),
+                                    f"{name}: 첫 화면에 번호 입력 카드가 보여야 합니다")
                     self.assertEqual(page.evaluate("window.scrollY"), 0,
                                      f"{name}: 첫 화면이 스크롤된 상태로 열립니다")
-
-                    # 건너뛰기 → 같은 뷰포트 안으로 번호 입력과 버튼이 들어온다.
-                    page.click("#diagSkipBtn")
-                    page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
-                    page.wait_for_timeout(700)
+                    page.wait_for_timeout(600)
                     phone = page.locator("#phone").bounding_box()
                     btn = page.locator("#sendSmsBtn").bounding_box()
                     self.assertIsNotNone(phone, "휴대폰 번호 입력란을 찾지 못했습니다")
-                    self.assertIsNotNone(btn, "인증번호 받기 버튼을 찾지 못했습니다")
-                    for label, box in (("휴대폰 번호", phone), ("인증번호 받기", btn)):
+                    self.assertIsNotNone(btn, "시작 버튼을 찾지 못했습니다")
+                    for label, box in (("휴대폰 번호", phone), ("무료 알림 시작하기", btn)):
                         self.assertGreaterEqual(box["y"], 0, f"{name}: {label} y<0")
                         self.assertLessEqual(box["y"] + box["height"], h,
                                              f"{name}: {label} 가 뷰포트 아래로 잘립니다 "
                                              f"(y={box['y']:.1f} h={box['height']:.1f} viewport={h})")
                     self.assertEqual(page.locator("#sendSmsBtn").inner_text().strip(),
-                                     "감시 켜고 인증번호 받기")
+                                     "무료 알림 시작하기 →")
+                    # 진단 폼은 첫 화면 아래(접이식)에 있다 — 번호 입력을 가로막지 않는다.
+                    diag = page.locator("#sgDiagnose").bounding_box()
+                    if diag is not None:
+                        self.assertGreater(diag["y"], phone["y"] + phone["height"],
+                                           f"{name}: 진단 폼이 번호 입력보다 위에 있습니다")
                 finally:
                     ctx.close()
 

@@ -11,7 +11,7 @@
   2) `/disclosure/<slug>` 6종 — 200 OK · H1 · 원문에서 봐야 할 숫자 3가지 ·
      실제 DB 최신 공시 표(각 행 /p/<id>) · FAQPage JSON-LD · 가입 CTA · 계산기·허브 내부 링크.
   3) `sitemap.xml` 에 허브 7개(/disclosure + 6유형), `robots.txt` 에 Allow /disclosure/.
-  4) 에셋 버전은 ?v=20261214v96 으로 통일. 매수·매도 권유·과장 표현 0건.
+  4) 에셋 버전은 ?v=20261214v97 으로 통일. 매수·매도 권유·과장 표현 0건.
 
 실행:
     python3 -m pytest tests/test_v96_seo_snippets_hub.py -q
@@ -42,7 +42,7 @@ import config  # noqa: E402
 import seo_hub  # noqa: E402
 import server  # noqa: E402
 
-ASSET_VERSION = "20261214v96"
+ASSET_VERSION = "20261214v97"
 HUB_SLUGS = ("rights", "contract", "buyback", "earnings", "control", "risk")
 KST = timezone(timedelta(hours=9))
 STAMP_RE = re.compile(r"\d{4}년 \d{1,2}월 \d{1,2}일 \d{2}시 기준")

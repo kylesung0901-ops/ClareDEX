@@ -15,7 +15,7 @@
      어드민 회원 목록/CSV 에 '동의'로 즉시 보인다.
   4) '광고 전화 0건'처럼 수신 동의와 모순되는 문구는 가입 화면에 없다(수신 거부 약속으로 교체).
   5) 2단계 전자책 카드는 이중 동의 체크 없이 기존 1클릭 '전자책 받기 요청' 그대로다.
-  6) 에셋 버전은 ?v=20261214v96.
+  6) 에셋 버전은 ?v=20261214v97.
 
 실행:
     python3 -m pytest tests/test_v81_marketing_required.py -q
@@ -44,7 +44,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8110-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v81"
-ASSET_VERSION = "20261214v96"
+ASSET_VERSION = "20261214v97"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -163,8 +163,9 @@ class SignupMarkupTest(unittest.TestCase):
         cls.index = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
 
     def test_consent_row_is_required_with_soft_benefit_copy(self) -> None:
-        self.assertIn("전자책 발송 및 핵심 안내 수신 동의", self.html)
-        self.assertIn('<span class="consent-req">필수</span>', self.html)
+        # v97 — 문구는 '알림 수신 및 이용 안내 동의 (필수)' 한 줄로 담백하게. 필수 구조는 그대로다.
+        self.assertIn("알림 수신 및 이용 안내 동의", self.html)
+        self.assertIn('<span class="consent-req">(필수)</span>', self.html)
         # v85 — 장황한 혜택 부연 줄은 화면에서 걷어냈다(상세는 [보기] 모달). 필수성은 ‘필수’ 표기와 가드가 지킨다.
         self.assertNotIn("consent-why", self.html)
         self.assertIn("전자책·핵심 안내를 받기 위한 필수 동의입니다", self.html)
@@ -174,7 +175,7 @@ class SignupMarkupTest(unittest.TestCase):
     def test_no_ad_call_promise_left(self) -> None:
         for text, name in ((self.html, "signup.html"), (self.index, "index.html")):
             self.assertNotIn("광고 전화", text, name)
-        self.assertIn("내 종목 S등급 공시·급변동 발생 시 기사보다 먼저 알림 · 언제든 수신 해제", self.html)
+        self.assertIn("휴대폰 인증 10초 · 받기로 한 알림만 · 언제든 해지", self.html)
         self.assertIn("받기로 하신 안내만 발송 · 앱 설치 없이 웹 푸시 · 언제든 수신 거부", self.html)
 
     def test_send_and_signup_are_blocked_before_consent(self) -> None:
@@ -363,9 +364,8 @@ class _BrowserCase(_ServerCase):
                 if "/api/auth/send-sms-otp" in req.url else None)
         try:
             page.goto(self.base + "/signup.html", wait_until="domcontentloaded")
-            # v93 — 번호 폼은 첫 화면에 없다. 건너뛰기로 열고 시작한다.
-            page.click("#diagSkipBtn")
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            # v97 — 번호 폼은 첫 화면에 바로 열려 있다.
+            self.assertTrue(page.locator("#sgFormCard").is_visible())
             self.assertFalse(page.is_checked("#marketing"), "처음에는 체크되어 있지 않다")
 
             page.fill("#phone", "010-8110-2001")

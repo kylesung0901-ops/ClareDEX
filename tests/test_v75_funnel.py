@@ -119,7 +119,7 @@ class HomeMarkupTest(unittest.TestCase):
     def test_assets_bumped_to_v75(self) -> None:
         for name in ("index.html", "post.html", "signup.html", "briefing.html"):
             text = (config.PUBLIC_DIR / name).read_text(encoding="utf-8")
-            self.assertIn("20261214v96", text, name)
+            self.assertIn("20261214v97", text, name)
             self.assertNotIn("20261207v74", text, name)
 
 
@@ -135,7 +135,8 @@ class SignupStepTest(unittest.TestCase):
         end = self.html.find('id="stepSetup"')
         step1 = self.html[start:end]
         self.assertNotIn("비밀번호 설정까지", step1)
-        self.assertIn("인증번호는 5분간 유효", step1)
+        # v97 — 번호 옆 안내는 한 줄. 인증번호 유효 시간은 발송 응답이 알려 준다.
+        self.assertIn("휴대폰 인증 10초 · 받기로 한 알림만 · 언제든 해지", step1)
 
     def test_order_phone_then_code_then_setup(self) -> None:
         phone = self.html.find('id="phone"')

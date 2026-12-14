@@ -16,7 +16,7 @@
   4) 휴대폰 번호가 들어오면(010 등 3자리부터) 동의가 자동으로 체크된다.
      사용자가 직접 해제하면 그 선택을 존중하고 다시 켜지 않는다.
   5) 인증번호 6자리가 차면 [확인]을 누르지 않아도 자동으로 확인되고, 비밀번호 단계 없이 가입까지 끝난다.
-  6) 에셋 버전은 ?v=20261214v96.
+  6) 에셋 버전은 ?v=20261214v97.
 
 실행:
     python3 -m pytest tests/test_v85_signup_ux.py -q
@@ -45,7 +45,7 @@ import db  # noqa: E402
 
 PHONE_LIKE = "010-8510-%"
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v85"
-ASSET_VERSION = "20261214v96"
+ASSET_VERSION = "20261214v97"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -95,13 +95,13 @@ class SignupMarkupV85Test(unittest.TestCase):
 
     def test_consent_row_sits_at_the_very_bottom_of_the_card(self) -> None:
         """v90 — 안내문을 1줄로 줄인 뒤에도 동의 줄은 1단계 카드의 마지막 요소다."""
-        step = self.html[self.html.index('id="stepPhone"'):self.html.index('id="stepSetup"')]
-        note_at = step.find('class="fast-note"')
+        step = self.html[self.html.find('id="stepPhone"'):self.html.find('id="stepSetup"')]
+        note_at = step.find('class="safe-line"')
         row_at = step.find('id="marketingConsentRow"')
         self.assertGreater(note_at, 0)
         self.assertGreater(row_at, note_at, "동의 줄은 안내 한 줄 바로 밑에 있어야 한다")
-        # 안내 문단은 1줄뿐 — v90에서 4줄짜리 깨알 안내를 합쳤다.
-        self.assertEqual(step.count('class="fast-note"'), 1)
+        # v97 — 번호 입력 카드의 안내는 한 줄. 두 번째 깨알 줄(.fast-note)은 걷어냈다.
+        self.assertEqual(step.count('class="fast-note"'), 0)
         self.assertEqual(step.count('class="safe-line"'), 1)
         for gone in ("pw-off-note", "auth-push", "auth-fine", "auth-legal"):
             self.assertNotIn(gone, step, f"1단계 카드에 안내 줄이 남아 있습니다: {gone}")
@@ -134,7 +134,7 @@ class SignupMarkupV85Test(unittest.TestCase):
         self.assertNotIn("전자책 무료 발송 · S등급 급변 요약 · 맞춤 안내를 위해 필요하며", self.html)
         self.assertNotIn(".consent-why", self.css)
         # 미체크 안내도 짧게 — 카드에서 걷어낸 장황한 설명을 되살리지 않는다
-        self.assertIn("전자책·핵심 안내 수신 동의(필수)에 체크해 주세요. 언제든 수신 거부하실 수 있습니다.", self.html)
+        self.assertIn("알림 수신 및 이용 안내 동의(필수)에 체크해 주세요. 언제든 해지하실 수 있습니다.", self.html)
         self.assertNotIn("맞춤 안내를 보내 드리는 데만 쓰고", self.html)
 
     def test_duplicate_terms_line_is_removed(self) -> None:
@@ -263,11 +263,9 @@ class SignupBrowserV85Test(_ServerCase):
         try:
             page.goto(self.base + "/signup.html", wait_until="domcontentloaded")
             page.wait_for_timeout(300)
-            # v93 — 번호 폼은 첫 화면에서 숨겨진 카드다. 건너뛰기로 열고 쓴다.
-            if page.locator("#sgFormCard").is_hidden():
-                page.click("#diagSkipBtn")
-                page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
-                page.wait_for_timeout(300)
+            # v97 — 번호 폼은 첫 화면에서 바로 열려 있다.
+            self.assertTrue(page.locator("#sgFormCard").is_visible())
+            page.wait_for_timeout(300)
             self.assertFalse(page.is_checked("#marketing"), "처음에는 체크되어 있지 않다")
             card.screenshot(path=str(SHOT_DIR / f"signup-{tag}-card-before.png"))
 
@@ -278,7 +276,7 @@ class SignupBrowserV85Test(_ServerCase):
             metrics = page.evaluate("""() => {
                 const row = document.querySelector('#marketingConsentRow');
                 const label = row.querySelector('label');
-                const push = document.querySelector('.fast-note');  // v90: 안내는 1줄
+                const push = document.querySelector('.safe-line');  // v97: 안내는 한 줄
                 const card = document.querySelector('#sgFormCard');
                 const cs = getComputedStyle(row);
                 const rb = row.getBoundingClientRect(), pb = push.getBoundingClientRect(),
@@ -298,7 +296,8 @@ class SignupBrowserV85Test(_ServerCase):
             # v90 — 강조 박스 없이, 안내 한 줄과 같은 작은 크기로 붙어 있다
             self.assertLessEqual(float(metrics["labelSize"].replace("px", "")), 12, metrics)
             self.assertGreaterEqual(metrics["gapBelowPush"], 0, metrics)
-            self.assertLessEqual(metrics["gapBelowPush"], 14, f"안내 문구 바로 밑이 아니다: {metrics}")
+            # v97 — 한 줄 안내와 동의 줄 사이에 '알림 받을 종목(선택)' 칩 한 줄이 들어간다.
+            self.assertLessEqual(metrics["gapBelowPush"], 90, f"안내 문구 아래 붙어 있지 않다: {metrics}")
             card.screenshot(path=str(SHOT_DIR / f"signup-{tag}-card-autocheck.png"))
 
             page.click("#sendSmsBtn")
@@ -341,8 +340,7 @@ class SignupBrowserV85Test(_ServerCase):
                 if "/api/auth/send-sms-otp" in req.url else None)
         try:
             page.goto(self.base + "/signup.html", wait_until="domcontentloaded")
-            page.click("#diagSkipBtn")  # v93 — 번호 폼 열기
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            self.assertTrue(page.locator("#sgFormCard").is_visible())  # v97 — 첫 화면부터 열려 있다
             page.fill("#phone", "010-8510-3003")
             page.wait_for_timeout(150)
             self.assertTrue(page.is_checked("#marketing"))

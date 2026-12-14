@@ -13,7 +13,7 @@
   2) 그 자리에는 한 줄 제목 `.sg-form-title`(`#signupFormTitle`)만 있다 — STEP 줄 아래, 번호 라벨 위.
   3) 카드에 네온 글로우(box-shadow 확산)·애니메이션이 없고, 히어로는 밝은 종이색 바탕이다.
   4) 그래도 첫 화면 계약은 남는다 — 390×844에서 체험 카드를 읽고 번호 입력이 첫 화면 안에 있다.
-  5) 에셋 버전은 ?v=20261214v96.
+  5) 에셋 버전은 ?v=20261214v97.
 
 실행:
     PLAYWRIGHT_BROWSERS_PATH=/workspace/.pw-browsers python3 -m pytest tests/test_v86_signup_hook.py -q
@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
 import config  # noqa: E402
 
 SHOT_DIR = ROOT.parent / "downloads" / "claredex-v90"
-ASSET_VERSION = "20261214v96"
+ASSET_VERSION = "20261214v97"
 ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36")
 _LIB_CANDIDATES = (
@@ -197,8 +197,8 @@ class SignupCardToneBrowserV90Test(_ServerCase):
     def test_card_tone_and_first_screen(self) -> None:
         ctx, page = self._open(390, 844)
         try:
-            # v93 — 첫 화면 카드(STEP 2)는 숨김 상태로 시작한다. 색·테두리 같은 톤은 그대로 검사한다.
-            self.assertTrue(page.locator("#sgFormCard").is_hidden())
+            # v97 — 번호 카드는 첫 화면에 바로 열려 있다. 색·테두리 같은 톤은 그대로 검사한다.
+            self.assertTrue(page.locator("#sgFormCard").is_visible())
             style = page.evaluate("""() => {
                 const card = document.querySelector('#sgFormCard');
                 const hero = document.querySelector('.sg-hero');
@@ -215,9 +215,7 @@ class SignupCardToneBrowserV90Test(_ServerCase):
             self.assertEqual(style["border"], "1px", "카드는 1px 괘선이다")
             self.assertNotIn("rgb(126, 240, 255)", style["shadow"], "시안 네온 글로우가 남아 있습니다")
             page.screenshot(path=str(SHOT_DIR / "signup-mobile-top.png"))
-            # v93 — 건너뛰기로 카드가 열린 뒤: 제목 → 라벨 순서, 체험 카드는 폼 아래.
-            page.click("#diagSkipBtn")
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            # v97 — 제목 → 라벨 순서. 체험 카드는 폼 위(첫 화면), 진단은 폼 아래(접이식).
             page.wait_for_timeout(600)
             boxes = page.evaluate("""() => {
                 const b = (sel) => { const el = document.querySelector(sel);
@@ -227,8 +225,10 @@ class SignupCardToneBrowserV90Test(_ServerCase):
                         phone: b('#phone'), send: b('#sendSmsBtn'),
                         title: b('#signupFormTitle'), label: b('.field-phone label')};
             }""")
-            self.assertLess(boxes["diag"]["bottom"], boxes["card"]["top"], "진단 카드가 폼보다 위에 있다")
-            self.assertGreater(boxes["exp"]["top"], boxes["card"]["bottom"], "체험 카드는 폼 아래에 있다")
+            self.assertLess(boxes["exp"]["bottom"], boxes["card"]["top"], "체험 카드는 폼 위에 있다")
+            if boxes["diag"] is not None:
+                self.assertGreater(boxes["diag"]["top"], boxes["card"]["bottom"],
+                                   "진단 폼은 번호 카드 아래에 있다")
             self.assertLess(boxes["title"]["top"], boxes["label"]["top"])
             self.assertLessEqual(boxes["phone"]["bottom"], 844, f"번호 입력이 화면 밖: {boxes['phone']}")
         finally:
@@ -237,10 +237,8 @@ class SignupCardToneBrowserV90Test(_ServerCase):
     def test_desktop_keeps_phone_in_first_screen(self) -> None:
         ctx, page = self._open(1440, 900)
         try:
-            # v93 — 데스크톱도 첫 화면은 진단 카드. 건너뛰기 뒤 번호 입력이 화면 안에 들어온다.
-            self.assertTrue(page.locator("#sgFormCard").is_hidden())
-            page.click("#diagSkipBtn")
-            page.wait_for_selector("#sgFormCard", state="visible", timeout=15000)
+            # v97 — 데스크톱도 첫 화면에 번호 입력이 들어온다.
+            self.assertTrue(page.locator("#sgFormCard").is_visible())
             page.wait_for_timeout(600)
             box = page.locator("#phone").bounding_box()
             send = page.locator("#sendSmsBtn").bounding_box()
