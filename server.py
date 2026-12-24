@@ -8480,6 +8480,15 @@ def main() -> int:
     httpd = serve(port=args.port, host=args.host)
     start_event_reminder_loop()
     start_alert_ops_loop()
+    # 2026-12-24 — 글로벌 텔레그램 실시간 미러(@Clare_PerpDEX → @claredex_global 토픽 4).
+    # 조건(TELEGRAM_GLOBAL_BOT_TOKEN·TELEGRAM_CHANNEL_ID·dry-run 아님)이 맞을 때만 daemon 스레드 1회 기동.
+    # 봇당 단일 폴러는 내부 파일 락(data/telegram_global_relay.lock)으로 보장한다.
+    try:
+        import telegram_global_relay
+
+        telegram_global_relay.start_background()
+    except Exception as exc:  # noqa: BLE001 — 미러 데몬 실패가 웹 서버를 막지 않는다
+        print(f"[글로벌 미러] 시작 건너뜜: {exc}")
     warm_reaction_stats()
     warm_history_insights()
     print(f"ClareDEX v2 · http://localhost:{args.port}  (Ctrl+C 로 종료)")

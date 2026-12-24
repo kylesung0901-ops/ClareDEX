@@ -3685,20 +3685,26 @@ def sns_autopilot_checks() -> None:
 
 
 def global_telegram_checks() -> None:
-    print("\n── 5-4. 글로벌(영어) 텔레그램 미러 — 영어 글만 · 한글 이미지·김치프리미엄 차단 · 토픽 4 ─────")
+    print("\n── 5-4. 글로벌(영어) 텔레그램 미러 — 이미지 그대로 · 모든 글 영어 번역 · 토픽 4 ─────")
     import sns_autopilot as sa
     import telegram_global as tg
 
     keys = ("TELEGRAM_GLOBAL_BOT_TOKEN", "TELEGRAM_GLOBAL_CHAT_ID",
-            "TELEGRAM_GLOBAL_THREAD_ID", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY")
+            "TELEGRAM_GLOBAL_THREAD_ID", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY",
+            "TELEGRAM_GLOBAL_TRANSLATE_MODEL", "TELEGRAM_GLOBAL_RELAY_STATE",
+            "TELEGRAM_GLOBAL_RELAY_LOCK", "TELEGRAM_CHANNEL_ID", "TELEGRAM_GLOBAL_RELAY")
     saved_env = {key: os.environ.get(key) for key in keys}
     saved_translate, saved_post, saved_mirror = (tg.translate_to_english, tg.post_json, tg.mirror)
+    saved_thinking_flag = tg._THINKING_CONFIG_SUPPORTED
+    tmp_dir = tempfile.TemporaryDirectory(prefix="claredex-verify-global-")
     korean = "🔴 비트코인 -8.53% 급락\n지금 69,045,000원 · 17:52 기준"
     english = "🔴 Bitcoin plunges -8.53%\nNow KRW 69,045,000 · as of 17:52"
     photo = "https://www.claredex.com/media/breaking/verify.png"
     try:
         for key in keys:
             os.environ.pop(key, None)
+        os.environ["TELEGRAM_GLOBAL_RELAY_STATE"] = str(Path(tmp_dir.name) / "state.json")
+        os.environ["TELEGRAM_GLOBAL_RELAY_LOCK"] = str(Path(tmp_dir.name) / "relay.lock")
         calls: list[str] = []
         tg.post_json = lambda url, payload, timeout=0: calls.append(url) or {"ok": True}
         skipped = tg.mirror(korean, photo_url=photo)
@@ -3717,34 +3723,29 @@ def global_telegram_checks() -> None:
         tg.post_json = _fake_post
         tg.translate_to_english = lambda text, **kwargs: {"ok": True, "text": english,
                                                          "provider": "verify"}
-        result = tg.mirror(korean, photo_url=photo, photo_lang="en")
+        # 2026-12-24 사용자 지시 — photo_lang(한글 이미지) 이라도 사진을 떼지 않고 그대로 sendPhoto.
+        result = tg.mirror(korean, photo_url=photo)
         check(result.get("ok") and sent.get("payload", {}).get("photo") == photo
               and sent["payload"].get("caption") == english
               and sent["payload"].get("chat_id") == "@claredex_global"
               and sent["payload"].get("message_thread_id") == 4
-              and sent["url"].endswith("/sendPhoto"),
-              "영문 이미지(photo_lang=en) + 영어 캡션 + message_thread_id=4 로 글로벌 발송",
+              and sent["url"].endswith("/sendPhoto") and "photo_dropped" not in result,
+              "2026-12-24 지시: 이미지 그대로 sendPhoto + 영어 캡션 + message_thread_id=4",
               str(sent.get("url", "")).replace("verify-token", "***"))
 
-        # 2026-12-10 사용자 지시 — 해외권 채널에는 한글 이미지를 올리지 않는다(사진을 떼고 영어 글만).
-        sent.clear()
-        korean_image = tg.mirror(korean, photo_url=photo)          # photo_lang 없음 = 한글 차트
-        check(korean_image.get("ok") and korean_image.get("photo_dropped") == "korean_image_filtered"
-              and sent.get("url", "").endswith("/sendMessage")
-              and "photo" not in (sent.get("payload") or {})
-              and (sent.get("payload") or {}).get("text") == english,
-              "한글 이미지는 글로벌에 올리지 않는다 — 사진 없이 영어 글만(photo_dropped)",
-              str(sent.get("url", "")).replace("verify-token", "***"))
-
-        # 김치프리미엄 — 해외 독자는 모르는 한국 전용 지표라 그 글은 글로벌에 통째로 안 보낸다.
+        # 김치프리미엄 — 2026-12-10 차단 규칙은 최신 지시("모든 글 미러링")로 대체 → 번역해 그대로 보낸다.
         sent.clear()
         kimp = "🔴 김치프리미엄 +1.93%\n업비트 김프 3일 만에 최고"
-        filtered = tg.mirror(kimp, photo_url=photo, photo_lang="en")
-        check(not filtered.get("ok") and filtered.get("reason") == "korea_only_topic_filtered"
-              and not sent,
-              "김치프리미엄(한국 전용 지표) 글은 글로벌에 올리지 않는다", str(filtered.get("reason")))
+        tg.translate_to_english = lambda text, **kwargs: {
+            "ok": True, "text": "🔴 Kimchi premium +1.93%\nUpbit premium hits a 3-day high",
+            "provider": "verify"}
+        kimp_result = tg.mirror(kimp, photo_url=photo)
+        check(kimp_result.get("ok") and sent.get("url", "").endswith("/sendPhoto")
+              and (sent.get("payload") or {}).get("photo") == photo
+              and "Kimchi premium" in ((sent.get("payload") or {}).get("caption") or ""),
+              "김치프리미엄 글도 차단하지 않고 이미지 그대로 영어 번역 미러",
+              str(kimp_result.get("status")))
 
-        # 2026-12-24 — 급등락 속보 부가 지표 줄의 김프 조각만 떼고 공포탐욕·나머지 줄은 그대로 보낸다.
         sent.clear()
         translated_source: list[str] = []
 
@@ -3756,52 +3757,58 @@ def global_telegram_checks() -> None:
         context = ("🟢 비트코인 +5.59% 급등\n지금 69,045,000원 · 17:52 기준\n"
                    "최근 24시간 최고를 새로 썼습니다\n김치프리미엄 +1.08% · 공포탐욕 10")
         mirrored = tg.mirror(context, photo_url=photo)
-        check(mirrored.get("ok") and mirrored.get("stripped_korea_only") == "김치프리미엄"
-              and bool(translated_source) and "김치프리미엄" not in translated_source[0]
-              and "공포탐욕 10" in translated_source[0]
-              and (sent.get("payload") or {}).get("text") == english,
-              "급등락 속보 부가 줄의 김프 조각만 제거 — 공포탐욕·나머지 줄은 그대로 글로벌 발송",
-              str(mirrored.get("stripped_korea_only")))
-
-        sent.clear()
-        tg.translate_to_english = lambda text, **kwargs: {"ok": True,
-                                                         "text": "Kimchi premium +1.93%",
-                                                         "provider": "verify"}
-        leaked = tg.mirror(korean, photo_url=photo, photo_lang="en")
-        check(leaked.get("reason") == "korea_only_topic_filtered"
-              and leaked.get("stage") == "translation" and not sent,
-              "번역문에 김치프리미엄이 살아나도 글로벌에 올리지 않는다", str(leaked.get("reason")))
-        tg.translate_to_english = lambda text, **kwargs: {"ok": True, "text": english,
-                                                         "provider": "verify"}
+        check(mirrored.get("ok") and bool(translated_source)
+              and "김치프리미엄 +1.08% · 공포탐욕 10" in translated_source[0],
+              "급등락 속보 끝줄의 김프 지표도 떼지 않고 통째로 번역",
+              str(mirrored.get("status")))
 
         sent.clear()
         tg.translate_to_english = lambda text, **kwargs: {"ok": False, "error": "korean_remaining"}
-        blocked = tg.mirror(korean, photo_url=photo, photo_lang="en")
+        blocked = tg.mirror(korean, photo_url=photo)
         check(blocked["reason"] == "translate_failed" and not sent,
-              "번역 실패 → 글로벌 생략 (한국어를 해외 채널에 올리지 않는다)"
-              , str(blocked.get("reason")))
+              "번역 실패 → 글로벌 생략 (한국어를 해외 채널에 올리지 않는다)",
+              str(blocked.get("reason")))
+
+        # 2026-12-24 비용 절감 — 기본 모델 flash-lite · thinkingBudget 0 · temperature 0.1 · 512 토큰.
+        captured_gemini: dict = {}
+        os.environ["GEMINI_API_KEY"] = "verify-g-key"
+        tg._THINKING_CONFIG_SUPPORTED = None
+
+        def _fake_gemini(url, payload, headers=None, timeout=0):
+            captured_gemini.update({"url": url, "payload": payload})
+            return {"candidates": [{"content": {"parts": [{"text": english}]}}]}
+
+        gemini_result = tg._gemini_translate(korean, http_json_fn=_fake_gemini)
+        gen_cfg = (captured_gemini.get("payload") or {}).get("generationConfig") or {}
+        check(gemini_result == english
+              and "gemini-2.5-flash-lite" in captured_gemini.get("url", "")
+              and gen_cfg.get("thinkingConfig") == {"thinkingBudget": 0}
+              and gen_cfg.get("temperature") == 0.1 and gen_cfg.get("maxOutputTokens") == 512,
+              "비용 절감: 기본 번역 모델 gemini-2.5-flash-lite · thinkingBudget 0 · 0.1 · 512 토큰",
+              str(gen_cfg))
+        os.environ.pop("GEMINI_API_KEY", None)
+        tg._THINKING_CONFIG_SUPPORTED = saved_thinking_flag
+        tg.translate_to_english = lambda text, **kwargs: {"ok": True, "text": english,
+                                                         "provider": "verify"}
 
         def _boom(*args, **kwargs):
             raise RuntimeError("verify boom")
 
-        tg.mirror = _boom
-
         def _opener(method, url, params=None, **kwargs):
             return {"ok": True, "result": {"message_id": 5}}
 
-        # 발행 경로 전체 — 한국어 채널은 사진+한국어 그대로, 글로벌은 한글 사진 없이 영어 글만.
+        # 발행 경로 전체 — 한국어 채널은 사진+한국어 그대로, 글로벌은 같은 사진+영어 번역.
         tg.mirror = saved_mirror
         sent.clear()
-        tg.translate_to_english = lambda text, **kwargs: {"ok": True, "text": english,
-                                                         "provider": "verify"}
         lane = sa.publish_telegram(korean, token="t", chat_id="@c", opener=_opener,
                                    photo_url=photo, photo_lang="ko")
         check(lane.get("ok") and lane.get("status") == "published"
-              and sent.get("url", "").endswith("/sendMessage")
-              and "photo" not in (sent.get("payload") or {})
-              and (lane.get("global") or {}).get("photo_dropped") == "korean_image_filtered",
-              "속보 발행: 한국어 채널은 사진+글 그대로 · 글로벌은 한글 사진 없이 영어 글만",
-              str((lane.get("global") or {}).get("photo_dropped")))
+              and sent.get("url", "").endswith("/sendPhoto")
+              and (sent.get("payload") or {}).get("photo") == photo
+              and (sent.get("payload") or {}).get("caption") == english
+              and "photo_dropped" not in (lane.get("global") or {}),
+              "속보 발행: 한국어 채널 사진+글 그대로 · 글로벌 같은 사진+영어 번역",
+              str((lane.get("global") or {}).get("status")))
         tg.mirror = _boom
 
         posted = sa.publish_telegram(korean, token="t", chat_id="@c", opener=_opener,
@@ -3816,11 +3823,159 @@ def global_telegram_checks() -> None:
               "회원 1:1 봇 알림·아침 브리핑은 미러하지 않는다 (개인 대화 보호)")
     finally:
         tg.translate_to_english, tg.post_json, tg.mirror = saved_translate, saved_post, saved_mirror
+        tg._THINKING_CONFIG_SUPPORTED = saved_thinking_flag
         for key, value in saved_env.items():
             if value is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+        tmp_dir.cleanup()
+
+
+def global_telegram_relay_checks() -> None:
+    print("\n── 5-5. 글로벌 실시간 미러 데몬 — channel_post · 원본 file_id · 중복 차단 ─────")
+    import telegram_global_relay as relay
+
+    keys = ("TELEGRAM_GLOBAL_BOT_TOKEN", "TELEGRAM_CHANNEL_ID", "TELEGRAM_GLOBAL_CHAT_ID",
+            "TELEGRAM_GLOBAL_THREAD_ID", "TELEGRAM_GLOBAL_DRY_RUN", "TELEGRAM_GLOBAL_RELAY",
+            "TELEGRAM_GLOBAL_RELAY_STATE", "TELEGRAM_GLOBAL_RELAY_LOCK")
+    saved_env = {key: os.environ.get(key) for key in keys}
+    tmp_dir = tempfile.TemporaryDirectory(prefix="claredex-verify-relay-")
+    try:
+        for key in keys:
+            os.environ.pop(key, None)
+        os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "verify-token"
+        os.environ["TELEGRAM_CHANNEL_ID"] = "@Clare_PerpDEX"
+        os.environ["TELEGRAM_GLOBAL_CHAT_ID"] = "@claredex_global"
+        os.environ["TELEGRAM_GLOBAL_THREAD_ID"] = "4"
+        os.environ["TELEGRAM_GLOBAL_RELAY_STATE"] = str(Path(tmp_dir.name) / "state.json")
+        os.environ["TELEGRAM_GLOBAL_RELAY_LOCK"] = str(Path(tmp_dir.name) / "relay.lock")
+        now = config.now_kst()
+        korean = "🔴 비트코인 -8.53% 급락\n지금 69,045,000원 · 17:52 기준"
+        english = "🔴 Bitcoin plunges -8.53%\nNow KRW 69,045,000 · as of 17:52"
+        calls: list[dict] = []
+
+        def post_fn(url, payload, timeout=0):
+            calls.append({"url": url, "payload": payload})
+            return {"ok": True, "result": {"message_id": 500 + len(calls)}}
+
+        def channel_post(update_id, message_id, *, caption=None, text=None, photo=None,
+                         video=None, document=None, username="Clare_PerpDEX", date=None):
+            message = {"message_id": message_id, "date": int(now.timestamp()) - 10 if date is None else date,
+                       "chat": {"id": -100123, "username": username}}
+            if caption is not None:
+                message["caption"] = caption
+            if text is not None:
+                message["text"] = text
+            if photo is not None:
+                message["photo"] = photo
+            if video is not None:
+                message["video"] = video
+            if document is not None:
+                message["document"] = document
+            return {"update_id": update_id, "channel_post": message}
+
+        photo = [{"file_id": "small", "width": 90, "height": 50},
+                 {"file_id": "big", "width": 1280, "height": 720}]
+        state = relay.empty_state()
+        result = relay.process_update(channel_post(1, 11, caption=korean, photo=photo), state,
+                                      now=now, translate_fn=lambda t: english, post_fn=post_fn)
+        check(result["status"] == "forwarded" and len(calls) == 1
+              and calls[0]["url"].endswith("/sendPhoto")
+              and calls[0]["payload"].get("photo") == "big"
+              and calls[0]["payload"].get("caption") == english
+              and calls[0]["payload"].get("message_thread_id") == 4,
+              "channel_post 사진 → 원본 file_id 그대로 sendPhoto + 영어 번역 캡션 + 토픽 4",
+              str(result.get("status")))
+
+        calls.clear()
+        korean2 = "🟢 이더리움 +4.10% 급등\n지금 4,120,000원 · 18:20 기준"
+        text_result = relay.process_update(channel_post(2, 12, text=korean2), state, now=now,
+                                           translate_fn=lambda t: english, post_fn=post_fn)
+        check(text_result["status"] == "forwarded"
+              and calls[0]["url"].endswith("/sendMessage")
+              and calls[0]["payload"].get("text") == english
+              and calls[0]["payload"].get("message_thread_id") == 4,
+              "channel_post 텍스트 → sendMessage + 영어 번역", str(text_result.get("status")))
+
+        calls.clear()
+        dup_result = relay.process_update(channel_post(3, 12, text=korean2), state, now=now,
+                                          translate_fn=lambda t: english, post_fn=post_fn)
+        check(dup_result["status"] == "duplicate" and not calls,
+              "중복 message_id 재전송 차단", str(dup_result.get("reason")))
+
+        calls.clear()
+        relay.mark_mirrored(korean, now=now.timestamp())
+        marked_result = relay.process_update(channel_post(4, 13, text=korean + " (끝)"),
+                                             relay.load_state(), now=now,
+                                             translate_fn=lambda t: english, post_fn=post_fn)
+        check(marked_result["status"] == "duplicate" and marked_result.get("reason") == "already_mirrored"
+              and not calls,
+              "sns_autopilot 이 이미 보낸 글(mark_mirrored)은 10분 안에 다시 올리지 않는다",
+              str(marked_result.get("reason")))
+
+        calls.clear()
+        other = relay.process_update(channel_post(5, 14, text="다른 채널 글", username="other_channel"),
+                                     relay.empty_state(), now=now, translate_fn=lambda t: english,
+                                     post_fn=post_fn)
+        check(other["status"] == "ignored" and not calls,
+              "다른 채널(other_channel) 글은 무시", str(other.get("reason")))
+
+        calls.clear()
+        stale = relay.process_update(
+            channel_post(6, 15, text=korean + " 오래됨", date=int(now.timestamp()) - 25 * 3600),
+            relay.empty_state(), now=now, translate_fn=lambda t: english, post_fn=post_fn)
+        check(stale["status"] == "skipped" and stale.get("reason") == "stale_backlog" and not calls,
+              "24시간 초과 오래된 백로그는 건너뛰고 offset 만 전진", str(stale.get("reason")))
+
+        calls.clear()
+        video = relay.process_update(channel_post(7, 16, caption=korean, video={"file_id": "vid-1"}),
+                                     relay.empty_state(), now=now, translate_fn=lambda t: english,
+                                     post_fn=post_fn)
+        document = relay.process_update(channel_post(8, 17, caption=korean,
+                                                     document={"file_id": "doc-1"}),
+                                        relay.empty_state(), now=now, translate_fn=lambda t: english,
+                                        post_fn=post_fn)
+        check(video["status"] == "forwarded" and document["status"] == "forwarded"
+              and calls[0]["url"].endswith("/sendVideo") and calls[0]["payload"].get("video") == "vid-1"
+              and calls[1]["url"].endswith("/sendDocument")
+              and calls[1]["payload"].get("document") == "doc-1",
+              "video·document 도 원본 file_id 그대로 sendVideo/sendDocument",
+              f"{video.get('status')}/{document.get('status')}")
+
+        calls.clear()
+        long_english = english + " " + " ".join(["Bitcoin traded lower in the last 24 hours"] * 40)
+        long_result = relay.process_update(
+            channel_post(9, 18, caption=korean + " " + "추가 " * 200, photo=photo),
+            relay.empty_state(), now=now, translate_fn=lambda t: long_english, post_fn=post_fn)
+        check(long_result["status"] == "forwarded" and long_result.get("overflow")
+              and len(calls) == 2 and calls[0]["url"].endswith("/sendPhoto")
+              and len(calls[0]["payload"].get("caption") or "") <= 1024
+              and calls[1]["url"].endswith("/sendMessage")
+              and calls[1]["payload"].get("text") == long_english,
+              "긴 캡션(>1024자) → 미디어 캡션 + 바로 이어 전체 번역 sendMessage",
+              str(len(calls)))
+
+        lock_one = relay._acquire_process_lock()
+        try:
+            locked_result = relay.run_forever(max_polls=1, sleep_fn=lambda s: None)
+        finally:
+            relay._release_process_lock(lock_one)
+        check(locked_result.get("status") == "locked",
+              "멀티프로세스 파일 락 — 락을 잡은 프로세스만 폴링(409 Conflict 방지)",
+              str(locked_result.get("status")))
+
+        info = relay.status()
+        check(info.get("ready") and info.get("thread_id") == 4
+              and "verify-token" not in json.dumps(info, ensure_ascii=False),
+              "relay 상태: 소스 @Clare_PerpDEX · 토픽 4 · 토큰 미노출", str(info.get("source_channel")))
+    finally:
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        tmp_dir.cleanup()
 
 
 def realtime_source_checks() -> None:
@@ -6574,6 +6729,7 @@ def main() -> int:
     breaking_news_checks()
     sns_autopilot_checks()
     global_telegram_checks()
+    global_telegram_relay_checks()
     insights_checks()
     realtime_source_checks()
     if args.live_sources:
