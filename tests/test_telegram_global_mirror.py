@@ -1,14 +1,22 @@
-"""글로벌(영어) 텔레그램 미러 테스트 — 영어 글만·한글 이미지 차단·한국 전용 지표 차단.
+"""글로벌(영어) 텔레그램 미러 테스트 — 이미지 그대로 · 모든 글을 영어로 번역 미러링.
+
+2026-12-24 사용자 지시로 2026-12-10 규칙('한글 이미지 차단 · 김치프리미엄 글 차단')을 대체했다:
+  "2번 해결해줘 / 한국 클레어덱스 텔레그램 글 올라오는거 바로 미러링해서 / 이미지는 그대로 사용 /
+   그리고 해당 내용은 가독성있게 영어로 바로 번역해서 / 실시간으로 올라가야 돼"
+  → 이 파일에서 구 규칙(photo_dropped=korean_image_filtered · korea_only_topic_filtered ·
+     김프 조각 제거 strip)을 검증하던 항목은 새 규칙(사진 유지 · 김프 글도 번역 미러)으로 바꿨다.
 
     python3 -m pytest -q tests/test_telegram_global_mirror.py
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -25,10 +33,11 @@ ENGLISH = ("🔴 Bitcoin plunges -8.53%\nNow KRW 69,045,000 · as of 17:52\n"
 ENV_KEYS = ("TELEGRAM_GLOBAL_BOT_TOKEN", "TELEGRAM_GLOBAL_CHAT_ID",
             "TELEGRAM_GLOBAL_THREAD_ID", "TELEGRAM_GLOBAL_DRY_RUN",
             "TELEGRAM_GLOBAL_TRANSLATE_MODEL", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-            "OPENAI_API_KEY")
+            "OPENAI_API_KEY", "TELEGRAM_GLOBAL_RELAY", "TELEGRAM_GLOBAL_RELAY_STATE",
+            "TELEGRAM_GLOBAL_RELAY_LOCK")
 
 PHOTO_URL = "https://www.claredex.com/media/breaking/x.png"
-# 한국 전용 지표가 든 글 — 해외 독자는 모르는 값이라 글로벌에는 통째로 안 보낸다.
+# 김치프리미엄 글 — 2026-12-24 지시 이후엔 차단하지 않고 번역해 그대로 미러링한다.
 KIMP_KOREAN = "🔴 김치프리미엄 +1.93%\n업비트 김프가 3일 만에 최고\n국내가가 해외보다 비쌉니다"
 KIMP_ENGLISH = "🔴 Kimchi premium +1.93%\nUpbit premium hits a 3-day high"
 
@@ -43,6 +52,11 @@ BREAKING_ENGLISH_WITHOUT_KIMP = (
     "Now KRW 69,045,000 · as of 17:52\n"
     "A new 24-hour high was set\n"
     "Fear & Greed 10")
+BREAKING_ENGLISH_WITH_KIMP = (
+    "🟢 Bitcoin +5.59% surge\n"
+    "Now KRW 69,045,000 · as of 17:52\n"
+    "A new 24-hour high was set\n"
+    "Kimchi premium +1.08% · Fear & Greed 10")
 KIMP_TOPIC_COPY = (
     "🔴 김치프리미엄 +5.10% — 국내가 프리미엄\n"
     "업비트 비트코인 69,045,000원 · 해외 환산 65,695,000원\n"
@@ -51,14 +65,26 @@ KIMP_TOPIC_COPY = (
 
 
 class EnvCase(unittest.TestCase):
-    """환경변수 원복 — 테스트 사이에 값이 새지 않게."""
+    """환경변수 원복 — 테스트 사이에 값이 새지 않게.
+
+    relay 상태 파일은 항상 임시 디렉터리로 돌려 `mark_mirrored` 훅이 저장소 data/ 를 더럽히지 않게 한다.
+    """
 
     def setUp(self) -> None:
         self._saved = {key: os.environ.get(key) for key in ENV_KEYS}
         for key in ENV_KEYS:
             os.environ.pop(key, None)
+        self._tmp_state_dir = tempfile.TemporaryDirectory(prefix="claredex-global-state-")
+        os.environ["TELEGRAM_GLOBAL_RELAY_STATE"] = str(
+            Path(self._tmp_state_dir.name) / "telegram_global_relay_state.json")
+        os.environ["TELEGRAM_GLOBAL_RELAY_LOCK"] = str(
+            Path(self._tmp_state_dir.name) / "telegram_global_relay.lock")
+        self._saved_thinking_flag = tg._THINKING_CONFIG_SUPPORTED
+        tg._THINKING_CONFIG_SUPPORTED = None
 
     def tearDown(self) -> None:
+        tg._THINKING_CONFIG_SUPPORTED = self._saved_thinking_flag
+        self._tmp_state_dir.cleanup()
         for key, value in self._saved.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -125,9 +151,65 @@ class TranslateTest(EnvCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["provider"], "gemini")
         self.assertEqual(result["text"], ENGLISH)          # 코드블록은 걷어낸다
-        self.assertIn("gemini-2.5-flash", captured["url"])
+        # 2026-12-24 비용 절감 지시 — Gemini 2.5 계열 최저가 flash-lite 가 기본 모델.
+        self.assertIn("gemini-2.5-flash-lite", captured["url"])
         self.assertIn("Korean post:", json.dumps(captured["payload"], ensure_ascii=False))
         self.assertIn("No Korean characters", captured["payload"]["contents"][0]["parts"][0]["text"])
+
+    def test_default_model_is_the_cheapest_gemini_flash_lite(self) -> None:
+        self.assertEqual(tg.DEFAULT_MODEL, "gemini-2.5-flash-lite")
+        os.environ["GEMINI_API_KEY"] = "g-key"
+        captured: dict = {}
+
+        def http_json(url, payload, headers=None, timeout=0):
+            captured.update({"url": url, "payload": payload})
+            return {"candidates": [{"content": {"parts": [{"text": ENGLISH}]}}]}
+
+        result = tg.translate_to_english(KOREAN, http_json_fn=http_json)
+        self.assertTrue(result["ok"])
+        self.assertIn("/models/gemini-2.5-flash-lite:generateContent", captured["url"])
+        self.assertIn("gemini-2.5-flash-lite", tg.status()["model"])
+
+    def test_generation_config_minimises_thinking_and_output(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "g-key"
+        payloads: list[dict] = []
+
+        def http_json(url, payload, headers=None, timeout=0):
+            payloads.append(payload)
+            return {"candidates": [{"content": {"parts": [{"text": ENGLISH}]}}]}
+
+        tg.translate_to_english(KOREAN, http_json_fn=http_json)
+        config = payloads[-1]["generationConfig"]
+        self.assertEqual(config["thinkingConfig"], {"thinkingBudget": 0})   # thinking 토큰 비용 0
+        self.assertEqual(config["temperature"], 0.1)
+        self.assertEqual(config["maxOutputTokens"], 512)                    # 짧은 속보는 최소 출력
+
+        long_korean = KOREAN + "\n" + ("추가 문장입니다. " * 120)
+        tg.translate_to_english(long_korean, http_json_fn=http_json)
+        self.assertEqual(payloads[-1]["generationConfig"]["maxOutputTokens"], 2048)
+
+    def test_thinking_config_rejection_drops_the_field_once_and_remembers_it(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "g-key"
+        calls: list[dict] = []
+
+        def http_json(url, payload, headers=None, timeout=0):
+            calls.append(payload)
+            if "thinkingConfig" in (payload.get("generationConfig") or {}):
+                raise urllib.error.HTTPError(url, 400, "Bad Request", {}, io.BytesIO(b"unknown field"))
+            return {"candidates": [{"content": {"parts": [{"text": ENGLISH}]}}]}
+
+        first = tg.translate_to_english(KOREAN, http_json_fn=http_json)
+        self.assertTrue(first["ok"], first)
+        self.assertEqual(len(calls), 2)          # thinkingConfig 포함 1회 → 거부 → 뺀 요청 1회
+        self.assertNotIn("thinkingConfig", calls[1]["generationConfig"])
+        self.assertEqual(calls[1]["generationConfig"]["maxOutputTokens"], 512)
+        self.assertEqual(calls[1]["generationConfig"]["temperature"], 0.1)
+
+        # 이후 호출은 처음부터 thinkingConfig 없이 한 번만 — 같은 거부를 반복하지 않는다.
+        second = tg.translate_to_english(KOREAN, http_json_fn=http_json)
+        self.assertTrue(second["ok"], second)
+        self.assertEqual(len(calls), 3)
+        self.assertNotIn("thinkingConfig", calls[2]["generationConfig"])
 
     def test_openai_is_used_when_gemini_fails(self) -> None:
         os.environ["GEMINI_API_KEY"] = "g-key"
@@ -144,21 +226,18 @@ class TranslateTest(EnvCase):
         self.assertIn("quota", result["errors"][0])
 
 
-class FilterRulesTest(EnvCase):
-    """필터 기준 자체 — 이미지 언어는 모르면 차단, 한국 전용 지표는 표기별로 잡는다."""
+class RuleChangeTest(EnvCase):
+    """2026-12-24 사용자 지시 — 2026-12-10 규칙(한글 이미지·김치프리미엄 차단)을 대체한다."""
 
-    def test_only_an_explicit_english_image_counts_as_english(self) -> None:
-        for lang in ("en", "EN", " en-us ", "en_us", "english"):
-            self.assertTrue(tg.english_photo_lang(lang), lang)
-        for lang in (None, "", "ko", "kr", "korean", "zh", "ja", "mixed"):
-            self.assertFalse(tg.english_photo_lang(lang), lang)
+    def test_status_reflects_the_new_rule(self) -> None:
+        info = tg.status()
+        self.assertTrue(info["keep_images"])
+        self.assertFalse(info["korea_only_topic_filter"])
 
-    def test_korea_only_metric_notations(self) -> None:
-        for text in ("김치프리미엄 +1.93%", "김치 프리미엄 2.1%", "김프 1.9%",
-                     "Kimchi premium +1.93%", "kimchi_premium", "KIMP 1.9%"):
-            self.assertTrue(tg.korea_only_topic(text), text)
-        for text in ("비트코인 -8.53% 급락", "Bitcoin plunges -8.53%", "업비트 원화 거래량", ""):
-            self.assertFalse(tg.korea_only_topic(text), text)
+    def test_retired_filter_helpers_are_gone(self) -> None:
+        # 구 12-10 필터는 최신 지시로 걷어냈다 — 다시 살아나지 않게 확인한다.
+        for name in ("english_photo_lang", "korea_only_topic", "strip_korea_only_terms"):
+            self.assertFalse(hasattr(tg, name), name)
 
 
 class MirrorTest(EnvCase):
@@ -185,57 +264,69 @@ class MirrorTest(EnvCase):
                            translate_fn=lambda text: ENGLISH, post_fn=post_fn)
         self.assertTrue(result["ok"], result)
         self.assertIn("/bot42:g-token/sendPhoto", captured["url"])
-        self.assertEqual(captured["payload"]["photo"], PHOTO_URL)   # 영문 이미지일 때만 사진
+        self.assertEqual(captured["payload"]["photo"], PHOTO_URL)   # 이미지는 그대로
         self.assertEqual(captured["payload"]["caption"], ENGLISH)   # 글은 영어
         self.assertEqual(captured["payload"]["message_thread_id"], 4)
         self.assertEqual(result["message_id"], 77)
         self.assertNotIn("photo_dropped", result)
 
-    def test_korean_image_is_never_uploaded(self) -> None:
-        """한국어 차트(photo_lang 없음·"ko")는 글로벌에 사진으로 가지 않는다 — 글만 영어로."""
+    def test_photo_is_kept_without_photo_lang(self) -> None:
+        """2026-12-24 지시 — photo_lang 이 없어도("ko"·모르는 값) 사진을 떼지 않고 그대로 sendPhoto."""
         for lang in (None, "ko", "zh"):
             captured: dict = {}
             result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_lang=lang,
                                translate_fn=lambda text: ENGLISH,
                                post_fn=lambda url, payload, timeout=0:
-                               captured.update({"url": url, "payload": payload}) or {"ok": True})
+                               captured.update({"url": url, "payload": payload})
+                               or {"ok": True, "result": {"message_id": 7}})
             self.assertTrue(result["ok"], result)
-            self.assertEqual(result["photo_dropped"], "korean_image_filtered")
-            self.assertIn("/sendMessage", captured["url"])
-            self.assertNotIn("photo", captured["payload"])
-            self.assertEqual(captured["payload"]["text"], ENGLISH)
+            self.assertNotIn("photo_dropped", result)
+            self.assertIn("/sendPhoto", captured["url"])
+            self.assertEqual(captured["payload"]["photo"], PHOTO_URL)
+            self.assertEqual(captured["payload"]["caption"], ENGLISH)
 
-    def test_korean_image_file_is_never_uploaded(self) -> None:
+    def test_photo_file_is_uploaded_without_photo_lang(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "breaking.png"
             path.write_bytes(b"\x89PNG-korean-chart")
-            with mock.patch.object(tg, "post_multipart") as upload:
-                result = tg.mirror(KOREAN, photo_path=str(path), photo_lang="ko",
-                                   translate_fn=lambda text: ENGLISH,
-                                   post_fn=lambda url, payload, timeout=0:
-                                   {"ok": True, "result": {"message_id": 5}})
+            captured: dict = {}
+
+            def post_file(url, payload, files, timeout=0):
+                captured.update({"url": url, "payload": payload, "files": files})
+                return {"ok": True, "result": {"message_id": 5}}
+
+            result = tg.mirror(KOREAN, photo_path=str(path), photo_lang="ko",
+                               translate_fn=lambda text: ENGLISH, post_file_fn=post_file)
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["photo_dropped"], "korean_image_filtered")
-        upload.assert_not_called()
+        self.assertNotIn("photo_dropped", result)
+        self.assertIn("/sendPhoto", captured["url"])
+        self.assertEqual(captured["files"]["photo"][1], b"\x89PNG-korean-chart")
+        self.assertEqual(captured["payload"]["caption"], ENGLISH)
 
-    def test_korea_only_topic_is_skipped_before_translating(self) -> None:
-        with mock.patch.object(tg, "post_json") as post:
-            with mock.patch.object(tg, "translate_to_english") as translate:
-                result = tg.mirror(KIMP_KOREAN, photo_url=PHOTO_URL, translate_fn=lambda t: KIMP_ENGLISH)
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["reason"], "korea_only_topic_filtered")
-        self.assertEqual(result["stage"], "source")
-        post.assert_not_called()
-        translate.assert_not_called()
+    def test_kimp_topic_is_translated_and_mirrored_with_the_photo(self) -> None:
+        """김치프리미엄 글도 차단하지 않고 번역해 이미지 그대로 미러링한다(2026-12-24)."""
+        captured: dict = {}
 
-    def test_korea_only_topic_in_the_translation_is_skipped(self) -> None:
-        with mock.patch.object(tg, "post_json") as post:
-            result = tg.mirror(KOREAN, photo_url=PHOTO_URL, photo_lang="en",
-                               translate_fn=lambda text: KIMP_ENGLISH)
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["reason"], "korea_only_topic_filtered")
-        self.assertEqual(result["stage"], "translation")
-        post.assert_not_called()
+        def post_fn(url, payload, timeout=0):
+            captured.update({"url": url, "payload": payload})
+            return {"ok": True, "result": {"message_id": 81}}
+
+        result = tg.mirror(KIMP_KOREAN, photo_url=PHOTO_URL, translate_fn=lambda t: KIMP_ENGLISH,
+                           post_fn=post_fn)
+        self.assertTrue(result["ok"], result)
+        self.assertIn("/sendPhoto", captured["url"])
+        self.assertEqual(captured["payload"]["photo"], PHOTO_URL)
+        self.assertEqual(captured["payload"]["caption"], KIMP_ENGLISH)
+
+    def test_kimp_in_the_translation_is_not_filtered(self) -> None:
+        captured: dict = {}
+        result = tg.mirror(KOREAN, photo_url=PHOTO_URL, translate_fn=lambda text: KIMP_ENGLISH,
+                           post_fn=lambda url, payload, timeout=0:
+                           captured.update({"url": url, "payload": payload})
+                           or {"ok": True, "result": {"message_id": 82}})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(captured["payload"]["caption"], KIMP_ENGLISH)
+        self.assertIn("/sendPhoto", captured["url"])
 
     def test_no_thread_id_means_no_message_thread_id_key(self) -> None:
         captured: dict = {}
@@ -315,56 +406,61 @@ class MirrorTest(EnvCase):
         post.assert_not_called()
 
 
-class StripKoreaOnlyContextTest(EnvCase):
-    """급등락 속보 부가 줄의 김프 조각만 떼고 발송 — 김프 주제 글은 그대로 차단(2026-12-24)."""
+class KimpPostMirroredTest(EnvCase):
+    """2026-12-24 지시 — 김치프리미엄 글도 차단하지 않고 이미지 그대로 영어로 번역해 미러링한다.
+
+    (2026-12-10 의 korea_only_topic 차단과 12-24 오전의 '김프 조각만 제거(strip)' 규칙은
+     "한국 클레어덱스 텔레그램 글 올라오는거 바로 미러링해서 … 그대로 번역해서" 지시로 retired.)
+    """
 
     def setUp(self) -> None:
         super().setUp()
         os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "42:g-token"
 
-    def test_strip_keeps_the_other_context_metric_and_the_rest_of_the_lines(self) -> None:
-        self.assertEqual(
-            tg.strip_korea_only_terms(BREAKING_WITH_KIMP_CONTEXT),
-            "🟢 비트코인 +5.59% 급등\n지금 69,045,000원 · 17:52 기준\n"
-            "최근 24시간 최고를 새로 썼습니다\n공포탐욕 10")
-
-    def test_strip_removes_a_kimp_only_context_line(self) -> None:
-        text = "🔴 비트코인 -8.53% 급락\n지금 69,045,000원 · 17:52 기준\n김치프리미엄 +1.93%"
-        self.assertEqual(tg.strip_korea_only_terms(text),
-                         "🔴 비트코인 -8.53% 급락\n지금 69,045,000원 · 17:52 기준")
-
-    def test_strip_leaves_kimp_topic_posts_untouched(self) -> None:
-        prose = "🟢 비트코인 +5.59% 급등\n업비트 김프가 5%를 넘었다\n지금 69,045,000원"
-        for text in (KIMP_TOPIC_COPY, KIMP_KOREAN, prose):
-            self.assertEqual(tg.strip_korea_only_terms(text), text)
-
-    def test_context_kimp_is_stripped_and_the_post_is_sent_in_english(self) -> None:
+    def test_kimp_topic_post_is_translated_intact_with_the_photo(self) -> None:
         seen: dict = {}
         captured: dict = {}
 
         def translate(text):
             seen["source"] = text
-            return BREAKING_ENGLISH_WITHOUT_KIMP
+            return KIMP_ENGLISH
 
         def post_fn(url, payload, timeout=0):
             captured.update({"url": url, "payload": payload})
             return {"ok": True, "result": {"message_id": 91}}
 
-        result = tg.mirror(BREAKING_WITH_KIMP_CONTEXT, photo_url=PHOTO_URL, photo_lang="ko",
-                           translate_fn=translate, post_fn=post_fn)
+        result = tg.mirror(KIMP_KOREAN, photo_url=PHOTO_URL, translate_fn=translate, post_fn=post_fn)
         self.assertTrue(result["ok"], result)
-        self.assertNotIn("김치프리미엄", seen["source"])
-        self.assertNotIn("김프", seen["source"])
-        self.assertIn("공포탐욕 10", seen["source"])
-        self.assertIn("최근 24시간 최고를 새로 썼습니다", seen["source"])
-        self.assertIn("/sendMessage", captured["url"])          # 한글 차트는 사진 없이 글만
-        self.assertEqual(captured["payload"]["text"], BREAKING_ENGLISH_WITHOUT_KIMP)
-        self.assertEqual(result["stripped_korea_only"], "김치프리미엄")
-        self.assertEqual(result["photo_dropped"], "korean_image_filtered")
+        self.assertEqual(seen["source"], KIMP_KOREAN)                # 원문 그대로 번역에 넘긴다
+        self.assertIn("/sendPhoto", captured["url"])
+        self.assertEqual(captured["payload"]["photo"], PHOTO_URL)      # 이미지는 그대로
+        self.assertEqual(captured["payload"]["caption"], KIMP_ENGLISH)
+        self.assertNotIn("photo_dropped", result)
         self.assertEqual(result["message_id"], 91)
 
-    def test_real_sns_breaking_build_copy_is_mirrored_after_stripping(self) -> None:
-        """실제 build_copy 가격 속보 모양 — 김프 구절만 떼고 영어로 정상 발송되는 회귀 테스트."""
+    def test_breaking_post_with_kimp_context_line_is_sent_intact(self) -> None:
+        """급등락 속보 끝줄의 김프 지표도 떼지 않고 번역문 그대로 보낸다."""
+        seen: dict = {}
+        captured: dict = {}
+
+        def translate(text):
+            seen["source"] = text
+            return BREAKING_ENGLISH_WITH_KIMP
+
+        def post_fn(url, payload, timeout=0):
+            captured.update({"url": url, "payload": payload})
+            return {"ok": True, "result": {"message_id": 92}}
+
+        result = tg.mirror(BREAKING_WITH_KIMP_CONTEXT, photo_url=PHOTO_URL,
+                           translate_fn=translate, post_fn=post_fn)
+        self.assertTrue(result["ok"], result)
+        self.assertIn("김치프리미엄 +1.08% · 공포탐욕 10", seen["source"])
+        self.assertIn("/sendPhoto", captured["url"])
+        self.assertEqual(captured["payload"]["caption"], BREAKING_ENGLISH_WITH_KIMP)
+        self.assertNotIn("stripped_korea_only", result)
+
+    def test_real_sns_breaking_build_copy_is_mirrored_intact(self) -> None:
+        """실제 build_copy 가격 속보 모양 — 김프 지표 줄까지 그대로 번역해 발송되는 회귀 테스트."""
         import sns_breaking
 
         now = config.now_kst()
@@ -376,36 +472,11 @@ class StripKoreaOnlyContextTest(EnvCase):
         sent: dict = {}
         result = tg.mirror(
             copy["telegram"],
-            translate_fn=lambda text: BREAKING_ENGLISH_WITHOUT_KIMP,
+            translate_fn=lambda text: BREAKING_ENGLISH_WITH_KIMP,
             post_fn=lambda url, payload, timeout=0:
-            sent.update(payload) or {"ok": True, "result": {"message_id": 92}})
+            sent.update(payload) or {"ok": True, "result": {"message_id": 93}})
         self.assertTrue(result["ok"], result)
-        self.assertEqual(sent["text"], BREAKING_ENGLISH_WITHOUT_KIMP)
-        self.assertEqual(result["stripped_korea_only"], "김치프리미엄")
-
-    def test_kimp_topic_post_is_still_blocked(self) -> None:
-        """김프 단독/주제 글은 여전히 통째로 차단 — 번역도 전송도 하지 않는다."""
-        prose = "🟢 비트코인 +5.59% 급등\n업비트 김프가 5%를 넘었다\n지금 69,045,000원"
-        for text in (KIMP_TOPIC_COPY, KIMP_KOREAN, prose):
-            with mock.patch.object(tg, "post_json") as post:
-                with mock.patch.object(tg, "translate_to_english") as translate:
-                    result = tg.mirror(text, photo_url=PHOTO_URL)
-            self.assertFalse(result["ok"], text)
-            self.assertEqual(result["reason"], "korea_only_topic_filtered", text)
-            self.assertEqual(result["stage"], "source", text)
-            post.assert_not_called()
-            translate.assert_not_called()
-
-    def test_translation_bringing_kimp_back_is_blocked(self) -> None:
-        with mock.patch.object(tg, "post_json") as post:
-            result = tg.mirror(
-                BREAKING_WITH_KIMP_CONTEXT,
-                translate_fn=lambda text: ("🟢 Bitcoin +5.59% surge\n"
-                                           "Fear & Greed 10\nKimchi premium 1.08%"))
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["reason"], "korea_only_topic_filtered")
-        self.assertEqual(result["stage"], "translation")
-        post.assert_not_called()
+        self.assertEqual(sent["text"], BREAKING_ENGLISH_WITH_KIMP)
 
 
 class KoreanLaneUnaffectedTest(EnvCase):
@@ -417,8 +488,8 @@ class KoreanLaneUnaffectedTest(EnvCase):
             return {"ok": True, "result": {"message_id": 5, "chat": {"username": "Clare_PerpDEX"}}}
         return opener
 
-    def test_korean_post_is_published_and_mirrored_in_english_only(self) -> None:
-        """한국어 채널은 사진+한국어 그대로, 글로벌은 한글 사진 없이 영어 글만."""
+    def test_korean_post_is_published_and_mirrored_with_the_same_photo(self) -> None:
+        """한국어 채널은 사진+한국어 그대로, 글로벌은 같은 사진+영어 번역으로 미러링한다(2026-12-24)."""
         os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "42:g-token"
         sent: dict = {}
 
@@ -436,25 +507,35 @@ class KoreanLaneUnaffectedTest(EnvCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["status"], "published")
         self.assertEqual(korean["params"]["caption"], KOREAN)          # 한국어는 사진+한국어 그대로
-        self.assertIn("/sendMessage", sent["url"])                     # 글로벌은 글만
-        self.assertNotIn("photo", sent["payload"])                     # 한글 이미지는 안 올라간다
-        self.assertEqual(sent["payload"]["text"], ENGLISH)             # 글로벌은 영어만
-        self.assertEqual(result["global"]["photo_dropped"], "korean_image_filtered")
+        self.assertIn("/sendPhoto", sent["url"])                       # 글로벌도 사진 그대로
+        self.assertEqual(sent["payload"]["photo"], PHOTO_URL)          # 이미지는 그대로
+        self.assertEqual(sent["payload"]["caption"], ENGLISH)          # 글로벌 글은 영어만
+        self.assertNotIn("photo_dropped", result["global"])
         self.assertTrue(result["global"]["ok"])
 
-    def test_kimp_post_goes_to_korean_channel_only(self) -> None:
-        """김치프리미엄 글 — 한국어 채널은 그대로, 글로벌에는 아무것도 안 간다."""
+    def test_kimp_post_is_also_mirrored_in_english(self) -> None:
+        """김치프리미엄 글 — 한국어 채널은 그대로, 글로벌에도 번역문이 사진과 함께 가는 새 규칙."""
         os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "42:g-token"
         korean: dict = {}
-        with mock.patch.object(tg, "post_json") as global_post:
-            result = sa.publish_telegram(KIMP_KOREAN, token="t", chat_id="@Clare_PerpDEX",
-                                         opener=self.opener(korean), photo_url=PHOTO_URL,
-                                         photo_lang="ko")
+        global_sent: dict = {}
+
+        def global_post(url, payload, timeout=0):
+            global_sent.update({"url": url, "payload": payload})
+            return {"ok": True, "result": {"message_id": 94}}
+
+        with mock.patch.object(tg, "translate_to_english",
+                               return_value={"ok": True, "text": KIMP_ENGLISH, "provider": "test"}):
+            with mock.patch.object(tg, "post_json", global_post):
+                result = sa.publish_telegram(KIMP_KOREAN, token="t", chat_id="@Clare_PerpDEX",
+                                             opener=self.opener(korean), photo_url=PHOTO_URL,
+                                             photo_lang="ko")
         self.assertTrue(result["ok"])
         self.assertEqual(result["status"], "published")
         self.assertEqual(korean["params"]["caption"], KIMP_KOREAN)
-        global_post.assert_not_called()
-        self.assertEqual(result["global"]["reason"], "korea_only_topic_filtered")
+        self.assertIn("/sendPhoto", global_sent["url"])
+        self.assertEqual(global_sent["payload"]["photo"], PHOTO_URL)
+        self.assertEqual(global_sent["payload"]["caption"], KIMP_ENGLISH)
+        self.assertTrue(result["global"]["ok"])
 
     def test_mirror_failure_keeps_the_korean_result(self) -> None:
         os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "42:g-token"
@@ -486,8 +567,8 @@ class KoreanLaneUnaffectedTest(EnvCase):
         mirror.assert_not_called()
         self.assertNotIn("global", result)
 
-    def test_korean_channel_keeps_the_kimp_line_and_global_gets_the_stripped_english(self) -> None:
-        """한국어 채널 본문은 김치프리미엄 그대로 — 글로벌만 김프 조각을 떼고 영어로 간다."""
+    def test_korean_channel_keeps_the_kimp_line_and_global_gets_the_full_english(self) -> None:
+        """한국어 채널 본문은 김치프리미엄 그대로 — 글로벌도 김프 지표까지 번역해 그대로 보낸다."""
         os.environ["TELEGRAM_GLOBAL_BOT_TOKEN"] = "42:g-token"
         korean: dict = {}
         global_sent: dict = {}
@@ -497,7 +578,7 @@ class KoreanLaneUnaffectedTest(EnvCase):
             return {"ok": True, "result": {"message_id": 93}}
 
         with mock.patch.object(tg, "translate_to_english",
-                               return_value={"ok": True, "text": BREAKING_ENGLISH_WITHOUT_KIMP,
+                               return_value={"ok": True, "text": BREAKING_ENGLISH_WITH_KIMP,
                                              "provider": "test"}):
             with mock.patch.object(tg, "post_json", global_post):
                 result = sa.publish_telegram(BREAKING_WITH_KIMP_CONTEXT, token="t",
@@ -506,9 +587,11 @@ class KoreanLaneUnaffectedTest(EnvCase):
         self.assertTrue(result["ok"])
         self.assertEqual(korean["params"]["caption"], BREAKING_WITH_KIMP_CONTEXT)
         self.assertIn("김치프리미엄 +1.08% · 공포탐욕 10", korean["params"]["caption"])
-        self.assertEqual(global_sent["payload"]["text"], BREAKING_ENGLISH_WITHOUT_KIMP)
-        self.assertEqual(result["global"]["stripped_korea_only"], "김치프리미엄")
-        self.assertEqual(result["global"]["photo_dropped"], "korean_image_filtered")
+        self.assertIn("/sendPhoto", global_sent["url"])
+        self.assertEqual(global_sent["payload"]["photo"], PHOTO_URL)
+        self.assertEqual(global_sent["payload"]["caption"], BREAKING_ENGLISH_WITH_KIMP)
+        self.assertNotIn("stripped_korea_only", result["global"])
+        self.assertNotIn("photo_dropped", result["global"])
 
 
 class StatusTest(EnvCase):
@@ -520,11 +603,13 @@ class StatusTest(EnvCase):
         self.assertTrue(info["global_mirror"]["configured"])
         self.assertEqual(info["global_mirror"]["thread_id"], 4)
         self.assertEqual(info["global_mirror"]["translator"], "gemini")
+        self.assertTrue(info["global_mirror"]["keep_images"])
+        self.assertFalse(info["global_mirror"]["korea_only_topic_filter"])
         self.assertNotIn("g-token", json.dumps(info, ensure_ascii=False))
 
 
 class RunPassesPhotoLangTest(EnvCase):
-    """발행 경로(run)가 차트 언어를 실제로 넘기는지 — 한국어 차트면 글로벌에 사진을 안 보낸다."""
+    """발행 경로(run)가 차트 언어를 넘기는지 — 이제 글로벌은 그 언어와 무관하게 이미지를 그대로 올린다."""
 
     def test_run_passes_the_korean_chart_language_to_the_telegram_publisher(self) -> None:
         import sns_breaking
@@ -564,7 +649,7 @@ class RunPassesPhotoLangTest(EnvCase):
                 else:
                     os.environ["SNS_BREAKING_MEDIA_DIR"] = saved_media
         self.assertTrue(captured.get("photo_url"), captured)
-        self.assertEqual(captured.get("photo_lang"), "ko")     # 한국어 차트 = 글로벌에 사진 금지
+        self.assertEqual(captured.get("photo_lang"), "ko")     # 인자는 넘기지만 미러는 이미지 그대로(2026-12-24)
 
 
 class HistoryGlobalSummaryTest(EnvCase):
@@ -627,10 +712,13 @@ class HistoryGlobalSummaryTest(EnvCase):
                     os.environ["SNS_BREAKING_MEDIA_DIR"] = saved_media
         entry = (state.get("history") or [])[-1]
         self.assertIn("김치프리미엄 +1.08% · 공포탐욕 10", korean["params"]["caption"])
-        self.assertEqual(global_sent["payload"]["text"], BREAKING_ENGLISH_WITHOUT_KIMP)
+        # 2026-12-24 — 글로벌은 같은 사진을 그대로 달고 영어 번역 캡션으로 나간다.
+        self.assertIn("/sendPhoto", global_sent["url"])
+        self.assertEqual(global_sent["payload"]["photo"], PHOTO_URL)
+        self.assertEqual(global_sent["payload"]["caption"], BREAKING_ENGLISH_WITHOUT_KIMP)
         self.assertEqual(entry["global"], {"ok": True, "status": "sent", "reason": "",
-                                           "message_id": 94, "photo_dropped": "korean_image_filtered",
-                                           "stripped_korea_only": "김치프리미엄"})
+                                           "message_id": 94, "photo_dropped": "",
+                                           "stripped_korea_only": ""})
         self.assertNotIn("g-token", json.dumps(state, ensure_ascii=False))
 
 

@@ -929,13 +929,12 @@ def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None
 
     `photo_url`(공개 이미지 URL) 이 있으면 sendPhoto 로 사진+캡션을 한 번에 올린다.
     한국어 발송이 성공하면 **영어 번역 글**을 글로벌 채널에도 미러링한다(`telegram_global.mirror`).
-    다만 글로벌은 해외 독자용이라 **한글 이미지는 올리지 않는다** — `photo_lang` 이 `"en"` 으로
-    확인된 영문 이미지만 사진으로 가고, 그 밖(기본값·`ko`)은 사진을 떼고 영어 글만 간다.
-    김치프리미엄 같은 한국 전용 지표가 든 글은 글로벌에 아예 나가지지 않는다(2026-12-10 사용자 지시).
-    다만 급등락 속보의 부가 지표 줄에 함께 붙은 김프 조각(`김치프리미엄 +1.08% · 공포탐욕 10`)은
-    그 조각만 떼어내고 나머지는 그대로 보낸다(2026-12-24) — 이 결과는 `global` 키에 담긴다.
+    2026-12-24 사용자 지시 — 이미지는 그대로, 한국 채널의 모든 글(김치프리미엄 포함)을 영어로
+    번역해 미러링한다. `photo_lang` 은 예전 시그니처와의 호환을 위해 받아만 두고 무시한다.
     미러 결과는 `global` 키에 담기고, 그 실패는 이 함수의 `ok`·`status` 를 바꾸지 않는다 — 한국어
     발송이 이미 나갔기 때문이다.
+    글로벌 발송이 성공하면 `telegram_global_relay.mark_mirrored(text)` 로 본문 해시를 남긴다 —
+    실시간 relay 가 같은 글(한국 채널 channel_post)을 10분 안에 또 올리지 않게 하는 중복 방지 훅이다.
     `button`({"text", "url"}) 이 있으면 본문에 주소를 쓰지 않고 인라인 버튼으로만 링크한다.
     """
     token = (token if token is not None else os.environ.get("TELEGRAM_BOT_TOKEN", "")).strip()
@@ -969,10 +968,27 @@ def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None
               "chat": (message.get("chat") or {}).get("username") or chat_id,
               "photo": bool(photo_url), "method": method}
     # 해외용 글로벌 텔레그램(영어) 미러 — 설정이 없으면 스스로 skip 하고 아무 것도 하지 않는다.
-    # 한국어 차트는 photo_lang 을 넘기지 않아(=한글 이미지) 글로벌에는 사진 없이 영어 글만 간다.
+    # 2026-12-24 사용자 지시: 이미지는 그대로, 모든 글을 영어로 번역해 미러링한다.
     result["global"] = _mirror_global(text, photo_url=photo_url, photo_path=photo_path,
                                       photo_lang=photo_lang)
+    global_result = result.get("global") if isinstance(result.get("global"), dict) else {}
+    if global_result.get("ok") and global_result.get("status") == "sent":
+        _mark_global_mirrored(text)
     return result
+
+
+def _mark_global_mirrored(text: str) -> None:
+    """relay 중복 방지 훅 — sns_autopilot 이 글로벌로 이미 보낸 글의 해시를 기록한다(실패해도 조용히).
+
+    서버 프로세스의 실시간 relay 가 한국 채널 channel_post 를 받아 같은 글을 또 올리지 않도록
+    `telegram_global_relay.mark_mirrored` 로 본문 해시(TTL 10분)를 남긴다.
+    """
+    try:
+        import telegram_global_relay
+
+        telegram_global_relay.mark_mirrored(text)
+    except Exception as exc:  # noqa: BLE001 — 중복 방지 훅 실패가 발송 결과를 바꾸지 않는다
+        log(f"글로벌 미러 해시 기록 실패: {exc}")
 
 
 def _mirror_global(text: str, *, photo_url: str | None = None,
@@ -980,8 +996,8 @@ def _mirror_global(text: str, *, photo_url: str | None = None,
                    photo_lang: str | None = None) -> dict:
     """글로벌 미러 — 어떤 예외도 한국어 발송 결과로 퍼지지 않게 여기서 닫는다.
 
-    2026-12-10 사용자 지시: 글로벌은 영어만 보는 해외권 채널이다 — 한글 이미지(`photo_lang` 이
-    `"en"` 이 아님)는 사진을 떼고, 김치프리미엄 같은 한국 전용 지표 글이면 통째로 건너뛴다.
+    2026-12-24 사용자 지시: 이미지는 그대로(`photo_lang` 무시), 한국 채널의 모든 글을 가독성 있게
+    영어로 번역해 미러링한다(2026-12-10 의 한글 이미지·김치프리미엄 차단은 이 지시로 대체).
     """
     try:
         return telegram_global.mirror(text, photo_url=photo_url, photo_path=photo_path,
@@ -1346,7 +1362,7 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
         if ready["telegram"]["ready"]:
             try:
                 # 글로벌 미러가 공개 URL 로 실패하면 같은 PNG 파일을 올릴 수 있게 경로도 넘긴다.
-                # 이 그림은 한국어 라벨 차트라 글로벌에는 사진으로 못 간다 — photo_lang="ko" 로 확실히 막는다.
+                # 2026-12-24 지시 이후 글로벌 미러는 이미지를 그대로 올린다(photo_lang 은 호환용).
                 kwargs = {}
                 if image_url:
                     kwargs["photo_url"] = image_url
