@@ -3744,6 +3744,25 @@ def global_telegram_checks() -> None:
               and not sent,
               "김치프리미엄(한국 전용 지표) 글은 글로벌에 올리지 않는다", str(filtered.get("reason")))
 
+        # 2026-12-24 — 급등락 속보 부가 지표 줄의 김프 조각만 떼고 공포탐욕·나머지 줄은 그대로 보낸다.
+        sent.clear()
+        translated_source: list[str] = []
+
+        def _capture_translate(text, **kwargs):
+            translated_source.append(text)
+            return {"ok": True, "text": english, "provider": "verify"}
+
+        tg.translate_to_english = _capture_translate
+        context = ("🟢 비트코인 +5.59% 급등\n지금 69,045,000원 · 17:52 기준\n"
+                   "최근 24시간 최고를 새로 썼습니다\n김치프리미엄 +1.08% · 공포탐욕 10")
+        mirrored = tg.mirror(context, photo_url=photo)
+        check(mirrored.get("ok") and mirrored.get("stripped_korea_only") == "김치프리미엄"
+              and bool(translated_source) and "김치프리미엄" not in translated_source[0]
+              and "공포탐욕 10" in translated_source[0]
+              and (sent.get("payload") or {}).get("text") == english,
+              "급등락 속보 부가 줄의 김프 조각만 제거 — 공포탐욕·나머지 줄은 그대로 글로벌 발송",
+              str(mirrored.get("stripped_korea_only")))
+
         sent.clear()
         tg.translate_to_english = lambda text, **kwargs: {"ok": True,
                                                          "text": "Kimchi premium +1.93%",

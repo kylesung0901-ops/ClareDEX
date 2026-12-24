@@ -15,6 +15,14 @@
     글로벌에 올리지 않고 건너뛴다 — `{"ok": False, "status": "skipped", "reason": "korea_only_topic_filtered"}`.
   · 한국어 채널 발송(`publish_telegram` 의 `ok`·`status`)은 이 필터와 무관하게 그대로다.
 
+수정(2026-12-24 — 급등락 속보 부가 줄의 김프 조각만 제거)
+  BTC/ETH 급등락 속보 본문 마지막 줄에 `김치프리미엄 +1.08% · 공포탐욕 10` 처럼 다른 지표와 함께
+  붙은 김프 조각 때문에 속보 전체가 글로벌에서 건너뛰어지던 버그를 고친다.
+  · 김프 자체가 주제인 글(첫 줄이 김프이거나 본문 산문이 김프를 설명)은 기존대로 통째로 차단한다.
+  · 일반 속보의 **부가 지표 줄**에만 붙은 김프 조각은 `strip_korea_only_terms` 로 떼어내고
+    `공포탐욕 10` 과 나머지 줄은 그대로 번역·발송한다(결과에 `stripped_korea_only`).
+  · 제거 뒤 원문과 번역문 모두 `korea_only_topic` 검사를 다시 통과해야 발송된다(이중 안전장치).
+
 동작
   1) 한국어 채널 발송이 **성공한 뒤**에만 부른다(`sns_autopilot.publish_telegram`).
      한국어 발송이 실패했거나 텔레그램 설정이 없으면 글로벌 쪽은 아무것도 하지 않는다.
@@ -64,6 +72,12 @@ SEND_TIMEOUT = 20.0
 HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
 # 해외 독자가 모르는 한국 전용 지표 — 김치프리미엄(김프)과 그 영어 표기. 원문·번역문 어디에 있어도 글로벌에는 안 보낸다.
 KOREA_ONLY_RE = re.compile(r"김치\s*프리미엄|김프|kimchi|kimchi_premium|\bkimp\b", re.IGNORECASE)
+# 부가 지표 조각에서 김프 표기를 지울 때 — 긴 표기부터 지운다(kimchi_premium 이 'kimchi' 만 남지 않게).
+_KOREA_METRIC_NAME_RE = re.compile(
+    r"김치\s*프리미엄|kimchi[\s_-]*premium|kimchi|\bkimp\b|김프", re.IGNORECASE)
+# 부가 지표 조각에 남아도 되는 숫자·부호·구분자 — 이 밖의 글자가 남으면 산문(주제 글)으로 본다.
+_METRIC_FRAGMENT_NOISE_RE = re.compile(r"[\s\d.,%+\-−–—:：()\[\]{}~/|]")
+_CONTEXT_SEPARATOR_RE = re.compile(r"\s*[·•ㆍ]\s*")
 # 사진을 글로벌에 올려도 되는 유일한 조건 — 영문임이 명시된 이미지(그 밖의 값·빈 값은 한글 이미지로 본다).
 ENGLISH_PHOTO_LANGS = frozenset({"en", "en-us", "en_us", "eng", "english"})
 REASON_KOREAN_IMAGE = "korean_image_filtered"
@@ -134,6 +148,51 @@ def korea_only_topic(text: str | None) -> str:
     """한국 전용 지표(김치프리미엄 등)가 있으면 걸린 표기를 돌려준다 — 없으면 빈 문자열."""
     found = KOREA_ONLY_RE.search(str(text or ""))
     return found.group(0) if found else ""
+
+
+def _korea_context_fragment(part: str) -> bool:
+    """`·` 로 나눈 한 조각이 `김치프리미엄 +1.08%` 처럼 지표 값만 적은 부가 조각인지."""
+    if not KOREA_ONLY_RE.search(part):
+        return False
+    rest = _KOREA_METRIC_NAME_RE.sub("", part)
+    return not _METRIC_FRAGMENT_NOISE_RE.sub("", rest)
+
+
+def strip_korea_only_terms(text: str | None) -> str:
+    """한국 전용 지표(김치프리미엄) 표기를 **부가 지표 줄에서만** 떼어낸다.
+
+    김프 자체가 주제인 글(첫 줄이 김치프리미엄·김프이거나, 본문 산문이 김프를 설명)은 원문을
+    그대로 돌려준다 — 이어지는 `korea_only_topic` 검사에서 통째로 차단된다.
+    BTC/ETH 급등락 속보 마지막 줄의 `김치프리미엄 +1.08% · 공포탐욕 10` 처럼 다른 지표와 함께
+    붙은 조각만 걷어내고 `공포탐욕 10` 과 나머지 줄은 그대로 남긴다.
+    """
+    raw = str(text or "")
+    if not KOREA_ONLY_RE.search(raw):
+        return raw
+    lines = raw.split("\n")
+    first = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first is None or KOREA_ONLY_RE.search(lines[first]):
+        return raw          # 제목(첫 줄)이 김프 → 주제 글, 그대로 두어 차단
+    out: list[str] = []
+    for line in lines:
+        if not KOREA_ONLY_RE.search(line):
+            out.append(line)
+            continue
+        kept: list[str] = []
+        for part in _CONTEXT_SEPARATOR_RE.split(line):
+            if KOREA_ONLY_RE.search(part):
+                if not _korea_context_fragment(part):
+                    return raw  # 산문 속 김프 언급 → 주제 글로 보고 그대로 차단
+                continue
+            if part.strip():
+                kept.append(part.strip())
+        if kept:
+            out.append(" · ".join(kept))
+    stripped = "\n".join(out).strip()
+    if not stripped or KOREA_ONLY_RE.search(stripped):
+        # 지운 뒤에도 표기가 남거나 본문이 비면 원문 그대로 — 차단 경로로 돌려보낸다.
+        return raw
+    return stripped
 
 
 def status() -> dict:
@@ -383,10 +442,18 @@ def _mirror(text: str, *, photo_url, photo_path, photo_lang, translate_fn, post_
         return {"ok": True, "status": "skipped", "reason": "dry_run"}
 
     # 1) 한국 전용 지표(김치프리미엄 등) — 해외 독자가 모르는 값이라 그 글 자체를 글로벌에 올리지 않는다.
+    #    단 급등락 속보의 부가 지표 줄에 함께 붙은 김프 조각(`김치프리미엄 +1.08% · 공포탐욕 10`)은
+    #    그 조각만 떼어내고 나머지 지표·본문은 그대로 보낸다. 김프 주제 글은 원문 그대로 돌아와 차단된다.
     hit = korea_only_topic(text)
+    stripped_korea_only = ""
     if hit:
-        return {"ok": False, "status": "skipped", "reason": REASON_KOREA_ONLY_TOPIC,
-                "match": hit, "stage": "source"}
+        cleaned = strip_korea_only_terms(text)
+        cleaned_hit = korea_only_topic(cleaned)
+        if cleaned_hit:
+            return {"ok": False, "status": "skipped", "reason": REASON_KOREA_ONLY_TOPIC,
+                    "match": hit, "stage": "source"}
+        stripped_korea_only = hit
+        text = cleaned
 
     # 2) 한글 이미지 — 영문임이 확인된 이미지만 사진으로 올린다. 아니면 사진을 떼고 글만.
     photo_dropped = ""
@@ -403,7 +470,8 @@ def _mirror(text: str, *, photo_url, photo_path, photo_lang, translate_fn, post_
     if hit:
         return {"ok": False, "status": "skipped", "reason": REASON_KOREA_ONLY_TOPIC,
                 "match": hit, "stage": "translation",
-                **({"photo_dropped": photo_dropped} if photo_dropped else {})}
+                **({"photo_dropped": photo_dropped} if photo_dropped else {}),
+                **({"stripped_korea_only": stripped_korea_only} if stripped_korea_only else {})}
     caption = _caption(translated["text"])
 
     if photo_url:
@@ -427,6 +495,8 @@ def _mirror(text: str, *, photo_url, photo_path, photo_lang, translate_fn, post_
                    "translate_errors": translated.get("errors") or []})
     if photo_dropped:
         result["photo_dropped"] = photo_dropped
+    if stripped_korea_only:
+        result["stripped_korea_only"] = stripped_korea_only
     return result
 
 
@@ -440,7 +510,8 @@ def _print_status(info: dict) -> None:
               + (f" ({info.get('model')})" if info.get("translator") else ""))
         if not info.get("translator"):
             print("  ⚠ 번역기가 없어 미러를 건너뜁니다 — GEMINI_API_KEY(또는 OPENAI_API_KEY) 필요")
-        print("  필터   한글 이미지는 사진 없이 글만 · 김치프리미엄 등 한국 전용 지표 글은 건너뜀")
+        print("  필터   한글 이미지는 사진 없이 글만 · 김치프리미엄 등 한국 전용 지표 글은 건너뜀"
+              "(급등락 속보 부가 줄의 김프 조각은 제거 후 발송)")
     else:
         print("  TELEGRAM_GLOBAL_BOT_TOKEN 이 없습니다 — 한국어 발송만 그대로 나갑니다")
 

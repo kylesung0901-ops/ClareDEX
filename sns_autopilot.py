@@ -932,6 +932,8 @@ def publish_telegram(text: str, *, token: str | None = None, chat_id: str | None
     다만 글로벌은 해외 독자용이라 **한글 이미지는 올리지 않는다** — `photo_lang` 이 `"en"` 으로
     확인된 영문 이미지만 사진으로 가고, 그 밖(기본값·`ko`)은 사진을 떼고 영어 글만 간다.
     김치프리미엄 같은 한국 전용 지표가 든 글은 글로벌에 아예 나가지지 않는다(2026-12-10 사용자 지시).
+    다만 급등락 속보의 부가 지표 줄에 함께 붙은 김프 조각(`김치프리미엄 +1.08% · 공포탐욕 10`)은
+    그 조각만 떼어내고 나머지는 그대로 보낸다(2026-12-24) — 이 결과는 `global` 키에 담긴다.
     미러 결과는 `global` 키에 담기고, 그 실패는 이 함수의 `ok`·`status` 를 바꾸지 않는다 — 한국어
     발송이 이미 나갔기 때문이다.
     `button`({"text", "url"}) 이 있으면 본문에 주소를 쓰지 않고 인라인 버튼으로만 링크한다.
@@ -1037,6 +1039,19 @@ def _result_brief(result: dict) -> dict:
             "permalink", "creation_id", "missing", "video_url", "path", "attempts", "global")
     brief = {k: result.get(k) for k in keys if result.get(k) not in (None, "", [], {})}
     return brief
+
+
+def _global_summary(info: dict | None) -> dict:
+    """글로벌 미러 결과의 짧은 요약 — 상태 파일 이력에 남길 값만(토큰·번역문·오류 원문 없음)."""
+    data = info if isinstance(info, dict) else {}
+    return {
+        "ok": bool(data.get("ok")),
+        "status": str(data.get("status") or ""),
+        "reason": str(data.get("reason") or ""),
+        "message_id": data.get("message_id"),
+        "photo_dropped": str(data.get("photo_dropped") or ""),
+        "stripped_korea_only": str(data.get("stripped_korea_only") or ""),
+    }
 
 
 def _published_any(results: dict) -> bool:
@@ -1372,13 +1387,17 @@ def run(*, force: bool = False, dry_run: bool = False, with_video: bool | None =
                 keys.append(key)
             state["posted_keys"] = keys[-POSTED_KEYS_KEEP:]
             _remember_reel(state, video_meta or {})
+            telegram_result = results.get("telegram") or {}
             entry = {"at": config.iso_kst(now), "key": key,
                      "headline": signal.get("headline"),
                      "channels": {k: ((v or {}).get("status") or "") for k, v in results.items()},
                      "video": (video_meta or {}).get("path"),
                      "image": visual.get("path"),
                      "template_id": (video_meta or {}).get("template_id"),
-                     "giphy_ids": (video_meta or {}).get("giphy_ids") or []}
+                     "giphy_ids": (video_meta or {}).get("giphy_ids") or [],
+                     # 글로벌 발송 여부를 서버에서 바로 추적 — 민감 정보 없는 짧은 요약만 남긴다.
+                     "global": _global_summary(telegram_result.get("global")
+                                               if isinstance(telegram_result, dict) else None)}
             state["history"] = (list(state.get("history") or []) + [entry])[-HISTORY_KEEP:]
             state["last_result"] = entry
             save_state(state, path)
