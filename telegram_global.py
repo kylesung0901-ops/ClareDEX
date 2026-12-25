@@ -38,8 +38,11 @@
   TELEGRAM_GLOBAL_BOT_TOKEN       `@ClareDEXGlobal_bot` 봇 토큰 (없으면 미러 전체 비활성)
   TELEGRAM_GLOBAL_CHAT_ID         기본 `@claredex_global`
   TELEGRAM_GLOBAL_THREAD_ID       예: `4` (비우면 생략 — 그룹 기본 토픽)
-  TELEGRAM_GLOBAL_TRANSLATE_MODEL 번역 모델 (기본 `gemini-2.5-flash-lite` — 2026-12-24 사용자 지시
-                                  "제미나이 api는 가장 저렴한것으로" → Gemini 2.5 계열 최저가 모델,
+  TELEGRAM_GLOBAL_TRANSLATE_MODEL 번역 모델 (기본 `gemini-3.5-flash-lite` · 폴백 `gemini-2.5-flash`.
+                                  2026-12-25 gemini-2.5-flash-lite 가 신규 사용자에게 HTTP 404
+                                  (no longer available)로 막혀 기본을 Gemini 3.5 Flash-Lite 로 올렸다.
+                                  기본 모델이 404/400(모델 미지원)/429/일시 오류로 실패하면 즉시
+                                  폴백 체인(`FALLBACK_MODELS`)으로 재시도하고 404 는 warning 로그를 남긴다.
                                   thinkingBudget 0 · 출력 최소화로 번역 비용을 낮춘다)
   TELEGRAM_GLOBAL_DRY_RUN         `1` 이면 실제 전송 없이 성공 처리(발송 로그로 확인)
 
@@ -53,6 +56,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -62,8 +66,10 @@ CAPTION_LIMIT = 1024          # 미디어(sendPhoto·sendVideo·sendAnimation·s
 MESSAGE_LIMIT = 4096          # sendMessage 본문 상한
 DEFAULT_CHAT_ID = "@claredex_global"
 DEFAULT_THREAD_ID = ""        # 비우면 message_thread_id 를 넣지 않는다(.env 예시 값은 4)
-# 2026-12-24 사용자 지시 — "제미나이 api는 가장 저렴한것으로 해줘". Gemini 2.5 계열 최저가 모델.
-DEFAULT_MODEL = "gemini-2.5-flash-lite"
+# 2026-12-25 — gemini-2.5-flash-lite 가 HTTP 404(no longer available to new users)로 막혀
+# 기본을 gemini-3.5-flash-lite 로 올리고, 실패하면 gemini-2.5-flash 로 자동 폴백한다.
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_MODELS = ("gemini-2.5-flash",)
 OPENAI_MODEL = "gpt-4o-mini"
 # 번역 출력 상한 — 짧은 속보는 512 토큰으로 충분하고, 긴 글만 늘린다(비용 최소화).
 TRANSLATE_MAX_TOKENS = 512
@@ -110,6 +116,24 @@ def _env(name: str) -> str:
     return str(os.environ.get(name) or "").strip()
 
 
+def _redact(text) -> str:
+    """로그·오류 문자열에 API 키·봇 토큰 같은 비밀값이 남지 않게 가린다."""
+    out = str(text or "")
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "TELEGRAM_GLOBAL_BOT_TOKEN"):
+        secret = _env(name)
+        if secret:
+            out = out.replace(secret, "***")
+    return out
+
+
+def _warn(message: str) -> None:
+    """도커 로그에 즉시 보이는 한 줄 warning — 비밀값은 넣지 않는다."""
+    try:
+        print(f"[telegram-global] WARNING: {_redact(message)}", file=sys.stderr, flush=True)
+    except Exception:  # noqa: BLE001 — 로그 출력이 번역을 막지 않는다
+        pass
+
+
 def bot_token() -> str:
     return _env("TELEGRAM_GLOBAL_BOT_TOKEN")
 
@@ -151,6 +175,7 @@ def status() -> dict:
         "thread_id": thread_id(),
         "translator": translate_provider(),
         "model": model() if translate_provider() == "gemini" else (OPENAI_MODEL if translate_provider() else ""),
+        "fallback_models": list(FALLBACK_MODELS) if translate_provider() == "gemini" else [],
         "dry_run": dry_run(),
         "caption_limit": CAPTION_LIMIT,
         "message_limit": MESSAGE_LIMIT,
@@ -214,12 +239,40 @@ def _thinking_rejected(exc: Exception) -> bool:
     return any(token in message for token in ("thinkingconfig", "thinkingbudget", "unknown name"))
 
 
-def _gemini_translate(text: str, *, http_json_fn=None, model_name: str | None = None) -> str:
+_FALLBACK_HTTP_CODES = frozenset({400, 404, 429})
+
+
+def _http_code(exc: Exception) -> int:
+    if isinstance(exc, urllib.error.HTTPError):
+        return int(getattr(exc, "code", 0) or 0)
+    return 0
+
+
+def _should_fallback(exc: Exception) -> bool:
+    """폴백 모델로 넘어갈 오류 — 모델 미지원(400/404) · 한도(429) · 5xx/네트워크 같은 일시 오류."""
+    code = _http_code(exc)
+    if code:
+        return code in _FALLBACK_HTTP_CODES or code >= 500
+    return True
+
+
+def _error_summary(exc: Exception) -> str:
+    return _redact(f"{type(exc).__name__}: {exc}")[:160]
+
+
+def gemini_models(primary: str | None = None) -> tuple[str, ...]:
+    """번역 시도 순서 — 기본 모델(env 또는 DEFAULT_MODEL) 다음에 폴백 체인(중복 제거)."""
+    first = primary or model()
+    chain = [first]
+    for name in FALLBACK_MODELS:
+        if name not in chain:
+            chain.append(name)
+    return tuple(chain)
+
+
+def _gemini_translate_with_model(text: str, name: str, *, key: str, call) -> str:
     global _THINKING_CONFIG_SUPPORTED
-    key = _env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY")
-    name = model_name or model()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent?key={key}"
-    call = http_json_fn or _http_json
     data = None
     if _THINKING_CONFIG_SUPPORTED is not False:
         try:
@@ -233,6 +286,31 @@ def _gemini_translate(text: str, *, http_json_fn=None, model_name: str | None = 
         data = call(url, _gemini_payload(text, with_thinking_config=False), {})
     parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
     return "".join(str(part.get("text") or "") for part in parts)
+
+
+def _gemini_translate(text: str, *, http_json_fn=None, model_name: str | None = None) -> str:
+    """기본 모델 → 실패하면 폴백 체인 순서로 즉시 재시도한다.
+
+    thinkingConfig 거부(400)는 그 필드만 빼고 한 번 더 시도하고, 그래도 실패하면 폴백 모델로 넘어간다.
+    404 로 실패한 모델은 도커 로그에서 바로 보이게 한 줄 warning 을 남긴다(비밀값 제외).
+    """
+    key = _env("GEMINI_API_KEY") or _env("GOOGLE_API_KEY")
+    call = http_json_fn or _http_json
+    chain = gemini_models(model_name)
+    failures: list[str] = []
+    for index, name in enumerate(chain):
+        try:
+            return _gemini_translate_with_model(text, name, key=key, call=call)
+        except Exception as exc:  # noqa: BLE001 — 다음 모델(폴백 체인)로 넘어간다
+            failures.append(f"{name}: {_error_summary(exc)}")
+            if not _should_fallback(exc):
+                break
+            next_name = chain[index + 1] if index + 1 < len(chain) else ""
+            code = _http_code(exc)
+            status = f"HTTP {code}" if code else type(exc).__name__
+            _warn(f"model {name} failed ({status})"
+                  + (f" — falling back to {next_name}" if next_name else " — no fallback model left"))
+    raise RuntimeError("; ".join(failures) or "gemini_translate_failed")
 
 
 def _openai_translate(text: str, *, http_json_fn=None) -> str:
@@ -582,8 +660,14 @@ def _print_status(info: dict) -> None:
     if info.get("configured"):
         topic = info.get("thread_id")
         print(f"  채널   {info.get('chat_id')}" + (f" · 토픽 {topic}" if topic else " · 기본 토픽"))
-        print(f"  번역기 {info.get('translator') or '없음'}"
-              + (f" ({info.get('model')})" if info.get("translator") else ""))
+        translator = info.get("translator") or "없음"
+        model_text = ""
+        if info.get("translator") == "gemini":
+            fallback = ", ".join(info.get("fallback_models") or [])
+            model_text = f" ({info.get('model')}" + (f" · 폴백 {fallback}" if fallback else "") + ")"
+        elif info.get("translator"):
+            model_text = f" ({info.get('model')})"
+        print(f"  번역기 {translator}{model_text}")
         if not info.get("translator"):
             print("  ⚠ 번역기가 없어 미러를 건너뜁니다 — GEMINI_API_KEY(또는 OPENAI_API_KEY) 필요")
         print("  규칙   이미지 그대로 · 한국 채널의 모든 글을 영어로 번역해 미러링(2026-12-24)")

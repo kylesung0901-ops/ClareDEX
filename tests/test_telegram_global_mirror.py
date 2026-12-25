@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -151,13 +152,15 @@ class TranslateTest(EnvCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["provider"], "gemini")
         self.assertEqual(result["text"], ENGLISH)          # 코드블록은 걷어낸다
-        # 2026-12-24 비용 절감 지시 — Gemini 2.5 계열 최저가 flash-lite 가 기본 모델.
-        self.assertIn("gemini-2.5-flash-lite", captured["url"])
+        # 2026-12-25 — gemini-2.5-flash-lite 404 대응으로 기본 모델을 gemini-3.5-flash-lite 로 올렸다.
+        self.assertIn("gemini-3.5-flash-lite", captured["url"])
+        self.assertNotIn("gemini-2.5-flash-lite", captured["url"])
         self.assertIn("Korean post:", json.dumps(captured["payload"], ensure_ascii=False))
         self.assertIn("No Korean characters", captured["payload"]["contents"][0]["parts"][0]["text"])
 
-    def test_default_model_is_the_cheapest_gemini_flash_lite(self) -> None:
-        self.assertEqual(tg.DEFAULT_MODEL, "gemini-2.5-flash-lite")
+    def test_default_model_is_gemini_35_flash_lite_with_25_flash_fallback(self) -> None:
+        self.assertEqual(tg.DEFAULT_MODEL, "gemini-3.5-flash-lite")
+        self.assertEqual(tg.FALLBACK_MODELS, ("gemini-2.5-flash",))
         os.environ["GEMINI_API_KEY"] = "g-key"
         captured: dict = {}
 
@@ -167,8 +170,98 @@ class TranslateTest(EnvCase):
 
         result = tg.translate_to_english(KOREAN, http_json_fn=http_json)
         self.assertTrue(result["ok"])
-        self.assertIn("/models/gemini-2.5-flash-lite:generateContent", captured["url"])
-        self.assertIn("gemini-2.5-flash-lite", tg.status()["model"])
+        self.assertIn("/models/gemini-3.5-flash-lite:generateContent", captured["url"])
+        self.assertEqual(tg.status()["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(tg.status()["fallback_models"], ["gemini-2.5-flash"])
+
+    def test_primary_model_404_falls_back_to_gemini_25_flash(self) -> None:
+        """2026-12-25 — 기본 모델이 404 면 즉시 gemini-2.5-flash 로 자동 재시도해 번역한다."""
+        os.environ["GEMINI_API_KEY"] = "g-secret-key"
+        urls: list[str] = []
+
+        def http_json(url, payload, headers=None, timeout=0):
+            urls.append(url)
+            if "gemini-3.5-flash-lite" in url:
+                raise urllib.error.HTTPError(
+                    url, 404, "Not Found", {},
+                    io.BytesIO(b"This model models/gemini-3.5-flash-lite is no longer available"))
+            return {"candidates": [{"content": {"parts": [{"text": ENGLISH}]}}]}
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = tg.translate_to_english(KOREAN, http_json_fn=http_json)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["provider"], "gemini")
+        self.assertEqual(result["text"], ENGLISH)
+        self.assertEqual(len(urls), 2)
+        self.assertIn("/models/gemini-3.5-flash-lite:generateContent", urls[0])
+        self.assertIn("/models/gemini-2.5-flash:generateContent", urls[1])
+        warning = stderr.getvalue()
+        self.assertIn("WARNING", warning)                 # 도커 로그에서 바로 보이는 한 줄 warning
+        self.assertIn("gemini-3.5-flash-lite", warning)
+        self.assertIn("404", warning)
+        self.assertIn("gemini-2.5-flash", warning)
+        self.assertNotIn("g-secret-key", warning)          # 비밀값 출력 금지
+
+    def test_429_on_primary_falls_back_and_env_fallback_is_not_tried_twice(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "g-key"
+        urls: list[str] = []
+
+        def http_json(url, payload, headers=None, timeout=0):
+            urls.append(url)
+            if "gemini-3.5-flash-lite" in url:
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, io.BytesIO(b"quota"))
+            return {"candidates": [{"content": {"parts": [{"text": ENGLISH}]}}]}
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            result = tg.translate_to_english(KOREAN, http_json_fn=http_json)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(urls), 2)
+        self.assertIn("gemini-2.5-flash", urls[1])
+
+        # env 로 폴백 모델을 직접 지정해도 같은 모델을 두 번 부르지 않는다.
+        os.environ["TELEGRAM_GLOBAL_TRANSLATE_MODEL"] = "gemini-2.5-flash"
+        urls.clear()
+        with contextlib.redirect_stderr(io.StringIO()):
+            again = tg.translate_to_english(KOREAN, http_json_fn=http_json)
+        self.assertTrue(again["ok"], again)
+        self.assertEqual(len(urls), 1)
+        self.assertIn("gemini-2.5-flash", urls[0])
+
+    def test_thinking_config_400_retries_once_then_falls_back_to_gemini_25_flash(self) -> None:
+        """thinkingConfig 거부(400) → 필드 제거 후 1회 재시도 → 그래도 실패하면 폴백 모델."""
+        os.environ["GEMINI_API_KEY"] = "g-key"
+        calls: list[tuple[str, bool]] = []
+
+        def http_json(url, payload, headers=None, timeout=0):
+            has_thinking = "thinkingConfig" in (payload.get("generationConfig") or {})
+            calls.append((url, has_thinking))
+            if "gemini-3.5-flash-lite" in url:
+                raise urllib.error.HTTPError(url, 400, "Bad Request", {}, io.BytesIO(b"invalid request"))
+            return {"candidates": [{"content": {"parts": [{"text": ENGLISH}]}}]}
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            result = tg.translate_to_english(KOREAN, http_json_fn=http_json)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["provider"], "gemini")
+        self.assertEqual(result["text"], ENGLISH)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("gemini-3.5-flash-lite", calls[0][0])
+        self.assertTrue(calls[0][1])                        # thinkingConfig 포함 1회
+        self.assertIn("gemini-3.5-flash-lite", calls[1][0])
+        self.assertFalse(calls[1][1])                       # 필드 제거 후 재시도 1회
+        self.assertIn("gemini-2.5-flash", calls[2][0])      # 그래도 실패 → 폴백 모델
+
+    def test_retired_flash_lite_is_not_left_as_a_code_default(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        os.environ["GEMINI_API_KEY"] = "g-key"
+        self.assertNotIn("gemini-2.5-flash-lite", {tg.DEFAULT_MODEL, tg.model(), *tg.FALLBACK_MODELS})
+        self.assertEqual(tg.gemini_models(), ("gemini-3.5-flash-lite", "gemini-2.5-flash"))
+        source = (root / "telegram_global.py").read_text(encoding="utf-8")
+        self.assertNotIn('DEFAULT_MODEL = "gemini-2.5-flash-lite"', source)
+        env_example = (root / ".env.example").read_text(encoding="utf-8")
+        self.assertIn("# TELEGRAM_GLOBAL_TRANSLATE_MODEL=gemini-3.5-flash-lite", env_example)
+        self.assertNotIn("TELEGRAM_GLOBAL_TRANSLATE_MODEL=gemini-2.5-flash-lite", env_example)
 
     def test_generation_config_minimises_thinking_and_output(self) -> None:
         os.environ["GEMINI_API_KEY"] = "g-key"

@@ -84,6 +84,31 @@ def _env(name: str) -> str:
     return str(os.environ.get(name) or "").strip()
 
 
+def _log(message: str) -> None:
+    """도커 로그에 즉시 보이는 한 줄 로그 — 비밀값은 가리고, 실패해도 데몬을 죽이지 않는다."""
+    try:
+        text = str(message or "")
+        secret = tg.bot_token()
+        if secret:
+            text = text.replace(secret, "***")
+        print(f"[글로벌 미러] {text}", flush=True)
+    except Exception:  # noqa: BLE001 — 로그가 폴러를 막지 않는다
+        pass
+
+
+def _poll_error_hint(error: str) -> str:
+    """getUpdates 오류 코드별 확인 안내(401/409/400 등)."""
+    if "409" in error:
+        return " — 다른 폴러가 같은 봇을 폴링 중이거나 웹훅이 설정되어 있습니다"
+    if "401" in error or "404" in error:
+        return " — TELEGRAM_GLOBAL_BOT_TOKEN 이 올바른지 확인하세요"
+    if "400" in error:
+        return " — getUpdates 요청이 거부됐습니다(토큰·allowed_updates 확인)"
+    if "429" in error:
+        return " — Telegram 요청 한도 초과, 백오프 후 재시도합니다"
+    return ""
+
+
 def source_channel() -> str:
     """미러 소스 — 한국 클레어덱스 채널(`TELEGRAM_CHANNEL_ID`, 예: `@Clare_PerpDEX`)."""
     return _env("TELEGRAM_CHANNEL_ID")
@@ -408,12 +433,16 @@ def process_update(update, state: dict, *, now=None, translate_fn=None, post_fn=
             result = tg.translate_to_english(source, translate_fn=translate_fn)
             if not result.get("ok"):
                 # 번역에 실패하면 한국어를 해외 채널에 올리지 않는다 — 그 글은 건너뛴다.
+                _log(f"번역 실패 translate_failed message_id={message_id} — 글로벌 생략: "
+                     f"{result.get('error') or 'translate_failed'}")
                 return {"status": "failed", "reason": "translate_failed",
                         "error": result.get("error"), "message_id": message_id}
             translated = result["text"]
         sent = deliver(media, translated, post_fn=post_fn, post_file_fn=post_file_fn,
                        fetch_file_fn=fetch_file_fn)
         if not sent.get("ok"):
+            _log(f"글로벌 전송 실패 message_id={message_id}: "
+                 f"{sent.get('error') or sent.get('reason') or 'send_failed'}")
             return {"status": "failed", "reason": sent.get("reason") or "send_failed",
                     "error": sent.get("error"), "message_id": message_id}
         _remember_message(state, message_id)
@@ -571,6 +600,7 @@ def run_forever(*, max_polls: int | None = None, stop_event: threading.Event | N
             else:
                 errors += 1
                 last_error = str(result.get("error") or result.get("status") or "poll_failed")
+                _log(f"getUpdates 오류(연속 {errors}회): {last_error}{_poll_error_hint(last_error)}")
                 if max_polls is not None and polls >= max_polls:
                     break
                 sleep_fn(backoff)
@@ -592,7 +622,20 @@ def start_background(*, force: bool = False) -> threading.Thread | None:
         if _BACKGROUND_THREAD is not None and _BACKGROUND_THREAD.is_alive():
             return _BACKGROUND_THREAD
         if not force and not relay_ready():
+            if not relay_enabled():
+                _log("TELEGRAM_GLOBAL_RELAY=0 — 실시간 미러 비활성")
+            elif tg.dry_run():
+                _log("TELEGRAM_GLOBAL_DRY_RUN=1 — 실시간 미러를 시작하지 않습니다")
+            else:
+                _log("실시간 미러 설정 부족 — "
+                     f"봇 토큰 {'있음' if tg.bot_token() else '없음'} · "
+                     f"소스 채널 {source_channel() or '없음'}")
             return None
+        topic = tg.thread_id()
+        fallback = ", ".join(tg.FALLBACK_MODELS) or "없음"
+        _log(f"실시간 미러 데몬 시작 — 소스 {source_channel()} → {tg.chat_id()}"
+             + (f" · 토픽 {topic}" if topic else " · 기본 토픽")
+             + f" · 번역 모델 {tg.model()} (폴백 {fallback})")
         thread = threading.Thread(target=_background_target,
                                   name="claredex-telegram-global-relay", daemon=True)
         _BACKGROUND_THREAD = thread
@@ -604,10 +647,10 @@ def _background_target() -> None:
     try:
         result = run_forever()
     except Exception as exc:  # noqa: BLE001
-        print(f"[글로벌 미러] 데몬 종료: {exc}")
+        _log(f"데몬 종료: {type(exc).__name__}: {exc}")
         return
     if result.get("status") == "locked":
-        print("[글로벌 미러] 다른 프로세스가 폴러를 잡고 있어 이 프로세스는 건너뜁니다")
+        _log("다른 프로세스가 폴러를 잡고 있어 이 프로세스는 건너뜁니다")
 
 
 # ------------------------------------------------------------------- 상태·CLI
@@ -625,6 +668,7 @@ def status() -> dict:
         "thread_id": info.get("thread_id"),
         "translator": info.get("translator"),
         "model": info.get("model"),
+        "fallback_models": info.get("fallback_models") or [],
         "dry_run": info.get("dry_run"),
         "state_path": str(path),
         "lock_path": str(lock_path()),
@@ -641,8 +685,14 @@ def _print_status(info: dict) -> None:
     print(f"  소스   {info.get('source_channel') or '없음 — TELEGRAM_CHANNEL_ID 미설정'}")
     print(f"  대상   {info.get('target_chat') or '—'}"
           + (f" · 토픽 {info.get('thread_id')}" if info.get("thread_id") else " · 기본 토픽"))
-    print(f"  번역기 {info.get('translator') or '없음'}"
-          + (f" ({info.get('model')})" if info.get("translator") else ""))
+    translator = info.get("translator") or "없음"
+    model_text = ""
+    if info.get("translator") == "gemini":
+        fallback = ", ".join(info.get("fallback_models") or [])
+        model_text = f" ({info.get('model')}" + (f" · 폴백 {fallback}" if fallback else "") + ")"
+    elif info.get("translator"):
+        model_text = f" ({info.get('model')})"
+    print(f"  번역기 {translator}{model_text}")
     print(f"  상태   last_update_id={info.get('last_update_id')}"
           f" · forwarded {info.get('forwarded_count')}개"
           f" · 최근 미러 해시 {info.get('recent_mirrored')}개"
