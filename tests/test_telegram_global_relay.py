@@ -477,7 +477,8 @@ class StartupTest(RelayCase):
         self.assertEqual(len(started), 1)
 
     def test_status_hides_tokens(self) -> None:
-        relay.mark_mirrored(KOREAN, now=NOW.timestamp())
+        # status() 는 현재 시각으로 10분 TTL 을 정리한다 — 고정 과거 시각(NOW)을 쓰면 언젠가 만료된다.
+        relay.mark_mirrored(KOREAN)
         info = relay.status()
         dumped = json.dumps(info, ensure_ascii=False)
         self.assertNotIn("g-token", dumped)
@@ -487,6 +488,7 @@ class StartupTest(RelayCase):
         self.assertEqual(info["recent_mirrored"], 1)
 
     def test_cli_check_prints_without_token(self) -> None:
+        os.environ["GEMINI_API_KEY"] = "g-key"
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             code = relay.main(["check"])
@@ -494,6 +496,61 @@ class StartupTest(RelayCase):
         self.assertEqual(code, 0)
         self.assertNotIn("g-token", output)
         self.assertIn("@Clare_PerpDEX", output)
+        self.assertIn("gemini-3.5-flash-lite", output)
+        self.assertIn("gemini-2.5-flash", output)
+
+
+class LoggingTest(RelayCase):
+    """2026-12-25 — 데몬 기동·getUpdates 오류·번역 실패를 도커 로그에 즉시 남긴다(토큰 제외)."""
+
+    def test_start_background_logs_startup_with_model_and_no_token(self) -> None:
+        release = threading.Event()
+
+        def fake_run(**kwargs):
+            release.wait(timeout=5)
+            return {"ok": True, "status": "stopped"}
+
+        buffer = io.StringIO()
+        with mock.patch.object(relay, "run_forever", fake_run):
+            with contextlib.redirect_stdout(buffer):
+                thread = relay.start_background()
+                release.set()
+                thread.join(timeout=5)
+        output = buffer.getvalue()
+        self.assertIn("실시간 미러 데몬 시작", output)
+        self.assertIn("@Clare_PerpDEX", output)
+        self.assertIn("gemini-3.5-flash-lite", output)
+        self.assertIn("gemini-2.5-flash", output)
+        self.assertNotIn("g-token", output)
+
+    def test_get_updates_error_is_logged_with_hint_and_no_token(self) -> None:
+        def updates_fn(offset, *, timeout=0, post_fn=None):
+            return {"ok": False, "error": "HTTP Error 409: Conflict (token 42:g-token)"}
+
+        buffer = io.StringIO()
+        with mock.patch.object(relay, "get_updates", updates_fn):
+            with contextlib.redirect_stdout(buffer):
+                relay.run_forever(max_polls=1, sleep_fn=lambda seconds: None, poll_kwargs={})
+        output = buffer.getvalue()
+        self.assertIn("getUpdates 오류", output)
+        self.assertIn("409", output)
+        self.assertIn("다른 폴러", output)
+        self.assertNotIn("g-token", output)
+
+    def test_translate_failed_logs_the_reason_without_raising(self) -> None:
+        calls, post_fn = self.sender()
+        state = relay.empty_state()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            result = relay.process_update(make_update(70, 701, text=KOREAN), state, now=NOW,
+                                          translate_fn=lambda text: "한국어 그대로", post_fn=post_fn)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["reason"], "translate_failed")
+        output = buffer.getvalue()
+        self.assertIn("번역 실패", output)
+        self.assertIn("translate_failed", output)
+        self.assertIn("korean_remaining", output)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

@@ -3781,11 +3781,27 @@ def global_telegram_checks() -> None:
         gemini_result = tg._gemini_translate(korean, http_json_fn=_fake_gemini)
         gen_cfg = (captured_gemini.get("payload") or {}).get("generationConfig") or {}
         check(gemini_result == english
-              and "gemini-2.5-flash-lite" in captured_gemini.get("url", "")
+              and "gemini-3.5-flash-lite" in captured_gemini.get("url", "")
               and gen_cfg.get("thinkingConfig") == {"thinkingBudget": 0}
               and gen_cfg.get("temperature") == 0.1 and gen_cfg.get("maxOutputTokens") == 512,
-              "비용 절감: 기본 번역 모델 gemini-2.5-flash-lite · thinkingBudget 0 · 0.1 · 512 토큰",
+              "비용 절감: 기본 번역 모델 gemini-3.5-flash-lite (폴백 gemini-2.5-flash) · thinkingBudget 0 · 0.1 · 512 토큰",
               str(gen_cfg))
+
+        # 2026-12-25 — 기본 모델이 404 면 즉시 gemini-2.5-flash 로 자동 폴백해 번역한다.
+        fallback_urls: list[str] = []
+
+        def _fake_gemini_fallback(url, payload, headers=None, timeout=0):
+            fallback_urls.append(url)
+            if "gemini-3.5-flash-lite" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            return {"candidates": [{"content": {"parts": [{"text": english}]}}]}
+
+        tg._THINKING_CONFIG_SUPPORTED = None
+        fallback_result = tg._gemini_translate(korean, http_json_fn=_fake_gemini_fallback)
+        check(fallback_result == english and len(fallback_urls) == 2
+              and "gemini-3.5-flash-lite" in fallback_urls[0]
+              and "gemini-2.5-flash" in fallback_urls[1],
+              "기본 모델 404 → gemini-2.5-flash 자동 폴백 번역 성공", str(len(fallback_urls)))
         os.environ.pop("GEMINI_API_KEY", None)
         tg._THINKING_CONFIG_SUPPORTED = saved_thinking_flag
         tg.translate_to_english = lambda text, **kwargs: {"ok": True, "text": english,
