@@ -123,6 +123,7 @@ import admin_totp  # noqa: E402
 import authflow  # noqa: E402
 import briefing  # noqa: E402
 import card as card_schema  # noqa: E402
+import chart_analysis  # noqa: E402  (v99 /chart 자동 파동 차트 분석)
 import collector  # noqa: E402
 import content  # noqa: E402
 import db  # noqa: E402
@@ -1231,6 +1232,140 @@ def gauge_payload() -> dict:
         "alerts": alerts,
         "alerts_new": fresh,
     }
+
+
+# ---------------------------------------------------------------- v99 /chart 자동 파동 차트
+# 심볼·타임프레임 화이트리스트 → 바이낸스 비전 공개 klines(캔들) 10초 TTL 캐시.
+#   · 업스트림 주소는 CLAREDEX_CHART_KLINE_URL 환경변수로 바꿀 수 있다(테스트 픽스처 모드 → feed='fixture').
+#   · 상류가 죽어도 마지막에 받아 둔 캔들이 있으면 stale=True 로 내려주고, 없으면 503.
+CHART_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+CHART_SYMBOL_LABELS = {"BTCUSDT": "BTC", "ETHUSDT": "ETH", "SOLUSDT": "SOL"}
+CHART_INTERVALS = ("1m", "5m", "15m", "30m", "1h", "4h", "1d")
+CHART_LIMIT_MIN = 60
+CHART_LIMIT_MAX = 300
+CHART_LIMIT_DEFAULT = 200
+CHART_KLINE_TTL_SECONDS = 10.0
+CHART_POLL_SECONDS = 12
+CHART_KLINE_DEFAULT_URL = "https://data-api.binance.vision/api/v3/klines"
+_chart_kline_cache: dict[tuple[str, str, int], dict] = {}
+_chart_kline_lock = threading.Lock()
+
+
+def chart_kline_source() -> tuple[str, str]:
+    """(업스트림 URL, 피드 이름). 환경변수로 테스트 픽스처를 가리키면 fixture 로 표시한다."""
+    override = (os.environ.get("CLAREDEX_CHART_KLINE_URL") or "").strip()
+    if override:
+        return override, "fixture"
+    return CHART_KLINE_DEFAULT_URL, "binance"
+
+
+def chart_kline_ttl() -> float:
+    """캔들 캐시 TTL(초). 기본 10초 — 테스트에서만 CLAREDEX_CHART_KLINE_TTL 로 줄인다."""
+    raw = (os.environ.get("CLAREDEX_CHART_KLINE_TTL") or "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return CHART_KLINE_TTL_SECONDS
+
+
+def chart_limit(raw: object) -> int:
+    """limit 은 60~300 범위로 잘라 쓴다. 숫자가 아니면 기본 200."""
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return CHART_LIMIT_DEFAULT
+    return max(CHART_LIMIT_MIN, min(CHART_LIMIT_MAX, value))
+
+
+def _fetch_chart_klines(symbol: str, interval: str, limit: int, timeout: float = 6.0) -> list[dict]:
+    base, _feed = chart_kline_source()
+    query = urllib.parse.urlencode({"symbol": symbol, "interval": interval, "limit": str(limit)})
+    req = urllib.request.Request(f"{base}?{query}", headers={
+        "Accept": "application/json", "User-Agent": "ClareDEX-Chart/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError("캔들 응답 형식이 올바르지 않습니다")
+    bars = []
+    for row in raw:
+        if not isinstance(row, (list, tuple)) or len(row) < 6:
+            continue
+        try:
+            bars.append({"t": int(row[0]), "ct": int(row[6]) if len(row) > 6 else None,
+                         "o": float(row[1]), "h": float(row[2]), "l": float(row[3]),
+                         "c": float(row[4]), "v": float(row[5])})
+        except (TypeError, ValueError):
+            continue
+    if not bars:
+        raise ValueError("캔들이 비어 있습니다")
+    return bars
+
+
+def _chart_kline_payload(symbol: str, interval: str, limit: int, bars: list[dict],
+                         feed: str, stale: bool) -> dict:
+    last = bars[-1]
+    prev = bars[-2]["c"] if len(bars) >= 2 else last["o"]
+    first_open = bars[0]["o"]
+    return {
+        "ok": True,
+        "symbol": symbol,
+        "symbol_label": CHART_SYMBOL_LABELS.get(symbol, symbol),
+        "interval": interval,
+        "limit": limit,
+        "count": len(bars),
+        "bars": bars,
+        "price": round(last["c"], 8),
+        "change_pct": round((last["c"] - first_open) / first_open * 100.0, 2) if first_open else 0.0,
+        "change_1bar_pct": round((last["c"] - prev) / prev * 100.0, 2) if prev else 0.0,
+        "window_high": round(max(b["h"] for b in bars), 8),
+        "window_low": round(min(b["l"] for b in bars), 8),
+        "as_of": config.iso_kst(),
+        "stale": bool(stale),
+        "feed": feed,
+        "source": ("테스트 픽스처(실시세 아님)" if feed == "fixture"
+                   else "Binance Vision 공개 시세(data-api.binance.vision)"),
+        "poll_seconds": CHART_POLL_SECONDS,
+        "cache_ttl_seconds": chart_kline_ttl(),
+    }
+
+
+def get_chart_klines(symbol: str, interval: str, limit: int = CHART_LIMIT_DEFAULT) -> dict | None:
+    """캐시된 캔들 payload(실패 시 stale 캐시, 캐시도 없으면 None)."""
+    key = (symbol, interval, limit)
+    ttl = chart_kline_ttl()
+    now = time.time()
+    with _chart_kline_lock:
+        cached = _chart_kline_cache.get(key)
+        if cached and ttl > 0 and now - cached["at"] < ttl:
+            payload = dict(cached["payload"])
+            payload["stale"] = False
+            payload["served_from"] = "cache"
+            payload["cache_age_seconds"] = round(now - cached["at"], 2)
+            return payload
+    feed = chart_kline_source()[1]
+    try:
+        bars = _fetch_chart_klines(symbol, interval, limit)
+        payload = _chart_kline_payload(symbol, interval, limit, bars, feed, stale=False)
+        payload["served_from"] = "live"
+        payload["cache_age_seconds"] = 0.0
+        with _chart_kline_lock:
+            _chart_kline_cache[key] = {"at": time.time(), "payload": payload}
+        return dict(payload)
+    except Exception as exc:  # noqa: BLE001 — 상류 장애는 stale 캐시로 버틴다
+        with _chart_kline_lock:
+            cached = _chart_kline_cache.get(key)
+        if cached:
+            payload = dict(cached["payload"])
+            payload["stale"] = True
+            payload["served_from"] = "stale_cache"
+            payload["cache_age_seconds"] = round(time.time() - cached["at"], 2)
+            payload["note"] = "실시간 조회가 지연되어 마지막으로 받아 둔 캔들을 표시합니다."
+            payload["upstream_error"] = str(exc)[:160]
+            return payload
+        print(f"[chart] 캔들 조회 실패({symbol} {interval}): {exc}")
+        return None
 
 
 def _reels_library_summary() -> dict:
@@ -3778,6 +3913,7 @@ def build_sitemap(base: str | None = None, limit: int = 2000) -> str:
         ("/", today, "1.0", "daily", ""),
         ("/signup.html", today, "0.8", "weekly", ""),
         ("/calculator.html", today, "0.7", "monthly", ""),
+        ("/chart", today, "0.7", "daily", ""),
         ("/briefing", today, "0.8", "daily", ""),
     ]
     # v96 — 공시 유형별 검색 허브 6종(rights·contract·buyback·earnings·control·risk).
@@ -4600,6 +4736,73 @@ class Handler(BaseHTTPRequestHandler):
             return
         quote = position_diag.quote_price(symbol, exchange, market_type, self._position_market())
         self._send_json(quote, 200)
+
+    def _chart_params(self, qs: dict) -> tuple[str, str, int] | None:
+        """공통 검증 — 허용 심볼·타임프레임이 아니면 400 을 보내고 None."""
+        symbol = str((qs.get("symbol") or ["BTCUSDT"])[0] or "").strip().upper()
+        interval = str((qs.get("interval") or ["15m"])[0] or "").strip()
+        if symbol not in CHART_SYMBOLS:
+            self._send_json({"ok": False, "code": "invalid_symbol",
+                             "error": "지원하지 않는 심볼입니다. BTCUSDT·ETHUSDT·SOLUSDT 중 하나를 보내 주세요.",
+                             "allowed": list(CHART_SYMBOLS)}, 400)
+            return None
+        if interval not in CHART_INTERVALS:
+            self._send_json({"ok": False, "code": "invalid_interval",
+                             "error": "지원하지 않는 타임프레임입니다. 1m·5m·15m·30m·1h·4h·1d 중 하나를 보내 주세요.",
+                             "allowed": list(CHART_INTERVALS)}, 400)
+            return None
+        limit = chart_limit((qs.get("limit") or [str(CHART_LIMIT_DEFAULT)])[0])
+        return symbol, interval, limit
+
+    def _handle_chart_klines(self, qs: dict) -> None:
+        """GET /api/chart/klines — 화이트리스트 캔들 + 현재가 + as_of + stale."""
+        params = self._chart_params(qs)
+        if params is None:
+            return
+        symbol, interval, limit = params
+        payload = get_chart_klines(symbol, interval, limit)
+        if payload is None:
+            self._send_json({"ok": False, "code": "upstream_unavailable",
+                             "error": "시세 원본을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+                             "symbol": symbol, "interval": interval}, 503)
+            return
+        self._send_json(payload, 200)
+
+    def _handle_chart_analysis(self, qs: dict) -> None:
+        """GET /api/chart/analysis — 캐시된 캔들로 규칙 기반 파동·지지/저항·매물대 계산."""
+        params = self._chart_params(qs)
+        if params is None:
+            return
+        symbol, interval, limit = params
+        payload = get_chart_klines(symbol, interval, limit)
+        if payload is None:
+            self._send_json({"ok": False, "code": "upstream_unavailable",
+                             "error": "시세 원본을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+                             "symbol": symbol, "interval": interval}, 503)
+            return
+        try:
+            analysis = chart_analysis.analyze_chart(payload.get("bars") or [], symbol, interval)
+        except Exception as exc:  # noqa: BLE001 — 분석 실패가 500 으로 번지지 않게
+            print(f"[chart] 분석 실패({symbol} {interval}): {exc}")
+            self._send_json({"ok": False, "code": "analysis_failed",
+                             "error": "차트 분석을 계산하지 못했습니다. 잠시 후 다시 시도해 주세요."}, 500)
+            return
+        out = {
+            "ok": True,
+            "symbol": symbol,
+            "symbol_label": CHART_SYMBOL_LABELS.get(symbol, symbol),
+            "interval": interval,
+            "limit": limit,
+            "as_of": payload.get("as_of"),
+            "stale": bool(payload.get("stale")),
+            "feed": payload.get("feed"),
+            "served_from": payload.get("served_from"),
+            "poll_seconds": CHART_POLL_SECONDS,
+            "disclaimer": chart_analysis.DISCLAIMER,
+        }
+        out.update(analysis)
+        out["ok"] = True
+        self._send_json(out, 200)
 
     def _position_result_json(self, row: dict, member: bool, conn=None) -> dict:
         """저장된 진단 1건 → 응답. 체크포인트는 로그인 세션에만 붙는다(비가입자 응답에 본문 없음)."""
@@ -5890,6 +6093,13 @@ class Handler(BaseHTTPRequestHandler):
             # v95 — 상단 실시간 게이지 바 + 알림 종. 15~30초마다 이 응답만 다시 받는다.
             self._send_json(gauge_payload(), 200)
             return
+        if route in ("/api/chart/klines", "/api/chart/analysis"):
+            # v99 — /chart 자동 파동 차트: 캔들 시세와 규칙 기반 분석 결과(10초 TTL 캐시 공유)
+            if route == "/api/chart/klines":
+                self._handle_chart_klines(qs)
+            else:
+                self._handle_chart_analysis(qs)
+            return
         if route == "/api/market/history-insights":
             # v70 잠금 보상 — 비회원은 미리보기(구간·횟수)만, 회원 세션에만 실제 수치·사례.
             # 잠긴 수치는 비회원 응답 본문에 한 글자도 넣지 않는다.
@@ -6462,7 +6672,7 @@ class Handler(BaseHTTPRequestHandler):
             post_scans = [p2.scan_post(p) for p in sample if isinstance(p.get("card"), dict)]
             failed = [x for x in post_scans if x["blocked"]]
             pages = {name: (config.PUBLIC_DIR / name).read_text(encoding="utf-8", errors="replace")
-                     for name in ("index.html", "post.html", "signup.html", "briefing.html")
+                     for name in ("index.html", "post.html", "signup.html", "briefing.html", "chart.html")
                      if (config.PUBLIC_DIR / name).exists()}
             self._send_json({"ok": True, "scans": scans, "checked_posts": len(post_scans),
                              "failed_posts": len(failed), "failures": failed[:10],
@@ -6724,6 +6934,10 @@ class Handler(BaseHTTPRequestHandler):
         if route in ("/briefing", "/briefing/"):
             # 아침 브리핑 · 주간 리포트 · 과거 반응 · 복기 (PR #44) — 로그인 없이도 열린다.
             self._send_ssr_page("briefing.html", "briefing")
+            return
+        if route in ("/chart", "/chart/", "/chart.html"):
+            # v99 — 자동 파동 차트(엘리엇 파동 · 지지/저항 · 매물대) 한 장짜리 페이지. 로그인 없이 열린다.
+            self._send_file(config.PUBLIC_DIR / "chart.html")
             return
         if route in ("/terms", "/terms/", "/terms.html"):
             # 이용약관 (v78) — 주식회사 웨일파트너스 사업자 정보·투자 정보 고지 포함. 로그인 없이 열린다.
