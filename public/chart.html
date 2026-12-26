@@ -29,10 +29,10 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/style.css?v=20261214v97">
-<link rel="stylesheet" href="/assets/chart.css?v=20261227v100">
+<link rel="stylesheet" href="/assets/chart.css?v=20261227v101">
 <script src="/assets/track.js?v=20261214v97" defer></script>
 <script src="/assets/gauge.js?v=20261214v97" defer></script>
-<script src="/assets/chart.js?v=20261227v100" defer></script>
+<script src="/assets/chart.js?v=20261227v101" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -96,7 +96,7 @@
   <section class="chart-hero" aria-labelledby="chartTitle">
     <span class="chart-eyebrow">CHART · 규칙 기반 참고치</span>
     <h1 id="chartTitle"><span class="nowrap">BTC·ETH·SOL</span> <span class="nowrap">파동·피보나치·패턴,</span><br>규칙으로 세어 차트에 그대로.</h1>
-    <p>캔들에서 스윙 고점·저점을 찾아 엘리엇 파동 셈, 큰 스윙 피보나치, 대표 차트 패턴, 지지·저항, 매물대, 거래량 주목도를 겹쳐 보여 드립니다. 지금 화면의 숫자는 <b>약 <span id="chartPollEcho">12</span>초마다</b> 새 캔들로 다시 계산합니다.</p>
+    <p>캔들에서 스윙 고점·저점을 찾아 엘리엇 파동 셈, 큰 스윙 피보나치, 대표 차트 패턴, 지지·저항, 매물대, 거래량 주목도를 겹쳐 보여 드립니다. 가격·캔들은 실시간으로 움직이고, 파동·패턴은 <b>약 <span id="chartPollEcho">12</span>초마다</b> 새 캔들로 다시 계산합니다.</p>
   </section>
 
   <section class="chart-shell" aria-label="자동 파동 차트">
@@ -372,7 +372,7 @@
     <b>계산 기준</b> — 이 차트의 파동·피보나치·차트 패턴·지지/저항·매물대·거래량 주목도는 화면에 표시된 캔들로 규칙 기반 코드가 계산한 참고 값입니다.
     미래 가격을 예측하지 않으며, 어떤 종목·자산의 매수·매도 시점이나 가격대를 제안하지 않습니다.
     차트의 점선 참고 구간은 규칙 기반 계산 결과를 구분 표시한 것이며 예측이 아닙니다.
-    시세는 Binance Vision 공개 API의 캔들을 10초 캐시로 보여 드립니다.
+    시세는 Binance Vision 공개 API의 캔들(10초 캐시)과 실시간 시세 스트림으로 보여 드립니다.
   </p>
   <p class="chart-tools">
     <a href="/">오늘의 실시간 속보 →</a>
