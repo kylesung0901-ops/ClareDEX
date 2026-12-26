@@ -55,8 +55,32 @@
 .chart-live.is-fixture { color: #7c3aed; }
 .chart-live .live-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px rgba(16, 185, 129, .18); animation: chartPulse 1.8s ease-in-out infinite; }
 @keyframes chartPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .chart-live .live-dot { animation: none; } }
+.chart-live.is-fallback { color: #b45309; }
+/* v101 — 실시간 틱을 받을 때마다 LIVE 점이 살짝 반응한다 */
+.chart-live.is-fresh .live-dot { animation: chartLivePing .6s ease-out; }
+@keyframes chartLivePing {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, .65); }
+  100% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+}
+@media (prefers-reduced-motion: reduce) { .chart-live .live-dot, .chart-live.is-fresh .live-dot { animation: none; } }
 .chart-updated { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+
+/* v101 — 실시간 틱 피드백: 오르면 초록, 내리면 빨강으로 450ms 짧게 번뜩인다 */
+.chart-quote-price, .chart-symbol-price { border-radius: 6px; }
+.chart-quote-price.tick-up, .chart-symbol-price.tick-up { animation: chartTickUp .45s ease; }
+.chart-quote-price.tick-down, .chart-symbol-price.tick-down { animation: chartTickDown .45s ease; }
+@keyframes chartTickUp {
+  0% { background: rgba(16, 185, 129, .26); box-shadow: 0 0 0 1px rgba(16, 185, 129, .5) inset; }
+  100% { background: transparent; box-shadow: none; }
+}
+@keyframes chartTickDown {
+  0% { background: rgba(251, 113, 133, .26); box-shadow: 0 0 0 1px rgba(251, 113, 133, .5) inset; }
+  100% { background: transparent; box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chart-quote-price.tick-up, .chart-quote-price.tick-down,
+  .chart-symbol-price.tick-up, .chart-symbol-price.tick-down { animation: none; }
+}
 
 .chart-intervals { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: rgba(255, 255, 255, .7); border: 1px solid var(--line); }
 .chart-tf {

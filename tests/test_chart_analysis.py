@@ -1,6 +1,6 @@
-"""v99 — /chart 자동 파동 차트 분석 엔진 · API 영구 테스트. (v100 히트맵 · 계산기 계약 포함)
+"""v99 — /chart 자동 파동 차트 분석 엔진 · API 영구 테스트. (v100 히트맵 · 계산기 계약 포함 · v101 실시간 계약)
 
-이 파일이 지키는 계약(v99 · v100)
+이 파일이 지키는 계약(v99 · v100 · v101)
   1) chart_analysis.py — 순수 표준 라이브러리 규칙 기반 분석(예측·매매 지시 없음)
      · detect_pivots(ZigZag) · analyze_elliott_waves(1~5파·ABC·대안 셈·규칙 3가지)
      · detect_support_resistance · compute_volume_profile · compute_rvol(거래량 주목도)
@@ -11,8 +11,12 @@
      10초 TTL 캐시(두 번째 호출은 cache), 상류 장애 시 stale 캐시, 픽스처 모드 표시
      /api/chart/heatmap — 심볼 400, limit 168~1000 클램프, 300초 TTL 캐시(env 오버라이드),
      상류 장애 시 stale 캐시·캐시 없으면 503 [v100]
+     /api/chart/tickers — WebSocket 차단 환경용 2초 폴백 티커(BTC·ETH·SOL 현재가·24h 등락률, 1.5초 TTL 캐시,
+     상류 장애 시 stale 캐시) [v101]
   3) /chart 라우트 200 · 금지어 0건(확정|보장|확언|타점|워뇨띠|자동매매|리딩방|레퍼럴) · 고지 포함
   4) 수수료·펀딩 손익분기 계산기(순수 프런트엔드) 입력·프리셋·출력 마크업 계약 [v100]
+  5) 실시간 시세 계약 — 브라우저 WebSocket(data-stream.binance.vision) · tick-up/tick-down ·
+     /api/chart/tickers 폴백 · 실시간 문구·캐시버스터 ?v=20261227v101 [v101]
 
 실행:
     python3 -m pytest tests/test_chart_analysis.py -q
@@ -690,12 +694,25 @@ class StaticContractTest(unittest.TestCase):
 
     def test_chart_js_contract_tokens(self):
         js = (ROOT / "public/assets/chart.js").read_text(encoding="utf-8")
-        for token in ("/api/chart/klines", "/api/chart/analysis", "/api/chart/heatmap", "pointerdown", "pointermove",
+        for token in ("/api/chart/klines", "/api/chart/analysis", "/api/chart/heatmap", "/api/chart/tickers",
+                      "wss://data-stream.binance.vision/stream?streams=", "miniTicker", "@kline_",
+                      "__CHART_RT__", "tick-up", "tick-down", "is-fresh", "rtOnQueryChange", "pagehide",
+                      "pointerdown", "pointermove",
                       "wheel", "drawFibonacci", "drawPattern", "drawReferenceZones",
                       "__CHART_DIAG__", "참고 구간(예측 아님)",
                       "renderHeatmapFull", "renderHeatmapBlocks", "updateHeatmapNow", "updateFeeCalc",
                       "feeBeLong", "feeBeShort", "feeCmpBars", "hm-now", "hm-cell"):
             self.assertIn(token, js, token)
+
+    def test_chart_v101_realtime_copy_and_cachebuster(self):
+        html = (ROOT / "public/chart.html").read_text(encoding="utf-8")
+        self.assertIn("가격·캔들은 실시간으로 움직이고", html)
+        self.assertNotIn("지금 화면의 숫자는", html)
+        self.assertIn("/assets/chart.js?v=20261227v101", html)
+        self.assertIn("/assets/chart.css?v=20261227v101", html)
+        css = (ROOT / "public/assets/chart.css").read_text(encoding="utf-8")
+        for token in (".tick-up", ".tick-down", "chartTickUp", "chartTickDown", ".is-fallback", "chartLivePing"):
+            self.assertIn(token, css, token)
 
     def test_chart_extra_sections_contract(self):
         html = (ROOT / "public/chart.html").read_text(encoding="utf-8")
@@ -766,7 +783,22 @@ class ChartApiTest(unittest.TestCase):
                     self.end_headers()
                     self.wfile.write(b"fail")
                     return
-                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path.endswith("/ticker"):
+                    # v101 — 2초 폴백 티커 픽스처(바이낸스 24hr ticker 응답 모양)
+                    tick_rows = []
+                    for sym in ("BTCUSDT", "ETHUSDT", "SOLUSDT"):
+                        full_t = rows_by_symbol[sym]
+                        tick_rows.append({"symbol": sym, "lastPrice": str(full_t[-1][4]),
+                                          "openPrice": str(full_t[0][1]), "priceChangePercent": "0.00"})
+                    body = json.dumps(tick_rows).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                qs = urllib.parse.parse_qs(parsed.query)
                 sym = (qs.get("symbol") or ["BTCUSDT"])[0]
                 full = rows_by_symbol.get(sym) or rows_by_symbol["BTCUSDT"]
                 # limit 만큼 뒤에서 잘라 돌려준다(실제 바이낸스처럼)
@@ -794,7 +826,9 @@ class ChartApiTest(unittest.TestCase):
         env = dict(env, ADMIN_PASSWORD="chart-test-pw", CLAREDEX_EVENT_REMINDERS="0",
                    CLAREDEX_ALERT_OPS="0", CLAREDEX_STATS_FETCH="0", CLAREDEX_SESSION_SECRET="chart-test-secret",
                    CLAREDEX_CHART_KLINE_URL=f"http://127.0.0.1:{cls.fixture_port}/klines",
-                   CLAREDEX_CHART_KLINE_TTL="0.6", CLAREDEX_CHART_HEATMAP_TTL="0.6")
+                   CLAREDEX_CHART_TICKER_URL=f"http://127.0.0.1:{cls.fixture_port}/ticker",
+                   CLAREDEX_CHART_KLINE_TTL="0.6", CLAREDEX_CHART_HEATMAP_TTL="0.6",
+                   CLAREDEX_CHART_TICKER_TTL="0.6")
         cls.proc = subprocess.Popen(
             [sys.executable, "server.py", "--port", str(cls.port), "--host", "127.0.0.1"],
             cwd=str(ROOT), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -999,6 +1033,42 @@ class ChartApiTest(unittest.TestCase):
             st, missing = self._call("/api/chart/heatmap?symbol=ETHUSDT&limit=500")
             self.assertEqual(st, 503)
             self.assertEqual(missing.get("code"), "upstream_unavailable")
+        finally:
+            cls_state_reset(self)
+
+    def test_tickers_api_payload_and_cache(self):
+        # v101 — WebSocket 차단 환경용 2초 폴백 티커(공개 티커 1회 호출 · 1.5초 TTL 캐시)
+        before = self.fixture_hits["count"]
+        st, data = self._call("/api/chart/tickers")
+        self.assertEqual(st, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["feed"], "fixture")
+        self.assertIn("픽스처", data["source"])
+        self.assertIs(data["stale"], False)
+        self.assertEqual(data["poll_seconds"], 2)
+        self.assertEqual(data["cache_ttl_seconds"], 0.6)
+        self.assertTrue(data["as_of"].endswith("+09:00"))
+        self.assertEqual([t["symbol"] for t in data["tickers"]], ["BTCUSDT", "ETHUSDT", "SOLUSDT"])
+        for t in data["tickers"]:
+            self.assertGreater(t["price"], 0)
+            self.assertIsNotNone(t["change_pct"])
+        self.assertGreater(self.fixture_hits["count"], before)
+        # 두 번째 호출은 캐시로 — 업스트림 호출이 늘지 않는다
+        hits_after = self.fixture_hits["count"]
+        st2, data2 = self._call("/api/chart/tickers")
+        self.assertEqual(st2, 200)
+        self.assertEqual(data2["served_from"], "cache")
+        self.assertEqual(self.fixture_hits["count"], hits_after)
+        # 상류 장애 → stale 캐시로 버틴다
+        self.fixture_state["fail"] = True
+        try:
+            time.sleep(0.75)
+            st3, data3 = self._call("/api/chart/tickers")
+            self.assertEqual(st3, 200)
+            self.assertIs(data3["stale"], True)
+            self.assertEqual(data3["served_from"], "stale_cache")
+            self.assertIn("지연", data3.get("note", ""))
+            self.assertEqual(len(data3["tickers"]), 3)
         finally:
             cls_state_reset(self)
 

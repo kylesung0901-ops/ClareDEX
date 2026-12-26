@@ -1368,6 +1368,126 @@ def get_chart_klines(symbol: str, interval: str, limit: int = CHART_LIMIT_DEFAUL
         return None
 
 
+# ---------------------------------------------------------------- v101 /chart 실시간 시세 2초 폴백 티커
+#   · 평소에는 브라우저가 Binance 공개 WebSocket(data-stream.binance.vision)에 직접 붙어 틱을 받는다.
+#   · 소켓이 막힌 환경에서만 이 엔드포인트를 2초마다 불러 BTC·ETH·SOL 현재가·24h 등락률을 유지한다(1.5초 TTL 캐시).
+#   · 업스트림 주소는 CLAREDEX_CHART_TICKER_URL(테스트 픽스처), TTL 은 CLAREDEX_CHART_TICKER_TTL 로만 바꾼다.
+CHART_TICKER_TTL_SECONDS = 1.5
+CHART_TICKER_POLL_SECONDS = 2
+CHART_TICKER_DEFAULT_URL = "https://data-api.binance.vision/api/v3/ticker/24hr"
+_chart_ticker_cache: dict[str, object] = {"at": 0.0, "payload": None}
+_chart_ticker_lock = threading.Lock()
+
+
+def chart_ticker_source() -> tuple[str, str]:
+    """(업스트림 URL, 피드 이름). 환경변수로 테스트 픽스처를 가리키면 fixture 로 표시한다."""
+    override = (os.environ.get("CLAREDEX_CHART_TICKER_URL") or "").strip()
+    if override:
+        return override, "fixture"
+    return CHART_TICKER_DEFAULT_URL, "binance"
+
+
+def chart_ticker_ttl() -> float:
+    """티커 캐시 TTL(초). 기본 1.5초 — 테스트에서만 CLAREDEX_CHART_TICKER_TTL 로 줄인다."""
+    raw = (os.environ.get("CLAREDEX_CHART_TICKER_TTL") or "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return CHART_TICKER_TTL_SECONDS
+
+
+def _fetch_chart_tickers() -> list[dict]:
+    """바이낸스 24hr 티커 한 번 호출로 BTC·ETH·SOL 현재가·24h 등락률을 받는다."""
+    base, _feed = chart_ticker_source()
+    query = urllib.parse.urlencode({"symbols": json.dumps(list(CHART_SYMBOLS), separators=(",", ":"))})
+    req = urllib.request.Request(f"{base}?{query}", headers={
+        "Accept": "application/json", "User-Agent": "ClareDEX-Chart/1.0"})
+    with urllib.request.urlopen(req, timeout=4.0) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError("티커 응답 형식이 올바르지 않습니다")
+    out: list[dict] = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        sym = str(row.get("symbol") or "").upper()
+        if sym not in CHART_SYMBOLS:
+            continue
+        try:
+            price = float(row.get("lastPrice"))
+        except (TypeError, ValueError):
+            continue
+        if not (price > 0):
+            continue
+        try:
+            open_price = float(row.get("openPrice"))
+        except (TypeError, ValueError):
+            open_price = 0.0
+        change_pct = round((price - open_price) / open_price * 100.0, 2) if open_price > 0 else None
+        out.append({"symbol": sym, "symbol_label": CHART_SYMBOL_LABELS.get(sym, sym),
+                    "price": round(price, 8), "change_pct": change_pct})
+    if not out:
+        raise ValueError("티커가 비어 있습니다")
+    order = {s: i for i, s in enumerate(CHART_SYMBOLS)}
+    out.sort(key=lambda t: order.get(str(t["symbol"]), 99))
+    return out
+
+
+def _chart_ticker_payload(tickers: list[dict], feed: str, stale: bool) -> dict:
+    return {
+        "ok": True,
+        "as_of": config.iso_kst(),
+        "stale": bool(stale),
+        "feed": feed,
+        "source": ("테스트 픽스처(실시세 아님)" if feed == "fixture"
+                   else "Binance Vision 공개 시세(data-api.binance.vision)"),
+        "poll_seconds": CHART_TICKER_POLL_SECONDS,
+        "cache_ttl_seconds": chart_ticker_ttl(),
+        "tickers": tickers,
+    }
+
+
+def get_chart_tickers() -> dict | None:
+    """2초 폴백용 티커 payload(짧은 TTL 캐시 · 상류 장애 시 stale 캐시 · 캐시도 없으면 None)."""
+    ttl = chart_ticker_ttl()
+    now = time.time()
+    with _chart_ticker_lock:
+        cached = _chart_ticker_cache.get("payload")
+        at = float(_chart_ticker_cache.get("at") or 0.0)
+        if cached and ttl > 0 and now - at < ttl:
+            payload = dict(cached)
+            payload["stale"] = False
+            payload["served_from"] = "cache"
+            payload["cache_age_seconds"] = round(now - at, 2)
+            return payload
+    feed = chart_ticker_source()[1]
+    try:
+        tickers = _fetch_chart_tickers()
+        payload = _chart_ticker_payload(tickers, feed, stale=False)
+        payload["served_from"] = "live"
+        payload["cache_age_seconds"] = 0.0
+        with _chart_ticker_lock:
+            _chart_ticker_cache["at"] = time.time()
+            _chart_ticker_cache["payload"] = payload
+        return dict(payload)
+    except Exception as exc:  # noqa: BLE001 — 상류 장애는 stale 캐시로 버틴다
+        with _chart_ticker_lock:
+            cached = _chart_ticker_cache.get("payload")
+            at = float(_chart_ticker_cache.get("at") or 0.0)
+        if cached:
+            payload = dict(cached)
+            payload["stale"] = True
+            payload["served_from"] = "stale_cache"
+            payload["cache_age_seconds"] = round(time.time() - at, 2)
+            payload["note"] = "실시간 조회가 지연되어 마지막으로 받아 둔 시세를 표시합니다."
+            payload["upstream_error"] = str(exc)[:160]
+            return payload
+        print(f"[chart] 티커 조회 실패: {exc}")
+        return None
+
+
 # ---------------------------------------------------------------- v100 /chart KST 히트맵
 #   · 1h 캔들 최대 1000봉(기본 720봉 ≈ 30일)을 서버 인메모리 캐시(기본 300초 TTL)로 집계한다.
 #   · 업스트림 주소는 캔들과 같은 CLAREDEX_CHART_KLINE_URL 픽스처 설정을 따르고,
@@ -4902,6 +5022,15 @@ class Handler(BaseHTTPRequestHandler):
         out["ok"] = True
         self._send_json(out, 200)
 
+    def _handle_chart_tickers(self, qs: dict) -> None:
+        """GET /api/chart/tickers — WebSocket 차단 환경 폴백용 BTC·ETH·SOL 현재가·24h 등락률(1.5초 TTL 캐시)."""
+        payload = get_chart_tickers()
+        if payload is None:
+            self._send_json({"ok": False, "code": "upstream_unavailable",
+                             "error": "시세 원본을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."}, 503)
+            return
+        self._send_json(payload, 200)
+
     def _handle_chart_heatmap(self, qs: dict) -> None:
         """GET /api/chart/heatmap — 1h 캔들 KST 요일×시각 변동폭·거래량 배수(300초 TTL 캐시)."""
         symbol = str((qs.get("symbol") or ["BTCUSDT"])[0] or "").strip().upper()
@@ -6208,13 +6337,16 @@ class Handler(BaseHTTPRequestHandler):
             # v95 — 상단 실시간 게이지 바 + 알림 종. 15~30초마다 이 응답만 다시 받는다.
             self._send_json(gauge_payload(), 200)
             return
-        if route in ("/api/chart/klines", "/api/chart/analysis", "/api/chart/heatmap"):
+        if route in ("/api/chart/klines", "/api/chart/analysis", "/api/chart/heatmap", "/api/chart/tickers"):
             # v99 — /chart 자동 파동 차트: 캔들 시세와 규칙 기반 분석 결과(10초 TTL 캐시 공유)
             # v100 — /api/chart/heatmap: 1h 캔들 KST 요일×시각 변동폭·거래량 히트맵(300초 TTL)
+            # v101 — /api/chart/tickers: WebSocket 차단 환경용 2초 폴백 티커(1.5초 TTL)
             if route == "/api/chart/klines":
                 self._handle_chart_klines(qs)
             elif route == "/api/chart/analysis":
                 self._handle_chart_analysis(qs)
+            elif route == "/api/chart/tickers":
+                self._handle_chart_tickers(qs)
             else:
                 self._handle_chart_heatmap(qs)
             return

@@ -5,6 +5,12 @@
  *   · 캔들·엘리엇 파동·큰 스윙 피보나치·차트 패턴·지지/저항·매물대·거래량 주목도(20봉 평균선)를
  *     한 캔버스에 직접 그리고, 겹치는 라벨은 자리를 옮겨 잘리지 않게 둔다.
  *   · 12초마다 새 캔들·분석을 다시 받는다(탭이 숨겨져 있으면 쉰다).
+ *
+ * v101 — 실시간 시세
+ *   · 브라우저가 바이낸스 공개 WebSocket(data-stream.binance.vision)에 직접 붙어 BTC·ETH·SOL 현재가와
+ *     지금 차트의 마지막 캔들을 틱마다 갱신한다(상단 탭·현재가 헤드라인·우측 가격칩·현재가 점선·수수료 계산기).
+ *   · 파동·피보나치·패턴·지지/저항·매물대 분석은 기존처럼 12초마다 서버에서 백그라운드로 다시 받는다(틱마다 재분석 안 함).
+ *   · 소켓이 끊기면 1.5s→3s→6s→10s 백오프로 다시 붙고, 그동안 /api/chart/tickers 를 2초마다 불러 끊기지 않게 유지한다.
  */
 (function () {
   "use strict";
@@ -35,6 +41,14 @@
     { key: "hf-taker", rate: 0.075, label: "고빈도 참고 테이커 +0.075%", cls: "" }
   ];
   var feeState = { priceAuto: true, preset: "taker" };
+
+  /* v101 실시간 시세 상수 */
+  var WS_BASE = "wss://data-stream.binance.vision/stream?streams=";
+  var WS_BACKOFF_MS = [1500, 3000, 6000, 10000];
+  var WS_WATCHDOG_MS = 25000;
+  var TICKER_POLL_MS = 2000;
+  var TICK_FLASH_MS = 450;
+  var LIVE_PULSE_GAP_MS = 900;
   var MONO = '"Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   var SANS = '"Noto Sans KR", "Pretendard", "Apple SD Gothic Neo", system-ui, sans-serif';
   var trackedLabels = [];  // 이번 그림에서 그린 라벨 상자 — 자동 진단(잘림 확인)용
@@ -1259,10 +1273,12 @@
       var pEl = document.querySelector('[data-price-for="' + sym + '"]');
       var cEl = document.querySelector('[data-chg-for="' + sym + '"]');
       if (pEl) pEl.textContent = q ? fmtPrice(q.price, digitsFor(q.price)) : "—";
+      // v101 — 실시간 스트림이 24시간 등락률(change24_pct)을 주면 그 값을, 아니면 서버 창 구간 값을 보여 준다.
+      var chg = q ? (q.change24_pct != null ? q.change24_pct : q.change_pct) : null;
       if (cEl) {
-        if (q && q.change_pct != null) {
-          cEl.textContent = (q.change_pct >= 0 ? "+" : "") + Number(q.change_pct).toFixed(2) + "%";
-          cEl.className = "chart-symbol-chg " + (q.change_pct >= 0 ? "is-up" : "is-down");
+        if (chg != null && isFinite(Number(chg))) {
+          cEl.textContent = (chg >= 0 ? "+" : "") + Number(chg).toFixed(2) + "%";
+          cEl.className = "chart-symbol-chg " + (chg >= 0 ? "is-up" : "is-down");
         } else {
           cEl.textContent = "—";
         }
@@ -1285,9 +1301,12 @@
   function updateQuoteDom(kline) {
     if (!kline) return;
     var d = state.priceDigits;
+    var q = state.quotes[state.symbol];
+    // v101 — 현재가 헤드라인은 실시간 스트림이 갱신한 값을 우선 쓴다(서버 12초 폴링 값이 덮지 않게).
+    var price = q && q.price != null ? q.price : kline.price;
     var priceEl = $("chartQuotePrice");
     var chgEl = $("chartQuoteChg");
-    if (priceEl) priceEl.textContent = fmtPrice(kline.price, d);
+    if (priceEl) priceEl.textContent = fmtPrice(price, d);
     if (chgEl) {
       var chg = Number(kline.change_pct || 0);
       chgEl.textContent = (chg >= 0 ? "+" : "") + chg.toFixed(2) + "% · " + (kline.count || KLINE_LIMIT) + "봉 구간";
@@ -1299,16 +1318,10 @@
     if (asofEl) {
       asofEl.textContent = "시세 기준 " + isoToClock(kline.as_of) + " KST" + (kline.stale ? " · 지연된 값" : "");
     }
-    var live = $("chartLive");
-    var liveText = $("chartLiveText");
-    if (live && liveText) {
-      live.classList.remove("is-stale", "is-fixture");
-      if (kline.stale) { live.classList.add("is-stale"); liveText.textContent = "지연"; }
-      else if (kline.feed === "fixture") { live.classList.add("is-fixture"); liveText.textContent = "FIXTURE"; }
-      else { liveText.textContent = "LIVE"; }
-    }
+    rtUpdateBadge();
     var upd = $("chartUpdated");
-    if (upd) upd.textContent = "갱신 " + fmtKstClock(Date.now()) + " KST";
+    // 실시간 스트림이 붙어 있으면 갱신 시각은 틱마다 rtFlush 가 찍는다.
+    if (upd && !RT.wsOpen) upd.textContent = "갱신 " + fmtKstClock(Date.now()) + " KST";
     var pollEcho = $("chartPollEcho");
     if (pollEcho && kline.poll_seconds) pollEcho.textContent = String(kline.poll_seconds);
   }
@@ -1830,19 +1843,32 @@
     var wasFollowing = state.follow;
     klines.forEach(function (k) {
       if (k && k.symbol && k.bars && k.bars.length) {
-        state.quotes[k.symbol] = { price: k.price, change_pct: k.change_pct };
+        var cur = state.quotes[k.symbol] || {};
+        // v101 — 실시간 스트림이 살아 있으면 그 값(현재가·24h 등락률)을 지키고 서버 폴링 값으로 덮지 않는다.
+        var keepLive = !!cur.price && (RT.wsOpen || RT.fallbackOk);
+        state.quotes[k.symbol] = {
+          price: keepLive ? cur.price : k.price,
+          change_pct: k.change_pct,
+          change24_pct: cur.change24_pct != null ? cur.change24_pct : null
+        };
       }
     });
     var idx = SYMBOL_KEYS.indexOf(state.symbol);
     var kline = klines[idx];
     if (!kline) return;
     state.bars = kline.bars || [];
-    state.priceDigits = digitsFor(kline.price);
+    var liveQ = state.quotes[state.symbol];
+    state.priceDigits = digitsFor(liveQ && liveQ.price != null ? liveQ.price : kline.price);
     state.feed = kline.feed || "binance";
     state.stale = !!kline.stale;
     state.asOf = kline.as_of || "";
     state.pollMs = Math.max(5000, Number(kline.poll_seconds || 12) * 1000);
     state.analysis = analysis || null;
+    // v101 — 서버 응답이 오는 사이에 받아 둔 실시간 캔들 틱이 있으면 마지막 봉에 다시 덮어써 깜빡임을 막는다.
+    if (RT.kline && RT.kline.symbol === state.symbol && RT.kline.interval === state.interval
+        && Date.now() - RT.kline.at < 15000 && state.bars.length) {
+      applyKlineTick(RT.kline);
+    }
     if (!altWave()) state.useAlt = false;
     var pd = patternData();
     if (!pd || pd.status !== "ok" || !pd.patterns.length) state.patternIndex = 0;
@@ -1872,6 +1898,8 @@
       setReadout(null);
     }
     scheduleDraw();
+    // v101 — 첫 데이터가 오면 실시간 WebSocket 스트림을 연다(픽스처 모드에서는 붙지 않는다).
+    if (!RT.started) rtStart();
   }
 
   function refresh(opts) {
@@ -1909,6 +1937,454 @@
       if (document.hidden) { schedulePoll(); return; }
       refresh({});
     }, state.pollMs || 12000);
+  }
+
+  /* ---------------------------------------------------------------- v101 실시간 시세(WebSocket + 2초 폴백) */
+  // 브라우저가 바이낸스 공개 스트림(data-stream.binance.vision)에 직접 붙는다.
+  //   · miniTicker 3종(btc·eth·sol) → 상단 탭 현재가·24h 등락률, 현재가 헤드라인, 수수료 계산기
+  //   · kline_{interval} 1종(지금 심볼) → 마지막 캔들 OHLC·거래량, 우측 가격칩·현재가 점선(캔버스 재그림)
+  //   · 소켓이 끊기면 백오프 재연결 + 그동안 /api/chart/tickers 를 2초마다 불러 폴백한다.
+  var RT = {
+    started: false,
+    suspended: false,
+    gen: 0,
+    ws: null,
+    wsOpen: false,
+    retries: 0,
+    reconnectTimer: 0,
+    watchdogTimer: 0,
+    newBarTimer: 0,
+    fallbackTimer: 0,
+    fallbackBusy: false,
+    fallbackActive: false,
+    fallbackOk: false,
+    flushRaf: 0,
+    freshTimer: 0,
+    lastPulseAt: 0,
+    kline: null,       // 현재 심볼·타임프레임의 마지막 실시간 캔들 틱
+    lastShown: {},     // 심볼별 마지막으로 화면에 보여 준 가격(등락 플래시 방향 판정)
+    pending: {},       // 이번 프레임에 DOM 에 반영할 심볼별 최신 시세
+    stats: {
+      state: "idle", url: "", opens: 0, closes: 0, errors: 0, reconnects: 0, lastRetryDelayMs: 0,
+      ticks: 0, miniTicks: 0, klineTicks: 0, newBars: 0, priceChanges: 0, domUpdates: 0,
+      fallbackPolls: 0, fallbackErrors: 0, fallbackActive: false,
+      lastTickAt: 0, lastMessage: "", lastPrice: {}
+    }
+  };
+  window.__CHART_RT__ = RT.stats;
+
+  function rtStreams() {
+    var sym = String(state.symbol || "BTCUSDT").toLowerCase();
+    var itv = String(state.interval || "15m");
+    return ["btcusdt@miniTicker", "ethusdt@miniTicker", "solusdt@miniTicker", sym + "@kline_" + itv].join("/");
+  }
+
+  function rtUrl() { return WS_BASE + rtStreams(); }
+
+  function rtCloseSocket() {
+    var ws = RT.ws;
+    RT.ws = null;
+    RT.wsOpen = false;
+    if (ws) {
+      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+      try { ws.close(); } catch (e) { /* noop */ }
+      RT.stats.closes++;
+    }
+    if (RT.watchdogTimer) { clearTimeout(RT.watchdogTimer); RT.watchdogTimer = 0; }
+  }
+
+  function rtArmWatchdog() {
+    if (RT.watchdogTimer) clearTimeout(RT.watchdogTimer);
+    RT.watchdogTimer = setTimeout(function () {
+      RT.watchdogTimer = 0;
+      if (!RT.wsOpen) return;
+      if (Date.now() - RT.stats.lastTickAt > WS_WATCHDOG_MS) {
+        var ws = RT.ws;
+        if (ws) { try { ws.close(); } catch (e) { rtOnDisconnect(); } }
+        else rtOnDisconnect();
+      } else {
+        rtArmWatchdog();
+      }
+    }, 10000);
+  }
+
+  function rtConnect() {
+    if (RT.suspended || state.feed === "fixture") return;
+    if (!("WebSocket" in window)) {
+      RT.stats.state = "unsupported";
+      rtStartFallback();
+      return;
+    }
+    rtCloseSocket();
+    if (RT.reconnectTimer) { clearTimeout(RT.reconnectTimer); RT.reconnectTimer = 0; }
+    var gen = ++RT.gen;
+    var url = rtUrl();
+    RT.stats.url = url;
+    RT.stats.state = "connecting";
+    var ws;
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      RT.stats.errors++;
+      RT.stats.state = "error";
+      rtOnDisconnect();
+      return;
+    }
+    RT.ws = ws;
+    ws.onopen = function () {
+      if (gen !== RT.gen) return;
+      RT.wsOpen = true;
+      RT.retries = 0;
+      RT.stats.opens++;
+      RT.stats.state = "open";
+      rtStopFallback();
+      rtUpdateBadge();
+      rtArmWatchdog();
+    };
+    ws.onmessage = function (ev) {
+      if (gen !== RT.gen) return;
+      rtHandleMessage(ev && ev.data);
+    };
+    ws.onerror = function () {
+      if (gen !== RT.gen) return;
+      RT.stats.errors++;
+      RT.stats.state = "error";
+    };
+    ws.onclose = function () {
+      if (gen !== RT.gen) return;
+      RT.stats.closes++;
+      RT.wsOpen = false;
+      RT.ws = null;
+      rtOnDisconnect();
+    };
+  }
+
+  function rtOnDisconnect() {
+    if (RT.watchdogTimer) { clearTimeout(RT.watchdogTimer); RT.watchdogTimer = 0; }
+    RT.wsOpen = false;
+    if (RT.suspended) { RT.stats.state = "paused"; rtUpdateBadge(); return; }
+    RT.stats.state = "closed";
+    rtStartFallback();
+    rtUpdateBadge();
+    var delay = WS_BACKOFF_MS[Math.min(RT.retries, WS_BACKOFF_MS.length - 1)];
+    RT.retries++;
+    RT.stats.reconnects++;
+    RT.stats.lastRetryDelayMs = delay;
+    if (RT.reconnectTimer) clearTimeout(RT.reconnectTimer);
+    RT.reconnectTimer = setTimeout(function () {
+      RT.reconnectTimer = 0;
+      rtConnect();
+    }, delay);
+  }
+
+  function rtNum(v) {
+    var n = Number(v);
+    return isFinite(n) ? n : null;
+  }
+
+  function rtHandleMessage(raw) {
+    if (!raw) return;
+    var msg;
+    try { msg = JSON.parse(raw); } catch (e) { return; }
+    var stream = String(msg.stream || "");
+    var d = msg.data || msg;
+    if (!d || !d.e) return;
+    RT.stats.lastTickAt = Date.now();
+    RT.stats.lastMessage = stream || String(d.e);
+    if (d.e === "24hrMiniTicker") {
+      var sym = String(d.s || "").toUpperCase();
+      if (SYMBOL_KEYS.indexOf(sym) < 0) return;
+      var price = rtNum(d.c);
+      if (price == null || price <= 0) return;
+      var open = rtNum(d.o);
+      var chg24 = open && open > 0 ? (price - open) / open * 100 : null;
+      RT.stats.ticks++;
+      RT.stats.miniTicks++;
+      rtIngestQuote(sym, price, chg24, "miniTicker");
+      return;
+    }
+    if (d.e === "kline") {
+      var k = d.k || {};
+      var ks = String(d.s || "").toUpperCase();
+      if (ks !== state.symbol || String(k.i || "") !== state.interval) return;
+      var kt = rtNum(k.t), ko = rtNum(k.o), kh = rtNum(k.h), kl = rtNum(k.l), kc = rtNum(k.c), kv = rtNum(k.v);
+      if (kt == null || ko == null || kh == null || kl == null || kc == null) return;
+      RT.stats.ticks++;
+      RT.stats.klineTicks++;
+      RT.kline = { symbol: ks, interval: state.interval, t: kt, T: rtNum(k.T), o: ko, h: kh, l: kl, c: kc,
+                   v: kv == null ? 0 : kv, at: Date.now() };
+      rtIngestQuote(ks, kc, null, "kline");
+      applyKlineTick(RT.kline);
+      return;
+    }
+  }
+
+  function rtIngestQuote(sym, price, chg24, source) {
+    if (!(price > 0)) return;
+    var q = state.quotes[sym] || (state.quotes[sym] = { price: price, change_pct: null });
+    q.price = price;
+    if (chg24 != null && isFinite(chg24)) q.change24_pct = chg24;
+    q.liveAt = Date.now();
+    q.liveSource = source;
+    RT.pending[sym] = true;
+    RT.stats.lastPrice[sym] = price;
+    rtScheduleFlush();
+  }
+
+  // 200봉 상한을 넘기면 가장 오래된 봉을 버리고, 분석 객체의 인덱스 참조(…idx)와 거래량 평균 배열도 한 칸 당긴다.
+  // 다음 서버 분석 응답이 오면 통째로 교체되므로, 그때까지의 임시 정렬이다.
+  function trimOldestBar() {
+    if (state.bars.length) state.bars.shift();
+    var a = state.analysis;
+    if (a) {
+      (function shift(node) {
+        if (!node || typeof node !== "object") return;
+        if (Object.prototype.toString.call(node) === "[object Array]") { node.forEach(shift); return; }
+        Object.keys(node).forEach(function (k) {
+          var v = node[k];
+          if (v && typeof v === "object") shift(v);
+          else if (typeof v === "number" && /idx$/.test(k)) node[k] = v - 1;
+        });
+      })(a);
+      var va = a.volume_attention;
+      if (va && Object.prototype.toString.call(va.ma) === "[object Array]" && va.ma.length) {
+        va.ma.shift();
+        va.ma.push(va.ma[va.ma.length - 1] != null ? va.ma[va.ma.length - 1] : 0);
+      }
+    }
+    if (state.view.end > 0) state.view.end = state.view.end - 1;
+  }
+
+  function applyKlineTick(k) {
+    var bars = state.bars;
+    if (!bars.length || !k) return;
+    var last = bars[bars.length - 1];
+    if (k.t < last.t) return;                       // 이전 스트림의 늦은 메시지는 무시
+    if (k.t > last.t) {
+      if (bars.length >= KLINE_LIMIT) trimOldestBar();
+      bars.push({ t: k.t, ct: k.T, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v });
+      RT.stats.newBars++;
+      if (state.follow) state.view.end = bars.length - 1;
+      clampView();
+      // 새 캔들이 열리면 서버 분석(파동·피보·패턴)도 곧바로 한 번 다시 받아 새 캔들 기준으로 맞춘다.
+      if (!RT.newBarTimer) {
+        RT.newBarTimer = setTimeout(function () {
+          RT.newBarTimer = 0;
+          if (document.hidden || state.loading || !state.bars.length) return;
+          refresh({});
+        }, 400);
+      }
+    } else {
+      last.o = k.o; last.h = k.h; last.l = k.l; last.c = k.c; last.v = k.v;
+      if (k.T != null) last.ct = k.T;
+    }
+  }
+
+  function flashTick(el, dir) {
+    if (!el || !dir) return;
+    el.classList.remove("tick-up", "tick-down");
+    void el.offsetWidth;                            // 같은 방향이 연달아 와도 애니메이션이 다시 시작되게
+    el.classList.add(dir > 0 ? "tick-up" : "tick-down");
+    if (el.__tickTimer) clearTimeout(el.__tickTimer);
+    el.__tickTimer = setTimeout(function () {
+      el.__tickTimer = 0;
+      el.classList.remove("tick-up", "tick-down");
+    }, TICK_FLASH_MS);
+  }
+
+  function rtWindowChangePct() {
+    if (!state.bars.length) return null;
+    var first = state.bars[0], last = state.bars[state.bars.length - 1];
+    if (!first || !(first.o > 0) || !last) return null;
+    return (last.c - first.o) / first.o * 100;
+  }
+
+  function rtScheduleFlush() {
+    if (RT.flushRaf) return;
+    RT.flushRaf = window.requestAnimationFrame(function () {
+      RT.flushRaf = 0;
+      rtFlush();
+    });
+  }
+
+  function rtFlush() {
+    if (!Object.keys(RT.pending).length) return;
+    RT.pending = {};
+    var now = Date.now();
+    var activeTouched = false;
+    SYMBOL_KEYS.forEach(function (sym) {
+      var q = state.quotes[sym];
+      if (!q || q.price == null) return;
+      var prev = RT.lastShown[sym];
+      var dir = prev != null && q.price !== prev ? (q.price > prev ? 1 : -1) : 0;
+      if (dir) RT.stats.priceChanges++;
+      RT.lastShown[sym] = q.price;
+      var pEl = document.querySelector('[data-price-for="' + sym + '"]');
+      if (pEl) pEl.textContent = fmtPrice(q.price, digitsFor(q.price));
+      var cEl = document.querySelector('[data-chg-for="' + sym + '"]');
+      if (cEl) {
+        var chg = q.change24_pct != null ? q.change24_pct : q.change_pct;
+        if (chg != null && isFinite(Number(chg))) {
+          cEl.textContent = (chg >= 0 ? "+" : "") + Number(chg).toFixed(2) + "%";
+          cEl.className = "chart-symbol-chg " + (chg >= 0 ? "is-up" : "is-down");
+        }
+      }
+      if (dir) flashTick(pEl, dir);
+      if (sym === state.symbol) {
+        var d = digitsFor(q.price);
+        state.priceDigits = d;
+        var priceEl = $("chartQuotePrice");
+        if (priceEl) priceEl.textContent = fmtPrice(q.price, d);
+        if (dir) flashTick(priceEl, dir);
+        var chgEl = $("chartQuoteChg");
+        if (chgEl && state.bars.length) {
+          var winChg = rtWindowChangePct();
+          if (winChg != null && isFinite(winChg)) {
+            chgEl.textContent = (winChg >= 0 ? "+" : "") + winChg.toFixed(2) + "% · " + state.bars.length + "봉 구간";
+            chgEl.className = "chart-quote-chg " + (winChg >= 0 ? "is-up" : "is-down");
+          }
+        }
+        activeTouched = true;
+      }
+    });
+    if (!activeTouched) return;
+    RT.stats.domUpdates++;
+    var upd = $("chartUpdated");
+    if (upd) upd.textContent = "갱신 " + fmtKstClock(now) + " KST";
+    var live = $("chartLive");
+    if (live && now - RT.lastPulseAt >= LIVE_PULSE_GAP_MS) {
+      RT.lastPulseAt = now;
+      live.classList.remove("is-fresh");
+      void live.offsetWidth;
+      live.classList.add("is-fresh");
+      if (RT.freshTimer) clearTimeout(RT.freshTimer);
+      RT.freshTimer = setTimeout(function () {
+        RT.freshTimer = 0;
+        live.classList.remove("is-fresh");
+      }, 650);
+    }
+    // 수수료 계산기 — 사용자가 진입가를 직접 입력하지 않은 연동 모드일 때만 현재가를 따라간다.
+    var feeEl = $("feePrice");
+    if (feeState.priceAuto && feeEl && document.activeElement !== feeEl) {
+      syncFeePrice();
+      updateFeeCalc();
+    }
+    scheduleDraw();
+    if (state.hover) {
+      var lay = layout();
+      var vis = visibleRange();
+      if (state.hover.x >= lay.x0 && state.hover.x <= lay.x1) {
+        setReadout(clamp(Math.round(fractionalIndexAt(state.hover.x, vis, lay)), vis.start, vis.end));
+      }
+    }
+  }
+
+  function rtUpdateBadge() {
+    var live = $("chartLive");
+    var liveText = $("chartLiveText");
+    if (!live || !liveText) return;
+    live.classList.remove("is-stale", "is-fixture", "is-fallback");
+    if (state.feed === "fixture") { live.classList.add("is-fixture"); liveText.textContent = "FIXTURE"; return; }
+    if (RT.wsOpen) { liveText.textContent = "LIVE"; return; }
+    if (state.stale) { live.classList.add("is-stale"); liveText.textContent = "지연"; return; }
+    if (RT.fallbackActive) { live.classList.add("is-fallback"); liveText.textContent = "LIVE · 2초"; return; }
+    liveText.textContent = "LIVE";
+  }
+
+  /* ---- 2초 REST 티커 폴백 ---- */
+  function rtStartFallback() {
+    if (RT.fallbackActive || state.feed === "fixture" || RT.suspended) return;
+    RT.fallbackActive = true;
+    RT.fallbackOk = false;
+    RT.stats.fallbackActive = true;
+    rtPullTickers();
+  }
+
+  function rtStopFallback() {
+    if (RT.fallbackTimer) { clearTimeout(RT.fallbackTimer); RT.fallbackTimer = 0; }
+    RT.fallbackActive = false;
+    RT.stats.fallbackActive = false;
+  }
+
+  function rtScheduleFallbackNext() {
+    if (RT.fallbackTimer) clearTimeout(RT.fallbackTimer);
+    RT.fallbackTimer = 0;
+    if (RT.suspended || RT.wsOpen || state.feed === "fixture") return;
+    RT.fallbackTimer = setTimeout(function () {
+      RT.fallbackTimer = 0;
+      if (RT.wsOpen || RT.suspended) return;
+      rtPullTickers();
+    }, TICKER_POLL_MS);
+  }
+
+  function rtPullTickers() {
+    if (RT.fallbackBusy) { rtScheduleFallbackNext(); return; }
+    RT.fallbackBusy = true;
+    RT.stats.fallbackPolls++;
+    fetchJSON("/api/chart/tickers").then(function (data) {
+      var list = data && data.tickers;
+      if (!list || !list.length) return;
+      RT.fallbackOk = true;
+      list.forEach(function (t) {
+        var sym = String(t.symbol || "").toUpperCase();
+        var price = Number(t.price);
+        if (SYMBOL_KEYS.indexOf(sym) < 0 || !(price > 0)) return;
+        rtIngestQuote(sym, price, t.change_pct != null ? Number(t.change_pct) : null, "ticker");
+        if (sym === state.symbol && state.bars.length) {
+          var last = state.bars[state.bars.length - 1];
+          last.c = price;
+          if (price > last.h) last.h = price;
+          if (price < last.l) last.l = price;
+        }
+      });
+    }).catch(function () {
+      RT.fallbackOk = false;
+      RT.stats.fallbackErrors++;
+    }).then(function () {
+      RT.fallbackBusy = false;
+      rtScheduleFallbackNext();
+      rtUpdateBadge();
+    });
+  }
+
+  /* ---- 시작 / 정지 / 재개 ---- */
+  function rtStart() {
+    if (RT.started) return;
+    RT.started = true;
+    if (state.feed === "fixture") { rtUpdateBadge(); return; }
+    rtConnect();
+  }
+
+  function rtSuspend() {
+    RT.suspended = true;
+    RT.gen++;
+    rtCloseSocket();
+    if (RT.reconnectTimer) { clearTimeout(RT.reconnectTimer); RT.reconnectTimer = 0; }
+    if (RT.newBarTimer) { clearTimeout(RT.newBarTimer); RT.newBarTimer = 0; }
+    rtStopFallback();
+    RT.pending = {};
+    RT.stats.state = "paused";
+  }
+
+  function rtResume() {
+    if (!RT.suspended) return;
+    RT.suspended = false;
+    if (state.feed === "fixture" || !RT.started) return;
+    RT.retries = 0;
+    rtConnect();
+  }
+
+  // 심볼·타임프레임이 바뀌면 이전 kline 스트림 소켓을 닫고 새 스트림으로 곧바로 다시 연결한다(중복 연결 방지).
+  function rtOnQueryChange() {
+    RT.kline = null;
+    RT.pending = {};
+    SYMBOL_KEYS.forEach(function (s) {
+      var q = state.quotes[s];
+      if (q && q.price != null) RT.lastShown[s] = q.price;
+    });
+    if (state.feed === "fixture" || !RT.started || RT.suspended) return;
+    RT.retries = 0;
+    rtConnect();
   }
 
   /* ---------------------------------------------------------------- 상호작용 */
@@ -2704,6 +3180,7 @@
         updateFeeCalc();
         clearHeatmap();
         loadHeatmap(true);
+        rtOnQueryChange();
         refresh({ resetView: true });
       });
     });
@@ -2714,6 +3191,7 @@
         state.interval = itv;
         state.useAlt = false;
         state.patternIndex = 0;
+        rtOnQueryChange();
         refresh({ resetView: true });
       });
     });
@@ -2775,8 +3253,16 @@
       if (ev.key === "Escape" && evidenceOpen()) closeEvidence();
     });
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && state.bars.length && !state.loading) refresh({});
+      if (document.hidden) {
+        // 숨은 탭에서는 소켓·폴백을 닫아 메모리·트래픽을 아낀다.
+        rtSuspend();
+        return;
+      }
+      rtResume();
+      if (state.bars.length && !state.loading) refresh({});
     });
+    window.addEventListener("pagehide", function () { rtSuspend(); });
+    window.addEventListener("pageshow", function (ev) { if (ev && ev.persisted) rtResume(); });
 
     var canvas = $("chartCanvas");
     if (canvas) {
