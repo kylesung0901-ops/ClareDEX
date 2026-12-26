@@ -22,6 +22,7 @@
   var MONO = '"Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   var SANS = '"Noto Sans KR", "Pretendard", "Apple SD Gothic Neo", system-ui, sans-serif';
   var trackedLabels = [];  // 이번 그림에서 그린 라벨 상자 — 자동 진단(잘림 확인)용
+  var chipDiag = null;     // 우측 현재가 칩의 글자 폭·박스(잘림 0px 자동 진단용)
 
   function track(kind, x, y, w, h) {
     trackedLabels.push({
@@ -189,16 +190,52 @@
     return { start: end - count + 1, end: end, count: count };
   }
 
+  var measureCanvas = null;
+  function measureCtx() {
+    if (!measureCanvas) measureCanvas = document.createElement("canvas");
+    return measureCanvas.getContext("2d");
+  }
+
+  // 우측 가격축(padRight) — 현재가 칩·가격 눈금·지지/저항 칩 글자를 실제 measureText() 폭으로 재어
+  // 6자리 가격(예: 116,569.08)까지 모바일에서도 여유 있게 들어가도록 거터를 확보한다.
+  function rightGutter(W) {
+    var digits = state.priceDigits;
+    var sample = digits >= 6 ? "0.999999" : (digits >= 4 ? "99.9999" : "116,569.08");
+    var texts = [sample];
+    var last = state.bars.length ? state.bars[state.bars.length - 1] : null;
+    if (last && isFinite(Number(last.c))) texts.push(fmtPrice(last.c, digits));
+    var sr = state.analysis && state.analysis.support_resistance;
+    if (sr) {
+      (sr.resistances || []).concat(sr.supports || []).forEach(function (lv) {
+        if (lv && isFinite(Number(lv.price))) texts.push(fmtPrice(lv.price, digits));
+      });
+    }
+    var mc = measureCtx();
+    mc.font = "700 10.5px " + MONO;
+    var chipW = 0;
+    texts.forEach(function (t) { chipW = Math.max(chipW, mc.measureText(t).width); });
+    mc.font = "500 10.5px " + MONO;
+    var axisW = 0;
+    texts.forEach(function (t) {
+      var v = Number(String(t).replace(/,/g, ""));
+      if (isFinite(v)) axisW = Math.max(axisW, mc.measureText(fmtAxis(v, digits)).width);
+    });
+    var needChip = Math.ceil(chipW) + 10 + 6;  // 칩 좌우 패딩 10 + 우측 여백 2 + 플롯 간격 2 + 여유 2
+    var needAxis = Math.ceil(axisW) + 6 + 3;   // 눈금 시작 6 + 우측 여백 3
+    return Math.max(W < 500 ? 56 : 72, needChip, needAxis);
+  }
+
   function layout() {
     var W = state.cssW, H = state.cssH;
-    var gutter = W < 500 ? 64 : 80;
-    var x0 = 8, x1 = W - gutter;
-    var y0 = 12;
+    var padRight = rightGutter(W);
+    var x0 = 8, x1 = W - padRight;
+    var legendTop = 12;
+    var y0 = W < 500 ? legendTop + 28 : 12;  // 모바일: 상단 배지 줄 아래에서 플롯 시작
     var axisH = 20;
     var volH = Math.max(34, Math.round(H * 0.14));
     var y1 = H - axisH - volH - 8;
     return {
-      W: W, H: H, gutter: gutter, x0: x0, x1: x1, y0: y0, y1: y1,
+      W: W, H: H, gutter: padRight, padRight: padRight, x0: x0, x1: x1, y0: y0, y1: y1, legendTop: legendTop,
       volTop: y1 + 8, volBottom: H - axisH, axisH: axisH,
       plotW: x1 - x0, plotH: y1 - y0
     };
@@ -363,6 +400,60 @@
     return chosen;
   }
 
+  // 우측 거터 가격 칩(현재가 · 지지/저항)의 자리를 먼저 잡는다 — 가격 눈금과 겹치면 눈금을 건너뛰고,
+  // 칩끼리 겹치면 위로 비켜 놓는다.
+  function planGutterChips(lay, scale) {
+    var out = { price: null, sr: [], boxes: [] };
+    var mc = measureCtx();
+    var last = state.bars[state.bars.length - 1];
+    if (last) {
+      var cy = priceToY(last.c, scale, lay);
+      if (cy >= lay.y0 && cy <= lay.y1) {
+        var ptext = fmtPrice(last.c, state.priceDigits);
+        mc.font = "700 10.5px " + MONO;
+        var ptw = mc.measureText(ptext).width;
+        var ppw = Math.ceil(ptw + 10);
+        var ppx = lay.W - 2 - ppw;
+        if (ppx < lay.x1 + 2) ppx = lay.x1 + 2;
+        var ppy = clamp(Math.round(cy) - 9, lay.y0, lay.y1 - 18);
+        out.price = { x: ppx, y: ppy, w: ppw, h: 18, text: ptext, tw: ptw };
+        out.boxes.push({ x: ppx, y: ppy, w: ppw, h: 18 });
+      }
+    }
+    var sr = state.show.sr ? (state.analysis && state.analysis.support_resistance) : null;
+    if (sr) {
+      var levels = (sr.resistances || []).concat(sr.supports || []);
+      mc.font = "600 10px " + MONO;
+      levels.forEach(function (lv) {
+        var rec = null;
+        var y = priceToY(lv.price, scale, lay);
+        if (y >= lay.y0 && y <= lay.y1) {
+          var priceText = fmtPrice(lv.price, state.priceDigits);
+          var tw = mc.measureText(priceText).width;
+          var pw = Math.ceil(tw + 8);
+          var px = lay.x1 + 4;
+          if (px + pw > lay.W - 2) px = Math.max(lay.x0, lay.W - 2 - pw);
+          var py = clamp(Math.round(y) - 8, lay.y0, lay.y1 - 16);
+          var tries = 0;
+          while (tries < 5) {
+            var clash = false;
+            for (var g = 0; g < out.boxes.length; g++) {
+              if (boxOverlap({ x: px, y: py, w: pw, h: 16 }, out.boxes[g])) { clash = true; break; }
+            }
+            if (!clash) break;
+            py -= 17; tries++;
+          }
+          if (py >= lay.y0) {
+            rec = { x: px, y: py, w: pw, h: 16, text: priceText, tw: tw, isR: lv.kind === "resistance" };
+            out.boxes.push({ x: px, y: py, w: pw, h: 16 });
+          }
+        }
+        out.sr.push(rec);
+      });
+    }
+    return out;
+  }
+
   /* ---------------------------------------------------------------- 그리기 */
   function draw() {
     var c = $("chartCanvas");
@@ -381,12 +472,14 @@
     var compact = state.mode === "all";
     var placed = [];
     trackedLabels = [];
+    chipDiag = null;
+    var chips = planGutterChips(lay, scale);
     seedLegendBoxes(ctx, lay, placed);
 
-    drawGrid(ctx, lay, vis, scale);
+    drawGrid(ctx, lay, vis, scale, chips);
     if (fibVisible()) drawFibonacci(ctx, lay, vis, scale, placed, compact);
     if (state.show.vp) drawVolumeProfile(ctx, lay, scale, placed, compact || state.mode === "wave");
-    if (state.show.sr) drawSupportResistance(ctx, lay, scale, placed, compact);
+    if (state.show.sr) drawSupportResistance(ctx, lay, scale, placed, compact, chips);
     drawVolume(ctx, lay, vis, step);
     drawCandles(ctx, lay, vis, scale, step);
     if (waveVisible() && state.analysis && state.analysis.reference_zones) {
@@ -394,7 +487,7 @@
     }
     if (waveVisible()) drawWave(ctx, lay, vis, scale, placed);
     if (patternVisible()) drawPattern(ctx, lay, vis, scale, placed, compact);
-    drawPriceLine(ctx, lay, scale);
+    drawPriceLine(ctx, lay, scale, chips.price);
     drawLegendChips(ctx, lay);
     drawCrosshair(ctx, lay, vis, scale, step);
 
@@ -406,6 +499,8 @@
     window.__CHART_DIAG__ = {
       canvasWidth: lay.W, canvasHeight: lay.H, labels: trackedLabels, clipped: clipped,
       clippedRight: trackedLabels.filter(function (l) { return l.x + l.w > lay.W + 0.5; }).length,
+      padRight: lay.padRight, plotTop: lay.y0, priceChip: chipDiag,
+      priceChipClippedPx: chipDiag ? Math.max(0, Math.round((chipDiag.textRight - (lay.W - 2)) * 100) / 100) : 0,
       mode: state.mode, waveShown: !!(waveVisible() && currentWave()), waveAlt: state.useAlt,
       fibShown: !!(fibVisible() && fibData()), patternShown: !!pat,
       patternKind: pat ? pat.kind : null, srShown: state.show.sr, vpShown: state.show.vp,
@@ -423,7 +518,7 @@
     });
   }
 
-  function drawGrid(ctx, lay, vis, scale) {
+  function drawGrid(ctx, lay, vis, scale, chips) {
     ctx.lineWidth = 1;
     var ticks = 5;
     ctx.font = "500 10.5px " + MONO;
@@ -436,11 +531,19 @@
       ctx.beginPath(); ctx.moveTo(lay.x0, y); ctx.lineTo(lay.x1, y); ctx.stroke();
       var text = fmtAxis(p, state.priceDigits);
       var tw = ctx.measureText(text).width;
-      ctx.fillStyle = C.axisText;
-      ctx.textAlign = "left";
       var tx = lay.x1 + 6;
       if (tx + tw > lay.W - 3) { tx = lay.W - 3 - tw; }
       if (tx < lay.x1 + 2) tx = lay.x1 + 2;
+      // 가격 칩이 덮는 눈금은 숨긴다(칩 글자와 겹침 0건).
+      var covered = false;
+      if (chips) {
+        for (var bi = 0; bi < chips.boxes.length; bi++) {
+          if (boxOverlap({ x: tx, y: y - 6, w: tw, h: 12 }, chips.boxes[bi])) { covered = true; break; }
+        }
+      }
+      if (covered) continue;
+      ctx.fillStyle = C.axisText;
+      ctx.textAlign = "left";
       ctx.fillText(text, tx, y);
       track("axis", tx, y - 6, tw, 12);
     }
@@ -860,18 +963,17 @@
   }
 
   /* ---------------------------------------------------------------- 지지·저항 */
-  function drawSupportResistance(ctx, lay, scale, placed, compact) {
+  function drawSupportResistance(ctx, lay, scale, placed, compact, chips) {
     var sr = state.analysis && state.analysis.support_resistance;
     if (!sr) return;
     var levels = [];
     (sr.resistances || []).forEach(function (lv) { levels.push(lv); });
     (sr.supports || []).forEach(function (lv) { levels.push(lv); });
     if (!levels.length) return;
-    var gutterBoxes = [];
 
     ctx.save();
     ctx.font = "600 10px " + SANS;
-    levels.forEach(function (lv) {
+    levels.forEach(function (lv, li) {
       var y = priceToY(lv.price, scale, lay);
       if (y < lay.y0 || y > lay.y1) return;
       var isR = lv.kind === "resistance";
@@ -915,33 +1017,18 @@
         }
       })();
 
-      // 오른쪽 가격 칩(거터 안)
+      // 오른쪽 가격 칩(거터 안) — planGutterChips가 잡아 둔 자리(현재가 칩·다른 칩과 겹침 없음)
+      var box = chips && chips.sr ? chips.sr[li] : null;
+      if (!box) return;
       ctx.font = "600 10px " + MONO;
-      var priceText = fmtPrice(lv.price, state.priceDigits);
-      var pw = ctx.measureText(priceText).width + 8;
-      var px = lay.x1 + 4;
-      if (px + pw > lay.W - 2) px = Math.max(lay.x0, lay.W - 2 - pw);
-      var py = clamp(Math.round(y) - 8, lay.y0, lay.y1 - 16);
-      var tries2 = 0;
-      while (tries2 < 4) {
-        var clash = false;
-        for (var g = 0; g < gutterBoxes.length; g++) {
-          if (boxOverlap({ x: px, y: py, w: pw, h: 16 }, gutterBoxes[g])) { clash = true; break; }
-        }
-        if (!clash) break;
-        py -= 17;
-        tries2++;
-      }
-      if (py < lay.y0) return;
-      gutterBoxes.push({ x: px, y: py, w: pw, h: 16 });
       ctx.fillStyle = isR ? "rgba(190, 24, 93, 0.62)" : "rgba(4, 120, 87, 0.68)";
-      roundRect(ctx, px, py, pw, 16, 4);
+      roundRect(ctx, box.x, box.y, box.w, 16, 4);
       ctx.fill();
       ctx.fillStyle = "#f8fafc";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(priceText, px + 4, py + 8.5);
-      track("sr-price", px, py, pw, 16);
+      ctx.fillText(box.text, box.x + (box.w - box.tw) / 2, box.y + 8.5);
+      track("sr-price", box.x, box.y, box.w, 16);
     });
     ctx.restore();
   }
@@ -993,7 +1080,7 @@
     ctx.restore();
   }
 
-  function drawPriceLine(ctx, lay, scale) {
+  function drawPriceLine(ctx, lay, scale, chip) {
     var last = state.bars[state.bars.length - 1];
     if (!last) return;
     var price = last.c;
@@ -1008,21 +1095,20 @@
     ctx.lineTo(lay.x1, Math.round(y) + 0.5);
     ctx.stroke();
     ctx.setLineDash([]);
-    var text = fmtPrice(price, state.priceDigits);
+    if (!chip) { ctx.restore(); return; }
     ctx.font = "700 10.5px " + MONO;
-    var tw = ctx.measureText(text).width;
-    var pw = Math.min(lay.gutter - 4, tw + 10);
-    var px = lay.W - 2 - pw;
-    if (px < lay.x1 + 2) px = lay.x1 + 2;
-    var py = clamp(Math.round(y) - 9, lay.y0, lay.y1 - 18);
     ctx.fillStyle = "#f2c94c";
-    roundRect(ctx, px, py, pw, 18, 4);
+    roundRect(ctx, chip.x, chip.y, chip.w, chip.h, 4);
     ctx.fill();
     ctx.fillStyle = C.chipText;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(text, px + Math.max(3, (pw - tw) / 2), py + 9.5);
-    track("price", px, py, pw, 18);
+    var textX = chip.x + (chip.w - chip.tw) / 2;
+    ctx.fillText(chip.text, textX, chip.y + 9.5);
+    track("price", chip.x, chip.y, chip.w, chip.h);
+    chipDiag = { x: chip.x, y: chip.y, w: chip.w, h: chip.h, text: chip.text,
+                 textW: Math.round(chip.tw * 100) / 100, textX: Math.round(textX * 100) / 100,
+                 textRight: Math.round((textX + chip.tw) * 100) / 100 };
     ctx.restore();
   }
 
@@ -1037,7 +1123,7 @@
     if (patternVisible() && activePattern()) chips.push({ text: activePattern().kind_label, color: C.pattern });
     ctx.save();
     ctx.font = "700 10.5px " + SANS;
-    var x = lay.x0 + 4, y = lay.y0 + 2;
+    var x = lay.x0 + 4, y = (lay.legendTop == null ? lay.y0 : lay.legendTop) + 2;
     var out = [];
     chips.forEach(function (ch) {
       var tw = ctx.measureText(ch.text).width + 14;
@@ -1074,15 +1160,6 @@
       track("legend", ch.x, ch.y, ch.w, 18);
     });
     ctx.restore();
-    if (lay.W >= 520) {
-      ctx.save();
-      ctx.font = "500 9.5px " + SANS;
-      ctx.fillStyle = "rgba(226, 232, 240, 0.34)";
-      ctx.textAlign = "right";
-      ctx.textBaseline = "top";
-      ctx.fillText("드래그 이동 · 휠 확대 · 자동 맞춤으로 초기화", lay.x1 - 4, lay.y0 + 4);
-      ctx.restore();
-    }
   }
 
   function drawCrosshair(ctx, lay, vis, scale, step) {
@@ -1128,7 +1205,7 @@
     var el = $("chartReadout");
     if (!el) return;
     if (idx == null || !state.bars[idx]) {
-      el.textContent = "차트를 움직이면 봉별 시가·고가·저가·종가·거래량을 보여 줍니다.";
+      el.innerHTML = '차트를 움직이면 봉별 시가·고가·저가·종가·거래량을 보여 줍니다.<span class="ro-guide"> · 드래그 이동 · 휠 확대 · 자동 맞춤으로 초기화</span>';
       return;
     }
     var b = state.bars[idx];
@@ -2049,6 +2126,10 @@
     updateTabsDom();
     updateSummaryDom();
     refresh({ resetView: true });
+    // 웹폰트(Roboto Mono) 로드 후 글자 폭이 바뀌면 한 번 더 그려 라벨·가격칩 폭을 맞춘다.
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () { scheduleDraw(); });
+    }
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

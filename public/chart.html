@@ -29,10 +29,10 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/style.css?v=20261214v97">
-<link rel="stylesheet" href="/assets/chart.css?v=20261226v99">
+<link rel="stylesheet" href="/assets/chart.css?v=20261227v99b">
 <script src="/assets/track.js?v=20261214v97" defer></script>
 <script src="/assets/gauge.js?v=20261214v97" defer></script>
-<script src="/assets/chart.js?v=20261226v99" defer></script>
+<script src="/assets/chart.js?v=20261227v99b" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -160,7 +160,7 @@
     <!-- 캔들 차트 -->
     <div class="chart-panel" id="chartPanel">
       <canvas id="chartCanvas" role="img" aria-label="BTC·ETH·SOL 캔들 차트와 자동 파동·피보나치·차트 패턴·지지저항·매물대 겹침"></canvas>
-      <div class="chart-readout" id="chartReadout" aria-live="off">차트를 움직이면 봉별 시가·고가·저가·종가·거래량을 보여 줍니다.</div>
+      <div class="chart-readout" id="chartReadout" aria-live="off">차트를 움직이면 봉별 시가·고가·저가·종가·거래량을 보여 줍니다.<span class="ro-guide"> · 드래그 이동 · 휠 확대 · 자동 맞춤으로 초기화</span></div>
       <div class="chart-empty" id="chartEmpty" hidden>
         <p id="chartEmptyMsg">시세를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</p>
         <button class="btn btn-gold btn-sm" type="button" id="chartRetry">다시 불러오기</button>

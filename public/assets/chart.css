@@ -120,6 +120,8 @@
 .chart-readout b { color: #f3d67b; font-weight: 600; }
 .chart-readout .ro-up { color: #6ee7b7; }
 .chart-readout .ro-down { color: #fda4af; }
+.chart-readout .ro-guide { color: #7f90a8; }
+@media (max-width: 520px) { .chart-readout .ro-guide { display: none; } }
 .chart-empty {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 12px; padding: 24px; text-align: center; background: rgba(11, 17, 32, .82); color: #e8edf6; font-size: 13.5px;
