@@ -29,10 +29,10 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/style.css?v=20261214v97">
-<link rel="stylesheet" href="/assets/chart.css?v=20261227v99b">
+<link rel="stylesheet" href="/assets/chart.css?v=20261227v100">
 <script src="/assets/track.js?v=20261214v97" defer></script>
 <script src="/assets/gauge.js?v=20261214v97" defer></script>
-<script src="/assets/chart.js?v=20261227v99b" defer></script>
+<script src="/assets/chart.js?v=20261227v100" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -222,6 +222,150 @@
       </div>
       <a class="btn btn-gold btn-block chart-cta-btn" href="/signup.html?utm_source=chart&amp;utm_content=elliott_chart" data-cta="chart_elliott_signup">알림 받기 →</a>
     </div>
+  </section>
+
+  <!-- v100: 차트 본체 아래 2개 섹션 — KST 시간대 히트맵 + 수수료·펀딩 손익분기 계산기 -->
+  <section class="chart-extra" aria-label="시간대 통계와 수수료 계산기">
+
+    <!-- 1) KST 시간대 변동성·거래량 히트맵 -->
+    <article class="extra-card" id="heatmapCard" aria-labelledby="heatmapTitle">
+      <div class="extra-head">
+        <div class="extra-head-text">
+          <span class="extra-eyebrow">KST TIME HEATMAP · 최근 1시간봉</span>
+          <h2 class="extra-title" id="heatmapTitle">KST 시간대별 변동성·거래량 히트맵</h2>
+        </div>
+        <div class="hm-controls">
+          <div class="hm-metric" role="group" aria-label="히트맵 지표">
+            <button class="hm-metric-btn" type="button" data-hm-metric="vol" aria-pressed="true">변동폭 %</button>
+            <button class="hm-metric-btn" type="button" data-hm-metric="rvol" aria-pressed="false">거래량 배수</button>
+          </div>
+          <div class="hm-view-toggle" role="group" aria-label="시간대 보기 방식">
+            <button class="hm-view-btn" type="button" data-hm-view="full" aria-pressed="true">24시간</button>
+            <button class="hm-view-btn" type="button" data-hm-view="blocks" aria-pressed="false">4시간 묶음</button>
+          </div>
+        </div>
+      </div>
+      <p class="hm-now" id="hmNowLine">현재 KST 시각 기준 요약을 불러오는 중…</p>
+      <div class="hm-panel">
+        <div class="hm-legend" aria-hidden="true">
+          <span class="hm-legend-label" id="hmLegendLow">낮음</span>
+          <span class="hm-legend-bar" id="hmLegendBar"></span>
+          <span class="hm-legend-label" id="hmLegendHigh">높음</span>
+        </div>
+        <div class="hm-scroll" id="hmScroll">
+          <div class="hm-grid" id="hmGrid" role="grid" aria-label="KST 요일×시간 변동성 히트맵 (월~일 × 00~23시)"></div>
+        </div>
+        <div class="hm-blocks" id="hmBlocks" role="grid" aria-label="KST 요일×4시간 묶음 히트맵" hidden></div>
+      </div>
+      <div class="hm-readout" id="hmReadout" aria-live="polite">셀에 마우스를 올리거나 탭하면 그 시간대의 평균 변동폭·거래량 배수·표본 수를 보여줍니다.</div>
+      <p class="extra-note">최근 실데이터 기반 참고 통계이며 미래 변동성을 예측하지 않습니다. <span id="hmMeta"></span></p>
+    </article>
+
+    <!-- 2) 수수료·펀딩 손익분기 계산기 (순수 프런트엔드 · 즉시 계산) -->
+    <article class="extra-card" id="feeCard" aria-labelledby="feeTitle">
+      <div class="extra-head">
+        <div class="extra-head-text">
+          <span class="extra-eyebrow">FEE · FUNDING BREAK-EVEN</span>
+          <h2 class="extra-title" id="feeTitle">수수료·펀딩 손익분기 계산기</h2>
+        </div>
+        <span class="fee-link" id="feeLinkNote">현재가 연동</span>
+      </div>
+      <div class="fee-grid">
+        <div class="fee-inputs">
+          <div class="fee-field">
+            <label class="fee-label" for="feePrice">진입 가격 (USDT) <button class="fee-mini" type="button" id="feePriceReset">현재가로</button></label>
+            <input class="fee-input" id="feePrice" type="number" inputmode="decimal" step="any" min="0" placeholder="현재가 불러오는 중">
+          </div>
+          <div class="fee-row2">
+            <div class="fee-field">
+              <label class="fee-label" for="feeNotional">포지션 명목 금액 (USDT)</label>
+              <input class="fee-input" id="feeNotional" type="number" inputmode="decimal" step="10" min="0" value="1000">
+            </div>
+            <div class="fee-field">
+              <label class="fee-label" for="feeLevNum">레버리지 <span class="fee-hint" id="feeLevEcho">10x</span></label>
+              <div class="fee-lev">
+                <input class="fee-range" id="feeLevRange" type="range" min="1" max="20" step="1" value="10" aria-label="레버리지 슬라이더">
+                <input class="fee-input fee-input-sm" id="feeLevNum" type="number" inputmode="numeric" min="1" max="20" step="1" value="10" aria-label="레버리지 배수">
+              </div>
+            </div>
+          </div>
+          <div class="fee-field">
+            <span class="fee-label" id="feePresetLabel">주문 방식 프리셋 <span class="fee-hint">진입·청산 같은 요율</span></span>
+            <div class="fee-presets" role="group" aria-labelledby="feePresetLabel">
+              <button class="fee-preset" type="button" data-fee-preset="taker" data-rate="0.05" aria-pressed="true">일반 테이커 0.05%</button>
+              <button class="fee-preset" type="button" data-fee-preset="maker" data-rate="0.02" aria-pressed="false">지정가 메이커 0.02%</button>
+              <button class="fee-preset" type="button" data-fee-preset="hf-maker" data-rate="-0.025" aria-pressed="false">고빈도 참고 메이커 -0.025%</button>
+              <button class="fee-preset" type="button" data-fee-preset="hf-taker" data-rate="0.075" aria-pressed="false">고빈도 참고 테이커 +0.075%</button>
+            </div>
+          </div>
+          <div class="fee-row2">
+            <div class="fee-field">
+              <label class="fee-label" for="feeEntryPct">진입 수수료율 (%) <span class="fee-hint" id="feeEntryBps">5.0 bps</span></label>
+              <input class="fee-input" id="feeEntryPct" type="number" inputmode="decimal" step="0.001" value="0.05">
+            </div>
+            <div class="fee-field">
+              <label class="fee-label" for="feeExitPct">청산 수수료율 (%) <span class="fee-hint" id="feeExitBps">5.0 bps</span></label>
+              <input class="fee-input" id="feeExitPct" type="number" inputmode="decimal" step="0.001" value="0.05">
+            </div>
+          </div>
+          <p class="fee-hint-line">음수 수수료율은 리베이트(수취)로 계산합니다. 직접 수정해도 아래 결과가 즉시 다시 계산됩니다.</p>
+          <div class="fee-row2">
+            <div class="fee-field">
+              <label class="fee-label" for="feeHours">예상 보유 시간 (시간) <span class="fee-hint" id="feeFundCount">8시간 기준 1회</span></label>
+              <input class="fee-input" id="feeHours" type="number" inputmode="numeric" min="0" step="1" value="8">
+              <div class="fee-chips" role="group" aria-label="보유 시간 빠른 선택">
+                <button class="fee-chip" type="button" data-fee-hours="1">1h</button>
+                <button class="fee-chip" type="button" data-fee-hours="8" aria-pressed="true">8h</button>
+                <button class="fee-chip" type="button" data-fee-hours="24">24h</button>
+                <button class="fee-chip" type="button" data-fee-hours="72">72h</button>
+              </div>
+            </div>
+            <div class="fee-field">
+              <label class="fee-label" for="feeFundingPct">예상 펀딩률 (8시간당 %)</label>
+              <input class="fee-input" id="feeFundingPct" type="number" inputmode="decimal" step="0.001" value="0.01">
+              <p class="fee-hint-line">양수 = 지불 · 음수 = 수취 기준</p>
+            </div>
+          </div>
+          <p class="fee-meta" id="feeMeta">—</p>
+        </div>
+        <div class="fee-outputs" aria-live="polite">
+          <div class="fee-out-grid">
+            <div class="fee-out" id="feeOutFee">
+              <span class="fee-out-label">진입+청산 왕복 수수료</span>
+              <span class="fee-out-value" id="feeFeeTotal">—</span>
+              <span class="fee-out-sub" id="feeFeeSub">—</span>
+            </div>
+            <div class="fee-out" id="feeOutFund">
+              <span class="fee-out-label">예상 펀딩 비용 합계</span>
+              <span class="fee-out-value" id="feeFundTotal">—</span>
+              <span class="fee-out-sub" id="feeFundSub">—</span>
+            </div>
+            <div class="fee-out fee-out-wide" id="feeOutBe">
+              <span class="fee-out-label">총 손익분기 변동폭</span>
+              <span class="fee-out-value" id="feeBePct">—</span>
+              <span class="fee-out-sub" id="feeBeSub">—</span>
+            </div>
+            <div class="fee-out fee-out-wide" id="feeOutPrices">
+              <span class="fee-out-label">손익분기 도달 가격 (롱 / 숏)</span>
+              <div class="fee-be-prices">
+                <span class="fee-be-price is-long"><b>롱</b><span id="feeBeLong">—</span></span>
+                <span class="fee-be-price is-short"><b>숏</b><span id="feeBeShort">—</span></span>
+              </div>
+              <span class="fee-out-sub" id="feeBePriceSub">—</span>
+            </div>
+          </div>
+          <div class="fee-compare">
+            <div class="fee-compare-head">
+              <h3>메이커 vs 테이커 비용 비교</h3>
+              <span class="fee-hint">명목 <b id="feeCmpNotional">1,000</b> USDT · 왕복(진입+청산)</span>
+            </div>
+            <div class="fee-bars" id="feeCmpBars"></div>
+            <p class="fee-compare-diff" id="feeCmpDiff">—</p>
+          </div>
+        </div>
+      </div>
+      <p class="extra-note">입력 요율 기준 단순 시뮬레이션이며 실제 거래소·등급별 조건과 다를 수 있습니다.</p>
+    </article>
   </section>
 
   <p class="chart-note">

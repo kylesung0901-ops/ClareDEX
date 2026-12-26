@@ -19,6 +19,22 @@
   };
   var KLINE_LIMIT = 200;
   var MIN_BARS = 12;
+  var WEEKDAY_KR = ["월", "화", "수", "목", "금", "토", "일"];
+  var HM_RAMP_VOL = [[18, 29, 52], [26, 42, 74], [142, 104, 32], [242, 201, 76]];
+  var HM_RAMP_RVOL = [[18, 29, 52], [22, 48, 72], [30, 110, 150], [56, 189, 248]];
+  var FEE_PRESETS = [
+    { key: "taker", rate: 0.05, label: "일반 테이커 0.05%" },
+    { key: "maker", rate: 0.02, label: "지정가 메이커 0.02%" },
+    { key: "hf-maker", rate: -0.025, label: "고빈도 참고 메이커 -0.025%" },
+    { key: "hf-taker", rate: 0.075, label: "고빈도 참고 테이커 +0.075%" }
+  ];
+  var FEE_COMPARE = [
+    { key: "taker", rate: 0.05, label: "일반 테이커 0.05%", cls: "" },
+    { key: "maker", rate: 0.02, label: "지정가 메이커 0.02%", cls: "is-maker" },
+    { key: "hf-maker", rate: -0.025, label: "고빈도 참고 메이커 -0.025%", cls: "is-rebate" },
+    { key: "hf-taker", rate: 0.075, label: "고빈도 참고 테이커 +0.075%", cls: "" }
+  ];
+  var feeState = { priceAuto: true, preset: "taker" };
   var MONO = '"Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   var SANS = '"Noto Sans KR", "Pretendard", "Apple SD Gothic Neo", system-ui, sans-serif';
   var trackedLabels = [];  // 이번 그림에서 그린 라벨 상자 — 자동 진단(잘림 확인)용
@@ -75,7 +91,17 @@
     pinch: null,
     drag: null,
     raf: 0,
-    lastFocus: null
+    lastFocus: null,
+    heatmap: null,
+    heatmapSymbol: "",
+    heatmapMetric: "vol",
+    heatmapView: "",
+    heatmapViewChosen: false,
+    heatmapAt: 0,
+    heatmapTimer: 0,
+    heatmapSeq: 0,
+    heatmapError: "",
+    heatmapSel: null
   };
 
   /* ---------------------------------------------------------------- 도우미 */
@@ -1833,6 +1859,9 @@
     setEmpty("");
     updateTabsDom();
     updateQuoteDom(kline);
+    syncFeePrice();
+    updateFeeCalc();
+    updateHeatmapNow();
     updateSummaryDom();
     if (evidenceOpen()) buildEvidence();
     if (state.hover) {
@@ -2019,6 +2048,649 @@
     scheduleDraw();
   }
 
+  /* ---------------------------------------------------------------- v100 KST 히트맵 */
+  function kstNow() {
+    var d = new Date(Date.now() + 9 * 3600 * 1000);
+    return { weekday: (d.getUTCDay() + 6) % 7, hour: d.getUTCHours(), minute: d.getUTCMinutes() };
+  }
+
+  function fmtVolPct(v) { return v == null || !isFinite(Number(v)) ? "—" : Number(v).toFixed(2) + "%"; }
+  function fmtRvol(v) { return v == null || !isFinite(Number(v)) ? "—" : Number(v).toFixed(2) + "×"; }
+
+  function rvolWord(r) {
+    if (r == null || !isFinite(Number(r))) return "—";
+    var v = Number(r);
+    if (v < 0.8) return "한산";
+    if (v < 1.15) return "보통";
+    if (v < 1.4) return "다소 집중";
+    return "집중";
+  }
+
+  function rgbCss(c) { return "rgb(" + c[0] + ", " + c[1] + ", " + c[2] + ")"; }
+
+  function hmRamp(metric) { return metric === "rvol" ? HM_RAMP_RVOL : HM_RAMP_VOL; }
+
+  function hmColor(metric, t) {
+    var stops = hmRamp(metric);
+    var x = clamp(Number(t) || 0, 0, 1) * (stops.length - 1);
+    var i = Math.min(stops.length - 2, Math.floor(x));
+    var f = x - i;
+    var a = stops[i], b = stops[i + 1];
+    var c = [Math.round(a[0] + (b[0] - a[0]) * f), Math.round(a[1] + (b[1] - a[1]) * f), Math.round(a[2] + (b[2] - a[2]) * f)];
+    return { bg: rgbCss(c), dark: x > (stops.length - 1) * 0.66 };
+  }
+
+  function hmRampGradient(metric) {
+    var stops = hmRamp(metric);
+    var parts = stops.map(function (c, i) {
+      return rgbCss(c) + " " + Math.round(i / (stops.length - 1) * 100) + "%";
+    });
+    return "linear-gradient(90deg, " + parts.join(", ") + ")";
+  }
+
+  function hmMetricVal(stat, metric) {
+    if (!stat || !stat.n) return null;
+    var v = metric === "rvol" ? stat.rvol : stat.vol_pct;
+    return v == null || !isFinite(Number(v)) ? null : Number(v);
+  }
+
+  function hmScale(hm, metric) {
+    var o = (hm && hm.overall) || {};
+    var lo = metric === "rvol" ? o.rvol_min : o.vol_pct_min;
+    var hi = metric === "rvol" ? o.rvol_max : o.vol_pct_max;
+    if (lo == null || hi == null || !isFinite(Number(lo)) || !isFinite(Number(hi))) return { lo: 0, hi: 1 };
+    return { lo: Number(lo), hi: Number(hi) };
+  }
+
+  function hmNorm(v, scale) {
+    if (v == null) return 0.5;
+    var span = scale.hi - scale.lo;
+    if (!(span > 0)) return 0.5;
+    return clamp((v - scale.lo) / span, 0, 1);
+  }
+
+  function hmCellButton(stat, metric, scale, view, d, key, isNow, labelText) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "hm-cell";
+    btn.setAttribute("data-view", view);
+    btn.setAttribute("data-d", String(d));
+    btn.setAttribute(view === "blocks" ? "data-b" : "data-h", String(key));
+    var v = hmMetricVal(stat, metric);
+    if (!stat || !stat.n) {
+      btn.className += " is-empty";
+    } else {
+      var col = hmColor(metric, hmNorm(v, scale));
+      btn.style.background = col.bg;
+      if (view === "blocks") btn.style.color = col.dark ? "#0b1120" : "#e8edf6";
+      if (stat.low_sample) btn.className += " is-low";
+    }
+    if (isNow) btn.className += " is-now";
+    var sel = state.heatmapSel;
+    if (sel && sel.view === view && sel.d === d && sel.key === key) btn.className += " is-selected";
+    if (stat && stat.n) {
+      var tip = labelText + " · 변동폭 " + fmtVolPct(stat.vol_pct) + " · 거래량 " + fmtRvol(stat.rvol) + " · 표본 " + stat.n + "봉";
+      btn.setAttribute("aria-label", tip);
+      btn.title = tip;
+    } else {
+      btn.setAttribute("aria-label", labelText + " 표본 없음");
+      btn.title = labelText + " · 표본 없음";
+    }
+    if (view === "blocks") {
+      if (!stat || !stat.n) btn.textContent = "—";
+      else if (metric === "rvol") btn.textContent = stat.rvol == null ? "—" : Number(stat.rvol).toFixed(2) + "×";
+      else btn.textContent = stat.vol_pct == null ? "—" : Number(stat.vol_pct).toFixed(2);
+    }
+    return btn;
+  }
+
+  function renderHeatmapFull() {
+    var grid = $("hmGrid");
+    if (!grid) return;
+    grid.textContent = "";
+    var hm = state.heatmap;
+    if (!hm) return;
+    var metric = state.heatmapMetric;
+    var scale = hmScale(hm, metric);
+    var now = kstNow();
+    var corner = document.createElement("div");
+    corner.className = "hm-corner";
+    corner.textContent = "KST";
+    grid.appendChild(corner);
+    for (var h = 0; h < 24; h++) {
+      var lab = document.createElement("div");
+      lab.className = "hm-hlabel";
+      lab.textContent = pad2(h);
+      grid.appendChild(lab);
+    }
+    var cells = hm.cells || [];
+    for (var d = 0; d < 7; d++) {
+      var day = document.createElement("div");
+      day.className = "hm-day";
+      day.textContent = WEEKDAY_KR[d];
+      grid.appendChild(day);
+      for (var hh = 0; hh < 24; hh++) {
+        var c = cells[d * 24 + hh] || { d: d, h: hh, n: 0 };
+        var isNow = d === now.weekday && hh === now.hour;
+        grid.appendChild(hmCellButton(c, metric, scale, "full", d, hh, isNow, WEEKDAY_KR[d] + " " + pad2(hh) + "시"));
+      }
+    }
+  }
+
+  function renderHeatmapBlocks() {
+    var box = $("hmBlocks");
+    if (!box) return;
+    box.textContent = "";
+    var hm = state.heatmap;
+    if (!hm) return;
+    var metric = state.heatmapMetric;
+    var scale = hmScale(hm, metric);
+    var now = kstNow();
+    var nowBlock = Math.floor(now.hour / 4);
+    var blks = hm.blocks || [];
+    var corner = document.createElement("div");
+    corner.className = "hm-corner";
+    corner.textContent = "KST";
+    box.appendChild(corner);
+    blks.forEach(function (blk) {
+      var el = document.createElement("div");
+      el.className = "hm-blabel";
+      el.textContent = blk.label;
+      box.appendChild(el);
+    });
+    for (var d = 0; d < 7; d++) {
+      var day = document.createElement("div");
+      day.className = "hm-day";
+      day.textContent = WEEKDAY_KR[d];
+      box.appendChild(day);
+      blks.forEach(function (blk, bi) {
+        var c = (blk.days || [])[d] || { d: d, n: 0 };
+        var isNow = d === now.weekday && bi === nowBlock;
+        box.appendChild(hmCellButton(c, metric, scale, "blocks", d, bi, isNow, WEEKDAY_KR[d] + " " + blk.label + "시 묶음"));
+      });
+    }
+  }
+
+  function renderHeatmapLegend() {
+    var hm = state.heatmap;
+    var bar = $("hmLegendBar"), lo = $("hmLegendLow"), hi = $("hmLegendHigh");
+    if (!hm || !bar) return;
+    var metric = state.heatmapMetric;
+    var scale = hmScale(hm, metric);
+    bar.style.background = hmRampGradient(metric);
+    if (lo) lo.textContent = "낮음 " + (metric === "rvol" ? fmtRvol(scale.lo) : fmtVolPct(scale.lo));
+    if (hi) hi.textContent = "높음 " + (metric === "rvol" ? fmtRvol(scale.hi) : fmtVolPct(scale.hi));
+  }
+
+  function renderHeatmap() {
+    var hm = state.heatmap;
+    if (!hm) return;
+    var narrow = window.matchMedia && window.matchMedia("(max-width: 640px)").matches;
+    if (!state.heatmapView) state.heatmapView = narrow ? "blocks" : "full";
+    var view = state.heatmapView;
+    var scroll = $("hmScroll"), blocks = $("hmBlocks");
+    if (scroll) scroll.hidden = view !== "full";
+    if (blocks) blocks.hidden = view !== "blocks";
+    document.querySelectorAll(".hm-view-btn").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-hm-view") === view ? "true" : "false");
+    });
+    document.querySelectorAll(".hm-metric-btn").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-hm-metric") === state.heatmapMetric ? "true" : "false");
+    });
+    if (view === "full") renderHeatmapFull(); else renderHeatmapBlocks();
+    renderHeatmapLegend();
+    var meta = $("hmMeta");
+    if (meta) {
+      var days = hm.overall && hm.overall.days ? Math.max(1, Math.round(hm.overall.days)) : 0;
+      meta.textContent = "· " + (hm.symbol_label || symbolLabel(state.symbol)) + " 1시간봉 " + (hm.count || 0) + "개"
+        + (days ? " (약 " + days + "일)" : "") + " · 기준 " + isoToClock(hm.as_of) + " KST" + (hm.stale ? " · 지연된 값" : "");
+    }
+  }
+
+  function hmStatFor(view, d, key) {
+    var hm = state.heatmap;
+    if (!hm) return null;
+    if (view === "blocks") {
+      var blk = (hm.blocks || [])[key];
+      if (!blk) return null;
+      return { stat: (blk.days || [])[d] || null, label: WEEKDAY_KR[d] + " " + blk.label + "시 묶음" };
+    }
+    var cell = (hm.cells || [])[d * 24 + key];
+    return { stat: cell || null, label: WEEKDAY_KR[d] + " " + pad2(key) + "시" };
+  }
+
+  function hmDescribe(view, d, key) {
+    var got = hmStatFor(view, d, key);
+    if (!got) return "";
+    var stat = got.stat || { n: 0 };
+    var text = got.label + " · ";
+    if (!stat.n) return text + "표본 없음";
+    text += "평균 변동폭 " + fmtVolPct(stat.vol_pct) + " · 거래량 " + fmtRvol(stat.rvol) + " (" + rvolWord(stat.rvol) + ") · 표본 " + stat.n + "봉";
+    if (stat.low_sample) text += " · 표본 적음";
+    if (view === "full") {
+      var now = kstNow();
+      if (d === now.weekday && key === now.hour) text += " · 지금 이 시간대";
+    }
+    return text;
+  }
+
+  function showHmReadout(btn) {
+    var view = btn.getAttribute("data-view") || "full";
+    var d = Number(btn.getAttribute("data-d"));
+    var key = Number(view === "blocks" ? btn.getAttribute("data-b") : btn.getAttribute("data-h"));
+    var out = $("hmReadout");
+    if (out) out.textContent = hmDescribe(view, d, key);
+  }
+
+  function selectHmCell(btn) {
+    var view = btn.getAttribute("data-view") || "full";
+    var d = Number(btn.getAttribute("data-d"));
+    var key = Number(view === "blocks" ? btn.getAttribute("data-b") : btn.getAttribute("data-h"));
+    state.heatmapSel = { view: view, d: d, key: key };
+    document.querySelectorAll(".hm-cell.is-selected").forEach(function (el) { el.classList.remove("is-selected"); });
+    btn.classList.add("is-selected");
+    showHmReadout(btn);
+  }
+
+  function updateHeatmapNow() {
+    var line = $("hmNowLine");
+    var hm = state.heatmap;
+    var now = kstNow();
+    document.querySelectorAll(".hm-cell.is-now").forEach(function (el) { el.classList.remove("is-now"); });
+    if (!hm) {
+      if (line) line.textContent = state.heatmapError || "현재 KST 시각 기준 요약을 불러오는 중…";
+      return;
+    }
+    var nowBlock = Math.floor(now.hour / 4);
+    document.querySelectorAll(".hm-cell").forEach(function (el) {
+      var v = el.getAttribute("data-view");
+      var d = Number(el.getAttribute("data-d"));
+      if (v === "full" && d === now.weekday && Number(el.getAttribute("data-h")) === now.hour) el.classList.add("is-now");
+      else if (v === "blocks" && d === now.weekday && Number(el.getAttribute("data-b")) === nowBlock) el.classList.add("is-now");
+    });
+    if (!line) return;
+    line.textContent = "";
+    var tag = document.createElement("span");
+    tag.className = "hm-now-tag";
+    tag.textContent = "NOW";
+    line.appendChild(tag);
+    var hstat = (hm.hours || [])[now.hour] || { n: 0 };
+    var days = hm.overall && hm.overall.days ? Math.max(1, Math.round(hm.overall.days)) : 0;
+    var addT = function (t) { line.appendChild(document.createTextNode(t)); };
+    var addB = function (t) { var b = document.createElement("b"); b.textContent = t; line.appendChild(b); };
+    addT("현재 KST ");
+    addB(WEEKDAY_KR[now.weekday] + " " + pad2(now.hour) + "시");
+    if (!hstat.n) {
+      addT(" · 이 시간대 표본이 아직 없습니다");
+    } else {
+      addT(" · 최근 " + (days || "약 30") + "일 이 시간대 평균 변동폭 ");
+      addB(fmtVolPct(hstat.vol_pct));
+      addT(" · 거래량 ");
+      addB(rvolWord(hstat.rvol) + " (" + fmtRvol(hstat.rvol) + ")");
+    }
+  }
+
+  function clearHeatmap(msg) {
+    state.heatmap = null;
+    state.heatmapSymbol = "";
+    state.heatmapSel = null;
+    ["hmGrid", "hmBlocks"].forEach(function (id) { var el = $(id); if (el) el.textContent = ""; });
+    var meta = $("hmMeta");
+    if (meta) meta.textContent = "";
+    var out = $("hmReadout");
+    if (out) out.textContent = msg || "셀에 마우스를 올리거나 탭하면 그 시간대의 평균 변동폭·거래량 배수·표본 수를 보여줍니다.";
+    var line = $("hmNowLine");
+    if (line) line.textContent = msg || "현재 KST 시각 기준 요약을 불러오는 중…";
+  }
+
+  function loadHeatmap(force) {
+    var sym = state.symbol;
+    if (!force && state.heatmap && state.heatmapSymbol === sym && state.heatmapAt && (Date.now() - state.heatmapAt) < 300000) return;
+    var seq = ++state.heatmapSeq;
+    fetchJSON("/api/chart/heatmap?symbol=" + encodeURIComponent(sym)).then(function (data) {
+      if (seq !== state.heatmapSeq) return;
+      state.heatmap = data;
+      state.heatmapSymbol = sym;
+      state.heatmapAt = Date.now();
+      state.heatmapError = "";
+      state.heatmapSel = null;
+      var out = $("hmReadout");
+      if (out) out.textContent = "셀에 마우스를 올리거나 탭하면 그 시간대의 평균 변동폭·거래량 배수·표본 수를 보여줍니다.";
+      renderHeatmap();
+      updateHeatmapNow();
+      scheduleHeatmapPoll(false);
+    }).catch(function (err) {
+      if (seq !== state.heatmapSeq) return;
+      state.heatmapError = (err && err.message) ? err.message : "히트맵을 불러오지 못했습니다.";
+      if (!state.heatmap || state.heatmapSymbol !== sym) clearHeatmap(state.heatmapError + " 잠시 후 다시 시도합니다.");
+      scheduleHeatmapPoll(true);
+    });
+  }
+
+  function scheduleHeatmapPoll(retry) {
+    if (state.heatmapTimer) clearTimeout(state.heatmapTimer);
+    state.heatmapTimer = setTimeout(function () {
+      state.heatmapTimer = 0;
+      if (document.hidden) { scheduleHeatmapPoll(retry); return; }
+      loadHeatmap(true);
+    }, retry ? 30000 : 300000);
+  }
+
+  /* ---------------------------------------------------------------- v100 수수료·펀딩 손익분기 계산기 */
+  function feeNum(id, fallback) {
+    var el = $(id);
+    if (!el) return fallback;
+    var raw = String(el.value == null ? "" : el.value).replace(/,/g, "").trim();
+    if (raw === "") return fallback;
+    var n = Number(raw);
+    return isFinite(n) ? n : fallback;
+  }
+
+  function fmtUsdt(v) {
+    if (v == null || !isFinite(Number(v))) return "—";
+    var n = Number(v);
+    var abs = Math.abs(n);
+    var digits = abs > 0 && abs < 1 ? 4 : 2;
+    return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits });
+  }
+
+  function fmtSignedUsdt(v) {
+    if (v == null || !isFinite(Number(v))) return "—";
+    var n = Number(v);
+    return (n < 0 ? "−" : "") + fmtUsdt(Math.abs(n));
+  }
+
+  function fmtAmtPct(v, digits) {
+    if (v == null || !isFinite(Number(v))) return "—";
+    var n = Number(v);
+    var d = digits == null ? 3 : digits;
+    return (n < 0 ? "−" : "") + Math.abs(n).toFixed(d) + "%";
+  }
+
+  function fmtBps(pct) {
+    if (pct == null || !isFinite(Number(pct))) return "—";
+    var bps = Number(pct) * 100;
+    return (bps < 0 ? "−" : "") + Math.abs(bps).toFixed(1) + " bps";
+  }
+
+  function fmtQty(v) {
+    if (v == null || !isFinite(Number(v))) return "—";
+    var n = Number(v);
+    var digits = n >= 100 ? 2 : (n >= 1 ? 4 : 6);
+    return n.toLocaleString("en-US", { maximumFractionDigits: digits });
+  }
+
+  function updateFeeLink() {
+    var el = $("feeLinkNote");
+    if (!el) return;
+    el.textContent = feeState.priceAuto ? (symbolLabel(state.symbol) + " 현재가 연동") : "진입가 직접 입력";
+    if (feeState.priceAuto) el.classList.add("is-auto"); else el.classList.remove("is-auto");
+  }
+
+  function syncFeePrice() {
+    if (feeState.priceAuto) {
+      var q = state.quotes[state.symbol];
+      var p = q && q.price != null ? Number(q.price) : null;
+      var el = $("feePrice");
+      if (el && p != null && p > 0) {
+        var next = p.toFixed(digitsFor(p));
+        if (el.value !== next) el.value = next;
+      }
+    }
+    updateFeeLink();
+  }
+
+  function markFeePreset(key) {
+    feeState.preset = key || "";
+    document.querySelectorAll(".fee-preset").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-fee-preset") === feeState.preset ? "true" : "false");
+    });
+  }
+
+  function detectFeePreset() {
+    var entry = feeNum("feeEntryPct", NaN);
+    var exit = feeNum("feeExitPct", NaN);
+    var found = "";
+    FEE_PRESETS.forEach(function (p) {
+      if (!found && Math.abs(entry - p.rate) < 1e-9 && Math.abs(exit - p.rate) < 1e-9) found = p.key;
+    });
+    markFeePreset(found);
+  }
+
+  function markFeeHours() {
+    var h = feeNum("feeHours", NaN);
+    document.querySelectorAll(".fee-chip").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", Number(btn.getAttribute("data-fee-hours")) === h ? "true" : "false");
+    });
+  }
+
+  function buildFeeCompareRows() {
+    var box = $("feeCmpBars");
+    if (!box || box.children.length) return;
+    FEE_COMPARE.forEach(function (row) {
+      var r = document.createElement("div");
+      r.className = "fee-bar-row " + row.cls;
+      r.setAttribute("data-fee-row", row.key);
+      var name = document.createElement("span");
+      name.className = "fee-bar-name";
+      name.textContent = row.label;
+      var track = document.createElement("span");
+      track.className = "fee-bar-track";
+      var fill = document.createElement("span");
+      fill.className = "fee-bar-fill";
+      fill.style.display = "block";
+      fill.style.width = "0%";
+      track.appendChild(fill);
+      var val = document.createElement("span");
+      val.className = "fee-bar-val";
+      val.textContent = "—";
+      r.appendChild(name);
+      r.appendChild(track);
+      r.appendChild(val);
+      box.appendChild(r);
+    });
+  }
+
+  function updateFeeCompare(notional) {
+    var box = $("feeCmpBars");
+    if (!box) return;
+    var maxAbs = 0;
+    FEE_COMPARE.forEach(function (row) { maxAbs = Math.max(maxAbs, Math.abs(row.rate * 2)); });
+    FEE_COMPARE.forEach(function (row) {
+      var rtp = row.rate * 2;
+      var cost = notional * rtp / 100;
+      var rowEl = box.querySelector('[data-fee-row="' + row.key + '"]');
+      if (!rowEl) return;
+      var fill = rowEl.querySelector(".fee-bar-fill");
+      var val = rowEl.querySelector(".fee-bar-val");
+      var w = maxAbs > 0 ? Math.max(3, Math.abs(rtp) / maxAbs * 100) : 0;
+      if (fill) fill.style.width = w.toFixed(1) + "%";
+      if (val) val.textContent = (cost < 0 ? "−" : "") + fmtUsdt(Math.abs(cost)) + " USDT (" + fmtAmtPct(rtp, 3) + ")";
+    });
+    var diff = $("feeCmpDiff");
+    if (diff) {
+      var diffCost = notional * (0.05 - 0.02) * 2 / 100;
+      var hfDiffCost = notional * (0.075 - (-0.025)) * 2 / 100;
+      diff.textContent = "테이커 − 지정가 메이커 차이: " + fmtUsdt(diffCost) + " USDT (0.060%p) · 고빈도 참고 기준 차이: " + fmtUsdt(hfDiffCost) + " USDT (0.200%p)";
+    }
+  }
+
+  function updateFeeCalc() {
+    var price = feeNum("feePrice", NaN);
+    var notional = Math.max(0, feeNum("feeNotional", 0) || 0);
+    var lev = clamp(Math.round(feeNum("feeLevNum", 10) || 10), 1, 20);
+    var entryPct = feeNum("feeEntryPct", 0);
+    var exitPct = feeNum("feeExitPct", 0);
+    var hours = Math.max(0, feeNum("feeHours", 0) || 0);
+    var fundingPct = feeNum("feeFundingPct", 0);
+
+    var range = $("feeLevRange");
+    if (range && document.activeElement !== range && Number(range.value) !== lev) range.value = String(lev);
+    setText("feeLevEcho", lev + "x");
+    setText("feeEntryBps", fmtBps(entryPct));
+    setText("feeExitBps", fmtBps(exitPct));
+    var fundCount = Math.floor((hours + 1e-9) / 8);
+    setText("feeFundCount", "8시간 기준 " + fundCount + "회");
+
+    var entryFee = notional * entryPct / 100;
+    var exitFee = notional * exitPct / 100;
+    var roundTrip = entryFee + exitFee;
+    var roundTripPct = entryPct + exitPct;
+    var fundingCost = notional * fundingPct / 100 * fundCount;
+    var totalCost = roundTrip + fundingCost;
+    var bePct = notional > 0 ? totalCost / notional * 100 : 0;
+    var hasPrice = isFinite(price) && price > 0;
+    var beLong = hasPrice ? price * (1 + bePct / 100) : null;
+    var beShort = hasPrice ? price * (1 - bePct / 100) : null;
+    var roeBe = bePct * lev;
+
+    setText("feeFeeTotal", fmtSignedUsdt(roundTrip) + " USDT");
+    setText("feeFeeSub", "왕복 " + fmtAmtPct(roundTripPct, 3) + " · 진입 " + fmtSignedUsdt(entryFee) + " + 청산 " + fmtSignedUsdt(exitFee));
+    setText("feeFundTotal", fmtSignedUsdt(fundingCost) + " USDT");
+    setText("feeFundSub", "8시간 기준 " + fundCount + "회 · 8h당 " + fmtAmtPct(fundingPct, 3));
+    setText("feeBePct", fmtAmtPct(bePct, 3));
+    setText("feeBeSub", "총비용 " + fmtSignedUsdt(totalCost) + " USDT · " + lev + "x 증거금 기준 " + fmtAmtPct(roeBe, 2) + " 움직임");
+    var digits = hasPrice ? digitsFor(price) : 2;
+    setText("feeBeLong", hasPrice ? fmtPrice(beLong, digits) + " USDT" : "—");
+    setText("feeBeShort", hasPrice ? fmtPrice(beShort, digits) + " USDT" : "—");
+    setText("feeBePriceSub", hasPrice
+      ? "진입가 " + fmtPrice(price, digits) + " USDT 기준 · 롱 " + fmtAmtPct(bePct, 3) + " / 숏 " + fmtAmtPct(-bePct, 3)
+      : "진입 가격을 입력하면 롱·숏 도달 가격을 계산합니다");
+    var outBe = $("feeOutBe");
+    if (outBe) {
+      outBe.classList.toggle("is-good", bePct <= 0);
+      outBe.classList.toggle("is-warn", bePct > 0 && bePct >= 0.5);
+    }
+    setText("feeCmpNotional", fmtUsdt(notional).replace(/\.00$/, ""));
+    updateFeeCompare(notional);
+    var meta = $("feeMeta");
+    if (meta) {
+      meta.textContent = "증거금(" + lev + "x) " + fmtUsdt(notional / lev) + " USDT · 수량 약 "
+        + (hasPrice ? fmtQty(notional / price) : "—") + " " + symbolLabel(state.symbol)
+        + " · 레버리지는 증거금과 증거금 대비 변동폭 환산에만 반영됩니다";
+    }
+  }
+
+  function initFeeCalc() {
+    buildFeeCompareRows();
+    updateFeeLink();
+    updateFeeCalc();
+  }
+
+  function bindExtras() {
+    document.querySelectorAll(".hm-metric-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var m = btn.getAttribute("data-hm-metric");
+        if (!m || m === state.heatmapMetric) return;
+        state.heatmapMetric = m;
+        if (state.heatmap) renderHeatmap(); else updateHeatmapNow();
+      });
+    });
+    document.querySelectorAll(".hm-view-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var v = btn.getAttribute("data-hm-view");
+        if (!v || v === state.heatmapView) return;
+        state.heatmapView = v;
+        state.heatmapViewChosen = true;
+        if (state.heatmap) {
+          renderHeatmap();
+          var out = $("hmReadout");
+          if (out) out.textContent = "셀에 마우스를 올리거나 탭하면 그 시간대의 평균 변동폭·거래량 배수·표본 수를 보여줍니다.";
+        }
+      });
+    });
+    ["hmGrid", "hmBlocks"].forEach(function (id) {
+      var el = $(id);
+      if (!el) return;
+      el.addEventListener("pointerover", function (ev) {
+        var b = ev.target && ev.target.closest ? ev.target.closest(".hm-cell") : null;
+        if (b) showHmReadout(b);
+      });
+      el.addEventListener("focusin", function (ev) {
+        var b = ev.target && ev.target.closest ? ev.target.closest(".hm-cell") : null;
+        if (b) showHmReadout(b);
+      });
+      el.addEventListener("click", function (ev) {
+        var b = ev.target && ev.target.closest ? ev.target.closest(".hm-cell") : null;
+        if (b) selectHmCell(b);
+      });
+    });
+    try {
+      var mq = window.matchMedia("(max-width: 640px)");
+      var onMq = function () {
+        if (state.heatmapViewChosen) return;
+        var next = mq.matches ? "blocks" : "full";
+        if (next !== state.heatmapView) {
+          state.heatmapView = next;
+          if (state.heatmap) renderHeatmap();
+        }
+      };
+      if (mq.addEventListener) mq.addEventListener("change", onMq);
+    } catch (e) { /* noop */ }
+
+    var feePrice = $("feePrice");
+    if (feePrice) feePrice.addEventListener("input", function () {
+      feeState.priceAuto = false;
+      updateFeeLink();
+      updateFeeCalc();
+    });
+    var reset = $("feePriceReset");
+    if (reset) reset.addEventListener("click", function () {
+      feeState.priceAuto = true;
+      syncFeePrice();
+      updateFeeCalc();
+    });
+    ["feeNotional", "feeEntryPct", "feeExitPct", "feeHours", "feeFundingPct"].forEach(function (id) {
+      var el = $(id);
+      if (!el) return;
+      el.addEventListener("input", function () {
+        if (id === "feeEntryPct" || id === "feeExitPct") detectFeePreset();
+        if (id === "feeHours") markFeeHours();
+        updateFeeCalc();
+      });
+    });
+    var levRange = $("feeLevRange"), levNum = $("feeLevNum");
+    if (levRange) levRange.addEventListener("input", function () {
+      if (levNum) levNum.value = levRange.value;
+      updateFeeCalc();
+    });
+    if (levNum) {
+      levNum.addEventListener("input", function () {
+        var v = clamp(Math.round(Number(levNum.value) || 1), 1, 20);
+        if (levRange) levRange.value = String(v);
+        updateFeeCalc();
+      });
+      levNum.addEventListener("change", function () {
+        var v = clamp(Math.round(Number(levNum.value) || 1), 1, 20);
+        levNum.value = String(v);
+        if (levRange) levRange.value = String(v);
+        updateFeeCalc();
+      });
+    }
+    document.querySelectorAll(".fee-preset").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var key = btn.getAttribute("data-fee-preset");
+        var p = null;
+        FEE_PRESETS.forEach(function (x) { if (x.key === key) p = x; });
+        if (!p) return;
+        var en = $("feeEntryPct"), ex = $("feeExitPct");
+        if (en) en.value = String(p.rate);
+        if (ex) ex.value = String(p.rate);
+        markFeePreset(p.key);
+        updateFeeCalc();
+      });
+    });
+    document.querySelectorAll(".fee-chip").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var h = btn.getAttribute("data-fee-hours");
+        var el = $("feeHours");
+        if (el) el.value = h;
+        markFeeHours();
+        updateFeeCalc();
+      });
+    });
+  }
+
   function bindControls() {
     document.querySelectorAll(".chart-symbol").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -2027,6 +2699,11 @@
         state.symbol = sym;
         state.useAlt = false;
         state.patternIndex = 0;
+        feeState.priceAuto = true;
+        syncFeePrice();
+        updateFeeCalc();
+        clearHeatmap();
+        loadHeatmap(true);
         refresh({ resetView: true });
       });
     });
@@ -2122,10 +2799,14 @@
 
   function init() {
     fitCanvas();
+    state.heatmapView = (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) ? "blocks" : "full";
     bindControls();
+    bindExtras();
+    initFeeCalc();
     updateTabsDom();
     updateSummaryDom();
     refresh({ resetView: true });
+    loadHeatmap(true);
     // 웹폰트(Roboto Mono) 로드 후 글자 폭이 바뀌면 한 번 더 그려 라벨·가격칩 폭을 맞춘다.
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(function () { scheduleDraw(); });

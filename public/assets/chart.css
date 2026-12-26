@@ -331,3 +331,162 @@
   .evidence-title { font-size: 16px; }
   .chart-readout { font-size: 10px; padding: 0 8px; gap: 7px; }
 }
+
+/* ==========================================================================
+   v100 — /chart 아래 참고 섹션: KST 시간대 히트맵 + 수수료·펀딩 손익분기 계산기
+   ========================================================================== */
+.chart-extra { display: flex; flex-direction: column; gap: 16px; margin-top: 18px; min-width: 0; }
+.extra-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: var(--shadow); padding: 16px 16px 14px; min-width: 0;
+}
+.extra-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+.extra-head-text { min-width: 0; }
+.extra-eyebrow { display: inline-block; font-family: var(--mono); font-size: 10px; letter-spacing: .16em; color: var(--gold-deep); text-transform: uppercase; }
+.extra-title { margin: 5px 0 0; font-family: var(--serif); font-size: 19px; line-height: 1.35; color: var(--ink); }
+.extra-note { margin: 10px 0 0; font-size: 11.3px; color: var(--faint); line-height: 1.65; }
+
+/* ---- KST 히트맵 ---- */
+.hm-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hm-metric, .hm-view-toggle {
+  display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px;
+  background: var(--paper-2); border: 1px solid var(--line);
+}
+.hm-view-toggle { display: none; }
+.hm-metric-btn, .hm-view-btn {
+  padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; cursor: pointer;
+  font-size: 11.5px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.hm-metric-btn:hover, .hm-view-btn:hover { color: var(--ink); background: rgba(255, 255, 255, .8); }
+.hm-metric-btn[aria-pressed="true"] { background: var(--navy); color: #f2c94c; }
+.hm-view-btn[aria-pressed="true"] { background: var(--gold); color: var(--navy); }
+.hm-now {
+  margin: 10px 0 0; padding: 9px 12px; border-radius: 10px; background: var(--paper-2);
+  font-size: 12.5px; color: var(--ink-2); line-height: 1.55;
+}
+.hm-now b { font-family: var(--mono); font-weight: 700; color: var(--ink); }
+.hm-now-tag {
+  display: inline-block; margin-right: 6px; padding: 2px 7px; border-radius: 999px;
+  background: var(--navy); color: #f2c94c; font-family: var(--mono); font-size: 10px; font-weight: 700;
+}
+.hm-panel {
+  margin-top: 10px; padding: 12px; border-radius: 12px; min-width: 0;
+  background: linear-gradient(180deg, #0b1120 0%, #101a2c 100%); border: 1px solid rgba(15, 23, 42, .9);
+}
+.hm-legend { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; font-family: var(--mono); font-size: 10px; color: #8fa1ba; }
+.hm-legend-bar { flex: 0 0 120px; height: 7px; border-radius: 999px; background: linear-gradient(90deg, rgb(26, 38, 64), rgb(143, 106, 36), rgb(242, 201, 76)); }
+.hm-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: rgba(143, 161, 186, .5) transparent; }
+.hm-scroll[hidden], .hm-blocks[hidden] { display: none !important; }
+.hm-grid { display: grid; grid-template-columns: 30px repeat(24, minmax(0, 1fr)); gap: 3px; min-width: 640px; align-items: stretch; }
+.hm-corner { font-family: var(--mono); font-size: 9.5px; color: #7f90a8; display: flex; align-items: center; justify-content: center; }
+.hm-hlabel { font-family: var(--mono); font-size: 9.5px; color: #8fa1ba; text-align: center; line-height: 1; padding-bottom: 2px; white-space: nowrap; }
+.hm-day { font-size: 10.5px; font-weight: 600; color: #a9b8cf; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+.hm-cell {
+  position: relative; min-width: 0; height: 28px; border: 0; border-radius: 5px; padding: 0; cursor: pointer;
+  background: rgb(22, 33, 55); color: #e8edf6; transition: box-shadow .08s ease;
+}
+.hm-cell:hover, .hm-cell:focus-visible { box-shadow: 0 0 0 2px rgba(247, 243, 232, .85); outline: none; z-index: 2; }
+.hm-cell.is-now { box-shadow: 0 0 0 2px #f7f3e8, 0 0 0 4px rgba(242, 201, 76, .55); z-index: 3; }
+.hm-cell.is-low { opacity: .42; }
+.hm-cell.is-empty { background: repeating-linear-gradient(45deg, rgba(255, 255, 255, .05) 0 4px, transparent 4px 8px), rgb(18, 27, 46); }
+.hm-cell.is-selected { box-shadow: 0 0 0 2px #f2c94c; z-index: 4; }
+.hm-blocks { display: grid; grid-template-columns: 24px repeat(6, minmax(0, 1fr)); gap: 3px; align-items: stretch; }
+.hm-blocks .hm-blabel { font-family: var(--mono); font-size: 9px; color: #8fa1ba; text-align: center; padding-bottom: 2px; white-space: nowrap; }
+.hm-blocks .hm-cell { height: 34px; display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 9.5px; font-weight: 600; }
+.hm-readout {
+  margin-top: 9px; padding: 8px 11px; border-radius: 9px; background: var(--paper-2); min-height: 34px;
+  font-family: var(--mono); font-size: 11.3px; color: var(--ink-2); line-height: 1.55;
+}
+.hm-readout b { color: var(--ink); font-weight: 700; }
+.hm-readout .hm-ro-hint { font-family: var(--sans); color: var(--faint); }
+.hm-meta { font-family: var(--mono); }
+
+/* ---- 수수료·펀딩 손익분기 계산기 ---- */
+.fee-link {
+  display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
+  background: var(--paper-2); border: 1px solid var(--line); font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.fee-link.is-auto { color: var(--gold-deep); border-color: var(--gold-champagne); }
+.fee-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 16px 20px; margin-top: 12px; align-items: start; }
+.fee-inputs { display: flex; flex-direction: column; gap: 11px; min-width: 0; }
+.fee-field { min-width: 0; }
+.fee-row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.fee-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; font-size: 11.5px; font-weight: 600; color: var(--ink-2); line-height: 1.35; flex-wrap: wrap; }
+.fee-hint { font-family: var(--mono); font-size: 10.3px; font-weight: 500; color: var(--faint); white-space: nowrap; }
+.fee-hint-line { margin: 5px 0 0; font-size: 10.8px; color: var(--faint); line-height: 1.55; }
+.fee-input {
+  width: 100%; min-width: 0; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line-2);
+  background: #fff; color: var(--ink); font-family: var(--mono); font-size: 13px; font-weight: 600;
+}
+.fee-input:focus { outline: none; border-color: var(--gold-champagne); box-shadow: 0 0 0 3px rgba(242, 201, 76, .22); }
+.fee-input::placeholder { color: var(--faint); font-weight: 400; font-size: 11.5px; }
+.fee-input-sm { width: 64px; flex: 0 0 64px; text-align: center; padding: 8px 6px; }
+.fee-mini {
+  padding: 0; border: 0; background: none; cursor: pointer; font-size: 10.5px; font-weight: 600; color: var(--gold-deep);
+  border-bottom: 1px solid rgba(154, 123, 34, .45); line-height: 1.4;
+}
+.fee-mini:hover { color: var(--ink); border-color: var(--ink); }
+.fee-lev { display: flex; align-items: center; gap: 8px; }
+.fee-range { flex: 1 1 auto; min-width: 0; accent-color: var(--gold-deep); height: 22px; }
+.fee-presets { display: flex; flex-wrap: wrap; gap: 5px; }
+.fee-preset {
+  padding: 6px 9px; border-radius: 8px; border: 1px solid var(--line-2); background: #fff; cursor: pointer;
+  font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.fee-preset:hover { color: var(--ink); border-color: var(--gold-champagne); }
+.fee-preset[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #f2c94c; }
+.fee-chips { display: flex; gap: 4px; margin-top: 6px; }
+.fee-chip { padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line-2); background: #fff; cursor: pointer; font-family: var(--mono); font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.fee-chip[aria-pressed="true"] { background: var(--paper-2); border-color: var(--gold-champagne); color: var(--ink); }
+.fee-meta { margin: 0; padding: 8px 10px; border-radius: 9px; background: var(--paper-2); font-size: 11.3px; color: var(--muted); line-height: 1.55; }
+.fee-meta b { font-family: var(--mono); color: var(--ink); font-weight: 700; }
+.fee-outputs { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.fee-out-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fee-out {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 11px;
+  border-radius: 11px; background: var(--paper-2); border: 1px solid var(--line);
+}
+.fee-out-wide { grid-column: 1 / -1; }
+.fee-out-label { font-size: 10.8px; font-weight: 600; color: var(--faint); }
+.fee-out-value { font-family: var(--mono); font-size: 17px; font-weight: 700; color: var(--ink); line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.fee-out.is-good .fee-out-value { color: #0f8a63; }
+.fee-out.is-warn .fee-out-value { color: #b45309; }
+.fee-out-sub { font-size: 10.8px; color: var(--muted); line-height: 1.5; }
+.fee-be-prices { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0; }
+.fee-be-price { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 9px; border-radius: 8px; background: #fff; border: 1px solid var(--line); font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+.fee-be-price b { font-family: var(--sans); font-size: 10.5px; font-weight: 700; }
+.fee-be-price.is-long b { color: #0f8a63; }
+.fee-be-price.is-short b { color: #c2405f; }
+.fee-compare { padding: 11px 12px 10px; border-radius: 11px; background: var(--paper-2); border: 1px solid var(--line); }
+.fee-compare-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; margin-bottom: 7px; }
+.fee-compare-head h3 { margin: 0; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.fee-bars { display: flex; flex-direction: column; gap: 6px; }
+.fee-bar-row { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 11px; }
+.fee-bar-name { color: var(--muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fee-bar-track { height: 9px; border-radius: 999px; background: rgba(15, 23, 42, .08); overflow: hidden; }
+.fee-bar-fill { height: 100%; border-radius: 999px; background: var(--coral); }
+.fee-bar-row.is-maker .fee-bar-fill { background: var(--gold-champagne); }
+.fee-bar-row.is-rebate .fee-bar-fill { background: #10b981; }
+.fee-bar-val { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.fee-compare-diff { margin: 8px 0 0; font-size: 11.3px; color: var(--ink-2); line-height: 1.5; }
+.fee-compare-diff b { font-family: var(--mono); font-weight: 700; }
+
+@media (max-width: 860px) {
+  .fee-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .extra-card { padding: 13px 12px 12px; }
+  .extra-title { font-size: 17px; }
+  .hm-view-toggle { display: inline-flex; }
+  .hm-cell { height: 26px; }
+  .hm-blocks .hm-cell { height: 32px; }
+  .fee-out-value { font-size: 15px; }
+  .fee-bar-row {
+    grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name val" "track track";
+    row-gap: 3px;
+  }
+  .fee-bar-name { grid-area: name; }
+  .fee-bar-val { grid-area: val; text-align: right; }
+  .fee-bar-track { grid-area: track; }
+  .fee-preset { font-size: 10.5px; padding: 6px 8px; }
+}
