@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google-site-verification" content="ylTPNqqiNFKT8nOPHWN54xdlZlOGnAvVAm_-cPK9_AU" />
+<meta name="naver-site-verification" content="b0acf99c3db970c28432eaf1e8fb581b52c74d12" />
+<meta name="theme-color" content="#0b1120">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>자동 파동 차트 | BTC·ETH·SOL 파동·피보나치·차트 패턴 · 클레어덱스</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="512x512" href="/assets/logo-circle.png?v=20261214v97">
+<meta name="description" content="BTC·ETH·SOL 캔들차트에 엘리엇 파동 셈, 큰 스윙 피보나치, 차트 패턴, 지지·저항, 매물대, 거래량 주목도를 규칙 기반 계산으로 겹쳐 보여 줍니다. 근거 보기에서 모든 수치 근거를 확인하세요.">
+<meta property="og:title" content="자동 파동 차트 — BTC·ETH·SOL 파동·피보나치·차트 패턴 · 클레어덱스">
+<meta property="og:description" content="캔들에서 규칙 기반 코드가 계산한 파동 셈·피보나치·차트 패턴·지지/저항·매물대·거래량 주목도 참고치. 근거 보기로 계산 근거를 그대로 확인합니다.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://www.claredex.com/chart">
+<meta property="og:site_name" content="클레어덱스">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261214v97">
+<meta property="og:image:alt" content="클레어덱스 — 자동 파동 차트">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="자동 파동 차트 — BTC·ETH·SOL · 클레어덱스">
+<meta name="twitter:description" content="캔들에서 규칙 기반 코드가 계산한 파동 셈·피보나치·차트 패턴·지지/저항·매물대 참고치.">
+<meta name="twitter:image" content="https://www.claredex.com/assets/og-claredex.png?v=20261214v97">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://www.claredex.com/chart">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/style.css?v=20261214v97">
+<link rel="stylesheet" href="/assets/chart.css?v=20261227v99b">
+<script src="/assets/track.js?v=20261214v97" defer></script>
+<script src="/assets/gauge.js?v=20261214v97" defer></script>
+<script src="/assets/chart.js?v=20261227v99b" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "클레어덱스 자동 파동 차트",
+  "url": "https://www.claredex.com/chart",
+  "applicationCategory": "FinanceApplication",
+  "operatingSystem": "Web",
+  "inLanguage": "ko-KR",
+  "description": "BTC·ETH·SOL 캔들차트에 엘리엇 파동 셈, 큰 스윙 피보나치, 차트 패턴, 지지·저항, 거래량 매물대를 규칙 기반 계산으로 겹쳐 보여 줍니다.",
+  "isAccessibleForFree": true,
+  "provider": { "@type": "Organization", "name": "주식회사 웨일파트너스", "url": "https://www.claredex.com/" }
+}
+</script>
+</head>
+<body class="chart-page">
+
+<a class="skip-link" href="#chartMain">차트로 바로 가기</a>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/" aria-label="클레어덱스 홈">
+      <img class="brand-mark" src="/assets/logo-circle.png?v=20261214v97" alt="" width="28" height="28" decoding="async">
+      <span class="brand-name">CLAREDEX</span>
+    </a>
+    <nav class="main-nav" aria-label="주요 메뉴">
+      <a href="/#breaking">실시간 속보</a>
+      <a href="/#calendar">공식 일정</a>
+      <a href="/chart" aria-current="page">차트</a>
+      <a href="/calculator.html">투자 계산기</a>
+      <a href="/briefing">아침 브리핑</a>
+    </nav>
+    <div class="header-actions">
+      <div class="bell-wrap">
+        <button class="bell-btn" id="cdBellBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="cdBellMenu" aria-label="새 공시 알림 열기">
+          <span class="bell-ico" aria-hidden="true">🔔</span><span class="bell-text">새 공시 알림</span>
+          <span class="bell-count" id="cdBellCount" hidden></span>
+        </button>
+        <div class="bell-menu" id="cdBellMenu" hidden>
+          <div class="bell-head"><b>최근 S·A등급 공시</b><span>원문 확인 후 게시</span></div>
+          <ul class="bell-list" id="cdBellList"><li class="bell-empty">알림을 불러오는 중…</li></ul>
+          <a class="bell-cta" href="/signup.html?from=alert_bell&amp;cta_id=bell_signup" data-cta="bell_signup">내 종목 실시간 알림 켜기 →</a>
+        </div>
+      </div>
+      <a class="link-quiet" href="/?login=1">로그인</a>
+      <a class="btn btn-gold btn-sm" href="/signup.html?cta_id=chart_header" data-cta="chart_header">무료 가입</a>
+    </div>
+  </div>
+</header>
+
+<!-- 상단 실시간 게이지 바 — /api/gauge 의 실제 수치만(20초 갱신) -->
+<div class="gauge-bar" id="cdGauge" role="region" aria-label="실시간 시장·공시 게이지">
+  <div class="wrap gauge-inner" role="list">
+    <span class="gauge-live" aria-hidden="true"><span class="live-dot"></span>LIVE</span>
+    <span class="gauge-stamp" id="cdGaugeStamp">불러오는 중</span>
+  </div>
+</div>
+
+<main class="chart-main" id="chartMain" tabindex="-1">
+
+  <section class="chart-hero" aria-labelledby="chartTitle">
+    <span class="chart-eyebrow">CHART · 규칙 기반 참고치</span>
+    <h1 id="chartTitle"><span class="nowrap">BTC·ETH·SOL</span> <span class="nowrap">파동·피보나치·패턴,</span><br>규칙으로 세어 차트에 그대로.</h1>
+    <p>캔들에서 스윙 고점·저점을 찾아 엘리엇 파동 셈, 큰 스윙 피보나치, 대표 차트 패턴, 지지·저항, 매물대, 거래량 주목도를 겹쳐 보여 드립니다. 지금 화면의 숫자는 <b>약 <span id="chartPollEcho">12</span>초마다</b> 새 캔들로 다시 계산합니다.</p>
+  </section>
+
+  <section class="chart-shell" aria-label="자동 파동 차트">
+
+    <!-- 1줄: 심볼 탭 + 실시간 가격 + 라이브 펄스 -->
+    <div class="chart-bar chart-bar-top">
+      <div class="chart-symbols" role="tablist" aria-label="코인 선택">
+        <button class="chart-symbol" type="button" role="tab" data-symbol="BTCUSDT" aria-selected="true">
+          <b>BTC</b><span class="chart-symbol-price" data-price-for="BTCUSDT">—</span><span class="chart-symbol-chg" data-chg-for="BTCUSDT">—</span>
+        </button>
+        <button class="chart-symbol" type="button" role="tab" data-symbol="ETHUSDT" aria-selected="false">
+          <b>ETH</b><span class="chart-symbol-price" data-price-for="ETHUSDT">—</span><span class="chart-symbol-chg" data-chg-for="ETHUSDT">—</span>
+        </button>
+        <button class="chart-symbol" type="button" role="tab" data-symbol="SOLUSDT" aria-selected="false">
+          <b>SOL</b><span class="chart-symbol-price" data-price-for="SOLUSDT">—</span><span class="chart-symbol-chg" data-chg-for="SOLUSDT">—</span>
+        </button>
+      </div>
+      <div class="chart-livebox">
+        <span class="chart-live" id="chartLive"><span class="live-dot" aria-hidden="true"></span><span id="chartLiveText">불러오는 중</span></span>
+        <span class="chart-updated" id="chartUpdated">—</span>
+      </div>
+    </div>
+
+    <!-- 2줄 툴바: 타임프레임 + 원탭 그리기 모드 + 보조 토글 + 근거 보기 + 자동 맞춤 -->
+    <div class="chart-bar chart-bar-tools">
+      <div class="chart-intervals" role="group" aria-label="타임프레임">
+        <button class="chart-tf" type="button" data-interval="1m">1m</button>
+        <button class="chart-tf" type="button" data-interval="5m">5m</button>
+        <button class="chart-tf" type="button" data-interval="15m" aria-pressed="true">15m</button>
+        <button class="chart-tf" type="button" data-interval="30m">30m</button>
+        <button class="chart-tf" type="button" data-interval="1h">1H</button>
+        <button class="chart-tf" type="button" data-interval="4h">4H</button>
+        <button class="chart-tf" type="button" data-interval="1d">1D</button>
+      </div>
+      <div class="chart-modes" role="group" aria-label="그리기 모드">
+        <button class="chart-mode" type="button" data-mode="all" aria-pressed="true">전체</button>
+        <button class="chart-mode" type="button" data-mode="wave" aria-pressed="false">파동</button>
+        <button class="chart-mode" type="button" data-mode="fibo" aria-pressed="false">피보나치</button>
+        <button class="chart-mode" type="button" data-mode="pattern" aria-pressed="false">차트 패턴</button>
+      </div>
+      <div class="chart-toggles" role="group" aria-label="보조 표시">
+        <button class="chart-chip" type="button" id="toggleSr" aria-pressed="true"><span class="chip-swatch chip-sr" aria-hidden="true"></span>지지·저항</button>
+        <button class="chart-chip" type="button" id="toggleVp" aria-pressed="true"><span class="chip-swatch chip-vp" aria-hidden="true"></span>매물대</button>
+      </div>
+      <div class="chart-tool-actions">
+        <button class="chart-chip chart-fit" type="button" id="chartFitBtn" aria-label="차트를 자동으로 맞춥니다">자동 맞춤</button>
+        <button class="btn btn-gold btn-sm chart-evidence-btn" type="button" id="openEvidence" aria-haspopup="dialog" aria-controls="evidenceModal">근거 보기</button>
+      </div>
+    </div>
+
+    <!-- 현재가 헤드라인 -->
+    <div class="chart-quote" aria-live="polite">
+      <div class="chart-quote-main">
+        <span class="chart-quote-name" id="chartQuoteName">BTC · 15분봉</span>
+        <span class="chart-quote-price" id="chartQuotePrice">—</span>
+        <span class="chart-quote-chg" id="chartQuoteChg">—</span>
+      </div>
+      <span class="chart-quote-asof" id="chartQuoteAsof">시세 불러오는 중…</span>
+    </div>
+
+    <!-- 캔들 차트 -->
+    <div class="chart-panel" id="chartPanel">
+      <canvas id="chartCanvas" role="img" aria-label="BTC·ETH·SOL 캔들 차트와 자동 파동·피보나치·차트 패턴·지지저항·매물대 겹침"></canvas>
+      <div class="chart-readout" id="chartReadout" aria-live="off">차트를 움직이면 봉별 시가·고가·저가·종가·거래량을 보여 줍니다.<span class="ro-guide"> · 드래그 이동 · 휠 확대 · 자동 맞춤으로 초기화</span></div>
+      <div class="chart-empty" id="chartEmpty" hidden>
+        <p id="chartEmptyMsg">시세를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</p>
+        <button class="btn btn-gold btn-sm" type="button" id="chartRetry">다시 불러오기</button>
+      </div>
+    </div>
+
+    <!-- 요약 스트립: 카드를 누르면 해당 근거 보기 탭이 바로 열린다 -->
+    <div class="sum-strip" id="sumStrip" aria-label="차트 요약">
+      <button class="sum-card" type="button" data-tab="wave" id="sumWave">
+        <span class="sum-label">파동 셈</span>
+        <span class="sum-value" id="sumWaveValue">계산 중</span>
+        <span class="sum-sub" id="sumWaveSub">—</span>
+      </button>
+      <button class="sum-card" type="button" data-tab="fibo" id="sumFibo">
+        <span class="sum-label">큰 스윙 피보나치</span>
+        <span class="sum-value" id="sumFiboValue">—</span>
+        <span class="sum-sub" id="sumFiboSub">—</span>
+      </button>
+      <button class="sum-card" type="button" data-tab="pattern" id="sumPattern">
+        <span class="sum-label">차트 패턴</span>
+        <span class="sum-value" id="sumPatternValue">—</span>
+        <span class="sum-sub" id="sumPatternSub">—</span>
+      </button>
+      <button class="sum-card" type="button" data-tab="levels" id="sumSr">
+        <span class="sum-label">주요 지지·저항</span>
+        <span class="sum-value" id="sumSrValue">—</span>
+        <span class="sum-sub" id="sumSrSub">—</span>
+      </button>
+      <button class="sum-card" type="button" data-tab="levels" id="sumVp">
+        <span class="sum-label">매물대</span>
+        <span class="sum-value" id="sumVpValue">—</span>
+        <span class="sum-sub" id="sumVpSub">—</span>
+      </button>
+      <button class="sum-card" type="button" data-tab="levels" id="sumRvol">
+        <span class="sum-label">거래량 주목도</span>
+        <span class="sum-value" id="sumRvolValue">—</span>
+        <span class="sum-sub" id="sumRvolSub">—</span>
+      </button>
+    </div>
+
+    <!-- 차트 아래 요약 문장 + 보기 전환 -->
+    <div class="chart-summary" id="chartSummary">
+      <div class="chart-summary-head">
+        <span class="chart-status-pill" id="chartStatusPill">파동 계산 중</span>
+        <span class="chart-summary-count" id="chartCountNote">기본 셈</span>
+      </div>
+      <p class="chart-summary-text" id="chartSummaryText">캔들을 불러와 규칙 기반 계산을 준비하고 있습니다.</p>
+      <div class="chart-summary-actions">
+        <button class="chart-linkbtn" type="button" id="altCountBtn" aria-pressed="false" disabled>다른 셈 보기</button>
+        <button class="chart-linkbtn" type="button" id="summaryEvidenceBtn">근거 자세히 보기 →</button>
+      </div>
+    </div>
+
+    <!-- 전환 카드 (허위 마감 없음) -->
+    <div class="chart-cta" id="chartCta">
+      <div>
+        <p class="chart-cta-head">내 관심 코인(BTC·ETH·SOL) 급등락·주요 공시 알림 받기</p>
+        <p class="chart-cta-sub">휴대폰 번호 인증 한 번이면, 관심 코인이 급하게 움직일 때와 주요 공시가 확인될 때 클레어덱스가 먼저 알려드립니다.</p>
+      </div>
+      <a class="btn btn-gold btn-block chart-cta-btn" href="/signup.html?utm_source=chart&amp;utm_content=elliott_chart" data-cta="chart_elliott_signup">알림 받기 →</a>
+    </div>
+  </section>
+
+  <p class="chart-note">
+    <b>계산 기준</b> — 이 차트의 파동·피보나치·차트 패턴·지지/저항·매물대·거래량 주목도는 화면에 표시된 캔들로 규칙 기반 코드가 계산한 참고 값입니다.
+    미래 가격을 예측하지 않으며, 어떤 종목·자산의 매수·매도 시점이나 가격대를 제안하지 않습니다.
+    차트의 점선 참고 구간은 규칙 기반 계산 결과를 구분 표시한 것이며 예측이 아닙니다.
+    시세는 Binance Vision 공개 API의 캔들을 10초 캐시로 보여 드립니다.
+  </p>
+  <p class="chart-tools">
+    <a href="/">오늘의 실시간 속보 →</a>
+    <a href="/calculator.html">투자 계산기 →</a>
+    <a href="/briefing">아침 브리핑 →</a>
+  </p>
+
+  <!-- 근거 보기 모달 / 모바일 시트 -->
+  <div class="evidence-backdrop" id="evidenceBackdrop" hidden></div>
+  <div class="evidence-modal" id="evidenceModal" role="dialog" aria-modal="true" aria-labelledby="evidenceTitle" hidden>
+    <div class="evidence-grip" aria-hidden="true"></div>
+    <div class="evidence-head">
+      <div>
+        <p class="evidence-kicker" id="evidenceKicker">파동 근거</p>
+        <h2 class="evidence-title" id="evidenceTitle">왜 이렇게 그렸는지, 수치로.</h2>
+      </div>
+      <button class="evidence-close" type="button" id="closeEvidence" aria-label="근거 보기 닫기">✕</button>
+    </div>
+    <div class="evidence-tabs" role="tablist" aria-label="근거 종류">
+      <button class="evidence-tab" type="button" role="tab" data-evidence-tab="wave" aria-selected="true">파동</button>
+      <button class="evidence-tab" type="button" role="tab" data-evidence-tab="fibo" aria-selected="false">피보나치</button>
+      <button class="evidence-tab" type="button" role="tab" data-evidence-tab="pattern" aria-selected="false">패턴</button>
+      <button class="evidence-tab" type="button" role="tab" data-evidence-tab="levels" aria-selected="false">지지·저항·매물대</button>
+    </div>
+    <div class="evidence-body" id="evidenceBody">
+
+      <!-- 탭 1: 파동 -->
+      <section class="evidence-panel" id="panelWave" data-panel="wave" role="tabpanel">
+        <div class="evidence-block">
+          <div class="evidence-block-head">
+            <h3>지금 셈</h3>
+            <span class="chart-status-pill" id="evidenceStage">—</span>
+          </div>
+          <p class="evidence-summary" id="evidenceSummary">—</p>
+          <button class="btn btn-sm evidence-alt-btn" type="button" id="evidenceAltBtn" aria-pressed="false" disabled>다른 셈 보기</button>
+        </div>
+        <div class="evidence-block">
+          <h3>규칙 체크리스트 <span class="evidence-legend"><b>✓</b> 규칙 통과 · <b>·</b> 측정값</span></h3>
+          <ul class="evidence-checks" id="evidenceChecks"><li class="evidence-empty">계산 중…</li></ul>
+        </div>
+        <div class="evidence-block">
+          <h3>점선 참고 구간 <span class="evidence-sub">규칙 기반 참고 구간(예측 아님)</span></h3>
+          <ul class="evidence-zones" id="evidenceZones"><li class="evidence-empty">—</li></ul>
+        </div>
+      </section>
+
+      <!-- 탭 2: 피보나치 -->
+      <section class="evidence-panel" id="panelFibo" data-panel="fibo" role="tabpanel" hidden>
+        <div class="evidence-block">
+          <h3>큰 스윙 피보나치 <span class="evidence-sub">ATR×4 스윙 자동 선택</span></h3>
+          <p class="evidence-summary" id="fiboSummary">—</p>
+          <p class="evidence-fine" id="fiboCriteria">—</p>
+        </div>
+        <div class="evidence-block">
+          <h3>선정 고점 · 저점</h3>
+          <ul class="evidence-levels" id="fiboSwing"><li class="evidence-empty">—</li></ul>
+        </div>
+        <div class="evidence-block">
+          <h3>되돌림 · 확장 가격 <span class="evidence-sub">0 · 0.236 · 0.382 · 0.5 · 0.618 · 0.786 · 1.0 · 1.618</span></h3>
+          <ul class="evidence-fib" id="fiboLevels"><li class="evidence-empty">—</li></ul>
+          <p class="evidence-fine" id="fiboDisclaimer"></p>
+        </div>
+      </section>
+
+      <!-- 탭 3: 패턴 -->
+      <section class="evidence-panel" id="panelPattern" data-panel="pattern" role="tabpanel" hidden>
+        <div class="evidence-block">
+          <div class="evidence-block-head">
+            <h3>탐지된 패턴</h3>
+            <span class="chart-status-pill" id="evidencePatternCount">—</span>
+          </div>
+          <div class="pattern-list" id="patternList" role="group" aria-label="탐지된 패턴 목록"></div>
+          <p class="evidence-summary" id="patternSummary">—</p>
+        </div>
+        <div class="evidence-block" id="patternDetailBlock">
+          <h3>패턴 근거 <span class="evidence-legend"><b>✓</b> 규칙 통과 · <b>·</b> 측정값</span></h3>
+          <ul class="evidence-checks" id="patternChecks"><li class="evidence-empty">—</li></ul>
+        </div>
+        <p class="evidence-fine" id="patternDisclaimer"></p>
+      </section>
+
+      <!-- 탭 4: 지지·저항 · 매물대 · 거래량 주목도 -->
+      <section class="evidence-panel" id="panelLevels" data-panel="levels" role="tabpanel" hidden>
+        <div class="evidence-block" id="levelsSrBlock">
+          <h3>주요 저항 · 지지 <span class="evidence-sub">피벗 닿은 횟수 · 현재가 대비 %</span></h3>
+          <ul class="evidence-levels" id="evidenceLevels"><li class="evidence-empty">—</li></ul>
+        </div>
+        <div class="evidence-block" id="levelsVpBlock">
+          <h3>매물대 <span class="evidence-sub">거래량 상위 30% 가격대</span></h3>
+          <ul class="evidence-bands" id="evidenceBands"><li class="evidence-empty">—</li></ul>
+          <p class="evidence-fine" id="evidencePoc"></p>
+        </div>
+        <div class="evidence-block" id="levelsRvolBlock">
+          <h3>거래량 주목도 (RVOL) <span class="evidence-sub">직전 20봉 평균 대비 배수</span></h3>
+          <p class="evidence-summary" id="evidenceRvol">—</p>
+          <p class="evidence-fine" id="evidenceRvolDetail"></p>
+        </div>
+      </section>
+
+      <p class="evidence-disclaimer" id="evidenceDisclaimer">이 차트의 캔들로 규칙 기반 코드가 계산한 참고 값입니다.</p>
+      <p class="evidence-method" id="evidenceMethod"></p>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="col">
+    <div class="footer-top">
+      <a class="brand" href="/" aria-label="클레어덱스 홈">
+        <img class="brand-mark" src="/assets/logo-circle.png?v=20261214v97" alt="" width="28" height="28" decoding="async">
+        <span class="brand-name">CLAREDEX</span>
+      </a>
+      <p class="footer-line">정보의 출처부터, 판단의 근거까지.</p>
+    </div>
+    <p class="footer-links">
+      <a href="https://dart.fss.or.kr/" target="_blank" rel="noopener">DART</a>
+      <a href="https://www.sec.gov/edgar" target="_blank" rel="noopener">SEC EDGAR</a>
+      <a href="/chart">자동 파동 차트</a>
+      <a href="/signup.html" data-cta="footer_signup">무료 가입</a>
+    </p>
+    <p class="compliance">
+      클레어덱스는 유사투자자문업자로 정식 금융투자업자가 아닙니다(신고 완료 후 신고번호 표기). 개별 투자 상담과 자금 운용을 하지 않습니다.
+      투자 원금 손실이 발생할 수 있으며 손실은 투자자에게 귀속됩니다.
+      클레어덱스가 제공하는 모든 정보는 공식 원문을 확인해 요약하거나 캔들로 계산한 참고 자료이며, 특정 종목·자산의 매수·매도 권유가 아닙니다.
+      투자 판단과 그 결과에 대한 책임은 투자자 본인에게 있습니다.
+    </p>
+    <p class="footer-biz">
+      <span><b>주식회사 웨일파트너스</b></span>
+      <span class="sep" aria-hidden="true">·</span><span>대표 성민성</span>
+      <span class="sep" aria-hidden="true">·</span><span>사업자등록번호 883-86-02824</span>
+      <span class="sep" aria-hidden="true">·</span><span>법인등록번호 131111-0698232</span>
+    </p>
+    <p class="footer-biz-addr">경기도 성남시 분당구 느티로 22, B동 2412호(정자동, 백궁동양파라곤)</p>
+    <div class="footer-bottom">
+      <span>© 2026 주식회사 웨일파트너스 · 클레어덱스</span>
+      <span class="footer-legal">
+        <a href="/terms.html">이용약관</a>
+        <span aria-hidden="true">·</span>
+        <a href="/privacy.html">개인정보처리방침</a>
+        <span aria-hidden="true">·</span>
+        <span>문의: <a href="mailto:claredex.com@gmail.com">claredex.com@gmail.com</a></span>
+      </span>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

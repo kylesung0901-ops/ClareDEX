@@ -1,0 +1,333 @@
+/* ==========================================================================
+   ClareDEX v99 — /chart 자동 파동 차트
+   다크 차트 패널(미드나잇 네이비) + 샴페인 골드 · 에메랄드(상승)/코랄(하락)
+   ========================================================================== */
+
+.chart-page { background: var(--paper); }
+.chart-page main > section {
+  max-width: none; margin: 0; padding-left: 0; padding-right: 0;
+}
+.chart-main { max-width: 1080px; margin: 0 auto; padding: 30px 24px 64px; }
+
+/* ---------------------------------------------------------------- 히어로 */
+.chart-hero { max-width: 780px; margin: 0 auto 16px; }
+.chart-eyebrow {
+  display: inline-block; font-family: var(--mono); font-size: 10px; letter-spacing: .18em;
+  color: var(--gold-deep); text-transform: uppercase;
+}
+.chart-hero h1 {
+  margin: 9px 0 8px; font-family: var(--serif); font-size: 32px; line-height: 1.3;
+  letter-spacing: -.01em; color: var(--ink);
+}
+.chart-hero p { margin: 0; font-size: 14px; color: var(--muted); line-height: 1.65; }
+.chart-hero p b { color: var(--ink-2); font-weight: 600; }
+
+/* ---------------------------------------------------------------- 셸 */
+.chart-shell {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: var(--shadow); overflow: hidden; min-width: 0;
+}
+.chart-bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 10px 14px; }
+.chart-bar-top { background: var(--paper-2); border-bottom: 1px solid var(--line); padding-top: 8px; padding-bottom: 8px; }
+.chart-bar-tools { border-bottom: 1px solid var(--line); }
+
+.chart-symbols { display: flex; gap: 5px; flex: 1 1 340px; min-width: 0; }
+.chart-symbol {
+  flex: 1 1 0; min-width: 0; display: flex; align-items: baseline; gap: 6px;
+  padding: 7px 10px; border-radius: 9px; cursor: pointer;
+  border: 1px solid transparent; background: transparent; text-align: left; white-space: nowrap;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.chart-symbol b { font-size: 12.5px; font-weight: 700; letter-spacing: .02em; color: var(--ink-2); }
+.chart-symbol-price { font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--ink); margin-left: auto; }
+.chart-symbol-chg { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+.chart-symbol-chg.is-up { color: #0f8a63; }
+.chart-symbol-chg.is-down { color: #c2405f; }
+.chart-symbol:hover { background: rgba(255, 255, 255, .7); }
+.chart-symbol[aria-selected="true"] { background: var(--navy); border-color: var(--navy); box-shadow: 0 10px 22px -16px rgba(11, 17, 32, .9); }
+.chart-symbol[aria-selected="true"] b { color: #f2c94c; }
+.chart-symbol[aria-selected="true"] .chart-symbol-price { color: #f7f3e8; }
+.chart-symbol[aria-selected="true"] .chart-symbol-chg { color: #cbd5e1; }
+
+.chart-livebox { display: flex; align-items: center; gap: 9px; margin-left: auto; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.chart-live { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .06em; font-weight: 600; color: #0f8a63; }
+.chart-live.is-stale { color: #b45309; }
+.chart-live.is-fixture { color: #7c3aed; }
+.chart-live .live-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px rgba(16, 185, 129, .18); animation: chartPulse 1.8s ease-in-out infinite; }
+@keyframes chartPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .chart-live .live-dot { animation: none; } }
+.chart-updated { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+
+.chart-intervals { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: rgba(255, 255, 255, .7); border: 1px solid var(--line); }
+.chart-tf {
+  padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; cursor: pointer;
+  font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--muted); white-space: nowrap;
+}
+.chart-tf:hover { color: var(--ink); background: rgba(255, 255, 255, .85); }
+.chart-tf[aria-pressed="true"] { background: var(--navy); color: #fbfaf6; }
+
+.chart-modes { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--paper-2); border: 1px solid var(--line); }
+.chart-mode {
+  padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; cursor: pointer;
+  font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.chart-mode:hover { color: var(--ink); background: rgba(255, 255, 255, .8); }
+.chart-mode[aria-pressed="true"] { background: var(--gold); color: var(--navy); box-shadow: 0 8px 18px -14px rgba(154, 123, 34, .9); }
+
+.chart-toggles { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.chart-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: #fff; cursor: pointer;
+  font-size: 11.5px; font-weight: 600; color: var(--muted); white-space: nowrap;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.chart-chip:hover { color: var(--ink); border-color: var(--gold-champagne); }
+.chart-chip[aria-pressed="true"] { background: var(--paper-2); color: var(--ink); border-color: var(--gold-champagne); }
+.chart-chip.chart-fit { border-style: dashed; font-weight: 500; }
+.chip-swatch { display: inline-block; width: 11px; height: 3px; border-radius: 2px; }
+.chip-sr { background: repeating-linear-gradient(90deg, #fb7185 0 3px, transparent 3px 5px); height: 2px; }
+.chip-vp { background: rgba(56, 189, 248, .5); height: 9px; width: 9px; border-radius: 2px; }
+
+.chart-tool-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.chart-evidence-btn { padding: 7px 12px; }
+
+/* ---------------------------------------------------------------- 현재가 */
+.chart-quote { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; padding: 12px 16px 2px; }
+.chart-quote-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.chart-quote-name { font-size: 12.5px; font-weight: 700; color: var(--muted); letter-spacing: .02em; }
+.chart-quote-price { font-family: var(--mono); font-size: 26px; font-weight: 700; letter-spacing: -.02em; color: var(--ink); line-height: 1.1; }
+.chart-quote-chg { font-family: var(--mono); font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--paper-2); color: var(--muted); }
+.chart-quote-chg.is-up { color: #0f8a63; background: rgba(16, 185, 129, .12); }
+.chart-quote-chg.is-down { color: #c2405f; background: rgba(251, 113, 133, .14); }
+.chart-quote-asof { font-size: 11px; color: var(--faint); font-family: var(--mono); }
+
+/* ---------------------------------------------------------------- 차트 패널 */
+.chart-panel {
+  position: relative; height: 520px; margin: 8px 12px 0; border-radius: 12px;
+  background:
+    radial-gradient(120% 84% at 100% 0%, rgba(242, 201, 76, .08), rgba(242, 201, 76, 0) 58%),
+    linear-gradient(180deg, #0b1120 0%, #101a2c 100%);
+  overflow: hidden; border: 1px solid rgba(15, 23, 42, .9);
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+#chartCanvas { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - 34px); display: block; touch-action: none; cursor: crosshair; }
+.chart-readout {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 34px; padding: 0 12px;
+  display: flex; align-items: center; gap: 10px; overflow: hidden;
+  font-family: var(--mono); font-size: 10.8px; color: #a9b8cf; white-space: nowrap; text-overflow: ellipsis;
+  border-top: 1px solid rgba(255, 255, 255, .08); background: rgba(6, 11, 22, .72);
+}
+.chart-readout b { color: #f3d67b; font-weight: 600; }
+.chart-readout .ro-up { color: #6ee7b7; }
+.chart-readout .ro-down { color: #fda4af; }
+.chart-readout .ro-guide { color: #7f90a8; }
+@media (max-width: 520px) { .chart-readout .ro-guide { display: none; } }
+.chart-empty {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 24px; text-align: center; background: rgba(11, 17, 32, .82); color: #e8edf6; font-size: 13.5px;
+}
+.chart-empty p { margin: 0; max-width: 420px; line-height: 1.6; }
+
+/* ---------------------------------------------------------------- 요약 스트립 */
+.sum-strip {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: #fff;
+}
+.sum-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0;
+  padding: 10px 11px 11px; border: 0; border-right: 1px solid var(--line); background: transparent;
+  text-align: left; cursor: pointer; transition: background .15s ease;
+}
+.sum-card:last-child { border-right: 0; }
+.sum-card:hover { background: #fbf6e8; }
+.sum-card:focus-visible { outline: 2px solid var(--gold-champagne); outline-offset: -2px; }
+.sum-label { font-size: 10.5px; font-weight: 600; color: var(--faint); letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.sum-value { font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.sum-sub { font-size: 10.5px; color: var(--muted); line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; max-width: 100%; }
+.sum-card.is-warn .sum-value { color: #92400e; }
+.sum-card.is-good .sum-value { color: #0f8a63; }
+.sum-card.is-alt .sum-value { color: #4338ca; }
+
+/* ---------------------------------------------------------------- 요약 문장 */
+.chart-summary { padding: 12px 16px 13px; background: #fbf8f1; }
+.chart-summary-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chart-status-pill {
+  display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: .01em; white-space: nowrap;
+  background: var(--navy); color: #f2c94c;
+}
+.chart-status-pill.is-warn { background: #fef3c7; color: #92400e; }
+.chart-status-pill.is-none { background: var(--paper-3); color: var(--muted); }
+.chart-summary-count { font-size: 11.5px; color: var(--muted); }
+.chart-summary-count.is-alt { color: #4338ca; font-weight: 700; }
+.chart-summary-text { margin: 7px 0 6px; font-size: 13.5px; color: var(--ink-2); line-height: 1.6; }
+.chart-summary-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.chart-linkbtn {
+  padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: 12.5px; font-weight: 600; color: var(--gold-deep);
+  border-bottom: 1px solid rgba(154, 123, 34, .45); padding-bottom: 1px;
+}
+.chart-linkbtn:hover:not(:disabled) { color: var(--ink); border-color: var(--ink); }
+.chart-linkbtn:disabled { color: var(--faint); border-color: var(--line-2); cursor: default; }
+.chart-linkbtn[aria-pressed="true"] { color: #4338ca; border-color: rgba(67, 56, 202, .45); }
+
+/* ---------------------------------------------------------------- CTA */
+.chart-cta {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px 24px; flex-wrap: wrap;
+  padding: 15px 18px 16px; border-top: 1px solid var(--line); background: #fbf6e8;
+}
+.chart-cta > div { flex: 1 1 320px; min-width: 0; }
+.chart-cta-head { margin: 0 0 3px; font-size: 15px; font-weight: 700; color: var(--ink); }
+.chart-cta-sub { margin: 0; font-size: 12.3px; color: var(--muted); line-height: 1.6; }
+.chart-cta-btn { flex: 0 1 250px; }
+
+.chart-note { max-width: 780px; margin: 16px auto 0; font-size: 11.3px; color: var(--faint); line-height: 1.75; }
+.chart-note b { color: var(--muted); font-weight: 600; }
+.chart-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin: 12px 0 0; font-size: 12px; }
+.chart-tools a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line-2); }
+.chart-tools a:hover { color: var(--ink); border-color: var(--gold-champagne); }
+
+/* ---------------------------------------------------------------- 근거 보기 모달 */
+.evidence-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(11, 17, 32, .58); backdrop-filter: blur(2px); }
+.evidence-modal {
+  position: fixed; z-index: 91; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(620px, calc(100vw - 32px)); max-height: 88vh; display: flex; flex-direction: column;
+  background: var(--card); border-radius: 16px; box-shadow: 0 30px 70px -30px rgba(11, 17, 32, .75);
+  border: 1px solid var(--line); overflow: hidden;
+}
+.evidence-grip { display: none; }
+.evidence-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 15px 18px 10px; background: var(--paper-2);
+}
+.evidence-kicker { margin: 0 0 3px; font-family: var(--mono); font-size: 9.5px; letter-spacing: .16em; color: var(--gold-deep); text-transform: uppercase; }
+.evidence-title { margin: 0; font-family: var(--serif); font-size: 18px; line-height: 1.35; color: var(--ink); }
+.evidence-close {
+  flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-2);
+  background: #fff; cursor: pointer; font-size: 13px; color: var(--muted); line-height: 1;
+}
+.evidence-close:hover { color: var(--ink); border-color: var(--gold-champagne); }
+.evidence-tabs {
+  display: flex; gap: 2px; padding: 0 14px; background: var(--paper-2); border-bottom: 1px solid var(--line);
+  overflow-x: auto; scrollbar-width: none;
+}
+.evidence-tabs::-webkit-scrollbar { display: none; }
+.evidence-tab {
+  flex: 0 0 auto; padding: 9px 12px 8px; border: 0; border-bottom: 2px solid transparent; background: transparent;
+  cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.evidence-tab:hover { color: var(--ink); }
+.evidence-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--gold); }
+.evidence-body { padding: 6px 18px 18px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.evidence-panel { min-width: 0; }
+.evidence-block { padding: 11px 0 12px; border-bottom: 1px solid var(--line); }
+.evidence-block:last-of-type { border-bottom: 0; }
+.evidence-block h3 { margin: 0 0 7px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.evidence-block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.evidence-block-head h3 { margin: 0; }
+.evidence-sub, .evidence-legend { font-size: 10.8px; font-weight: 500; color: var(--faint); }
+.evidence-legend b { color: var(--gold-deep); }
+.evidence-summary { margin: 0 0 8px; font-size: 13px; color: var(--ink-2); line-height: 1.6; }
+.evidence-alt-btn { border: 1px solid var(--gold-champagne); background: #fff; color: var(--ink-2); font-weight: 600; border-radius: 999px; padding: 7px 13px; cursor: pointer; }
+.evidence-alt-btn:hover:not(:disabled) { background: var(--paper-2); }
+.evidence-alt-btn:disabled { opacity: .45; cursor: default; }
+.evidence-alt-btn[aria-pressed="true"] { background: #eef2ff; border-color: #a5b4fc; color: #3730a3; }
+
+.evidence-checks, .evidence-levels, .evidence-bands, .evidence-zones, .evidence-fib { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.evidence-checks li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 12.5px; line-height: 1.55; color: var(--body); }
+.evidence-checks .chk-mark { font-family: var(--mono); font-weight: 700; font-size: 13px; line-height: 1.35; text-align: center; }
+.evidence-checks .chk-mark.pass { color: #0f8a63; }
+.evidence-checks .chk-mark.info { color: var(--gold-deep); }
+.evidence-checks .chk-mark.fail { color: #c2405f; }
+.evidence-checks .chk-rule { display: block; font-weight: 600; color: var(--ink); }
+.evidence-checks .chk-detail { display: block; font-size: 12px; color: var(--muted); }
+.evidence-levels li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; background: var(--paper-2); font-size: 12.5px; }
+.evidence-levels .lvl-name { font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.evidence-levels .lvl-name.is-r { color: #b4334f; }
+.evidence-levels .lvl-name.is-s { color: #0f8a63; }
+.evidence-levels .lvl-price { font-family: var(--mono); font-weight: 600; color: var(--ink); margin-left: auto; white-space: nowrap; }
+.evidence-levels .lvl-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.evidence-bands li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: 8px; background: rgba(56, 189, 248, .10); font-size: 12.5px; }
+.evidence-bands .band-range { font-family: var(--mono); font-weight: 600; color: var(--ink); }
+.evidence-bands .band-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.evidence-zones li { padding: 8px 10px; border-radius: 8px; border: 1px dashed rgba(165, 180, 252, .8); background: rgba(99, 102, 241, .06); font-size: 12px; line-height: 1.55; }
+.evidence-zones .zone-name { display: block; font-weight: 600; color: var(--ink-2); }
+.evidence-zones .zone-range { font-family: var(--mono); font-weight: 600; color: var(--ink); }
+.evidence-zones .zone-note { display: block; font-size: 11px; color: var(--muted); }
+.evidence-fib li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 5px 9px; border-radius: 7px; background: var(--paper-2); font-size: 12.5px; }
+.evidence-fib li.is-key { background: #fdf3d4; }
+.evidence-fib li.is-ext { background: #eef2ff; }
+.evidence-fib .fib-ratio { font-family: var(--mono); font-weight: 700; color: var(--ink); }
+.evidence-fib .fib-price { font-family: var(--mono); font-weight: 600; color: var(--ink); text-align: right; }
+.evidence-fib .fib-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); text-align: right; white-space: nowrap; }
+.evidence-empty { font-size: 12px; color: var(--faint); }
+.evidence-fine { margin: 7px 0 0; font-size: 11.3px; color: var(--faint); line-height: 1.65; }
+.evidence-disclaimer { margin: 10px 0 4px; padding: 9px 11px; border-radius: 9px; background: var(--paper-2); font-size: 11.5px; color: var(--muted); line-height: 1.6; }
+.evidence-method { margin: 0; font-size: 11px; color: var(--faint); line-height: 1.65; }
+
+.pattern-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+.pattern-pick {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: #fff; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ink-2);
+}
+.pattern-pick span { font-family: var(--mono); font-size: 10.5px; color: var(--muted); font-weight: 500; }
+.pattern-pick[aria-pressed="true"] { background: var(--navy); color: #f2c94c; border-color: var(--navy); }
+.pattern-pick[aria-pressed="true"] span { color: #cbd5e1; }
+
+/* ---------------------------------------------------------------- 반응형 */
+@media (max-width: 980px) {
+  .sum-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sum-card:nth-child(3) { border-right: 0; }
+  .sum-card:nth-child(-n+3) { border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 860px) {
+  .chart-panel { height: 440px; }
+  .chart-tool-actions { margin-left: 0; }
+}
+@media (max-width: 760px) {
+  .chart-main { padding: 22px 14px 52px; }
+  .chart-hero h1 { font-size: 24px; }
+  .chart-hero p { font-size: 13.5px; }
+  .chart-bar { padding: 9px 10px; }
+  .chart-symbols { flex-basis: 100%; gap: 4px; }
+  .chart-symbol { flex-wrap: wrap; padding: 6px 8px; gap: 0 5px; align-items: baseline; }
+  .chart-symbol b { flex: 1 0 100%; font-size: 12px; }
+  .chart-symbol-price { margin-left: 0; font-size: 11.5px; }
+  .chart-symbol-chg { font-size: 10px; }
+  .chart-livebox { margin-left: 0; }
+  .chart-intervals { width: 100%; justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
+  .chart-intervals::-webkit-scrollbar { display: none; }
+  .chart-tf { flex: 1 0 auto; padding: 7px 6px; }
+  .chart-modes { width: 100%; }
+  .chart-mode { flex: 1 0 auto; padding: 7px 6px; font-size: 11.5px; }
+  .chart-tool-actions { width: 100%; }
+  .chart-tool-actions .chart-evidence-btn { margin-left: auto; }
+  .chart-quote { padding: 10px 12px 2px; }
+  .chart-quote-price { font-size: 23px; }
+  .chart-panel { height: 392px; margin: 8px 8px 0; }
+  .chart-summary { padding: 11px 12px 12px; }
+  .chart-cta { padding: 14px 12px 15px; }
+  .chart-cta-btn { flex: 1 1 100%; }
+  .chart-note { padding: 0 2px; }
+}
+@media (max-width: 640px) {
+  .sum-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sum-card { padding: 9px 10px 10px; }
+  .sum-card:nth-child(3) { border-right: 1px solid var(--line); }
+  .sum-card:nth-child(2n) { border-right: 0; }
+  .sum-card:nth-child(-n+4) { border-bottom: 1px solid var(--line); }
+  .sum-card:nth-child(3) { border-bottom: 1px solid var(--line); }
+  .sum-value { font-size: 12px; }
+  /* 모바일: 근거 보기는 아래에서 올라오는 시트 */
+  .evidence-modal {
+    left: 0; right: 0; top: auto; bottom: 0; transform: none;
+    width: 100%; max-width: 100%; max-height: 90vh; border-radius: 18px 18px 0 0; border-bottom: 0;
+  }
+  .evidence-grip { display: block; width: 42px; height: 4px; border-radius: 2px; background: var(--line-2); margin: 9px auto 0; }
+  .evidence-head { padding: 6px 14px 8px; }
+  .evidence-tabs { padding: 0 8px; }
+  .evidence-tab { padding: 9px 9px 8px; font-size: 12px; }
+  .evidence-body { padding: 4px 14px 18px; }
+  .evidence-title { font-size: 16px; }
+  .chart-readout { font-size: 10px; padding: 0 8px; gap: 7px; }
+}
