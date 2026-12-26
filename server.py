@@ -1368,6 +1368,104 @@ def get_chart_klines(symbol: str, interval: str, limit: int = CHART_LIMIT_DEFAUL
         return None
 
 
+# ---------------------------------------------------------------- v100 /chart KST 히트맵
+#   · 1h 캔들 최대 1000봉(기본 720봉 ≈ 30일)을 서버 인메모리 캐시(기본 300초 TTL)로 집계한다.
+#   · 업스트림 주소는 캔들과 같은 CLAREDEX_CHART_KLINE_URL 픽스처 설정을 따르고,
+#     TTL 은 CLAREDEX_CHART_HEATMAP_TTL 로 테스트에서만 줄인다.
+CHART_HEATMAP_TTL_SECONDS = 300.0
+CHART_HEATMAP_LIMIT_DEFAULT = 720
+CHART_HEATMAP_LIMIT_MIN = 168
+CHART_HEATMAP_LIMIT_MAX = 1000
+_chart_heatmap_cache: dict[tuple[str, int], dict] = {}
+_chart_heatmap_lock = threading.Lock()
+
+
+def chart_heatmap_ttl() -> float:
+    """히트맵 캐시 TTL(초). 기본 300초 — 테스트에서만 CLAREDEX_CHART_HEATMAP_TTL 로 줄인다."""
+    raw = (os.environ.get("CLAREDEX_CHART_HEATMAP_TTL") or "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return CHART_HEATMAP_TTL_SECONDS
+
+
+def chart_heatmap_limit(raw: object) -> int:
+    """heatmap limit 은 168~1000 범위로 잘라 쓴다. 숫자가 아니면 기본 720."""
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return CHART_HEATMAP_LIMIT_DEFAULT
+    return max(CHART_HEATMAP_LIMIT_MIN, min(CHART_HEATMAP_LIMIT_MAX, value))
+
+
+def _chart_heatmap_payload(symbol: str, limit: int, bars: list[dict],
+                           feed: str, stale: bool) -> dict:
+    computed = chart_analysis.compute_kst_heatmap(bars)
+    now = config.now_kst()
+    payload = {
+        "ok": True,
+        "symbol": symbol,
+        "symbol_label": CHART_SYMBOL_LABELS.get(symbol, symbol),
+        "interval": "1h",
+        "limit": limit,
+        "count": len(bars),
+        "as_of": config.iso_kst(),
+        "stale": bool(stale),
+        "feed": feed,
+        "source": ("테스트 픽스처(실시세 아님)" if feed == "fixture"
+                   else "Binance Vision 공개 시세(data-api.binance.vision)"),
+        "cache_ttl_seconds": chart_heatmap_ttl(),
+        "current_kst": {
+            "weekday": now.weekday(),
+            "weekday_label": chart_analysis.WEEKDAY_KR[now.weekday()],
+            "hour": now.hour,
+            "label": f"{chart_analysis.WEEKDAY_KR[now.weekday()]} {now.hour:02d}시",
+        },
+        "disclaimer": chart_analysis.HEATMAP_DISCLAIMER,
+    }
+    payload.update(computed)
+    return payload
+
+
+def get_chart_heatmap(symbol: str, limit: int = CHART_HEATMAP_LIMIT_DEFAULT) -> dict | None:
+    """캐시된 KST 히트맵 payload(실패 시 stale 캐시, 캐시도 없으면 None)."""
+    key = (symbol, limit)
+    ttl = chart_heatmap_ttl()
+    now = time.time()
+    with _chart_heatmap_lock:
+        cached = _chart_heatmap_cache.get(key)
+        if cached and ttl > 0 and now - cached["at"] < ttl:
+            payload = dict(cached["payload"])
+            payload["stale"] = False
+            payload["served_from"] = "cache"
+            payload["cache_age_seconds"] = round(now - cached["at"], 2)
+            return payload
+    feed = chart_kline_source()[1]
+    try:
+        bars = _fetch_chart_klines(symbol, "1h", limit)
+        payload = _chart_heatmap_payload(symbol, limit, bars, feed, stale=False)
+        payload["served_from"] = "live"
+        payload["cache_age_seconds"] = 0.0
+        with _chart_heatmap_lock:
+            _chart_heatmap_cache[key] = {"at": time.time(), "payload": payload}
+        return dict(payload)
+    except Exception as exc:  # noqa: BLE001 — 상류 장애는 stale 캐시로 버틴다
+        with _chart_heatmap_lock:
+            cached = _chart_heatmap_cache.get(key)
+        if cached:
+            payload = dict(cached["payload"])
+            payload["stale"] = True
+            payload["served_from"] = "stale_cache"
+            payload["cache_age_seconds"] = round(time.time() - cached["at"], 2)
+            payload["note"] = "실시간 조회가 지연되어 마지막으로 집계해 둔 히트맵을 표시합니다."
+            payload["upstream_error"] = str(exc)[:160]
+            return payload
+        print(f"[chart] 히트맵 조회 실패({symbol} 1h): {exc}")
+        return None
+
+
 def _reels_library_summary() -> dict:
     """릴스 재료(정지 밈 · GIPHY 클립) 현황 — 운영자가 미리보는 값."""
     summary: dict = {}
@@ -4804,6 +4902,23 @@ class Handler(BaseHTTPRequestHandler):
         out["ok"] = True
         self._send_json(out, 200)
 
+    def _handle_chart_heatmap(self, qs: dict) -> None:
+        """GET /api/chart/heatmap — 1h 캔들 KST 요일×시각 변동폭·거래량 배수(300초 TTL 캐시)."""
+        symbol = str((qs.get("symbol") or ["BTCUSDT"])[0] or "").strip().upper()
+        if symbol not in CHART_SYMBOLS:
+            self._send_json({"ok": False, "code": "invalid_symbol",
+                             "error": "지원하지 않는 심볼입니다. BTCUSDT·ETHUSDT·SOLUSDT 중 하나를 보내 주세요.",
+                             "allowed": list(CHART_SYMBOLS)}, 400)
+            return
+        limit = chart_heatmap_limit((qs.get("limit") or [str(CHART_HEATMAP_LIMIT_DEFAULT)])[0])
+        payload = get_chart_heatmap(symbol, limit)
+        if payload is None:
+            self._send_json({"ok": False, "code": "upstream_unavailable",
+                             "error": "시세 원본을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
+                             "symbol": symbol}, 503)
+            return
+        self._send_json(payload, 200)
+
     def _position_result_json(self, row: dict, member: bool, conn=None) -> dict:
         """저장된 진단 1건 → 응답. 체크포인트는 로그인 세션에만 붙는다(비가입자 응답에 본문 없음)."""
         payload = row.get("payload") or {}
@@ -6093,12 +6208,15 @@ class Handler(BaseHTTPRequestHandler):
             # v95 — 상단 실시간 게이지 바 + 알림 종. 15~30초마다 이 응답만 다시 받는다.
             self._send_json(gauge_payload(), 200)
             return
-        if route in ("/api/chart/klines", "/api/chart/analysis"):
+        if route in ("/api/chart/klines", "/api/chart/analysis", "/api/chart/heatmap"):
             # v99 — /chart 자동 파동 차트: 캔들 시세와 규칙 기반 분석 결과(10초 TTL 캐시 공유)
+            # v100 — /api/chart/heatmap: 1h 캔들 KST 요일×시각 변동폭·거래량 히트맵(300초 TTL)
             if route == "/api/chart/klines":
                 self._handle_chart_klines(qs)
-            else:
+            elif route == "/api/chart/analysis":
                 self._handle_chart_analysis(qs)
+            else:
+                self._handle_chart_heatmap(qs)
             return
         if route == "/api/market/history-insights":
             # v70 잠금 보상 — 비회원은 미리보기(구간·횟수)만, 회원 세션에만 실제 수치·사례.

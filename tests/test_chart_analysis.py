@@ -1,14 +1,18 @@
-"""v99 — /chart 자동 파동 차트 분석 엔진 · API 영구 테스트.
+"""v99 — /chart 자동 파동 차트 분석 엔진 · API 영구 테스트. (v100 히트맵 · 계산기 계약 포함)
 
-이 파일이 지키는 계약(v99)
+이 파일이 지키는 계약(v99 · v100)
   1) chart_analysis.py — 순수 표준 라이브러리 규칙 기반 분석(예측·매매 지시 없음)
      · detect_pivots(ZigZag) · analyze_elliott_waves(1~5파·ABC·대안 셈·규칙 3가지)
      · detect_support_resistance · compute_volume_profile · compute_rvol(거래량 주목도)
      · auto_fibonacci(ATR×4 스윙 · 0.236~1.618) · detect_chart_patterns(삼각수렴·쌍바닥/쌍봉·H&S·채널/쐐기)
      · reference_zones(점선 참고 구간 · '규칙 기반 참고 구간(예측 아님)')
+     · compute_kst_heatmap(KST(UTC+9) 요일×시각 변동폭·거래량 배수 · 4시간 묶음) [v100]
   2) /api/chart/klines · /api/chart/analysis — 허용 심볼·타임프레임 400, limit 60~300 클램프,
      10초 TTL 캐시(두 번째 호출은 cache), 상류 장애 시 stale 캐시, 픽스처 모드 표시
-  3) /chart 라우트 200 · 금지어 0건(확정|보장|확언|타점) · 3종 고지 포함
+     /api/chart/heatmap — 심볼 400, limit 168~1000 클램프, 300초 TTL 캐시(env 오버라이드),
+     상류 장애 시 stale 캐시·캐시 없으면 503 [v100]
+  3) /chart 라우트 200 · 금지어 0건(확정|보장|확언|타점|워뇨띠|자동매매|리딩방|레퍼럴) · 고지 포함
+  4) 수수료·펀딩 손익분기 계산기(순수 프런트엔드) 입력·프리셋·출력 마크업 계약 [v100]
 
 실행:
     python3 -m pytest tests/test_chart_analysis.py -q
@@ -28,6 +32,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,7 +42,7 @@ if str(ROOT) not in sys.path:
 import chart_analysis as ca  # noqa: E402
 import config  # noqa: E402
 
-BANNED = ("확정", "보장", "확언", "타점")
+BANNED = ("확정", "보장", "확언", "타점", "워뇨띠", "자동매매", "리딩방", "레퍼럴")
 BASE_MS = 1_765_000_000_000
 BAR_MS = 300_000
 
@@ -528,6 +533,132 @@ class ReferenceZoneAndChartTest(unittest.TestCase):
         self.assertGreater(len(out["volume_profile"]["bands"]), 0)
 
 
+# ------------------------------------------------------------------ 5.5) KST 히트맵 (v100)
+HOUR_MS = 3_600_000
+KST_TZ = timezone(timedelta(hours=9))
+
+
+def _hourly_bars(kst_start: datetime, count: int, range_pct: float = 0.4, volume: float = 100.0) -> list[dict]:
+    """KST 시작 시각부터 1시간 간격 합성 캔들. (고가-저가)/시가*100 = range_pct."""
+    start_ms = int(kst_start.timestamp() * 1000)
+    bars = []
+    for i in range(count):
+        bars.append({
+            "t": start_ms + i * HOUR_MS,
+            "o": 100.0,
+            "h": 100.0 + range_pct / 2.0,
+            "l": 100.0 - range_pct / 2.0,
+            "c": 100.0,
+            "v": float(volume),
+        })
+    return bars
+
+
+class HeatmapTest(unittest.TestCase):
+    def setUp(self):
+        # 2026-01-05는 월요일 (KST)
+        self.mon1 = datetime(2026, 1, 5, 0, 0, tzinfo=KST_TZ)
+        self.mon2 = datetime(2026, 1, 12, 0, 0, tzinfo=KST_TZ)
+        self.tue = datetime(2026, 1, 6, 0, 0, tzinfo=KST_TZ)
+        self.bars = (
+            _hourly_bars(self.mon1, 24, range_pct=0.4, volume=100.0)
+            + _hourly_bars(self.mon2, 24, range_pct=0.6, volume=200.0)
+            + _hourly_bars(self.tue, 24, range_pct=1.0, volume=300.0)
+        )
+
+    def test_kst_weekday_hour_cells_and_rvol(self):
+        out = ca.compute_kst_heatmap(self.bars)
+        cells = out["cells"]
+        self.assertEqual(len(cells), 7 * 24)
+        self.assertEqual(out["count"] if "count" in out else out["overall"]["count"], 72)
+        self.assertAlmostEqual(out["overall"]["days"], 3.0, delta=0.01)
+        self.assertAlmostEqual(out["overall"]["avg_vol_pct"], (0.4 + 0.6 + 1.0) / 3.0, delta=0.001)
+        # 월 00시: 두 번(0.4% · 100, 0.6% · 200) → 평균 0.5%, 평균 거래량 150 = 전체 평균 200 대비 0.75×
+        mon0 = cells[0 * 24 + 0]
+        self.assertEqual(mon0["d"], 0)
+        self.assertEqual(mon0["h"], 0)
+        self.assertEqual(mon0["weekday"], "월")
+        self.assertEqual(mon0["n"], 2)
+        self.assertAlmostEqual(mon0["vol_pct"], 0.5, delta=0.001)
+        self.assertAlmostEqual(mon0["rvol"], 0.75, delta=0.01)
+        self.assertTrue(mon0["low_sample"])  # 표본 2 < 3
+        # 화 00시: 1회(1.0% · 300) → 1.5×
+        tue0 = cells[1 * 24 + 0]
+        self.assertEqual(tue0["weekday"], "화")
+        self.assertEqual(tue0["n"], 1)
+        self.assertAlmostEqual(tue0["vol_pct"], 1.0, delta=0.001)
+        self.assertAlmostEqual(tue0["rvol"], 1.5, delta=0.01)
+        # 표본 없는 칸은 None · n 0
+        empty = cells[2 * 24 + 12]
+        self.assertEqual(empty["n"], 0)
+        self.assertEqual(empty["vol_pct"], None)
+        self.assertEqual(empty["rvol"], None)
+        self.assertEqual(sum(c["n"] for c in cells), 72)
+        # hours[0] = 월 00시 2봉 + 화 00시 1봉 → (0.4+0.6+1.0)/3, 평균 거래량 200 = 1.0×
+        h0 = out["hours"][0]
+        self.assertEqual(h0["h"], 0)
+        self.assertEqual(h0["n"], 3)
+        self.assertAlmostEqual(h0["vol_pct"], (0.4 + 0.6 + 1.0) / 3.0, delta=0.001)
+        self.assertAlmostEqual(h0["rvol"], 1.0, delta=0.01)
+        self.assertFalse(h0["low_sample"])
+        self.assertEqual(len(out["hours"]), 24)
+        self.assertEqual(len(out["weekdays"]), 7)
+
+    def test_kst_four_hour_blocks(self):
+        out = ca.compute_kst_heatmap(self.bars)
+        blocks = out["blocks"]
+        self.assertEqual(len(blocks), 6)
+        self.assertEqual(blocks[0]["label"], "00–03")
+        self.assertEqual(blocks[0]["start_hour"], 0)
+        self.assertEqual(blocks[0]["end_hour"], 3)
+        self.assertEqual(blocks[-1]["label"], "20–23")
+        mon_b0 = blocks[0]["days"][0]
+        self.assertEqual(mon_b0["weekday"], "월")
+        self.assertEqual(mon_b0["n"], 8)  # 월요일 00~03시 × 두 주 = 8봉
+        self.assertAlmostEqual(mon_b0["vol_pct"], 0.5, delta=0.001)
+        self.assertAlmostEqual(mon_b0["rvol"], 0.75, delta=0.01)
+        tue_b0 = blocks[0]["days"][1]
+        self.assertEqual(tue_b0["n"], 4)
+        self.assertAlmostEqual(tue_b0["vol_pct"], 1.0, delta=0.001)
+        self.assertAlmostEqual(tue_b0["rvol"], 1.5, delta=0.01)
+        self.assertEqual(blocks[0]["days"][2]["n"], 0)
+
+    def test_kst_is_utc_plus_9(self):
+        # UTC 일요일 15시 = KST 월요일 00시
+        utc_start = datetime(2026, 1, 4, 15, 0, tzinfo=timezone.utc)
+        bars = _hourly_bars(utc_start, 1, range_pct=0.8, volume=50.0)
+        out = ca.compute_kst_heatmap(bars)
+        cell = out["cells"][0]  # 월 00시
+        self.assertEqual(cell["weekday"], "월")
+        self.assertEqual(cell["h"], 0)
+        self.assertEqual(cell["n"], 1)
+        self.assertAlmostEqual(cell["vol_pct"], 0.8, delta=0.001)
+
+    def test_heatmap_empty_and_invalid_bars(self):
+        out = ca.compute_kst_heatmap([])
+        self.assertEqual(out["overall"]["count"], 0)
+        self.assertEqual(len(out["cells"]), 168)
+        self.assertTrue(all(c["n"] == 0 for c in out["cells"]))
+        self.assertIsNone(out["overall"]["avg_vol_pct"])
+        self.assertIsNone(out["overall"]["vol_pct_max"])
+        self.assertEqual(out["disclaimer"], ca.HEATMAP_DISCLAIMER)
+        self.assertIn("예측하지 않습니다", out["disclaimer"])
+        # 시각 없는 봉·시가 0 봉은 건너뛰고, 고가<저가 봉은 정렬해서 계산
+        bars = [
+            {"t": None, "o": 100, "h": 101, "l": 99, "c": 100, "v": 10},
+            {"t": int(self.mon1.timestamp() * 1000), "o": 0, "h": 1, "l": 0.5, "c": 1, "v": 10},
+            {"t": int(self.mon1.timestamp() * 1000), "o": 100, "h": 99, "l": 101, "c": 100, "v": 10},
+        ]
+        out2 = ca.compute_kst_heatmap(bars)
+        self.assertEqual(out2["overall"]["count"], 1)
+        self.assertAlmostEqual(out2["cells"][0]["vol_pct"], 2.0, delta=0.001)
+
+    def test_heatmap_constants(self):
+        self.assertEqual(ca.WEEKDAY_KR, ("월", "화", "수", "목", "금", "토", "일"))
+        self.assertIn("참고 통계", ca.HEATMAP_DISCLAIMER)
+        self.assertNotIn("예측한다", ca.HEATMAP_DISCLAIMER)
+
+
 # ------------------------------------------------------------------ 6) 금지어 · 정적 계약
 class StaticContractTest(unittest.TestCase):
     def test_banned_words_zero_in_chart_files(self):
@@ -559,10 +690,29 @@ class StaticContractTest(unittest.TestCase):
 
     def test_chart_js_contract_tokens(self):
         js = (ROOT / "public/assets/chart.js").read_text(encoding="utf-8")
-        for token in ("/api/chart/klines", "/api/chart/analysis", "pointerdown", "pointermove",
+        for token in ("/api/chart/klines", "/api/chart/analysis", "/api/chart/heatmap", "pointerdown", "pointermove",
                       "wheel", "drawFibonacci", "drawPattern", "drawReferenceZones",
-                      "__CHART_DIAG__", "참고 구간(예측 아님)"):
+                      "__CHART_DIAG__", "참고 구간(예측 아님)",
+                      "renderHeatmapFull", "renderHeatmapBlocks", "updateHeatmapNow", "updateFeeCalc",
+                      "feeBeLong", "feeBeShort", "feeCmpBars", "hm-now", "hm-cell"):
             self.assertIn(token, js, token)
+
+    def test_chart_extra_sections_contract(self):
+        html = (ROOT / "public/chart.html").read_text(encoding="utf-8")
+        for token in ('id="heatmapCard"', 'id="hmGrid"', 'id="hmBlocks"', 'id="hmScroll"',
+                      'data-hm-metric="vol"', 'data-hm-metric="rvol"',
+                      'data-hm-view="full"', 'data-hm-view="blocks"',
+                      'id="hmNowLine"', 'id="hmReadout"', 'id="hmLegendBar"',
+                      "최근 실데이터 기반 참고 통계이며 미래 변동성을 예측하지 않습니다.",
+                      'id="feeCard"', 'id="feePrice"', 'id="feeNotional"', 'id="feeLevRange"', 'id="feeLevNum"',
+                      'data-fee-preset="taker"', 'data-fee-preset="maker"',
+                      'data-fee-preset="hf-maker"', 'data-fee-preset="hf-taker"',
+                      'data-rate="0.05"', 'data-rate="0.02"', 'data-rate="-0.025"', 'data-rate="0.075"',
+                      'id="feeEntryPct"', 'id="feeExitPct"', 'id="feeHours"', 'id="feeFundingPct"',
+                      'id="feeFeeTotal"', 'id="feeFundTotal"', 'id="feeBePct"',
+                      'id="feeBeLong"', 'id="feeBeShort"', 'id="feeCmpBars"', 'id="feeCmpDiff"',
+                      "입력 요율 기준 단순 시뮬레이션이며 실제 거래소·등급별 조건과 다를 수 있습니다."):
+            self.assertIn(token, html, token)
 
     def test_chart_analysis_is_stdlib_only(self):
         src = (ROOT / "chart_analysis.py").read_text(encoding="utf-8")
@@ -644,7 +794,7 @@ class ChartApiTest(unittest.TestCase):
         env = dict(env, ADMIN_PASSWORD="chart-test-pw", CLAREDEX_EVENT_REMINDERS="0",
                    CLAREDEX_ALERT_OPS="0", CLAREDEX_STATS_FETCH="0", CLAREDEX_SESSION_SECRET="chart-test-secret",
                    CLAREDEX_CHART_KLINE_URL=f"http://127.0.0.1:{cls.fixture_port}/klines",
-                   CLAREDEX_CHART_KLINE_TTL="0.6")
+                   CLAREDEX_CHART_KLINE_TTL="0.6", CLAREDEX_CHART_HEATMAP_TTL="0.6")
         cls.proc = subprocess.Popen(
             [sys.executable, "server.py", "--port", str(cls.port), "--host", "127.0.0.1"],
             cwd=str(ROOT), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -774,6 +924,79 @@ class ChartApiTest(unittest.TestCase):
             self.assertIn("지연", second.get("note", ""))
             # 캐시가 없는 조합은 503
             st, missing = self._call("/api/chart/klines?symbol=ETHUSDT&interval=1m&limit=80")
+            self.assertEqual(st, 503)
+            self.assertEqual(missing.get("code"), "upstream_unavailable")
+        finally:
+            cls_state_reset(self)
+
+    def test_heatmap_api_payload_and_cache(self):
+        before = self.fixture_hits["count"]
+        st, data = self._call("/api/chart/heatmap?symbol=BTCUSDT")
+        self.assertEqual(st, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["symbol"], "BTCUSDT")
+        self.assertEqual(data["interval"], "1h")
+        self.assertEqual(data["feed"], "fixture")
+        self.assertEqual(data["served_from"], "live")
+        self.assertIs(data["stale"], False)
+        self.assertEqual(data["cache_ttl_seconds"], 0.6)
+        self.assertEqual(data["limit"], 720)
+        self.assertEqual(data["count"], 200)
+        self.assertEqual(len(data["cells"]), 168)
+        self.assertEqual(len(data["hours"]), 24)
+        self.assertEqual(len(data["weekdays"]), 7)
+        self.assertEqual(len(data["blocks"]), 6)
+        self.assertEqual(len(data["blocks"][0]["days"]), 7)
+        self.assertEqual(data["disclaimer"], ca.HEATMAP_DISCLAIMER)
+        self.assertIn("예측하지 않습니다", data["disclaimer"])
+        self.assertIn("current_kst", data)
+        self.assertIn("weekday", data["current_kst"])
+        self.assertIn("hour", data["current_kst"])
+        self.assertIn("label", data["current_kst"])
+        self.assertTrue(data["as_of"].endswith("+09:00"))
+        # 셀 표본 합 = 전체 봉 수, 셀 rvol 가중평균 ≈ 1.0
+        self.assertEqual(sum(c["n"] for c in data["cells"]), data["count"])
+        wsum = sum(c["rvol"] * c["n"] for c in data["cells"] if c["n"] and c["rvol"] is not None)
+        self.assertAlmostEqual(wsum / data["count"], 1.0, delta=0.02)
+        self.assertGreater(self.fixture_hits["count"], before)
+        # 두 번째 호출은 캐시로 — 업스트림 호출이 늘지 않는다
+        hits_after = self.fixture_hits["count"]
+        st2, data2 = self._call("/api/chart/heatmap?symbol=BTCUSDT")
+        self.assertEqual(st2, 200)
+        self.assertEqual(data2["served_from"], "cache")
+        self.assertEqual(self.fixture_hits["count"], hits_after)
+
+    def test_heatmap_invalid_symbol_400_and_limit_clamp(self):
+        st, data = self._call("/api/chart/heatmap?symbol=DOGEUSDT")
+        self.assertEqual(st, 400)
+        self.assertEqual(data.get("code"), "invalid_symbol")
+        self.assertEqual(data.get("allowed"), ["BTCUSDT", "ETHUSDT", "SOLUSDT"])
+        st, lo = self._call("/api/chart/heatmap?symbol=ETHUSDT&limit=5")
+        self.assertEqual(st, 200)
+        self.assertEqual(lo["limit"], 168)
+        self.assertEqual(lo["count"], 160)  # 픽스처 ETH 는 160봉
+        st, hi = self._call("/api/chart/heatmap?symbol=ETHUSDT&limit=99999")
+        self.assertEqual(st, 200)
+        self.assertEqual(hi["limit"], 1000)
+        st, bad = self._call("/api/chart/heatmap?symbol=ETHUSDT&limit=abc")
+        self.assertEqual(st, 200)
+        self.assertEqual(bad["limit"], 720)
+
+    def test_heatmap_stale_cache_and_503(self):
+        st, first = self._call("/api/chart/heatmap?symbol=SOLUSDT")
+        self.assertEqual(st, 200)
+        self.assertIs(first["stale"], False)
+        self.fixture_state["fail"] = True
+        try:
+            time.sleep(0.75)  # TTL(0.6초) 만료
+            st, second = self._call("/api/chart/heatmap?symbol=SOLUSDT")
+            self.assertEqual(st, 200)
+            self.assertIs(second["stale"], True)
+            self.assertEqual(second["served_from"], "stale_cache")
+            self.assertEqual(len(second["cells"]), 168)
+            self.assertIn("지연", second.get("note", ""))
+            # 캐시가 없는 조합은 503
+            st, missing = self._call("/api/chart/heatmap?symbol=ETHUSDT&limit=500")
             self.assertEqual(st, 503)
             self.assertEqual(missing.get("code"), "upstream_unavailable")
         finally:

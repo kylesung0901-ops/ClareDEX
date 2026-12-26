@@ -1,4 +1,4 @@
-"""클레어덱스 자동 파동 차트 분석 엔진 (v99).
+"""클레어덱스 자동 파동 차트 분석 엔진 (v99 · v100 히트맵).
 
 `/chart` 페이지의 캔들차트에 얹는 '규칙 기반 참고치'를 순수 파이썬 표준 라이브러리만으로 계산한다.
 
@@ -10,6 +10,7 @@
   · auto_fibonacci(bars, atr_mult=4.0)                 — 큰 스윙 피보나치(ATR×4 기준 자동 고점·저점)
   · detect_chart_patterns(bars)                        — 삼각수렴·쐐기·채널·쌍바닥/쌍봉·헤드앤숄더
   · reference_zones(wave, sr, vp)                      — 점선 참고 구간(예측 아님)
+  · compute_kst_heatmap(bars)                          — KST 요일×시각 변동폭·거래량 배수 히트맵(v100)
   · analyze_chart(bars, symbol, interval)              — 위 결과를 한 번에 묶은 응답
 
 원칙
@@ -1521,6 +1522,129 @@ def reference_zones(wave: dict | None, sr: dict | None = None, vp: dict | None =
                 b_a, b_b = a_pt["price"] - w_a * 0.382, a_pt["price"] - w_a * 0.618
             zones.append(_zone("B파 참고 구간 · A파의 38.2~61.8% 되돌림", b_a, b_b, a_pt["idx"]))
     return zones
+
+
+# ------------------------------------------------------------------ 8.5) KST 시간대 히트맵 (v100)
+WEEKDAY_KR = ("월", "화", "수", "목", "금", "토", "일")
+HEATMAP_DISCLAIMER = "최근 실데이터 기반 참고 통계이며 미래 변동성을 예측하지 않습니다."
+HEATMAP_METHOD_NOTE = (
+    "KST(UTC+9) 기준 1시간봉을 요일×시간대로 집계했습니다. "
+    "변동폭은 봉마다 (고가−저가)÷시가×100 의 평균, 거래량 배수(RVOL)는 전체 시간 평균 거래량 대비 배수입니다. "
+    "표본이 적은 칸은 흐리게 표시합니다."
+)
+HEATMAP_LOW_SAMPLE = 3
+HEATMAP_BLOCK_HOURS = 4
+
+
+def _heatmap_stat(sum_range: float, n: int, sum_vol: float, overall_avg_vol: float) -> dict:
+    """누적값(변동폭 합·표본 수·거래량 합) → 셀 통계."""
+    if n <= 0:
+        return {"n": 0, "vol_pct": None, "rvol": None, "low_sample": True}
+    rvol = (sum_vol / n) / overall_avg_vol if overall_avg_vol and overall_avg_vol > 0 else None
+    return {
+        "n": n,
+        "vol_pct": round(sum_range / n, 4),
+        "rvol": round(rvol, 3) if rvol is not None else None,
+        "low_sample": n < HEATMAP_LOW_SAMPLE,
+    }
+
+
+def compute_kst_heatmap(bars) -> dict:
+    """1시간봉 캔들 → KST(UTC+9) 요일(월~일)×시각(00~23) 변동폭·거래량 배수 히트맵.
+
+      · vol_pct = 셀 안 봉들의 ((high-low)/open*100) 평균
+      · rvol    = 셀 평균 거래량 ÷ 전체 시간 평균 거래량
+      · hours   = 요일을 합쳐 시각별로 다시 묶은 값(요약 줄·모바일용)
+      · blocks  = 4시간 묶음(00–03 … 20–23) × 요일
+    """
+    clean = normalize_bars(bars)
+    # acc[d][h] = [변동폭 합, 표본 수, 거래량 합]
+    acc = [[[0.0, 0, 0.0] for _ in range(24)] for _ in range(7)]
+    used_t: list[int] = []
+    for bar in clean:
+        t_ms = bar.get("t")
+        if t_ms is None:
+            continue
+        dt = datetime.fromtimestamp(t_ms / 1000.0, KST)
+        d, h = dt.weekday(), dt.hour
+        rng = (bar["h"] - bar["l"]) / bar["o"] * 100.0 if bar["o"] > 0 else 0.0
+        cell = acc[d][h]
+        cell[0] += rng
+        cell[1] += 1
+        cell[2] += bar["v"]
+        used_t.append(t_ms)
+
+    total_n = sum(acc[d][h][1] for d in range(7) for h in range(24))
+    total_vol = sum(acc[d][h][2] for d in range(7) for h in range(24))
+    total_range = sum(acc[d][h][0] for d in range(7) for h in range(24))
+    overall_avg_vol = (total_vol / total_n) if total_n else 0.0
+    overall_avg_vol_pct = (total_range / total_n) if total_n else None
+
+    cells: list[dict] = []
+    for d in range(7):
+        for h in range(24):
+            sr, n, sv = acc[d][h]
+            stat = _heatmap_stat(sr, n, sv, overall_avg_vol)
+            cells.append({"d": d, "h": h, "weekday": WEEKDAY_KR[d], **stat})
+
+    hours: list[dict] = []
+    for h in range(24):
+        sr = sum(acc[d][h][0] for d in range(7))
+        n = sum(acc[d][h][1] for d in range(7))
+        sv = sum(acc[d][h][2] for d in range(7))
+        hours.append({"h": h, **_heatmap_stat(sr, n, sv, overall_avg_vol)})
+
+    weekdays: list[dict] = []
+    for d in range(7):
+        sr = sum(acc[d][h][0] for h in range(24))
+        n = sum(acc[d][h][1] for h in range(24))
+        sv = sum(acc[d][h][2] for h in range(24))
+        weekdays.append({"d": d, "weekday": WEEKDAY_KR[d], **_heatmap_stat(sr, n, sv, overall_avg_vol)})
+
+    blocks: list[dict] = []
+    span = HEATMAP_BLOCK_HOURS
+    for b in range(0, 24, span):
+        days: list[dict] = []
+        for d in range(7):
+            sr = sum(acc[d][h][0] for h in range(b, min(24, b + span)))
+            n = sum(acc[d][h][1] for h in range(b, min(24, b + span)))
+            sv = sum(acc[d][h][2] for h in range(b, min(24, b + span)))
+            days.append({"d": d, "weekday": WEEKDAY_KR[d], **_heatmap_stat(sr, n, sv, overall_avg_vol)})
+        blocks.append({
+            "block": b // span,
+            "start_hour": b,
+            "end_hour": min(23, b + span - 1),
+            "label": f"{b:02d}–{min(23, b + span - 1):02d}",
+            "days": days,
+        })
+
+    filled = [c for c in cells if c["n"] > 0]
+    rvols = [c["rvol"] for c in filled if c["rvol"] is not None]
+    return {
+        "cells": cells,
+        "hours": hours,
+        "weekdays": weekdays,
+        "blocks": blocks,
+        "overall": {
+            "count": total_n,
+            "days": round(total_n / 24.0, 1) if total_n else 0.0,
+            "avg_vol_pct": round(overall_avg_vol_pct, 4) if overall_avg_vol_pct is not None else None,
+            "avg_volume": round(overall_avg_vol, 4),
+            "filled_cells": len(filled),
+            "vol_pct_min": min((c["vol_pct"] for c in filled), default=None),
+            "vol_pct_max": max((c["vol_pct"] for c in filled), default=None),
+            "rvol_min": min(rvols, default=None),
+            "rvol_max": max(rvols, default=None),
+        },
+        "window": {
+            "start": _kst_iso(min(used_t)) if used_t else None,
+            "end": _kst_iso(max(used_t)) if used_t else None,
+        },
+        "low_sample_threshold": HEATMAP_LOW_SAMPLE,
+        "block_hours": HEATMAP_BLOCK_HOURS,
+        "disclaimer": HEATMAP_DISCLAIMER,
+        "method_note": HEATMAP_METHOD_NOTE,
+    }
 
 
 # ------------------------------------------------------------------ 9) 묶음 응답
