@@ -38,9 +38,11 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/style.css?v=20261214v97">
+<link rel="stylesheet" href="/assets/mobile-nav.css?v=20261227v103">
 <script src="/assets/track.js?v=20261214v97" defer></script>
 <script src="/assets/gauge.js?v=20261214v97" defer></script>
 <script src="/assets/install.js?v=20261214v97" defer></script>
+<script src="/assets/mobile-nav.js?v=20261227v103" defer></script>
 <script type="application/ld+json">{{JSON_LD}}</script>
 <script type="application/ld+json">{{FAQ_JSON_LD}}</script>
 </head>
@@ -73,6 +75,10 @@
         </div>
       </div>
       <a class="btn btn-gold btn-sm" href="/signup.html?from=disclosure_hub&amp;cta_id=hub_header" data-cta="hub_header">무료 가입</a>
+      <!-- v103 모바일 메뉴(☰) — 로그인/로그아웃 버튼 바로 오른쪽. 드로어는 mobile-nav.js 가 #mobileMenuDrawer 로 만든다 -->
+      <button class="nav-toggle" id="navToggle" type="button" aria-label="메뉴 열기" aria-controls="mobileMenuDrawer" aria-expanded="false">
+        <span class="nav-toggle-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+      </button>
     </div>
   </div>
 </header>

@@ -39,11 +39,13 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/style.css?v=20261214v97">
+<link rel="stylesheet" href="assets/mobile-nav.css?v=20261227v103">
 <script src="assets/track.js?v=20261214v97" defer></script>
 <script src="assets/gauge.js?v=20261214v97" defer></script>
 <script src="assets/push.js?v=20261214v97" defer></script>
 <script src="assets/phone-format.js?v=20261214v97" defer></script>
 <script src="assets/install.js?v=20261214v97" defer></script>
+<script src="assets/mobile-nav.js?v=20261227v103" defer></script>
 <script>
 /* v88 — 가입 폼(#bellForm)의 기본 제출(GET 새로고침)을 가장 먼저 막는다.
    본문 스크립트가 에러로 죽어도, 인앱 브라우저가 폼을 먼저 제출해도 주소창에
@@ -85,6 +87,10 @@
       </div>
       <a class="link-quiet" href="./">속보 보러가기</a>
       <a class="link-quiet" href="/?login=1">로그인</a>
+      <!-- v103 모바일 메뉴(☰) — 로그인/로그아웃 버튼 바로 오른쪽. 드로어는 mobile-nav.js 가 #mobileMenuDrawer 로 만든다 -->
+      <button class="nav-toggle" id="navToggle" type="button" aria-label="메뉴 열기" aria-controls="mobileMenuDrawer" aria-expanded="false">
+        <span class="nav-toggle-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+      </button>
     </div>
   </div>
 </header>
