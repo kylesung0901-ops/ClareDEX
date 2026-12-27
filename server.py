@@ -2183,6 +2183,25 @@ MEMBER_COOKIE = "claredex_member_session"
 MEMBER_SESSION_DAYS = 30
 MEMBER_SESSION_TTL = MEMBER_SESSION_DAYS * 24 * 3600
 MEMBER_LOGIN_MAX_FAILS = 10
+
+
+def is_persistent_login_user(user: dict | None) -> bool:
+    """장기 로그인 허용 번호(config.PERSISTENT_LOGIN_PHONES)인가. 비어 있으면 항상 False."""
+    phones = getattr(config, "PERSISTENT_LOGIN_PHONES", None) or ()
+    if not user or not phones:
+        return False
+    digits = config.normalize_phone_digits(user.get("phone"))
+    if not digits:
+        return False
+    return any(digits == config.normalize_phone_digits(entry) for entry in phones)
+
+
+def member_session_ttl_for(user: dict | None) -> tuple[int, int]:
+    """(토큰 TTL 초, 쿠키 Max-Age 초) — 일반 회원은 기존 30일 그대로, 허용 번호만 장기."""
+    if is_persistent_login_user(user):
+        return int(config.PERSISTENT_LOGIN_TTL), int(config.PERSISTENT_LOGIN_COOKIE_MAX_AGE)
+    return MEMBER_SESSION_TTL, MEMBER_SESSION_TTL
+
 MEMBER_LOGIN_WINDOW = 300
 # 계정(전화번호) 기준 잠금 — IP 를 바꿔 가며 남의 번호를 대입하는 것을 막는다.
 MEMBER_LOGIN_PHONE_MAX_FAILS = 10
@@ -2225,8 +2244,8 @@ def make_member_token(user_id: int, ttl: int = MEMBER_SESSION_TTL) -> str:
     return f"v1.{payload}.{signature}"
 
 
-def read_member_token(token: str | None) -> int | None:
-    """쿠키 값 → 회원 id. 서명·만료가 맞아야만 통과한다."""
+def read_member_token_claims(token: str | None) -> dict | None:
+    """쿠키 값 → {'user_id': id, 'expires': 만료 unix초}. 서명·만료가 맞아야만 통과한다."""
     raw = (token or "").strip()
     parts = raw.split(".")
     if len(parts) != 4 or parts[0] != "v1":
@@ -2242,7 +2261,13 @@ def read_member_token(token: str | None) -> int | None:
         return None
     if expires < int(time.time()):
         return None
-    return user_id
+    return {"user_id": user_id, "expires": expires}
+
+
+def read_member_token(token: str | None) -> int | None:
+    """쿠키 값 → 회원 id. 서명·만료가 맞아야만 통과한다."""
+    claims = read_member_token_claims(token)
+    return int(claims["user_id"]) if claims else None
 
 
 def _post_id_from_route(route: str, suffix: str) -> int | None:
@@ -5815,11 +5840,14 @@ class Handler(BaseHTTPRequestHandler):
             self.headers.get("X-Real-IP"),
         )
 
-    def _member_cookie(self, token: str | None) -> str:
-        """30일 유지되는 회원 세션 쿠키(HttpOnly · SameSite=Lax)."""
+    def _member_cookie(self, token: str | None, max_age: int | None = None) -> str:
+        """회원 세션 쿠키(HttpOnly · SameSite=Lax). 기본 30일 · 허용 번호는 더 길게(최대 400일)."""
         parts = [f"{MEMBER_COOKIE}={token}" if token else f"{MEMBER_COOKIE}=",
                  "Path=/", "HttpOnly", "SameSite=Lax"]
-        parts.append(f"Max-Age={MEMBER_SESSION_TTL}" if token else "Max-Age=0")
+        if token:
+            parts.append(f"Max-Age={int(max_age) if max_age is not None else MEMBER_SESSION_TTL}")
+        else:
+            parts.append("Max-Age=0")
         proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
         if proto == "https":
             parts.append("Secure")
@@ -5860,6 +5888,29 @@ class Handler(BaseHTTPRequestHandler):
         if not user_id:
             return None
         return db.get_user_by_id(conn, user_id)
+
+    def _persistent_member_cookie(self, user: dict | None) -> str | None:
+        """장기 로그인 허용 번호의 세션 슬라이딩 갱신 — 새 쿠키 문자열 또는 None.
+
+        · 토큰 발급 시각(=expires - PERSISTENT_LOGIN_TTL)에서 24시간이 지났거나
+          남은 TTL 이 PERSISTENT_LOGIN_TTL 의 80% 미만이면 새 토큰·장기 쿠키를 내려준다.
+        · 일반 회원(허용 목록 밖)에게는 아무것도 하지 않는다(기존 30일 동작 그대로).
+        """
+        if not is_persistent_login_user(user):
+            return None
+        claims = read_member_token_claims(self._cookie_value(MEMBER_COOKIE))
+        if not claims or int(claims["user_id"]) != int(user["id"]):
+            return None
+        ttl, cookie_max_age = member_session_ttl_for(user)
+        now = int(time.time())
+        expires = int(claims["expires"])
+        issued_at = expires - ttl
+        remaining = expires - now
+        renew_after = int(getattr(config, "PERSISTENT_LOGIN_RENEW_INTERVAL", 24 * 3600) or 0)
+        if (now - issued_at) < renew_after and remaining >= int(ttl * 0.8):
+            return None
+        token = make_member_token(int(user["id"]), ttl=ttl)
+        return self._member_cookie(token, max_age=cookie_max_age)
 
     def _member_blocked(self, phone: str | None = None) -> bool:
         """비밀번호 시도 횟수 제한(IP + 전화번호) — 문자 비용은 없지만 무작위 대입은 막는다."""
@@ -6670,17 +6721,21 @@ class Handler(BaseHTTPRequestHandler):
             # 최근 비상벨 발송 이력 10건 — '내 알림 설정' 모달 하단 (PR #23)
             self._handle_my_alerts_get()
             return
-        if route == "/api/me":
+        if route in ("/api/me", "/api/auth/me"):
             # 헤더·잠금 상태 확인용.
             # · 서명된 30일 쿠키가 있으면 그 회원의 정보를 돌려준다(다른 기기에서도 그대로).
+            # · 허용 번호(PERSISTENT_LOGIN_PHONES)는 여기서 세션을 슬라이딩 갱신한다(24시간에 1번).
             # · 쿠키가 없고 번호만 주어지면 가입 여부만 알린다(이름·관심자산은 내려주지 않는다).
             with db.session() as conn:
                 user = self._member_user(conn)
                 if user:
                     rule = db.get_active_alert_rule(conn, user.get("phone"))
+                    refresh = self._persistent_member_cookie(user)
+                    token_ttl, _cookie_max_age = member_session_ttl_for(user)
                     self._send_json({"ok": True, "member": True, "signed_in": True,
-                                     "session_days": MEMBER_SESSION_DAYS,
-                                     "member_info": _member_json(user, rule)}, 200)
+                                     "session_days": token_ttl // 86400,
+                                     "member_info": _member_json(user, rule)}, 200,
+                                    cookies=[refresh] if refresh else None)
                     return
             phone = authflow.normalize_phone((qs.get("phone") or [""])[0])
             if not phone:
@@ -8050,12 +8105,13 @@ class Handler(BaseHTTPRequestHandler):
                                  "error": "비밀번호가 일치하지 않습니다."}, 401)
                 return
             self._clear_member_fails(phone)
-            token = make_member_token(int(user["id"]))
+            token_ttl, cookie_max_age = member_session_ttl_for(user)
+            token = make_member_token(int(user["id"]), ttl=token_ttl)
             member = _member_json(user, rule)
             self._send_json({"ok": True, "member": member,
-                             "session": {"days": MEMBER_SESSION_DAYS, "keep_signed_in": keep},
+                             "session": {"days": token_ttl // 86400, "keep_signed_in": keep},
                              "next": "/?welcome=1"}, 200,
-                            cookies=[self._member_cookie(token)])
+                            cookies=[self._member_cookie(token, max_age=cookie_max_age)])
             return
 
         if route == "/api/me/preferences":
@@ -8072,7 +8128,8 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_telegram_webhook(route, body)
             return
 
-        if route == "/api/logout":
+        if route in ("/api/logout", "/api/auth/logout"):
+            # 명시적 로그아웃은 허용 번호라도 쿠키를 즉시 지운다(Max-Age=0).
             self._send_json({"ok": True, "member": None}, 200, cookies=[self._member_cookie(None)])
             return
 
@@ -8112,11 +8169,12 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 user = db.get_user_by_phone(conn, phone)
                 rule = db.get_active_alert_rule(conn, phone)
-            token = make_member_token(int(user["id"]))
+            token_ttl, cookie_max_age = member_session_ttl_for(user)
+            token = make_member_token(int(user["id"]), ttl=token_ttl)
             self._send_json({"ok": True, "member": _member_json(user, rule),
-                             "session": {"days": MEMBER_SESSION_DAYS, "keep_signed_in": True},
+                             "session": {"days": token_ttl // 86400, "keep_signed_in": True},
                              "message": "비밀번호를 새로 설정했습니다. 바로 로그인되었습니다."}, 200,
-                            cookies=[self._member_cookie(token)])
+                            cookies=[self._member_cookie(token, max_age=cookie_max_age)])
             return
 
         if route in ("/api/auth/send-email-otp", "/api/auth/verify-email-otp",
@@ -8320,18 +8378,19 @@ class Handler(BaseHTTPRequestHandler):
                         "concern": (user or {}).get("diagnosis_concern"),
                     } if (user or {}).get("diagnosis_ticker") else None),
                 )
-            # 이 기기에서는 30일 동안 로그인 상태 유지 (쿠키 + 화면용 회원 정보)
-            token = make_member_token(int(user["id"]))
+            # 이 기기에서는 30일 동안 로그인 상태 유지 (쿠키 + 화면용 회원 정보) — 허용 번호는 더 길게
+            token_ttl, cookie_max_age = member_session_ttl_for(user)
+            token = make_member_token(int(user["id"]), ttl=token_ttl)
             self._send_json({"ok": True, "user": _public_user_json(user),
                              "member": _member_json(user, saved_alert),
-                             "session": {"days": MEMBER_SESSION_DAYS},
+                             "session": {"days": token_ttl // 86400},
                              "alert_rule": _alert_rule_json(saved_alert),
                              # 휴대폰 인증번호 확인을 마친 회원만 가입되므로 항상 True 다(화면 호환용).
                              "phone_verified": bool(user.get("phone_verified")),
                              # v79 — 비밀번호 없이 가입한 회원에게 화면이 ‘나중에 정할 수 있다’를 안내한다.
                              "password_set": db.user_has_password(user),
                              "next": "/?reserved=1"}, 201,
-                            cookies=[self._member_cookie(token)])
+                            cookies=[self._member_cookie(token, max_age=cookie_max_age)])
             return
 
         if route == "/api/watchlist":

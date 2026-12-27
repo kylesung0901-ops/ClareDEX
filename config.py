@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -106,6 +107,56 @@ EVENT_WATCH_ALIASES = {
     "무역수지": "연준·금리",
     "한국은행": "코스피",   # 금통위 기준금리·금융안정회의 → 국내 증시(코스피) 알림으로 함께 설정
 }
+
+# ---------------------------------------------------------------- 특정 번호 장기 로그인 유지 (v103)
+# 허용 목록에 있는 번호만 회원 세션을 길게 유지한다(토큰 TTL 10년 · 브라우저 쿠키 400일 · 하루 1번 슬라이딩 갱신).
+# 실제 번호는 저장소·예시 파일·테스트에 적지 않고 VPS .env 의 PERSISTENT_LOGIN_PHONES 에만 쉼표로 구분해 넣는다.
+# 비워 두면(기본값) 허용 목록이 비어 아무에게도 적용되지 않는다.
+PERSISTENT_LOGIN_DEFAULT_DAYS = 3650          # 10년
+PERSISTENT_LOGIN_MIN_DAYS = 1
+PERSISTENT_LOGIN_MAX_DAYS = 36500             # 100년
+PERSISTENT_LOGIN_COOKIE_MAX_AGE_DEFAULT = 400 * 86400   # 400일 — Chrome·Safari 가 받는 쿠키 Max-Age 상한
+PERSISTENT_LOGIN_COOKIE_MAX_AGE_CAP = 400 * 86400
+PERSISTENT_LOGIN_RENEW_INTERVAL = 24 * 3600   # 슬라이딩 갱신 최소 간격(하루 1번)
+
+
+def normalize_phone_digits(value: str | None) -> str:
+    """휴대폰 번호 → 숫자만(010XXXXXXXX). +82/82 국가번호도 0 으로 시작하게 맞춘다."""
+    raw = re.sub(r"[^0-9+]", "", str(value or "").strip())
+    if raw.startswith("+82"):
+        raw = "0" + raw[3:]
+    elif raw.startswith("82") and len(raw) in (12, 13):
+        raw = "0" + raw[2:]
+    return re.sub(r"\D", "", raw)
+
+
+def parse_persistent_login_phones(value: str | None) -> frozenset[str]:
+    """쉼표로 구분한 번호 목록 → 정규화한 숫자 문자열 집합. 빈 값이면 빈 집합."""
+    phones: set[str] = set()
+    for chunk in str(value or "").split(","):
+        digits = normalize_phone_digits(chunk)
+        if digits:
+            phones.add(digits)
+    return frozenset(phones)
+
+
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    """환경변수 정수 읽기 — 없거나 잘못된 값이면 기본값, 범위를 벗어나면 [lo, hi] 로 자른다."""
+    try:
+        value = int(str(os.environ.get(name) or "").strip())
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, value))
+
+
+PERSISTENT_LOGIN_PHONES = parse_persistent_login_phones(os.environ.get("PERSISTENT_LOGIN_PHONES"))
+PERSISTENT_LOGIN_DAYS = _env_int("PERSISTENT_LOGIN_DAYS", PERSISTENT_LOGIN_DEFAULT_DAYS,
+                                 PERSISTENT_LOGIN_MIN_DAYS, PERSISTENT_LOGIN_MAX_DAYS)
+PERSISTENT_LOGIN_TTL = PERSISTENT_LOGIN_DAYS * 86400
+PERSISTENT_LOGIN_COOKIE_MAX_AGE = _env_int("PERSISTENT_LOGIN_COOKIE_MAX_AGE",
+                                           PERSISTENT_LOGIN_COOKIE_MAX_AGE_DEFAULT,
+                                           86400, PERSISTENT_LOGIN_COOKIE_MAX_AGE_CAP)
+
 
 # ---------------------------------------------------------------- 지표 조건 알림
 # 김프·공포탐욕·롱숏이 정한 선을 넘는 순간 1초 안에 문자로 알리는 조건알림.
