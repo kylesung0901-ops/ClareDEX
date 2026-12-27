@@ -5996,7 +5996,7 @@ class Handler(BaseHTTPRequestHandler):
         if str(user.get("status") or "active") != "active":
             self._send_json(
                 {"ok": False, "code": "inactive_member",
-                 "error": "이용이 정지된 계정입니다. 문의: claredex.com@gmail.com"},
+                 "error": "이용이 정지된 계정입니다. 문의: whalepartners38@gmail.com"},
                 403,
             )
             return None
@@ -7190,7 +7190,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_file(config.PUBLIC_DIR / "chart.html")
             return
         if route in ("/terms", "/terms/", "/terms.html"):
-            # 이용약관 (v78) — 주식회사 웨일파트너스 사업자 정보·투자 정보 고지 포함. 로그인 없이 열린다.
+            # 이용약관 (v78) — 웨일파트너스 사업자 정보·투자 정보 고지 포함. 로그인 없이 열린다.
             self._send_file(config.PUBLIC_DIR / "terms.html")
             return
         if route in ("/privacy", "/privacy/", "/privacy.html"):

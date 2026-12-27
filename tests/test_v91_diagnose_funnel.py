@@ -199,7 +199,7 @@ class DiagnoseMarkupV91Test(unittest.TestCase):
         for text in ("유사투자자문업자로 정식 금융투자업자가 아닙니다",
                      "개별 투자 상담과 자금 운용을 하지 않습니다",
                      "투자 원금 손실이 발생할 수 있으며",
-                     "주식회사 웨일파트너스", "883-86-02824"):
+                     "웨일파트너스", "724-44-01394"):
             self.assertIn(text, self.html, text)
 
     def test_core_contracts_still_hold(self) -> None:
