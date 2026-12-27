@@ -256,8 +256,12 @@ class HeroCtaTest(unittest.TestCase):
 
     def test_support_and_pro_live_in_plans(self) -> None:
         plans = self.html[self.html.index('id="plans"'):]
-        self.assertIn('id="heroInquiry"', plans)
+        # v102 단방향 정보 제공 — 1:1 문의 링크를 걷어내고 확정 요금과 Pro 대기 버튼을 둔다.
+        self.assertNotIn('id="heroInquiry"', plans)
+        self.assertNotIn("t.me/claredex_kr", plans)
         self.assertIn('id="heroPro"', plans)
+        self.assertIn("월 9,900원", plans)
+        self.assertIn("연 99,000원", plans)
         self.assertIn('id="heroSchedule"', self.html)
 
     def test_alert_bar_banner_removed(self) -> None:

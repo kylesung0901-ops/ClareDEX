@@ -287,7 +287,9 @@ class CommunityRenderTest(unittest.TestCase):
         post.update(extra)
         return post
 
-    def test_guest_post_page_has_vote_and_comment_gate(self) -> None:
+    # v102 (2026-12-27) 단방향 정보 제공 — 아래 렌더 테스트는 투표·댓글·광장 UI 가
+    # 공개 글 화면에서 내려간 상태(기본값 ONE_WAY_MODE=True)를 확인한다.
+    def test_guest_post_page_has_no_vote_or_comment_ui(self) -> None:
         post = self._post()
         payload = {"comments": [], "comment_count": 0,
                    "vote": {"options": [{"key": k, "label": lb, "count": 0, "pct": 0}
@@ -295,19 +297,12 @@ class CommunityRenderTest(unittest.TestCase):
                             "total": 0, "my_choice": None,
                             "question": db.VOTE_QUESTION_DEFAULT, "official": False}}
         html = server.build_post_page(post, tier=p2.GUEST, community=payload)
-        self.assertIn('id="postVote"', html)
-        self.assertIn("1초 관점 투표", html)
-        for label in ("긍정 요인", "신중·관망", "단기 변동"):
-            self.assertIn(label, html)
-        self.assertIn('id="postComments"', html)
-        self.assertIn('id="commentGate"', html)
-        # 비회원은 댓글 폼이 아니라 10초 인증 가입으로
-        self.assertNotIn('id="commentForm"', html)
-        self.assertIn("/signup.html?from=comment&amp;next=/p/77", html)
-        self.assertIn("10초 휴대폰 인증으로 의견 남기기", html)
+        for needle in ('id="postVote"', "1초 관점 투표", 'id="postComments"',
+                       'id="commentGate"', 'id="commentForm"', "관점 선택"):
+            self.assertNotIn(needle, html)
 
-    def test_member_post_page_has_form_and_nickname(self) -> None:
-        post = self._post()
+    def test_member_post_page_has_no_comment_form(self) -> None:
+        post = self._post(discussion_question="이 발표, 내 종목에는 어떤 영향일까요?")
         payload = {"comments": [{"id": 1, "post_id": 77, "parent_id": None, "user_id": 5,
                                  "author_name": "고래", "display_name": "고래",
                                  "badges": [{"key": "first", "label": "첫 의견"}],
@@ -319,27 +314,26 @@ class CommunityRenderTest(unittest.TestCase):
                             "total": 6, "my_choice": "watch",
                             "question": db.VOTE_QUESTION_DEFAULT, "official": False}}
         html = server.build_post_page(post, tier=p2.MEMBER, community=payload, member_name="고래")
-        self.assertIn('id="commentForm"', html)
-        self.assertNotIn('id="commentGate"', html)
-        self.assertIn("고래", html)
-        self.assertIn("첫 의견", html)
-        self.assertIn("badge-chip", html)
-        self.assertIn("의견입니다", html)
+        for needle in ('id="commentForm"', 'id="commentGate"', 'id="postComments"',
+                       "badge-chip", "의견입니다", "CLAREDEX 공식 질문"):
+            self.assertNotIn(needle, html)
+        self.assertIn("테스트 속보", html)
 
-    def test_official_question_banner(self) -> None:
+    def test_official_question_banner_hidden(self) -> None:
         post = self._post(discussion_question="이 발표, 내 종목에는 어떤 영향일까요?")
         payload = {"comments": [], "comment_count": 0,
                    "vote": {"options": [], "total": 0, "my_choice": None,
                             "question": post["discussion_question"], "official": True}}
         html = server.build_post_page(post, tier=p2.GUEST, community=payload)
-        self.assertIn("CLAREDEX 공식 질문", html)
-        self.assertIn("이 발표, 내 종목에는 어떤 영향일까요?", html)
-        self.assertIn("vote-official", html)
+        self.assertNotIn("CLAREDEX 공식 질문", html)
+        self.assertNotIn("이 발표, 내 종목에는 어떤 영향일까요?", html)
+        self.assertNotIn("vote-official", html)
 
-    def test_feed_badge_only_when_counts(self) -> None:
+    def test_feed_badge_hides_vote_and_comment_counts(self) -> None:
+        # v102: 투표·댓글 수는 공개 배지에 내보내지 않고, 반응(도움됨 등)만 표시한다.
         self.assertEqual(server._ssr_engagement_badge({"vote_count": 0, "comment_count": 0}), "")
-        self.assertEqual(server._ssr_engagement_badge({"vote_count": 3, "comment_count": 2}), "투표 3명 · 댓글 2개")
-        self.assertEqual(server._ssr_engagement_badge({"vote_count": 0, "comment_count": 4}), "댓글 4개")
+        self.assertEqual(server._ssr_engagement_badge({"vote_count": 3, "comment_count": 2}), "")
+        self.assertEqual(server._ssr_engagement_badge({"vote_count": 0, "comment_count": 4, "reaction_count": 2}), "반응 2")
 
     def test_plaza_block_guest_and_member(self) -> None:
         payload = {"symbol": "BTC",
@@ -421,71 +415,49 @@ class CommunityHttpTest(unittest.TestCase):
         if not getattr(self, "ready", False) or not getattr(self, "post_id", None):
             self.skipTest("서버 또는 글이 없어 HTTP 확인을 건너뜁니다")
 
-    # ---- 1) 1초 관점 투표
-    def test_vote_once_then_same_person_blocked(self) -> None:
+    # ---- v102 단방향 정보 제공 — 아래 공개 API·화면은 모두 403 one_way_mode 로 차단된다.
+    def _assert_one_way(self, status: int, data: dict) -> None:
+        self.assertEqual(status, 403, data)
+        self.assertEqual(data.get("error"), "one_way_mode", data)
+
+    # ---- 1) 1초 관점 투표 (v102 차단)
+    def test_vote_blocked(self) -> None:
         url = f"{self.base}/api/posts/{self.post_id}/votes"
-        # 1인 1표는 서버가 서명해 발급한 쿠키로 식별한다(2026-12-08 보안 수정).
-        #   테스트 실행마다 새 쿠키 = 이 테스트만의 새 사람 → 앞선 실행과 섞이지 않는다.
         voter_cookie = "claredex_voter=" + server.make_voter_token()
-        _, before, _ = _http(f"{self.base}/api/posts/{self.post_id}/engagement",
-                             cookie=voter_cookie)
-        base_total = int((before.get("vote") or {}).get("total") or 0)
         status, data, _ = _http(url, "POST", {"choice": "positive"}, cookie=voter_cookie)
-        self.assertEqual(status, 201, data)
-        self.assertTrue(data["created"])
-        self.assertEqual(data["vote"]["my_choice"], "positive")
-        self.assertEqual(data["vote"]["total"], base_total + 1)
-        status, data, _ = _http(url, "POST", {"choice": "watch"}, cookie=voter_cookie)
-        self.assertEqual(status, 200, data)
-        self.assertFalse(data["created"])
-        self.assertEqual(data["vote"]["my_choice"], "positive")   # 첫 선택 유지
-        self.assertEqual(data["vote"]["total"], base_total + 1)
-        status, data, _ = _http(url, "POST", {"choice": "up"}, cookie=voter_cookie)
-        self.assertEqual(status, 400)
-        self.assertEqual(data.get("code"), "invalid_choice")
-        status, _, _ = _http(f"{self.base}/api/posts/99999999/votes", "POST",
-                             {"choice": "positive"}, cookie=voter_cookie)
-        self.assertEqual(status, 404)
+        self._assert_one_way(status, data)
+        status, data, _ = _http(f"{self.base}/api/posts/99999999/votes", "POST",
+                                {"choice": "positive"}, cookie=voter_cookie)
+        self._assert_one_way(status, data)
 
-    def test_engagement_has_vote_block(self) -> None:
+    def test_engagement_read_blocked(self) -> None:
         status, data, _ = _http(f"{self.base}/api/posts/{self.post_id}/engagement?token=v74-eng")
-        self.assertEqual(status, 200)
-        vote = data.get("vote") or {}
-        self.assertEqual([o["key"] for o in vote.get("options") or []], ["positive", "watch", "volatile"])
-        self.assertEqual(vote.get("question"), db.VOTE_QUESTION_DEFAULT)
-        self.assertIsInstance(vote.get("total"), int)
+        self._assert_one_way(status, data)
 
-    # ---- 2) 댓글 — 회원 표시 이름·뱃지
-    def test_member_comment_uses_nickname_and_badge(self) -> None:
+    # ---- 2) 댓글 (v102 차단)
+    def test_member_comment_blocked(self) -> None:
         url = f"{self.base}/api/posts/{self.post_id}/comments"
         status, data, _ = _http(url, "POST", {"body": "v74 회원 댓글", "author_name": "사칭시도"},
                                 cookie=self.member_cookie)
-        self.assertEqual(status, 201, data)
-        last = data["comments"][-1]
-        self.assertEqual(last["body"], "v74 회원 댓글")
-        self.assertNotEqual(last["author_name"], "사칭시도")   # 서버가 정한 이름을 쓴다
-        self.assertTrue(last["member"])
-        self.assertIsInstance(last["badges"], list)
-        self.assertTrue(any(b["key"] == "first" for b in last["badges"]))
-        status, data, _ = _http(url, "POST", {"body": "v74 답글", "parent_id": last["id"]},
-                                cookie=self.member_cookie)
-        self.assertEqual(status, 201)
-        self.assertEqual(len(data["comments"][-1]["replies"]), 1)
+        self._assert_one_way(status, data)
+        status, data, _ = _http(url, "POST", {"body": "v74 답글"}, cookie=self.member_cookie)
+        self._assert_one_way(status, data)
 
-    def test_guest_post_page_guides_signup(self) -> None:
+    def test_guest_post_page_has_no_two_way_ui(self) -> None:
         req = urllib.request.Request(f"{self.base}/p/{self.post_id}")
         with urllib.request.urlopen(req, timeout=10) as resp:
             html = resp.read().decode("utf-8")
-        self.assertIn('id="postVote"', html)
-        self.assertIn('id="postComments"', html)
-        self.assertIn(f"/signup.html?from=comment&amp;next=/p/{self.post_id}", html)
+        self.assertNotIn('id="postVote"', html)
+        self.assertNotIn('id="postComments"', html)
+        self.assertNotIn('id="commentGate"', html)
 
-    def test_member_post_page_has_form(self) -> None:
+    def test_member_post_page_has_no_comment_form(self) -> None:
         req = urllib.request.Request(f"{self.base}/p/{self.post_id}",
                                      headers={"Cookie": self.member_cookie})
         with urllib.request.urlopen(req, timeout=10) as resp:
             html = resp.read().decode("utf-8")
-        self.assertIn('id="commentForm"', html)
+        self.assertNotIn('id="commentForm"', html)
+        self.assertNotIn('id="postComments"', html)
         self.assertNotIn('id="commentGate"', html)
 
     # ---- 3) 닉네임
@@ -501,28 +473,17 @@ class CommunityHttpTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(data.get("code"), "invalid_nickname")
 
-    # ---- 4) 종목별 한줄 광장
-    def test_plaza_read_open_write_member_only(self) -> None:
+    # ---- 4) 종목별 한줄 광장 (v102 차단)
+    def test_plaza_read_write_blocked(self) -> None:
         status, data, _ = _http(f"{self.base}/api/plaza?symbol=BTC")
-        self.assertEqual(status, 200)
-        self.assertEqual(data["symbol"], "BTC")
-        self.assertEqual([s["key"] for s in data["symbols"]], list(db.PLAZA_SYMBOLS))
+        self._assert_one_way(status, data)
         status, data, _ = _http(f"{self.base}/api/plaza?symbol=" + urllib.parse.quote("없는종목"))
-        self.assertEqual(status, 200)
-        self.assertEqual(data["symbol"], "BTC")     # 모르는 종목은 첫 종목으로
+        self._assert_one_way(status, data)
         status, data, _ = _http(f"{self.base}/api/plaza", "POST", {"symbol": "BTC", "body": "v74 게스트"})
-        self.assertEqual(status, 401)
-        self.assertEqual(data.get("code"), "member_required")
-        self.assertIn("/signup.html?from=plaza", data.get("signup") or "")
+        self._assert_one_way(status, data)
         status, data, _ = _http(f"{self.base}/api/plaza", "POST",
                                 {"symbol": "BTC", "body": "v74 광장 한 줄"}, cookie=self.member_cookie)
-        self.assertEqual(status, 201, data)
-        self.assertEqual(data["items"][0]["body"], "v74 광장 한 줄")
-        self.assertEqual(data["items"][0]["user_id"], self.user_id)
-        self.assertTrue(data["items"][0]["display_name"])
-        status, data, _ = _http(f"{self.base}/api/plaza", "POST",
-                                {"symbol": "BTC", "body": "가"}, cookie=self.member_cookie)
-        self.assertEqual(status, 400)
+        self._assert_one_way(status, data)
 
     # ---- 5) 어드민 오늘의 질문
     def test_admin_question_requires_session(self) -> None:
@@ -545,12 +506,12 @@ class CommunityHttpTest(unittest.TestCase):
         self.assertEqual(status, 200, data)
         self.assertEqual(data["question"], question)
         self.assertEqual(data["permalink"], f"/p/{self.post_id}")
-        # 글 페이지: 배너 + 투표 질문이 공식 질문으로
+        # 글 페이지: v102 단방향 — 운영자가 저장한 질문도 공개 글 화면에는 내보내지 않는다.
         req = urllib.request.Request(f"{self.base}/p/{self.post_id}")
         with urllib.request.urlopen(req, timeout=10) as resp2:
             html = resp2.read().decode("utf-8")
-        self.assertIn("CLAREDEX 공식 질문", html)
-        self.assertIn(question, html)
+        self.assertNotIn("CLAREDEX 공식 질문", html)
+        self.assertNotIn(question, html)
         # 내리기
         status, data, _ = _http(f"{self.base}/api/admin/discussion-question", "POST",
                                 {"post_id": self.post_id, "question": ""}, cookie=cookie)
@@ -568,8 +529,9 @@ class CommunityHttpTest(unittest.TestCase):
         for page in ("index.html", "post.html", "signup.html", "briefing.html"):
             html = (config.PUBLIC_DIR / page).read_text(encoding="utf-8")
             self.assertIn(f"style.css?v={ASSET_VERSION}", html, page)
-        self.assertIn(f"social.js?v={ASSET_VERSION}",
-                      (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8"))
+        # v102 — social.js 는 단방향 빈 껍데기 버전으로 올렸고 index.html 만 참조한다.
+        self.assertIn("social.js?v=20261227v102",
+                      (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8"))
         console = (config.PUBLIC_DIR / "admin" / "console.html").read_text(encoding="utf-8")
         # v78 — 관리자 콘솔 스크립트는 신규 가입 텔레그램 알림 칸이 붙어 따로 올렸다.
         self.assertIn("app.js?v=20261214v97", console)
@@ -629,12 +591,12 @@ class CommunityCopyTest(unittest.TestCase):
         app_js = (config.PUBLIC_DIR / "admin" / "app.js").read_text(encoding="utf-8")
         self.assertIn("admin/discussion-question", app_js)
 
-    def test_plaza_section_on_home(self) -> None:
+    def test_plaza_section_removed_from_home(self) -> None:
         html = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertIn('id="plaza"', html)
-        self.assertIn("종목별 한줄 광장", html)
+        self.assertNotIn('id="plaza"', html)
+        self.assertNotIn("종목별 한줄 광장", html)
         for symbol in db.PLAZA_SYMBOLS:
-            self.assertIn(f'data-plaza="{symbol}"', html)
+            self.assertNotIn(f'data-plaza="{symbol}"', html)
 
 
 if __name__ == "__main__":

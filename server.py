@@ -2267,6 +2267,32 @@ VOTE_OPTIONS = db.VOTE_CHOICES
 VOTE_QUESTION_DEFAULT = db.VOTE_QUESTION_DEFAULT
 PLAZA_SYMBOLS = db.PLAZA_SYMBOLS
 PLAZA_LIMIT = 30
+
+# v102 (2026-12-27) — 단방향 정보 제공 정책: 양방향 기능 차단 응답.
+ONE_WAY_ERROR = "one_way_mode"
+ONE_WAY_MESSAGES = {
+    "plaza": "단방향 정보 제공 정책에 따라 한 줄 광장 기능이 비활성화되었습니다.",
+    "comments": "단방향 정보 제공 정책에 따라 댓글·의견 기능이 비활성화되었습니다.",
+    "votes": "단방향 정보 제공 정책에 따라 관점 투표 기능이 비활성화되었습니다.",
+    "community": "단방향 정보 제공 정책에 따라 댓글·관점 투표 기능이 비활성화되었습니다.",
+    "inquiry": "개별 투자 상담 및 1:1 문의는 운영하지 않습니다. 결제·환불 등 행정 문의는 whalepartners38@gmail.com 으로 연락해 주세요.",
+}
+
+
+def one_way_block_payload(kind: str) -> dict:
+    """차단된 양방향 기능의 공통 403 JSON."""
+    return {"ok": False, "error": ONE_WAY_ERROR, "message": ONE_WAY_MESSAGES[kind]}
+
+
+def _public_engagement_counts(counts: dict | None) -> dict:
+    """v102 단방향 모드 — 공개 목록·상세 응답에 투표·댓글 수를 싣지 않는다."""
+    out = dict(counts or {})
+    if config.ONE_WAY_MODE:
+        out["comment_count"] = 0
+        out["vote_count"] = 0
+    return out
+
+
 # 운영자 '오늘의 토론 질문' 1클릭 프리셋 — 방향·수익을 권하지 않는 관점 질문만.
 DISCUSSION_PRESETS: tuple[str, ...] = (
     "이 이슈, 내 종목에는 어떤 영향일까요?",
@@ -2361,6 +2387,8 @@ def _badge_html(badges: list[dict] | None) -> str:
 
 
 def _discussion_banner_html(post: dict) -> str:
+    if config.ONE_WAY_MODE:
+        return ""
     question = str(post.get("discussion_question") or "").strip()
     if not question:
         return ""
@@ -2607,6 +2635,10 @@ def _public_post_json(post: dict) -> dict:
     out = _post_json(post)
     for key in PUBLIC_POST_PRIVATE_FIELDS:
         out.pop(key, None)
+    if config.ONE_WAY_MODE:
+        # 단방향 모드: 댓글·투표를 유도하는 토론 질문도 공개 응답에서 뺀다.
+        out.pop("discussion_question", None)
+        out.pop("discussion_question_at", None)
     return out
 
 
@@ -2709,7 +2741,8 @@ def _preload_posts(tier: str = p2.GUEST) -> list[dict]:
                              else _public_card_slim(card))
         if tier == p2.GUEST and item.get("key_numbers"):
             item["key_numbers"] = list(item["key_numbers"])[:1]
-        item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
+        item.update(_public_engagement_counts(
+            counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0})))
         items.append(item)
     return items
 
@@ -2945,7 +2978,7 @@ def build_home_preload(tier: str = p2.GUEST) -> dict:
         "calendar": calendar,
         "position": {"today": position_today, "total": position_total,
                      "min": db.POSITION_COUNT_MIN},
-        "plaza": _plaza_home_payload(tier),
+        "plaza": {} if config.ONE_WAY_MODE else _plaza_home_payload(tier),
         "editorial": _editorial_preload(),
     }
 
@@ -3262,6 +3295,9 @@ def _ssr_body(post: dict, lines: int = 3) -> str:
 
 def _ssr_engagement_badge(post: dict) -> str:
     """피드 카드의 소형 참여 카운트 — 실제 투표·댓글이 1건 이상일 때만."""
+    if config.ONE_WAY_MODE:
+        reaction = int(post.get("reaction_count") or 0)
+        return f"반응 {reaction}" if reaction > 0 else ""
     parts = []
     votes = int(post.get("vote_count") or 0)
     comments = int(post.get("comment_count") or 0)
@@ -3921,7 +3957,8 @@ def render_home_html(source: str, preload: dict, insight: dict | None = None,
                  + (_ssr_feed_more(len(posts) - FEED_PAGE) if len(posts) > FEED_PAGE else ""))
                 or '<div class="feed-empty">조건에 맞는 속보가 없습니다. 다른 필터를 골라 보세요.</div>',
         "count": _ssr_count_line(stats),
-        "plaza": _ssr_plaza(preload.get("plaza") or {}, str(preload.get("tier") or p2.GUEST)),
+        "plaza": "" if config.ONE_WAY_MODE else _ssr_plaza(
+            preload.get("plaza") or {}, str(preload.get("tier") or p2.GUEST)),
         "calendar-next": cal["next"],
         "calendar-list": cal["events"],
         "position-count": _ssr_position_count(preload),
@@ -4228,7 +4265,8 @@ def load_public_post(post_id: int) -> dict | None:
         counts = db.engagement_counts(conn, [post_id])
         recap = db.list_recap_snapshots(conn, [str(post.get("event_id"))]).get(str(post.get("event_id")), []) \
             if post.get("event_id") else []
-    post.update(counts.get(post_id, {"reaction_count": 0, "comment_count": 0}))
+    post.update(_public_engagement_counts(
+        counts.get(post_id, {"reaction_count": 0, "comment_count": 0})))
     post["recap"] = recap
     return post
 
@@ -4718,12 +4756,17 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
     # 커뮤니티(v74): 본문·잠금 보상 아래 1초 관점 투표 → 바로 아래 댓글·대댓글.
     #   투표·댓글 값은 DB 의 실제 기록만 쓴다(지어낸 표·가짜 댓글 없음).
     community = community or {}
-    vote = community.get("vote") or {"options": [{"key": k, "label": lb, "count": 0, "pct": 0}
-                                                  for k, lb in VOTE_OPTIONS],
-                                     "total": 0, "my_choice": None}
-    vote_question = str(vote.get("question") or VOTE_QUESTION_DEFAULT)
-    vote_block = _vote_block_html(post, vote, vote_question, bool(vote.get("official")))
-    comments_block = _comments_block_html(post, community, tier, member_name)
+    if config.ONE_WAY_MODE:
+        # v102 단방향 정보 제공 — 글 페이지에서도 관점 투표·댓글·토론 질문을 내보내지 않는다.
+        vote_block = ""
+        comments_block = ""
+    else:
+        vote = community.get("vote") or {"options": [{"key": k, "label": lb, "count": 0, "pct": 0}
+                                                      for k, lb in VOTE_OPTIONS],
+                                         "total": 0, "my_choice": None}
+        vote_question = str(vote.get("question") or VOTE_QUESTION_DEFAULT)
+        vote_block = _vote_block_html(post, vote, vote_question, bool(vote.get("official")))
+        comments_block = _comments_block_html(post, community, tier, member_name)
     related_html = ""
     if related:
         links = "".join(
@@ -4788,7 +4831,7 @@ def build_post_page(post: dict, base: str | None = None, related: list[dict] | N
         "VERIFIED_AT": _ssr_esc(verified_label),
         "DELAY": _ssr_esc(_ago_label(delay)),
         "RELATED": related_html,
-        "DISCUSSION_BANNER": _discussion_banner_html(post),
+        "DISCUSSION_BANNER": "" if config.ONE_WAY_MODE else _discussion_banner_html(post),
         "VOTE_BLOCK": vote_block,
         "COMMENTS_BLOCK": comments_block,
         "COMPLIANCE": _ssr_esc(POST_COMPLIANCE),
@@ -5285,10 +5328,15 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(payload, 200)
 
     def _handle_lead(self, body: dict) -> None:
-        """POST /api/leads — Pro 대기 신청 · 1:1 문의를 DB 에 남긴다.
+        """POST /api/leads — Pro 대기 신청 · 전자책 요청을 DB 에 남긴다.
 
         공개 API 이므로 IP당 10분 5건으로 막고, 전화번호·연락처는 한 곳에만 남긴다.
+        v102 단방향 모드에서는 1:1 문의(kind=inquiry)를 403 one_way_mode 로 차단한다.
         """
+        kind = str(body.get("kind") or "").strip()
+        if config.ONE_WAY_MODE and kind == "inquiry":
+            self._send_json(one_way_block_payload("inquiry"), 403)
+            return
         limited, retry_after = engagement_rate_status("leads", self._client_ip())
         if limited:
             self._send_json({"ok": False, "code": "rate_limited",
@@ -5296,7 +5344,6 @@ class Handler(BaseHTTPRequestHandler):
                             429, headers={"Retry-After": str(retry_after)})
             return
 
-        kind = str(body.get("kind") or "").strip()
         if kind not in db.LEAD_KINDS:
             self._send_json({"ok": False, "code": "invalid_kind",
                              "error": "신청 종류를 확인해 주세요.",
@@ -5376,14 +5423,16 @@ class Handler(BaseHTTPRequestHandler):
             "pro_waitlist": "Pro 대기 명단에 올렸습니다. 출시 준비가 끝나면 이 번호로 먼저 알려드립니다.",
             "ebook_request": "전자책 발송 요청을 접수했습니다. 가입하신 번호로 순차 발송해 드립니다.",
         }.get(kind, "문의를 접수했습니다. 영업일 기준 하루 안에 답변드립니다.")
-        self._send_json({
+        payload = {
             "ok": True,
             "lead": {"id": lead.get("id"), "kind": lead.get("kind"), "status": lead.get("status")},
             "duplicate": duplicate,
             "message": message,
             "telegram": config.TELEGRAM_URL,
-            "inquiry_telegram": config.INQUIRY_TELEGRAM_URL,
-        }, 201)
+        }
+        if not config.ONE_WAY_MODE:
+            payload["inquiry_telegram"] = config.INQUIRY_TELEGRAM_URL
+        self._send_json(payload, 201)
 
     def _engagement_limited(self, kind: str) -> bool:
         """한도 초과면 429 + 한국어 안내를 보내고 True."""
@@ -5467,7 +5516,7 @@ class Handler(BaseHTTPRequestHandler):
                 member = self._member_user(conn)
                 tier = p2.tier_of(member)
                 candidates = db.list_posts(conn, limit=300)
-                community = _community_payload(conn, post_id)
+                community = {} if config.ONE_WAY_MODE else _community_payload(conn, post_id)
                 member_name = db.display_name(member) if member else None
             past_cases = (history_insights.build_cases(post, [dict(p) for p in candidates])
                           if tier != p2.GUEST else [])
@@ -6445,11 +6494,16 @@ class Handler(BaseHTTPRequestHandler):
             items = []
             for post in posts:
                 item = _gated_public_post_json(post, tier)
-                item.update(counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0}))
+                item.update(_public_engagement_counts(
+                    counts.get(int(post["id"]), {"reaction_count": 0, "comment_count": 0})))
                 items.append(item)
             self._send_json({"ok": True, "count": len(items), "tier": tier, "posts": items})
             return
         if route == "/api/plaza":
+            # v102 단방향 정보 제공 — 한 줄 광장 읽기·쓰기 모두 차단.
+            if config.ONE_WAY_MODE:
+                self._send_json(one_way_block_payload("plaza"), 403)
+                return
             # 종목별 한줄 광장 — 읽기는 누구나, 쓰기는 휴대폰 인증 회원.
             symbol = (qs.get("symbol") or [db.PLAZA_SYMBOLS[0]])[0]
             with db.session() as conn:
@@ -6457,8 +6511,20 @@ class Handler(BaseHTTPRequestHandler):
                 payload = _plaza_payload(conn, symbol, member)
             self._send_json({"ok": True, **payload}, 200)
             return
+        # v102 단방향 정보 제공 — 댓글·투표의 공개 읽기 경로도 403 one_way_mode.
+        if config.ONE_WAY_MODE:
+            if _post_id_from_route(route, "/comments") is not None:
+                self._send_json(one_way_block_payload("comments"), 403)
+                return
+            if _post_id_from_route(route, "/votes") is not None:
+                self._send_json(one_way_block_payload("votes"), 403)
+                return
         engagement_post_id = _post_id_from_route(route, "/engagement")
         if engagement_post_id is not None:
+            # v102 단방향 정보 제공 — 댓글·투표가 섞인 engagement 읽기 경로도 차단.
+            if config.ONE_WAY_MODE:
+                self._send_json(one_way_block_payload("community"), 403)
+                return
             # 상세 모달·글 페이지: 반응 집계 + 1초 관점 투표 + 댓글·대댓글 한 번에
             key, voter_cookie = self._voter_identity()
             with db.session() as conn:
@@ -6468,6 +6534,17 @@ class Handler(BaseHTTPRequestHandler):
                 payload = _community_payload(conn, engagement_post_id, key)
             self._send_json({"ok": True, **payload}, 200,
                             cookies=[voter_cookie] if voter_cookie else None)
+            return
+        # 반응(도움됨·원문 확인함·관심종목) 집계만 읽는 공개 경로 — 단방향 모드에서도 유지.
+        reaction_get_id = _post_id_from_route(route, "/reactions")
+        if reaction_get_id is not None:
+            with db.session() as conn:
+                if not db.post_exists(conn, reaction_get_id):
+                    self._send_json({"ok": False, "error": "해당 글이 없습니다."}, 404)
+                    return
+                reactions = db.reaction_counts(conn, reaction_get_id)
+            self._send_json({"ok": True, "post_id": reaction_get_id,
+                             "reactions": reactions}, 200)
             return
         past_cases_route = re.fullmatch(r"/api/posts/(\d{1,12})/past-cases", route)
         if past_cases_route:
@@ -7343,9 +7420,12 @@ class Handler(BaseHTTPRequestHandler):
                              "reactions": counts}, 200)
             return
 
-        # ---------------------------------------------------- 1초 관점 투표 (v74)
+        # ---------------------------------------------------- 1초 관점 투표 (v74 · v102 단방향 모드에서 차단)
         vote_post_id = _post_id_from_route(route, "/votes")
         if vote_post_id is not None:
+            if config.ONE_WAY_MODE:
+                self._send_json(one_way_block_payload("votes"), 403)
+                return
             if self._engagement_limited("votes"):
                 return
             choice = str(body.get("choice") or "").strip()
@@ -7375,8 +7455,11 @@ class Handler(BaseHTTPRequestHandler):
                             cookies=[voter_cookie] if voter_cookie else None)
             return
 
-        # ---------------------------------------------------- 종목별 한줄 광장 (v74)
+        # ---------------------------------------------------- 종목별 한줄 광장 (v74 · v102 단방향 모드에서 차단)
         if route == "/api/plaza":
+            if config.ONE_WAY_MODE:
+                self._send_json(one_way_block_payload("plaza"), 403)
+                return
             if self._engagement_limited("plaza"):
                 return
             with db.session() as conn:
@@ -7414,9 +7497,12 @@ class Handler(BaseHTTPRequestHandler):
                              "nickname": db.display_name(updated or user)}, 200)
             return
 
-        # ---------------------------------------------------- 댓글·대댓글
+        # ---------------------------------------------------- 댓글·대댓글 (v102 단방향 모드에서 차단)
         comment_post_id = _post_id_from_route(route, "/comments")
         if comment_post_id is not None:
+            if config.ONE_WAY_MODE:
+                self._send_json(one_way_block_payload("comments"), 403)
+                return
             if self._engagement_limited("comments"):
                 return
             text = body.get("body")

@@ -331,8 +331,9 @@ class GrowthHttpTest(unittest.TestCase):
         # v83 — 히어로의 텔레그램 이탈 CTA는 제거, 채널 링크는 푸터에만 남긴다.
         self.assertNotIn('data-cta="hero_telegram"', raw)
         self.assertIn("https://t.me/Clare_PerpDEX", raw)
-        self.assertIn('data-cta="hero_inquiry"', raw)
-        self.assertIn("https://t.me/claredex_kr", raw)
+        # v102 단방향 정보 제공 — 1:1 문의(텔레그램 개인 창구) CTA 는 노출하지 않는다.
+        self.assertNotIn('data-cta="hero_inquiry"', raw)
+        self.assertNotIn("https://t.me/claredex_kr", raw)
         self.assertIn('data-cta="hero_pro"', raw)
         self.assertIn('id="proScrim"', raw)                  # Pro 대기 모달
         self.assertIn("/api/leads", (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8"))
@@ -350,7 +351,9 @@ class GrowthHttpTest(unittest.TestCase):
     def test_detail_modal_fixed_ctas(self) -> None:
         source = (config.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="detailCtaRow"', source)
-        self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", source)
+        # v102 — 상세 모달 하단에서 1:1 문의(고객지원 텔레그램) 링크를 걷어내고 가입 CTA 만 남긴다.
+        self.assertNotIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", source)
+        self.assertNotIn('id="detailInquiry"', source)
         self.assertIn('id="detailSignup"', source)
 
     def test_track_js_supports_cta_events(self) -> None:
@@ -365,7 +368,9 @@ class GrowthHttpTest(unittest.TestCase):
         self.assertIn("cta_id", source)
         self.assertIn("최근 7일 확정 공시가 없습니다", source)
         self.assertIn('id="nextSteps"', source)
-        self.assertIn("t.me/claredex_kr", source)
+        # v102 — 가입 화면의 1:1 문의(텔레그램·문의 폼)를 제거했다.
+        self.assertNotIn("t.me/claredex_kr", source)
+        self.assertNotIn('id="inquiryForm"', source)
 
     # --- POST /api/leads
     def test_leads_accepts_pro_waitlist(self) -> None:
@@ -379,7 +384,8 @@ class GrowthHttpTest(unittest.TestCase):
         self.assertTrue(data.get("ok"))
         self.assertEqual(data["lead"]["kind"], "pro_waitlist")
         self.assertEqual(data["lead"]["status"], "waiting")
-        self.assertEqual(data["inquiry_telegram"], "https://t.me/claredex_kr")
+        # v102 — 응답에도 1:1 문의 텔레그램 링크를 싣지 않는다.
+        self.assertNotIn("inquiry_telegram", data)
         with db.session() as conn:
             row = conn.execute("SELECT * FROM leads WHERE id = ?", (data["lead"]["id"],)).fetchone()
         self.assertEqual(row["phone"], "010-0000-1111")
@@ -388,14 +394,16 @@ class GrowthHttpTest(unittest.TestCase):
         self.assertEqual(row["source_post_id"], 3)
         self.assertEqual(row["interest"], "국내주식(DART)")
 
-    def test_leads_accepts_inquiry_without_phone(self) -> None:
+    def test_leads_blocks_inquiry_in_one_way_mode(self) -> None:
+        # v102 단방향 정보 제공 — 1:1 문의 접수는 403 one_way_mode 로 차단.
         status, _, raw = _request(self.base + "/api/leads", "POST",
                                   {"kind": "inquiry", "contact": "@claredex_user",
                                    "interest": "국내주식", "cta_id": "test_inquiry"},
                                   xff="203.0.113.32")
-        self.assertEqual(status, 201)
+        self.assertEqual(status, 403)
         data = _json(raw)
-        self.assertEqual(data["lead"]["kind"], "inquiry")
+        self.assertEqual(data.get("error"), "one_way_mode")
+        self.assertIn("whalepartners38@gmail.com", data.get("message") or "")
 
     def test_leads_rejects_bad_input(self) -> None:
         status, _, raw = _request(self.base + "/api/leads", "POST", {"kind": "spam"},
@@ -412,15 +420,16 @@ class GrowthHttpTest(unittest.TestCase):
         self.assertEqual(_json(raw)["code"], "invalid_phone")
         status, _, raw = _request(self.base + "/api/leads", "POST", {"kind": "inquiry"},
                                   xff="203.0.113.36")
-        self.assertEqual(status, 400)
-        self.assertEqual(_json(raw)["code"], "contact_required")
+        self.assertEqual(status, 403)
+        self.assertEqual(_json(raw).get("error"), "one_way_mode")
 
     def test_leads_rate_limited_per_ip(self) -> None:
+        # v102 — 차단된 inquiry 대신 정상 흐름인 pro_waitlist 로 IP당 10분 5건 제한을 확인한다.
         ip = "203.0.113.99"
         codes = []
         for i in range(7):
             status, _, _ = _request(self.base + "/api/leads", "POST",
-                                    {"kind": "inquiry", "contact": f"@testcta{i}",
+                                    {"kind": "pro_waitlist", "phone": f"010-0000-{1000 + i}",
                                      "interest": "리밋", "cta_id": "test_rate"},
                                     xff=ip)
             codes.append(status)

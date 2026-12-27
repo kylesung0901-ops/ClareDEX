@@ -433,9 +433,10 @@ class StaticMarkupTest(unittest.TestCase):
         self.assertNotIn('data-cta="hero_telegram"', hero)
         self.assertIn('href="https://t.me/Clare_PerpDEX"', self.html)  # 푸터 링크는 유지
         self.assertIn('data-cta="hero_schedule"', self.html)
-        self.assertIn('data-cta="hero_inquiry"', self.html)
+        # v102 단방향 정보 제공 — 1:1 문의(고객지원 텔레그램) CTA 제거, Pro 대기 신청은 유지
+        self.assertNotIn('data-cta="hero_inquiry"', self.html)
+        self.assertNotIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
         self.assertIn('data-cta="hero_pro"', self.html)
-        self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
         self.assertIn("Pro 대기 신청", self.html)
 
     def test_hero_proof_and_mobile(self) -> None:

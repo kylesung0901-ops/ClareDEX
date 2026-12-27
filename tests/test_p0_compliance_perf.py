@@ -96,14 +96,14 @@ class ComplianceMarkupTest(unittest.TestCase):
             self.assertNotIn("이 발표 해석까지 직접 물어보세요", text, name)
 
     def test_support_buttons_unified(self) -> None:
-        self.assertIn(SUPPORT_LABEL, self.index)
-        self.assertIn(SUPPORT_LABEL, self.signup)
-        # t.me/claredex_kr 링크는 남기되, 문구는 전부 고객지원으로
-        self.assertIn("t.me/claredex_kr", self.index)
-        for chunk in self.index.split("t.me/claredex_kr")[:-1]:
-            tail = chunk.rsplit(">", 1)[-1]
-            if tail.strip() and not tail.strip().startswith("<"):
-                self.assertNotIn("물어보기", tail)
+        # v102 단방향 정보 제공 — 1:1 문의(텔레그램 고객지원) 버튼을 공개 화면에서 걷어내고,
+        # 행정 문의는 사업자 이메일(whalepartners38@gmail.com) 하나로 통일한다.
+        self.assertNotIn(SUPPORT_LABEL, self.index)
+        self.assertNotIn(SUPPORT_LABEL, self.signup)
+        self.assertNotIn("t.me/claredex_kr", self.index)
+        self.assertNotIn("t.me/claredex_kr", self.signup)
+        self.assertIn("whalepartners38@gmail.com", self.index)
+        self.assertIn("whalepartners38@gmail.com", self.signup)
 
     def test_simulator_example_badge(self) -> None:
         self.assertIn("3초 비상벨, 이런 모양으로 옵니다", self.index)

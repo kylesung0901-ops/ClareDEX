@@ -174,9 +174,12 @@ class TermsContentTest(unittest.TestCase):
         self.assertIn("ClareDEX", self.text)
 
     def test_service_scope_matches_the_site(self) -> None:
+        # v102 — 단방향 정보 제공: 커뮤니티(댓글·투표·광장)는 비활성화로 기재하고,
+        # 행정 문의·환불 기준을 명시한다.
         for phrase in ("DART", "SEC EDGAR", "미 연준", "BLS",
                        "3줄 요약", "공식 발표 일정", "김치프리미엄", "포지션 시장관점 진단",
-                       "웹 푸시", "전자책", "문의 응대", "댓글"):
+                       "웹 푸시", "전자책", "행정 문의", "단방향", "비활성화",
+                       "전액 환불", "일할", "10%"):
             self.assertIn(phrase, self.text, f"이용약관에 '{phrase}'가 없습니다")
 
     def test_investment_notice(self) -> None:
@@ -190,7 +193,7 @@ class TermsContentTest(unittest.TestCase):
             self.assertIn(phrase, self.text, f"이용약관에 '{phrase}'가 없습니다")
 
     def test_effective_date_and_contact(self) -> None:
-        self.assertIn("2026년 12월 9일", self.text)
+        self.assertIn("2026년 12월 27일", self.text)
         self.assertIn("whalepartners38@gmail.com", self.text)
         self.assertIn("724-44-01394", self.text)
 
@@ -223,7 +226,7 @@ class PrivacyContentTest(unittest.TestCase):
         self.assertIn("개인정보 보호책임자", self.text)
         self.assertIn("성민성", self.text)
         self.assertIn("서울특별시 강남구 도산대로 419", self.text)
-        self.assertIn("2026년 12월 9일", self.text)
+        self.assertIn("2026년 12월 27일", self.text)
         self.assertIn("만 14세 미만", self.text)
 
 
