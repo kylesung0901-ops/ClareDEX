@@ -138,6 +138,14 @@ class TermsTest(unittest.TestCase):
         self.assertIn("단방향·불특정 다수 대상 정보 제공 서비스", self.text)
         self.assertIn("개별 포지션 진단", self.text)
 
+    def test_article_12_5_prorated_refund_wording(self) -> None:
+        """제12조 5항 — 중도해지 시 '이용한 기간'을 일할 공제하고 남은 금액에서 위약금을 공제한다."""
+        self.assertIn("이용한 기간에 해당하는 금액을 일할 공제", self.text)
+        self.assertNotIn("이용하지 않은 기간에 해당하는 금액을 일할 공제", self.text)
+        self.assertIn("남은 금액에서 관계 법령상 허용되는 범위 내", self.text)
+        self.assertIn("위약금 최대 10%", self.text)
+        self.assertIn("공제한 뒤 환불합니다", self.text)
+
     def test_community_is_disabled_not_advertised(self) -> None:
         self.assertIn("비활성화", self.text)
         self.assertIn("한 줄 광장", self.text)
