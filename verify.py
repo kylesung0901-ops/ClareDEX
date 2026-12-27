@@ -6236,7 +6236,7 @@ def v78_checks(port: int) -> None:
     """v78 — 사업자 푸터 · 이용약관 · 개인정보처리방침.
 
     확인하는 것: 모든 공개 화면의 하단 푸터가 같은 사업자 정보(상호·대표·사업자등록번호·
-    법인등록번호·주소·문의 메일)를 보여 준다 · /terms·/terms.html·/privacy·/privacy.html 이
+    주소·문의 메일, 법인등록번호 없음)를 보여 준다 · /terms·/terms.html·/privacy·/privacy.html 이
     로그인 없이 열린다 · 두 문서에 투자 정보 고지·수집 항목·위탁·이용자 권리가 들어 있다 ·
     옛 문의 주소(AdminContact@)는 어디에도 없다.
     """
@@ -6293,8 +6293,9 @@ def v78_checks(port: int) -> None:
             check(status == 200 and "<title>이용약관 | 클레어덱스</title>" in html
                   and "text/html" in str(headers.get("Content-Type") or ""),
                   f"v78 {path}: 이용약관 200 · HTML", f"HTTP {status}")
-            check("주식회사 웨일파트너스" in html and "883-86-02824" in html
-                  and "131111-0698232" in html and "claredex.com@gmail.com" in html,
+            check("웨일파트너스" in html and "724-44-01394" in html
+                  and "도산대로 419" in html and "whalepartners38@gmail.com" in html
+                  and "법인등록번호" not in html and "주식회사 웨일파트너스" not in html,
                   f"v78 {path}: 사업자 정보(상호·등록번호·문의)", f"HTTP {status}")
 
         # ---------- 2) 개인정보처리방침 — 로그인 없이 열린다
@@ -6318,10 +6319,10 @@ def v78_checks(port: int) -> None:
                            ("/briefing.html", briefing_html)):
             footer_start = html.find('<footer class="site-footer">')
             footer = html[footer_start:html.find("</footer>", footer_start)]
-            check(footer_start > 0 and "주식회사 웨일파트너스" in footer
-                  and "대표 성민성" in footer and "883-86-02824" in footer
-                  and "131111-0698232" in footer and "느티로 22" in footer
-                  and "claredex.com@gmail.com" in footer,
+            check(footer_start > 0 and "웨일파트너스" in footer
+                  and "대표 성민성" in footer and "724-44-01394" in footer
+                  and "도산대로 419" in footer and "법인등록번호" not in footer
+                  and "whalepartners38@gmail.com" in footer,
                   f"v78 {name}: 하단 푸터 사업자 정보")
             check('href="/terms.html"' in footer and 'href="/privacy.html"' in footer,
                   f"v78 {name}: 푸터 이용약관·개인정보처리방침 링크")
@@ -6329,7 +6330,7 @@ def v78_checks(port: int) -> None:
         # ---------- 4) 글 화면 템플릿·가입 동의 모달
         post_tpl = (config.PUBLIC_DIR / "post.html").read_text(encoding="utf-8")
         post_footer = post_tpl[post_tpl.find('<footer class="site-footer">'):]
-        check("883-86-02824" in post_footer and 'href="/terms.html"' in post_footer
+        check("724-44-01394" in post_footer and 'href="/terms.html"' in post_footer
               and 'href="/privacy.html"' in post_footer,
               "v78 post.html: 글 화면 푸터도 같은 사업자 정보")
         check("개인정보처리방침 전문 보기" in signup_html and 'href="/privacy.html"' in signup_html,

@@ -1,8 +1,9 @@
 """v78 — 사업자 푸터 · 이용약관 · 개인정보처리방침.
 
   1) 모든 공개 화면(메인·가입·브리핑·글)의 하단 푸터가 같은 사업자 정보를 보여 준다:
-     주식회사 웨일파트너스 · 대표 성민성 · 사업자등록번호 883-86-02824 ·
-     법인등록번호 131111-0698232 · 사업장 소재지 · 문의 claredex.com@gmail.com.
+     웨일파트너스 · 대표 성민성 · 사업자등록번호 724-44-01394 ·
+     사업장 소재지 · 문의 whalepartners38@gmail.com.
+     (2026-12-27 일반과세자 개인사업자 등록 — 법인등록번호는 표시하지 않는다.)
      푸터에서 이용약관(/terms.html)과 개인정보처리방침(/privacy.html)로 바로 갈 수 있다.
   2) /terms · /terms.html · /privacy · /privacy.html 이 로그인 없이 열리고, 두 문서가
      실제 서비스 내용(원문 요약·지표/일정·포지션 진단·웹 푸시·전자책·커뮤니티)과
@@ -36,12 +37,11 @@ LEGAL_PAGES = ("terms.html", "privacy.html")
 ALL_PAGES = PUBLIC_PAGES + LEGAL_PAGES
 
 BIZ = {
-    "상호": "주식회사 웨일파트너스",
+    "상호": "웨일파트너스",
     "대표": "성민성",
-    "사업자등록번호": "883-86-02824",
-    "법인등록번호": "131111-0698232",
-    "주소": "경기도 성남시 분당구 느티로 22, B동 2412호(정자동, 백궁동양파라곤)",
-    "이메일": "claredex.com@gmail.com",
+    "사업자등록번호": "724-44-01394",
+    "주소": "서울특별시 강남구 도산대로 419, 3층 307호(청담동, 아노블리81)",
+    "이메일": "whalepartners38@gmail.com",
 }
 
 
@@ -124,15 +124,16 @@ class BusinessFooterTest(unittest.TestCase):
 
     def test_copyright_is_legal_name(self) -> None:
         for name in ALL_PAGES:
-            self.assertIn("© 2026 주식회사 웨일파트너스 · 클레어덱스", _footer(_static(name)), name)
+            self.assertIn("© 2026 웨일파트너스 · 클레어덱스", _footer(_static(name)), name)
 
     def test_footer_is_one_shared_block(self) -> None:
         """푸터 안의 사업자 줄은 페이지마다 같은 모양 — 값이 한 곳씩만 들어간다."""
         for name in ALL_PAGES:
             footer = _footer(_static(name))
-            self.assertEqual(footer.count("883-86-02824"), 1, name)
-            self.assertEqual(footer.count("131111-0698232"), 1, name)
-            self.assertEqual(footer.count("mailto:claredex.com@gmail.com"), 1, name)
+            self.assertEqual(footer.count("724-44-01394"), 1, name)
+            self.assertEqual(footer.count("mailto:whalepartners38@gmail.com"), 1, name)
+            self.assertNotIn("법인등록번호", footer, name)
+            self.assertNotIn("주식회사 웨일파트너스", footer, name)
 
     def test_old_contact_email_is_gone(self) -> None:
         for name in ALL_PAGES:
@@ -166,7 +167,9 @@ class TermsContentTest(unittest.TestCase):
         self.text = _text(self.html)
 
     def test_operator_and_service_names(self) -> None:
-        self.assertIn("주식회사 웨일파트너스", self.text)
+        self.assertIn("웨일파트너스", self.text)
+        self.assertNotIn("주식회사 웨일파트너스", self.text)
+        self.assertNotIn("법인등록번호", self.text)
         self.assertIn("클레어덱스", self.text)
         self.assertIn("ClareDEX", self.text)
 
@@ -188,8 +191,8 @@ class TermsContentTest(unittest.TestCase):
 
     def test_effective_date_and_contact(self) -> None:
         self.assertIn("2026년 12월 9일", self.text)
-        self.assertIn("claredex.com@gmail.com", self.text)
-        self.assertIn("883-86-02824", self.text)
+        self.assertIn("whalepartners38@gmail.com", self.text)
+        self.assertIn("724-44-01394", self.text)
 
 
 class PrivacyContentTest(unittest.TestCase):
@@ -219,7 +222,7 @@ class PrivacyContentTest(unittest.TestCase):
     def test_officer_and_effective_date(self) -> None:
         self.assertIn("개인정보 보호책임자", self.text)
         self.assertIn("성민성", self.text)
-        self.assertIn("경기도 성남시 분당구 느티로 22", self.text)
+        self.assertIn("서울특별시 강남구 도산대로 419", self.text)
         self.assertIn("2026년 12월 9일", self.text)
         self.assertIn("만 14세 미만", self.text)
 
@@ -246,7 +249,7 @@ class LegalRouteTest(unittest.TestCase):
             self.assertEqual(status, 200, path)
             self.assertIn("이용약관", html, path)
             self.assertIn("text/html", headers.get("Content-Type", ""), path)
-            self.assertIn("주식회사 웨일파트너스", html, path)
+            self.assertIn("웨일파트너스", html, path)
 
     def test_privacy_routes(self) -> None:
         for path in ("/privacy", "/privacy.html"):
@@ -261,7 +264,7 @@ class LegalRouteTest(unittest.TestCase):
             status, _, html = self._get(path)
             self.assertEqual(status, 200, path)
             footer = _footer(html)
-            self.assertIn("883-86-02824", footer, path)
+            self.assertIn("724-44-01394", footer, path)
             self.assertIn('href="/terms.html"', footer, path)
             self.assertIn('href="/privacy.html"', footer, path)
 
@@ -269,7 +272,7 @@ class LegalRouteTest(unittest.TestCase):
         status, _, html = self._get("/p/does-not-exist")
         self.assertIn(status, (404, 302, 410), f"HTTP {status}")
         # 글 화면 템플릿 자체(post.html)가 같은 푸터를 갖는지는 정적 검사에서 확인한다.
-        self.assertIn("883-86-02824", _footer(_static("post.html")))
+        self.assertIn("724-44-01394", _footer(_static("post.html")))
 
     def test_asset_version(self) -> None:
         status, _, html = self._get("/")
