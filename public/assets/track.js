@@ -168,8 +168,8 @@
     stage("s_gate_hit", { title: title || "무료 가입 게이트", once: true });
   }
 
-  /* CTA 4종(가입·텔레그램·1:1 문의·Pro 대기)과 상세 모달 행동을 따로 센다.
-     name: hero_cta_click · cta_click · inquiry_click · pro_waitlist_submit ·
+  /* CTA(가입·텔레그램·Pro 대기)와 상세 모달 행동을 따로 센다. (v102 양방향 문의 CTA 제거)
+     name: hero_cta_click · cta_click · pro_waitlist_submit ·
            alarm_preview_tap · push_permission_allow · detail_modal_open · source_link_click
      label: 어느 버튼인지(cta_id) — 운영자 화면에서 '어느 버튼이 가입을 만들었는지'로 읽린다. */
   var CTA_EVENTS = ["hero_cta_click", "cta_click", "inquiry_click", "pro_waitlist_submit",

@@ -114,10 +114,6 @@
 
     {{WATCH_BLOCK}}
 
-    {{VOTE_BLOCK}}
-
-    {{COMMENTS_BLOCK}}
-
     <section class="post-source" aria-labelledby="postSource">
       <h2 class="post-h2" id="postSource">원문 출처</h2>
       <p class="post-source-line">{{SOURCE_LINE}}</p>
@@ -258,20 +254,6 @@
       }
       done(false);
     });
-  })();
-</script>
-<script src="/assets/social.js?v=20261214v97"></script>
-<script>
-  /* 커뮤니티(v74) — 1초 관점 투표 · 댓글·대댓글 · 활동 뱃지 */
-  (function () {
-    "use strict";
-    function boot() {
-      var vote = document.getElementById("postVote");
-      if (vote && window.CDSocial) window.CDSocial.mountVote(vote, vote.getAttribute("data-post-id"));
-      var comments = document.getElementById("postComments");
-      if (comments && window.CDSocial) window.CDSocial.comments(comments);
-    }
-    if (window.CDSocial) window.CDSocial.ready(boot);
   })();
 </script>
 <script>

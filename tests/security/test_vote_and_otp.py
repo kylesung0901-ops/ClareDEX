@@ -39,7 +39,10 @@ def _seed(srv) -> int:
 class VoteTokenSpoofTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.srv = harness.start_server()
+        # v102(2026-12-27) 단방향 정보 제공 기본값에서는 관점 투표가 403 one_way_mode 로 차단된다.
+        # 이 보안 회귀 테스트는 투표 코드가 다시 켜질 때를 대비해 서버를 명시적 옵트인
+        # (ONE_WAY_MODE=0)으로 띄워 토큰 위조 방어 로직 자체를 계속 검증한다.
+        cls.srv = harness.start_server({"ONE_WAY_MODE": "0"})
         cls.post_id = _seed(cls.srv)
 
     @classmethod

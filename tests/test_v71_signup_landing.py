@@ -75,13 +75,15 @@ class StoryLandingMarkupTest(unittest.TestCase):
         self.assertIn("기본 속보·포지션 진단·과거 사례 열람은 무료입니다. 보내 드리는 안내는 받기로 하신 전자책·S등급 급변 요약·맞춤 소식뿐이며, "
                       "메시지·메일의 수신 거부 링크나 마이페이지에서 언제든 끌 수 있습니다.", self.html)
 
-    def test_inquiry_block_posts_to_existing_api(self) -> None:
-        self.assertIn("맞춤 알림 연동 · 서비스 제휴 · 의견이 있으신가요?", self.html)
-        self.assertIn('id="inquiryForm"', self.html)
-        self.assertIn('id="inquiryContact"', self.html)
-        self.assertIn('fetch("/api/leads"', self.html)
-        self.assertIn('kind: "inquiry"', self.html)
-        self.assertIn("답변 받을 휴대폰 번호나 텔레그램·이메일을 남겨 주세요.", self.html)
+    def test_inquiry_block_removed_in_one_way_mode(self) -> None:
+        # v102 단방향 정보 제공 — 가입 화면의 1:1 문의 폼·접수 스크립트를 걷어냈다.
+        self.assertNotIn("맞춤 알림 연동 · 서비스 제휴 · 의견이 있으신가요?", self.html)
+        self.assertNotIn('id="inquiryForm"', self.html)
+        self.assertNotIn('id="inquiryContact"', self.html)
+        self.assertNotIn('kind: "inquiry"', self.html)
+        self.assertNotIn('id="inquirySend"', self.html)
+        # 정상 흐름인 전자책 요청(ebook_request)은 유지한다.
+        self.assertIn("/api/leads", self.html)
 
     def test_final_cta_scrolls_to_phone(self) -> None:
         self.assertIn("뒤늦게 기사 보던 습관, 오늘 끝내세요", self.html)
@@ -100,7 +102,10 @@ class StoryLandingMarkupTest(unittest.TestCase):
     def test_compliance_notices_and_support_label_kept(self) -> None:
         for line in config.LEGAL_NOTICES:
             self.assertIn(line, self.html, line[:20])
-        self.assertIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
+        # v102 단방향 — 1:1 문의(고객지원 텔레그램) 대신 행정 문의 이메일만 둔다.
+        self.assertNotIn("고객지원(가입·알림 설정·오류 문의 · 투자 상담 불가)", self.html)
+        self.assertNotIn("t.me/claredex_kr", self.html)
+        self.assertIn("whalepartners38@gmail.com", self.html)
 
     def test_assets_bumped_to_v72(self) -> None:
         self.assertIn("style.css?v=20261214v97", self.html)

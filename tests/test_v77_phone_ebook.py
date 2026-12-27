@@ -106,13 +106,13 @@ class PhoneFormatAssetTest(unittest.TestCase):
                             tag.split('maxlength="')[1].split('"')[0])
                 self.assertGreaterEqual(value, 13, f"{field}: 010-1234-5678(13자리)를 받아야 합니다")
 
-    def test_inquiry_contact_is_not_phone_only(self) -> None:
-        """문의 연락처는 텔레메일·이메일도 받는 칸 — 자동 하이픈 대상이 아니다(type=text)."""
+    def test_inquiry_form_removed_in_one_way_mode(self) -> None:
+        """v102 단방향 정보 제공 — 1:1 문의 입력칸을 걷어내고 전화번호 입력칸은 유지한다."""
         html = _static("signup.html")
-        start = html.find('id="inquiryContact"')
-        self.assertGreater(start, 0)
-        tag = html[html.rfind("<input", 0, start):html.find(">", start)]
-        self.assertIn('type="text"', tag)
+        self.assertNotIn('id="inquiryContact"', html)
+        self.assertNotIn('id="inquiryForm"', html)
+        self.assertIn('id="phone"', html)
+        self.assertIn('type="tel"', html)
 
 
 # --------------------------------------------------------------------------- 2) 브라우저 실측

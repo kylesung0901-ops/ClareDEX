@@ -35,8 +35,17 @@ BRAND = "클레어덱스"
 BRAND_EN = "CLAREDEX"
 OPERATOR = "웨일파트너스"
 TELEGRAM_URL = "https://t.me/Clare_PerpDEX"
-# 1:1 문의 · 설정 요청 · Pro 대기 안내용 운영자 개인 연락 창구 (PR #36)
+# 1:1 문의 · 설정 요청 · Pro 대기 안내용 운영자 개인 연락 창구 (PR #36 · v102 단방향 모드에서는 공개 화면·API 에서 사용하지 않음)
 INQUIRY_TELEGRAM_URL = "https://t.me/claredex_kr"
+
+# v102 (2026-12-27) — 유사투자자문업 제출 기준: 단방향 정보 제공 모드.
+#   한 줄 광장 · 댓글 · 관점 투표 · 1:1 문의(개별 상담)를 UI 와 API 에서 모두 차단한다.
+#   기본값 True(차단)라서 VPS 환경변수를 바꾸지 않아도 바로 차단된다.
+#   부득이하게 해제해야 할 때만 프로세스 환경변수 ONE_WAY_MODE=0 을 준다.
+ONE_WAY_MODE = str(os.environ.get("ONE_WAY_MODE", "1")).strip().lower() not in (
+    "0", "false", "no", "off", "disabled",
+)
+COMMUNITY_ENABLED = not ONE_WAY_MODE
 WEB_URL = "https://www.claredex.com/"
 BLOG_URL = "https://blog.naver.com/cryptobrothers"
 PUBLIC_BASE_URL = os.environ.get("CLAREDEX_PUBLIC_BASE_URL", "https://www.claredex.com").rstrip("/")
