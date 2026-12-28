@@ -1758,6 +1758,326 @@
     return modal && !modal.hidden;
   }
 
+  /* ================================================================
+     v104 — 로그아웃 방문자 무료 체험 5회 · 설정 저장 전환 게이트
+     · 로그인 회원(/api/auth/me → signed_in/member): 알약·게이트 없음 — 무제한.
+     · 로그아웃 방문자: 차트 조작 클릭 수를 localStorage에 세고 툴바 옆
+       '무료 체험 N/5' 알약을 보여 준다. 1~4번째 클릭은 그대로 동작한다.
+     · 5번째 클릭: 동작을 반영한 뒤 현재 설정을 저장하고 #chartSaveGateModal을 연다.
+       닫은 뒤 다시 조작하면 모달만 다시 띄운다(그 조작은 막는다).
+     · 가짜 마감 타이머는 없다. 저장한 설정은 /signup.html?next=/chart?restored=1
+       로 가입을 마치고 돌아왔을 때 또는 로그인 상태로 다시 열 때 복원한다.
+     ================================================================ */
+  var MAX_FREE_CLICKS = 5;
+  var GATE_CLICKS_KEY = "claredex_chart_trial_clicks_v1";
+  var GATE_PRESET_KEY = "claredex_chart_pending_preset_v1";
+  var GATE_UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "utm_id", "fbclid"];
+  var MODE_LABEL = { all: "자동 파동", wave: "파동", fibo: "피보나치", pattern: "차트 패턴" };
+  var gate = {
+    signedIn: null,      // null = 확인 중 · true = 회원 · false = 로그아웃
+    clicks: 0,
+    open: false,
+    pendingOpen: false,
+    lastFocus: null,
+    toastTimer: 0,
+    authAsked: false
+  };
+  window.__CHART_GATE__ = gate;   // 진단용 — 체험 클릭 수·로그인 확인 결과·모달 열림 상태
+
+  function gateStoreGet(key) {
+    try { return window.localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function gateStoreSet(key, val) {
+    try { window.localStorage.setItem(key, val); } catch (e) { /* 저장소를 막은 브라우저는 그냥 넘어간다 */ }
+  }
+  function gateStoreDel(key) {
+    try { window.localStorage.removeItem(key); } catch (e) { /* noop */ }
+  }
+
+  function gateReadClicks() {
+    var n = parseInt(gateStoreGet(GATE_CLICKS_KEY), 10);
+    if (!isFinite(n) || n < 0) return 0;
+    return Math.min(MAX_FREE_CLICKS, n);
+  }
+
+  function gateReadPreset() {
+    var raw = gateStoreGet(GATE_PRESET_KEY);
+    if (!raw) return null;
+    var p = null;
+    try { p = JSON.parse(raw); } catch (e) { p = null; }
+    if (!p || typeof p !== "object") return null;
+    if (SYMBOL_KEYS.indexOf(p.symbol) < 0) return null;
+    if (!INTERVAL_LABEL[p.interval]) return null;
+    if (!MODE_DEFAULTS[p.mode]) return null;
+    return p;
+  }
+
+  function gateWritePreset() {
+    var preset = {
+      symbol: state.symbol,
+      interval: state.interval,
+      mode: state.mode,
+      altIndex: state.useAlt ? 1 : 0,
+      overlays: { sr: !!state.show.sr, vp: !!state.show.vp },
+      savedAt: new Date().toISOString()
+    };
+    gateStoreSet(GATE_PRESET_KEY, JSON.stringify(preset));
+    return preset;
+  }
+
+  function gateMarkRestored(p) {
+    if (!p) return;
+    p.restoredAt = new Date().toISOString();
+    gateStoreSet(GATE_PRESET_KEY, JSON.stringify(p));
+  }
+
+  function gateRenderPill() {
+    var pill = $("chartTrialPill");
+    if (!pill) return;
+    if (gate.signedIn !== false) { pill.hidden = true; return; }
+    var n = Math.min(MAX_FREE_CLICKS, gate.clicks);
+    var num = $("chartTrialCount");
+    if (num) num.textContent = String(n);
+    pill.hidden = false;
+    pill.classList.toggle("is-warn", n >= 4);
+  }
+
+  /* 조작 동작 전에 호출한다. true 를 돌려주면 그 동작을 그대로 진행한다. */
+  function gateAllow() {
+    if (gate.signedIn === true) return true;
+    if (gate.clicks >= MAX_FREE_CLICKS) {
+      gateOpenModal();
+      return false;
+    }
+    gate.clicks += 1;
+    gateStoreSet(GATE_CLICKS_KEY, String(gate.clicks));
+    gateRenderPill();
+    if (gate.clicks >= MAX_FREE_CLICKS) {
+      /* 5번째 클릭: 이번 동작은 그대로 반영하고, 반영된 설정으로 저장 + 모달은 다음 틱에 연다. */
+      gate.pendingOpen = true;
+      window.setTimeout(function () {
+        if (!gate.pendingOpen) return;
+        gate.pendingOpen = false;
+        if (gate.signedIn === true || gate.open) return;
+        gateWritePreset();
+        gateOpenModal();
+      }, 0);
+    }
+    return true;
+  }
+
+  function gateTrack(name) {
+    try {
+      if (window.ClareDEXTrack && typeof window.ClareDEXTrack.gate === "function") window.ClareDEXTrack.gate(name);
+    } catch (e) { /* 계측 실패는 화면에 알리지 않는다 */ }
+  }
+
+  /* 가입·로그인 이동 주소 — 들어온 UTM(7종)을 그대로 싣고 next=/chart?restored=1 로 돌아온다. */
+  function gateSignupHref() {
+    var parts = ["next=%2Fchart%3Frestored%3D1", "from=chart_gate", "cta_id=chart_gate_signup"];
+    var params = null;
+    try { params = new URLSearchParams(location.search); } catch (e) { params = null; }
+    if (params) {
+      GATE_UTM_KEYS.forEach(function (k) {
+        var v = "";
+        try { v = params.get(k) || ""; } catch (e) { v = ""; }
+        v = String(v).trim();
+        if (!v) return;
+        parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(v.slice(0, 200)));
+      });
+    }
+    return "/signup.html?" + parts.join("&");
+  }
+
+  function gateRenderModal() {
+    var chip = $("chartGateChip");
+    if (chip) {
+      chip.textContent = state.symbol + " · " + (INTERVAL_LABEL[state.interval] || state.interval)
+        + " · " + (MODE_LABEL[state.mode] || state.mode);
+    }
+    var sym = symbolLabel(state.symbol);
+    var q = state.quotes[state.symbol];
+    var price = q && q.price != null ? q.price : (state.bars.length ? state.bars[state.bars.length - 1].c : null);
+    var digits = price != null ? digitsFor(price) : state.priceDigits;
+    var sr = state.analysis && state.analysis.support_resistance;
+    var level = null, isRes = false;
+    if (sr && sr.resistances && sr.resistances.length) { level = sr.resistances[0]; isRes = true; }
+    else if (sr && sr.supports && sr.supports.length) { level = sr.supports[0]; isRes = false; }
+    var head = $("chartGateAlertHead"), sub = $("chartGateAlertSub");
+    if (head) {
+      if (level && level.price != null && isFinite(Number(level.price))) {
+        head.textContent = "📈 " + sym + (isRes ? " 주요 저항선($" : " 주요 지지선($")
+          + fmtAxis(level.price, digits) + ") 부근 안내";
+      } else if (price != null && isFinite(Number(price))) {
+        head.textContent = "📈 " + sym + " 현재가($" + fmtAxis(price, digits) + ") 변동 안내";
+      } else {
+        head.textContent = "📈 " + sym + " 현재가 변동 안내";
+      }
+    }
+    if (sub) {
+      sub.textContent = "현재가 " + (price != null && isFinite(Number(price)) ? "$" + fmtPrice(price, digits) : "—")
+        + " · 실시간 갱신";
+    }
+    var cta = $("chartGateCta");
+    if (cta) cta.setAttribute("href", gateSignupHref());
+    var login = $("chartGateLogin");
+    if (login) login.setAttribute("href", "/?login=1&next=%2Fchart%3Frestored%3D1");
+  }
+
+  function gateOpenModal() {
+    if (gate.signedIn === true) return;
+    var backdrop = $("chartSaveGateBackdrop");
+    var modal = $("chartSaveGateModal");
+    if (!modal) return;
+    if (!gate.open) gate.lastFocus = document.activeElement;
+    gateWritePreset();
+    gateRenderModal();
+    if (backdrop) backdrop.hidden = false;
+    modal.hidden = false;
+    gate.open = true;
+    document.documentElement.classList.add("gate-open");
+    document.body.classList.add("modal-open");
+    var close = $("chartGateClose");
+    if (close) { try { close.focus(); } catch (e) { /* noop */ } }
+    gateTrack("chart_gate_open");
+  }
+
+  function gateCloseModal() {
+    var backdrop = $("chartSaveGateBackdrop");
+    var modal = $("chartSaveGateModal");
+    if (backdrop) backdrop.hidden = true;
+    if (modal) modal.hidden = true;
+    gate.open = false;
+    gate.pendingOpen = false;
+    document.documentElement.classList.remove("gate-open");
+    document.body.classList.remove("modal-open");
+    var back = gate.lastFocus;
+    gate.lastFocus = null;
+    if (back && back.focus && document.contains(back)) {
+      try { back.focus(); } catch (e) { /* noop */ }
+    }
+  }
+
+  function gateShowRestoreToast() {
+    var el = $("chartRestoreToast");
+    if (!el) return;
+    if (gate.toastTimer) { window.clearTimeout(gate.toastTimer); gate.toastTimer = 0; }
+    el.hidden = false;
+    window.requestAnimationFrame(function () { el.classList.add("is-show"); });
+    gate.toastTimer = window.setTimeout(function () {
+      gate.toastTimer = 0;
+      el.classList.remove("is-show");
+      window.setTimeout(function () { if (!el.classList.contains("is-show")) el.hidden = true; }, 320);
+    }, 5200);
+  }
+
+  /* 저장된 설정(symbol·interval·mode·altIndex·overlays)을 상태에만 앉힌다. */
+  function gateApplyPresetState(p) {
+    if (!p) return false;
+    if (p.symbol && SYMBOL_KEYS.indexOf(p.symbol) >= 0) state.symbol = p.symbol;
+    if (p.interval && INTERVAL_LABEL[p.interval]) state.interval = p.interval;
+    if (p.mode && MODE_DEFAULTS[p.mode]) state.mode = p.mode;
+    var d = MODE_DEFAULTS[state.mode] || MODE_DEFAULTS.all;
+    var ov = (p.overlays && typeof p.overlays === "object") ? p.overlays : null;
+    state.show.sr = ov && typeof ov.sr === "boolean" ? ov.sr : d.sr;
+    state.show.vp = ov && typeof ov.vp === "boolean" ? ov.vp : d.vp;
+    state.useAlt = !!(p.altIndex && Number(p.altIndex) > 0);
+    state.patternIndex = 0;
+    feeState.priceAuto = true;
+    return true;
+  }
+
+  /* 인증 확인 뒤(비동기) 복원: 바뀐 값이 있으면 다시 불러오고 토스트를 띄운다. */
+  function gateApplyPresetLive(p) {
+    var prevSym = state.symbol, prevItv = state.interval;
+    if (!gateApplyPresetState(p)) return;
+    updateTabsDom();
+    if (evidenceOpen()) buildEvidence();
+    if (state.symbol !== prevSym) {
+      clearHeatmap();
+      loadHeatmap(true);
+      rtOnQueryChange();
+      refresh({ resetView: true });
+    } else if (state.interval !== prevItv) {
+      rtOnQueryChange();
+      refresh({ resetView: true });
+    } else {
+      fitView();
+      scheduleDraw();
+      updateSummaryDom();
+    }
+    syncFeePrice();
+    updateFeeCalc();
+    gateMarkRestored(p);
+    gateShowRestoreToast();
+  }
+
+  /* ?restored=1 로 들어오면 첫 refresh 전에 저장된 설정을 바로 앉힌다. */
+  function gateRestoreOnLoad() {
+    var wantRestore = false;
+    try { wantRestore = new URLSearchParams(location.search).get("restored") === "1"; } catch (e) { wantRestore = false; }
+    if (!wantRestore) return;
+    var preset = gateReadPreset();
+    if (!preset) return;
+    if (!gateApplyPresetState(preset)) return;
+    gateMarkRestored(preset);
+    gateShowRestoreToast();
+    try {
+      var u = new URL(location.href);
+      u.searchParams.delete("restored");
+      var qs = u.searchParams.toString();
+      window.history.replaceState(null, "", u.pathname + (qs ? "?" + qs : "") + u.hash);
+    } catch (e) { /* 주소 정리는 실패해도 복원은 그대로 */ }
+  }
+
+  function gateOnAuth(signed) {
+    gate.signedIn = signed;
+    if (signed) {
+      gate.clicks = 0;
+      gateStoreDel(GATE_CLICKS_KEY);
+      if (gate.open) gateCloseModal();
+    }
+    gateRenderPill();
+    if (signed) {
+      var preset = gateReadPreset();
+      if (preset && !preset.restoredAt) gateApplyPresetLive(preset);
+    }
+  }
+
+  function gateCheckAuth() {
+    if (gate.authAsked) return;
+    gate.authAsked = true;
+    var finish = function (signed) { gateOnAuth(!!signed); };
+    try {
+      fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store", headers: { "Accept": "application/json" } })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) { finish(!!(data && (data.signed_in === true || data.member === true))); })
+        .catch(function () { finish(false); });
+    } catch (e) { finish(false); }
+  }
+
+  function gateBindModal() {
+    var close = $("chartGateClose");
+    if (close) close.addEventListener("click", gateCloseModal);
+    var backdrop = $("chartSaveGateBackdrop");
+    if (backdrop) backdrop.addEventListener("click", gateCloseModal);
+    var cta = $("chartGateCta");
+    if (cta) cta.addEventListener("click", function () {
+      gateWritePreset();
+      gateTrack("chart_gate_signup_click");
+    });
+    var login = $("chartGateLogin");
+    if (login) login.addEventListener("click", function () { gateWritePreset(); });
+  }
+
+  function gateInit() {
+    gate.clicks = gateReadClicks();
+    gateRenderPill();
+    gateBindModal();
+    gateRestoreOnLoad();
+    gateCheckAuth();
+  }
+
   /* ---------------------------------------------------------------- 모드 */
   function setMode(mode, keepView) {
     if (!MODE_DEFAULTS[mode]) return;
@@ -1890,6 +2210,7 @@
     updateHeatmapNow();
     updateSummaryDom();
     if (evidenceOpen()) buildEvidence();
+    if (gate.open) gateRenderModal();
     if (state.hover) {
       var vis = visibleRange(), lay = layout();
       var hi = clamp(Math.round(fractionalIndexAt(state.hover.x, vis, lay)), vis.start, vis.end);
@@ -2269,6 +2590,7 @@
       syncFeePrice();
       updateFeeCalc();
     }
+    if (gate.open) gateRenderModal();
     scheduleDraw();
     if (state.hover) {
       var lay = layout();
@@ -3149,6 +3471,7 @@
         var p = null;
         FEE_PRESETS.forEach(function (x) { if (x.key === key) p = x; });
         if (!p) return;
+        if (!gateAllow()) return;
         var en = $("feeEntryPct"), ex = $("feeExitPct");
         if (en) en.value = String(p.rate);
         if (ex) ex.value = String(p.rate);
@@ -3172,6 +3495,7 @@
       btn.addEventListener("click", function () {
         var sym = btn.getAttribute("data-symbol");
         if (!sym || sym === state.symbol) return;
+        if (!gateAllow()) return;
         state.symbol = sym;
         state.useAlt = false;
         state.patternIndex = 0;
@@ -3188,6 +3512,7 @@
       btn.addEventListener("click", function () {
         var itv = btn.getAttribute("data-interval");
         if (!itv || itv === state.interval) return;
+        if (!gateAllow()) return;
         state.interval = itv;
         state.useAlt = false;
         state.patternIndex = 0;
@@ -3197,17 +3522,22 @@
     });
     document.querySelectorAll(".chart-mode").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        setMode(btn.getAttribute("data-mode"), false);
+        var mode = btn.getAttribute("data-mode");
+        if (!mode || !MODE_DEFAULTS[mode]) return;
+        if (!gateAllow()) return;
+        setMode(mode, false);
       });
     });
     var sr = $("toggleSr");
     if (sr) sr.addEventListener("click", function () {
+      if (!gateAllow()) return;
       state.show.sr = !state.show.sr;
       sr.setAttribute("aria-pressed", state.show.sr ? "true" : "false");
       scheduleDraw();
     });
     var vp = $("toggleVp");
     if (vp) vp.addEventListener("click", function () {
+      if (!gateAllow()) return;
       state.show.vp = !state.show.vp;
       vp.setAttribute("aria-pressed", state.show.vp ? "true" : "false");
       scheduleDraw();
@@ -3219,6 +3549,7 @@
 
     function toggleAlt() {
       if (!altWave()) return;
+      if (!gateAllow()) return;
       state.useAlt = !state.useAlt;
       fitView();
       updateSummaryDom();
@@ -3231,7 +3562,10 @@
     if (evAlt) evAlt.addEventListener("click", toggleAlt);
 
     var openBtn = $("openEvidence");
-    if (openBtn) openBtn.addEventListener("click", function () { openEvidence(state.evidenceTab || "wave"); });
+    if (openBtn) openBtn.addEventListener("click", function () {
+      if (!gateAllow()) return;
+      openEvidence(state.evidenceTab || "wave");
+    });
     var sumBtn = $("summaryEvidenceBtn");
     if (sumBtn) sumBtn.addEventListener("click", function () { openEvidence("wave"); });
     document.querySelectorAll(".sum-card").forEach(function (card) {
@@ -3250,7 +3584,9 @@
     if (backdrop) backdrop.addEventListener("click", closeEvidence);
 
     document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape" && evidenceOpen()) closeEvidence();
+      if (ev.key !== "Escape") return;
+      if (gate.open) { gateCloseModal(); return; }
+      if (evidenceOpen()) closeEvidence();
     });
     document.addEventListener("visibilitychange", function () {
       if (document.hidden) {
@@ -3288,6 +3624,7 @@
     state.heatmapView = (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) ? "blocks" : "full";
     bindControls();
     bindExtras();
+    gateInit();          // v104 — 저장된 설정 복원(동기) + 로그인 확인(비동기) + 무료 체험 알약
     initFeeCalc();
     updateTabsDom();
     updateSummaryDom();

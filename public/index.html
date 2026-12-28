@@ -3893,6 +3893,19 @@
     }
   });
 
+  /* v104 — /chart 설정 저장 게이트의 '로그인' 링크(/?login=1&next=/chart?restored=1)로 들어오면
+     로그인 뒤 그 화면으로 바로 돌려보낸다. 사이트 안 상대 경로만 허용한다(//evil·http·줄바꿈 버림). */
+  const LOGIN_NEXT_URL = (function () {
+    try {
+      const raw = String(new URLSearchParams(location.search).get("next") || "").trim();
+      if (!raw || raw.length > 160) return "";
+      if (!/^\/(?!\/)/.test(raw)) return "";
+      if (/[\\\u0000-\u001f]/.test(raw)) return "";
+      if (raw.indexOf("/signup") === 0) return "";
+      return raw;
+    } catch (e) { return ""; }
+  })();
+
   function finishLogin(member, phone, session) {
     writeLocal(MEMBER_KEY, "1");
     writeLocal(MEMBER_INFO_KEY, {
@@ -3912,6 +3925,7 @@
     const days = (session && session.days) || 30;
     showToast(name ? `${name} 님, 다시 오신 것을 환영합니다. 이 기기에서 ${days}일 동안 로그인 상태가 유지됩니다.`
                    : `로그인되었습니다. 이 기기에서 ${days}일 동안 유지됩니다.`);
+    if (LOGIN_NEXT_URL) location.href = LOGIN_NEXT_URL;
   }
 
   $("#logoutBtn").addEventListener("click", async () => {
