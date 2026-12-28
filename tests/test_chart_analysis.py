@@ -16,7 +16,7 @@
   3) /chart 라우트 200 · 금지어 0건(확정|보장|확언|타점|워뇨띠|자동매매|리딩방|레퍼럴) · 고지 포함
   4) 수수료·펀딩 손익분기 계산기(순수 프런트엔드) 입력·프리셋·출력 마크업 계약 [v100]
   5) 실시간 시세 계약 — 브라우저 WebSocket(data-stream.binance.vision) · tick-up/tick-down ·
-     /api/chart/tickers 폴백 · 실시간 문구·캐시버스터 ?v=20261227v101 [v101]
+     /api/chart/tickers 폴백 · 실시간 문구·캐시버스터 ?v=20261227v101 [v101] (v104 에서 20261228v104 로 갱신)
 
 실행:
     python3 -m pytest tests/test_chart_analysis.py -q
@@ -708,8 +708,8 @@ class StaticContractTest(unittest.TestCase):
         html = (ROOT / "public/chart.html").read_text(encoding="utf-8")
         self.assertIn("가격·캔들은 실시간으로 움직이고", html)
         self.assertNotIn("지금 화면의 숫자는", html)
-        self.assertIn("/assets/chart.js?v=20261227v101", html)
-        self.assertIn("/assets/chart.css?v=20261227v101", html)
+        self.assertIn("/assets/chart.js?v=20261228v104", html)
+        self.assertIn("/assets/chart.css?v=20261228v104", html)
         css = (ROOT / "public/assets/chart.css").read_text(encoding="utf-8")
         for token in (".tick-up", ".tick-down", "chartTickUp", "chartTickDown", ".is-fallback", "chartLivePing"):
             self.assertIn(token, css, token)

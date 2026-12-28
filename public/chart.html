@@ -30,10 +30,10 @@
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Noto+Serif+KR:wght@600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/style.css?v=20261214v97">
 <link rel="stylesheet" href="/assets/mobile-nav.css?v=20261227v103">
-<link rel="stylesheet" href="/assets/chart.css?v=20261227v101">
+<link rel="stylesheet" href="/assets/chart.css?v=20261228v104">
 <script src="/assets/track.js?v=20261214v97" defer></script>
 <script src="/assets/gauge.js?v=20261214v97" defer></script>
-<script src="/assets/chart.js?v=20261227v101" defer></script>
+<script src="/assets/chart.js?v=20261228v104" defer></script>
 <script src="/assets/mobile-nav.js?v=20261227v103" defer></script>
 <script type="application/ld+json">
 {
@@ -121,6 +121,8 @@
         </button>
       </div>
       <div class="chart-livebox">
+        <!-- v104 — 로그아웃 방문자의 무료 체험 클릭 수(1~5). 로그인 회원에게는 보이지 않는다 -->
+        <span class="chart-trial-pill" id="chartTrialPill" hidden>무료 체험 <b id="chartTrialCount">0</b>/5</span>
         <span class="chart-live" id="chartLive"><span class="live-dot" aria-hidden="true"></span><span id="chartLiveText">불러오는 중</span></span>
         <span class="chart-updated" id="chartUpdated">—</span>
       </div>
@@ -482,6 +484,43 @@
       <p class="evidence-method" id="evidenceMethod"></p>
     </div>
   </div>
+
+  <!-- v104 — 무료 체험 5회 소진 시 설정 저장 전환 모달 (가짜 마감 타이머 없음 · 단방향 고지) -->
+  <div class="gate-backdrop" id="chartSaveGateBackdrop" hidden></div>
+  <div class="gate-modal" id="chartSaveGateModal" role="dialog" aria-modal="true" aria-labelledby="chartGateTitle" hidden>
+    <button class="gate-close" type="button" id="chartGateClose" aria-label="닫기">✕</button>
+    <div class="gate-head">
+      <span class="gate-badge"><span class="gate-badge-dot" aria-hidden="true">●</span> 무료 회원</span>
+    </div>
+    <div class="gate-savedbar">
+      <span class="gate-savedlabel">방금 보신 설정</span>
+      <span class="gate-savedchip" id="chartGateChip">BTCUSDT · 15분봉 · 자동 파동</span>
+    </div>
+    <p class="gate-small">무료 클릭 5번을 다 썼지만 괜찮아요.</p>
+    <h2 class="gate-title" id="chartGateTitle">지금 설정값대로 저장한 후<br>회원가입하시겠습니까?</h2>
+    <p class="gate-sub">현재 설정값이 저장되어 휴대폰 인증 한 번으로 이어서 이용하실 수 있습니다.</p>
+
+    <div class="gate-alert" aria-label="ClareDEX 알림 예시">
+      <div class="gate-alert-top">
+        <span class="gate-alert-label">ClareDEX 알림 예시</span>
+        <span class="gate-alert-example">예시</span>
+      </div>
+      <p class="gate-alert-head" id="chartGateAlertHead">📈 BTC 현재가 변동 안내</p>
+      <p class="gate-alert-sub" id="chartGateAlertSub">현재가 — · 실시간 갱신</p>
+    </div>
+
+    <ul class="gate-checks">
+      <li><span class="gate-check-mark" aria-hidden="true">✓</span><span>지금 켠 파동·피보나치·패턴 화면 그대로 저장</span></li>
+      <li><span class="gate-check-mark" aria-hidden="true">✓</span><span>주요 공시·급등락 알림 텔레그램·웹으로 수신</span></li>
+      <li><span class="gate-check-mark" aria-hidden="true">✓</span><span>차트·투자 계산기·아침 브리핑 전 기능 무료 열람</span></li>
+    </ul>
+
+    <a class="btn btn-gold btn-block gate-cta" id="chartGateCta" href="/signup.html?next=%2Fchart%3Frestored%3D1&amp;from=chart_gate&amp;cta_id=chart_gate_signup" data-cta="chart_gate_signup">설정 저장하고 무료 가입</a>
+    <p class="gate-foot">이미 회원이라면? <a href="/?login=1&amp;next=%2Fchart%3Frestored%3D1" id="chartGateLogin">로그인</a></p>
+  </div>
+
+  <!-- v104 — 저장한 차트 설정을 되불러왔을 때 토스트 -->
+  <div class="chart-restore-toast" id="chartRestoreToast" role="status" aria-live="polite" hidden>저장하신 차트 설정을 그대로 불러왔어요!</div>
 </main>
 
 <footer class="site-footer">

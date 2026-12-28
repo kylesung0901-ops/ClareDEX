@@ -514,3 +514,110 @@
   .fee-bar-track { grid-area: track; }
   .fee-preset { font-size: 10.5px; padding: 6px 8px; }
 }
+
+/* ==========================================================================
+   v104 — 로그아웃 방문자 무료 체험 알약 · 설정 저장 전환 모달 · 복원 토스트
+   (가짜 카운트다운 타이머 없음 · 네이비/아이보리/골드 톤)
+   ========================================================================== */
+.chart-trial-pill {
+  display: inline-block; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--line-2); background: #fff; white-space: nowrap;
+  font-size: 11px; font-weight: 600; color: var(--muted); line-height: 1.35;
+  transition: background .18s ease, border-color .18s ease, color .18s ease;
+}
+.chart-trial-pill b { font-family: var(--mono); font-weight: 700; color: var(--ink); }
+.chart-trial-pill.is-warn { background: #fef7e6; border-color: rgba(217, 119, 6, .48); color: #92400e; }
+.chart-trial-pill.is-warn b { color: #92400e; }
+
+/* ---------------------------------------------------------------- 설정 저장 전환 모달 */
+.gate-backdrop { position: fixed; inset: 0; z-index: 94; background: rgba(11, 17, 32, .62); backdrop-filter: blur(2px); }
+.gate-modal {
+  position: fixed; z-index: 95; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(440px, calc(100vw - 32px)); max-height: 92vh; max-height: 92dvh; overflow-y: auto;
+  padding: 20px 20px 18px; border-radius: 18px;
+  background: var(--card); border: 1px solid var(--line);
+  box-shadow: 0 34px 80px -34px rgba(11, 17, 32, .8);
+  color: var(--ink); -webkit-overflow-scrolling: touch;
+}
+.gate-close {
+  position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 50%;
+  border: 1px solid var(--line-2); background: #fff; cursor: pointer; font-size: 13px;
+  color: var(--muted); line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+}
+.gate-close:hover { color: var(--ink); border-color: var(--gold-champagne); }
+.gate-head { padding-right: 44px; }
+.gate-badge {
+  display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 999px;
+  background: var(--navy); color: #f7f3e8; font-size: 11.5px; font-weight: 700; letter-spacing: .01em;
+  white-space: nowrap;
+}
+.gate-badge-dot { color: #34d399; font-size: 8px; line-height: 1; }
+.gate-savedbar {
+  display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap;
+  margin-top: 12px; padding: 9px 11px; border-radius: 11px;
+  background: var(--paper-2); border: 1px solid var(--line);
+}
+.gate-savedlabel { font-size: 11px; font-weight: 700; color: var(--gold-deep); letter-spacing: .01em; white-space: nowrap; }
+.gate-savedchip {
+  display: inline-block; max-width: 100%; min-width: 0; padding: 3px 10px; border-radius: 999px;
+  background: #fff; border: 1px solid var(--line-2);
+  font-size: 12px; font-weight: 700; color: var(--ink); line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.gate-small { margin: 13px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.55; }
+.gate-title {
+  margin: 7px 0 0; font-family: var(--serif); font-size: 22px; line-height: 1.38;
+  letter-spacing: -.01em; color: var(--ink); font-weight: 700; word-break: keep-all;
+}
+.gate-sub { margin: 8px 0 0; font-size: 12.8px; color: var(--muted); line-height: 1.62; word-break: keep-all; }
+
+.gate-alert {
+  margin-top: 14px; padding: 12px 13px 11px; border-radius: 13px;
+  background: radial-gradient(120% 90% at 100% 0%, rgba(242, 201, 76, .12), rgba(242, 201, 76, 0) 60%),
+              linear-gradient(180deg, #0b1120 0%, #101a2c 100%);
+  border: 1px solid rgba(15, 23, 42, .9);
+}
+.gate-alert-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.gate-alert-label { font-family: var(--mono); font-size: 9.5px; letter-spacing: .14em; color: #f2c94c; }
+.gate-alert-example {
+  padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(242, 201, 76, .42);
+  background: rgba(242, 201, 76, .14); color: #f2c94c; font-size: 10px; font-weight: 700; white-space: nowrap;
+}
+.gate-alert-head { margin: 0; font-size: 14px; font-weight: 700; color: #f3f7fd; line-height: 1.45; word-break: keep-all; }
+.gate-alert-sub { margin: 4px 0 0; font-family: var(--mono); font-size: 11.5px; color: #9fb0c8; line-height: 1.5; }
+
+.gate-checks {
+  list-style: none; margin: 12px 0 0; padding: 10px 12px; border-radius: 12px;
+  background: var(--paper); border: 1px solid var(--line); display: grid; gap: 7px;
+}
+.gate-checks li { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 7px; align-items: start; font-size: 12.8px; color: var(--ink-2); line-height: 1.5; word-break: keep-all; }
+.gate-check-mark { color: #0f8a63; font-weight: 800; font-size: 12px; line-height: 1.55; text-align: center; }
+
+.gate-cta { margin-top: 14px; min-height: 48px; font-size: 15px; font-weight: 800; white-space: normal; }
+.gate-foot { margin: 11px 0 0; text-align: center; font-size: 12.5px; color: var(--muted); }
+.gate-foot a { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.gate-foot a:hover { color: var(--gold-deep); }
+
+/* ---------------------------------------------------------------- 복원 토스트 */
+.chart-restore-toast {
+  position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 14px); z-index: 110;
+  max-width: calc(100vw - 28px); padding: 11px 18px; border-radius: 999px;
+  background: var(--navy); color: #f7f3e8; border: 1px solid rgba(242, 201, 76, .42);
+  font-size: 12.8px; font-weight: 600; line-height: 1.4; text-align: center;
+  box-shadow: 0 18px 38px -18px rgba(11, 17, 32, .75);
+  opacity: 0; pointer-events: none; transition: opacity .22s ease, transform .22s ease;
+}
+.chart-restore-toast.is-show { opacity: 1; transform: translate(-50%, 0); }
+@media (prefers-reduced-motion: reduce) {
+  .chart-restore-toast, .chart-trial-pill { transition: none; }
+}
+
+@media (max-width: 640px) {
+  .gate-modal { width: calc(100vw - 24px); padding: 17px 15px 15px; border-radius: 16px; }
+  .gate-title { font-size: 20px; }
+  .gate-sub { font-size: 12.5px; }
+  .gate-alert-head { font-size: 13.5px; }
+  .gate-checks li { font-size: 12.5px; }
+  .gate-close { top: 10px; right: 10px; width: 36px; height: 36px; }
+  .chart-restore-toast { border-radius: 14px; font-size: 12.5px; padding: 11px 15px; }
+}

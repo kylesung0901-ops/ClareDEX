@@ -920,6 +920,9 @@
   const DERIV_CONTEXT = FROM.indexOf("derivatives") === 0 || NEXT_URL.indexOf("derivatives") !== -1;
   const POST_CONTEXT = !POSITION_CONTEXT && !DERIV_CONTEXT
     && (FROM === "post" || /^\/p\/\d+/.test(NEXT_URL));
+  /* v104 — /chart 무료 체험 게이트(from=chart_gate · next=/chart?restored=1)에서 오면
+     가입 뒤 '보던 속보'가 아니라 저장한 차트 설정으로 돌아간다. */
+  const CHART_CONTEXT = FROM === "chart_gate" || NEXT_URL.indexOf("/chart") === 0;
 
   /* ---------------------------------------------- v83 광고 맞춤 랜딩 (메타 광고 10종)
      메타 광고의 세트 이름이 utm_content({{ad.name}})로, 검색어가 utm_term 으로 들어온다.
@@ -2827,13 +2830,17 @@
         back.setAttribute("href", NEXT_URL);
         back.textContent = POSITION_CONTEXT
           ? "진단한 포지션 핵심포인트 · 순서도 바로 열기 →"
+          : (CHART_CONTEXT ? "저장한 차트 설정 그대로 불러오기 →"
           : (DERIV_CONTEXT ? "파생지표 과거 사례 바로 열기 →"
           : (POST_CONTEXT ? "보던 속보의 과거 사례 바로 열기 →"
-          : "보던 속보로 돌아가기 →"));
+          : "보던 속보로 돌아가기 →")));
       } else {
         back.hidden = true;
       }
     }
+    /* v104 — 차트 게이트에서 온 가입이면 건너뛰기 버튼도 '차트로 돌아가기' 문구로 */
+    const skipSetup = $("#skipSetupBtn");
+    if (skipSetup && CHART_CONTEXT) skipSetup.textContent = "나중에 설정하고 저장한 차트 보기 →";
 
     const usingFallback = !EVENTS.length;
     const pool = (EVENTS.length ? EVENTS : FALLBACK_S_EVENTS)
